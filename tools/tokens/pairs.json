@@ -38,6 +38,8 @@
     {"color": "text-tertiary", "on": ["canvas"], "use": "large", "note": "Captions in WCAG's large text only: 4.4:1 on white in light (README, Accessibility)."},
     {"color": "text-tertiary", "on": ["canvas", "bg"], "use": "large", "note": "Captions in WCAG's large text only: 4.4:1 on white in light (README, Accessibility)."},
     {"color": "text-tertiary", "on": ["bg-solid"], "use": "large", "note": "Captions in WCAG's large text only: 4.4:1 on white in light (README, Accessibility)."},
+    {"color": "text-tertiary", "on": ["canvas"], "use": "non-essential", "note": "The token specimen's sample of t-small, in the style's own colour (CC-12): its name and values are written beside it in text-secondary."},
+    {"color": "text-muted", "on": ["canvas"], "use": "non-essential", "note": "The token specimen's sample of t-micro, in the style's own colour (CC-12): its name and values are written beside it in text-secondary."},
     {"color": "text-muted", "on": ["canvas", "bg"], "use": "non-essential", "note": "Placeholders and disabled text, never something a person must read: 3.9:1 on white in light (README, Accessibility)."},
     {"color": "text-muted", "on": ["bg-solid"], "use": "non-essential", "note": "Placeholders and disabled text, never something a person must read: 3.9:1 on white in light (README, Accessibility)."},
     {"color": "primary", "on": ["canvas"], "use": "focus", "note": "The focus outline, 2px and offset 2px, drawn on the surface around the control."},

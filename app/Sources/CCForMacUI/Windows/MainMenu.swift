@@ -1,0 +1,106 @@
+import AppKit
+
+/// The menus the app has while it is a regular app, with a window open: the app menu, Edit
+/// with the standard shortcuts, and Window. AppKit's text fields answer Command-X, -C, -V,
+/// -A and -Z only through the main menu, so a window without an Edit menu cannot paste.
+///
+/// SwiftUI gives an app its own main menu, Edit included, and that one stays: this menu is
+/// installed only where the application has no Edit menu, as in a process that is not a
+/// SwiftUI app, a test or a tool.
+@MainActor
+public enum CCMainMenu {
+    /// The Edit menu's actions and their shortcuts, as every Mac app has them.
+    public static let editShortcuts: [(action: Selector, key: String, modifiers: NSEvent.ModifierFlags)] = [
+        (Selector(("undo:")), "z", [.command]),
+        (Selector(("redo:")), "z", [.command, .shift]),
+        (#selector(NSText.cut(_:)), "x", [.command]),
+        (#selector(NSText.copy(_:)), "c", [.command]),
+        (#selector(NSText.paste(_:)), "v", [.command]),
+        (#selector(NSText.selectAll(_:)), "a", [.command]),
+    ]
+
+    /// Installs the app menu, Edit and Window as the application's main menu, unless it
+    /// already has an Edit menu: one with Paste, which SwiftUI's has.
+    public static func installIfMissing(in application: NSApplication) {
+        guard !hasEditMenu(application.mainMenu) else { return }
+        let menu = NSMenu()
+        menu.addItem(submenu(appMenu(), title: "CC"))
+        menu.addItem(submenu(editMenu(), title: "Edit"))
+        let window = windowMenu()
+        menu.addItem(submenu(window, title: "Window"))
+        application.mainMenu = menu
+        application.windowsMenu = window
+    }
+
+    /// Whether a menu, or a menu in it, has Paste: an Edit menu, whatever else it holds.
+    public static func hasEditMenu(_ menu: NSMenu?) -> Bool {
+        guard let menu else { return false }
+        return allItems(menu).contains { $0.action == #selector(NSText.paste(_:)) }
+    }
+
+    /// Whether a menu, or a menu in it, has every standard Edit action with its shortcut. A
+    /// capital letter is the letter with Shift, as AppKit reads a key equivalent.
+    public static func hasEditShortcuts(_ menu: NSMenu?) -> Bool {
+        guard let menu else { return false }
+        let items = allItems(menu)
+        return editShortcuts.allSatisfy { shortcut in
+            items.contains { item in
+                let key = item.keyEquivalent
+                var modifiers = item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask)
+                if key != key.lowercased() { modifiers.insert(.shift) }
+                return item.action == shortcut.action && key.lowercased() == shortcut.key && modifiers == shortcut.modifiers
+            }
+        }
+    }
+
+    /// The main menu's titles and whether Edit has its shortcuts, for the app's log.
+    public static func describe(_ menu: NSMenu?) -> String {
+        guard let menu else { return "none" }
+        let titles = menu.items.map { $0.submenu?.title ?? $0.title }.joined(separator: ", ")
+        return "\(titles); Edit shortcuts: \(hasEditShortcuts(menu) ? "all" : "missing")"
+    }
+
+    private static func allItems(_ menu: NSMenu) -> [NSMenuItem] {
+        menu.items.flatMap { item in [item] + (item.submenu.map(allItems) ?? []) }
+    }
+
+    private static func submenu(_ menu: NSMenu, title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        menu.title = title
+        item.submenu = menu
+        return item
+    }
+
+    private static func item(_ title: String, _ action: Selector, _ key: String, _ modifiers: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = modifiers
+        return item
+    }
+
+    private static func appMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(item("Hide CC", #selector(NSApplication.hide(_:)), "h"))
+        menu.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
+        menu.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""))
+        menu.addItem(.separator())
+        menu.addItem(item("Quit CC", #selector(NSApplication.terminate(_:)), "q"))
+        return menu
+    }
+
+    private static func editMenu() -> NSMenu {
+        let menu = NSMenu()
+        let titles = ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"]
+        for (title, shortcut) in zip(titles, editShortcuts) {
+            menu.addItem(item(title, shortcut.action, shortcut.key, shortcut.modifiers))
+            if title == "Redo" { menu.addItem(.separator()) }
+        }
+        return menu
+    }
+
+    private static func windowMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
+        menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
+        return menu
+    }
+}

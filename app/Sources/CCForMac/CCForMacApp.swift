@@ -1,14 +1,16 @@
 import AppKit
 import CCCoreLink
 import CCDesign
+import CCForMacUI
 import os
 import SwiftUI
 
 /// The app's own log, in the unified log under the subsystem com.commitcycle.mac.
 @MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "lifecycle")
 
-/// SIGTERM's handler, which does nothing: the app quits from a dispatch source instead.
-private func catchTermination(_: Int32) {}
+/// The handler of the signals the app answers, SIGTERM, SIGUSR1 and SIGUSR2, which does
+/// nothing: the app answers each from a dispatch source instead.
+private func catchSignal(_: Int32) {}
 
 /// CC for Mac: a menu bar item backed by the core.
 ///
@@ -77,12 +79,23 @@ struct CoreMenu: View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let core = CoreModel()
+    /// Every window the app opens, and the activation policy that goes with them.
+    let windows = CCWindowController()
     private var terminationSignal: DispatchSourceSignal?
+    private var windowSignals: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The bundle's Info.plist sets LSUIElement. Run with `swift run`, there is no
-        // bundle, so say it here too: a menu bar item, no Dock icon.
+        // bundle, so say it here too: a menu bar item, no Dock icon, until a window opens.
         NSApp.setActivationPolicy(.accessory)
+
+        // smoke.sh's way to open and close a window in the built app: SIGUSR1 opens the
+        // catalog's first screen and SIGUSR2 closes every window. Only a process of the
+        // same user can send them; they open what the catalog draws, with its fixture data,
+        // and nothing else. Before anything is logged, so a script that waits for the log
+        // finds them answered.
+        answer(SIGUSR1) { $0.openCatalogWindow() }
+        answer(SIGUSR2) { $0.closeWindows() }
 
         log.notice("launched")
         logMenuBarIcon()
@@ -94,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // caught signal to its default but keeps an ignored one ignored, so every core the
         // app starts, now or later, can still be ended by SIGTERM. The dispatch source
         // below sees the signal either way.
-        signal(SIGTERM, catchTermination)
+        signal(SIGTERM, catchSignal)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler {
             MainActor.assumeIsolated {
@@ -108,6 +121,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         source.resume()
         terminationSignal = source
+    }
+
+    /// Answers a signal on the main queue, as SIGTERM is answered: caught by a handler that
+    /// does nothing, so the signal does not end the app, and seen by a dispatch source.
+    private func answer(_ number: Int32, with action: @escaping @MainActor @Sendable (AppDelegate) -> Void) {
+        signal(number, catchSignal)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                if let self { action(self) }
+            }
+        }
+        source.resume()
+        windowSignals.append(source)
+    }
+
+    /// SIGUSR1: opens the catalog's first screen, the token specimen, and says what the app
+    /// became, which smoke.sh checks.
+    private func openCatalogWindow() {
+        guard let entry = CCCatalog.entries.first, let window = windows.show(entry) else {
+            log.error("window: the catalog has no screen to open")
+            return
+        }
+        let screen = entry.screen.id
+        let title = window.title
+        let policy = NSApp.activationPolicy().name
+        let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns") == nil ? "none in the bundle" : "AppIcon.icns"
+        let menu = CCMainMenu.describe(NSApp.mainMenu)
+        log.notice(
+            "window: opened \(screen, privacy: .public), titled \(title, privacy: .public); activation policy \(policy, privacy: .public); Dock icon \(icon, privacy: .public); main menu \(menu, privacy: .public)")
+    }
+
+    /// SIGUSR2: closes every window, says what the app became, and asks the core who it is,
+    /// which smoke.sh checks: the menu bar item and the core carry on without a window.
+    private func closeWindows() {
+        windows.closeAll()
+        let count = windows.openScreens.count
+        let policy = NSApp.activationPolicy().name
+        log.notice("window: closed every window; open: \(count, privacy: .public); activation policy \(policy, privacy: .public)")
+        core.logHello(after: "the window closed")
+    }
+
+    /// The app stays in the menu bar when its last window closes.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     /// Says how the menu bar item is drawn, which smoke.sh checks in CI.
@@ -200,6 +258,23 @@ final class CoreModel: ObservableObject {
             // The reason is the supervisor's own words, with the core's last stderr line
             // stripped of any key.
             log.error("the core failed: \(reason, privacy: .public)")
+        }
+    }
+
+    /// Asks the core who it is and logs its answer, as smoke.sh checks once a window has
+    /// opened and closed.
+    func logHello(after event: String) {
+        guard let supervisor else {
+            log.error("core not asked after \(event, privacy: .public): no core runs")
+            return
+        }
+        Task {
+            do {
+                let hello = try await supervisor.call(Hello.self, Hello.Params(), timeout: .seconds(5))
+                log.notice("core answered after \(event, privacy: .public): \(hello.name, privacy: .public) \(hello.version, privacy: .public)")
+            } catch {
+                log.error("core did not answer after \(event, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
         }
     }
 

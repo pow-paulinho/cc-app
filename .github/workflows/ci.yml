@@ -120,10 +120,46 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version && uname -m && sw_vers
-      - name: Test CCCoreLink against the real core, CCTokens, and CCDesign with the vendored fonts
+      - name: Test CCCoreLink against the real core, CCTokens, CCDesign with the vendored fonts, and CCForMacUI's windows, keys and pictures
         run: CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" swift test --package-path app
+      - name: Build RenderScreens, which links no core
+        run: swift build --package-path app --product RenderScreens
+      - name: RenderScreens draws nothing when a face of Plus Jakarta Sans does not resolve, and names the face
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          bin="$(swift build --package-path app --show-bin-path)"
+          if "$bin/RenderScreens" --fonts "$(mktemp -d)" "$(mktemp -d)" 2>refusal.log; then
+            echo "RenderScreens drew without the fonts." >&2
+            exit 1
+          fi
+          cat refusal.log
+          grep -q "PlusJakartaSans-Light does not resolve after registering the fonts in" refusal.log
+      - name: Draw every catalog entry and state, light and dark, at the minimum size and 1440x960, into screens/
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          echo "Renders start at $(date -u +%H:%M:%S)."
+          "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
+          echo "Renders end at $(date -u +%H:%M:%S)."
+          ls -l screens
+      - name: Capture the canary's live window beside its picture
+        timeout-minutes: 5
+        run: tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens
+          path: screens/
+          if-no-files-found: error
+          retention-days: 14
       - name: Build and sign the app
         run: app/scripts/make-app.sh core/dist/cc-core-darwin-arm64 build
+      - name: The app holds its own executable and its core, and never RenderScreens
+        shell: bash
+        run: |
+          ls -l "build/CC for Mac.app/Contents/MacOS"
+          test "$(ls "build/CC for Mac.app/Contents/MacOS" | LC_ALL=C sort | xargs)" = "CCForMac cc-core"
       - name: The signed app holds the four weights and their licence, and nothing else, in Resources/Fonts
         shell: bash
         run: |
@@ -151,7 +187,7 @@ jobs:
           count=$(for i in $(seq 1 5000); do echo "{\"id\":$i,\"method\":\"hello\"}"; done | "$core" | { sleep 1; wc -l | tr -d ' '; })
           echo "$count of 5000 answers"
           test "$count" -eq 5000
-      - name: The core starts with the app and ends with it, and the menu bar shows the mark
+      - name: The core starts with the app and ends with it, the menu bar shows the mark, and a window opens and closes
         run: app/scripts/smoke.sh "build/CC for Mac.app" capture
       - name: The signed app registered its bundled fonts at launch
         shell: bash

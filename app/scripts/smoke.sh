@@ -2,11 +2,15 @@
 # Opens the built app and checks that it runs one core, and that the core goes with
 # it: when the app quits (SIGTERM, which the app handles as Quit) and when the app
 # is killed outright (SIGKILL, which it cannot handle). It also checks that the menu
-# bar item uses the CC mark as a template image.
+# bar item uses the CC mark as a template image, and that a window opens and closes:
+# SIGUSR1 has the app open the catalog's first screen and SIGUSR2 close every window.
+# The app is regular while the window is open and an accessory after, and the same
+# core still answers.
 #
 #   app/scripts/smoke.sh "<path to CC for Mac.app>" [directory for a screen capture]
 #
-# With a directory, it captures the screen while the app runs, as menu-bar.png, if
+# With a directory, it captures the screen while the app runs, as menu-bar.png, and
+# with the window open, as window-open.png, where the Dock shows the app's icon, if
 # macOS lets this process record the screen. Needs a logged-in session on an Apple
 # silicon Mac. Quit CC for Mac first.
 set -euo pipefail
@@ -70,6 +74,31 @@ capture_dark_menu_bar() {
   fi
 }
 
+# What the app logs as a window opens and closes, and the core's answer after.
+window_opened_logged() { app_log | grep -q 'window: opened specimen, .*; activation policy regular;'; }
+window_closed_logged() { app_log | grep -q 'window: closed every window; open: 0; activation policy accessory'; }
+core_answered_logged() { app_log | grep -q 'core answered after the window closed: cc-core '; }
+
+# A window opens and closes in the running app, which stays running with the same core.
+check_window() {
+  local core_pid
+  core_pid="$(pgrep -x cc-core)"
+  kill -USR1 "$app_pid"
+  wait_for 100 window_opened_logged || fail "The app did not open a window, with the regular policy, 10 s after SIGUSR1."
+  app_log | grep 'window: opened' | tail -1 || true
+  if [ -n "$capture_dir" ]; then
+    sleep 2
+    capture window-open.png
+  fi
+  kill -USR2 "$app_pid"
+  wait_for 100 window_closed_logged || fail "The app did not close its window, back to an accessory, 10 s after SIGUSR2."
+  wait_for 100 core_answered_logged || fail "The core did not answer once the window had closed."
+  app_log | grep -e 'window: closed' -e 'core answered after the window closed' | tail -2 || true
+  running CCForMac || fail "The app stopped once its window closed."
+  [ "$(pgrep -x cc-core)" = "$core_pid" ] || fail "The core changed while a window opened and closed."
+  echo "A window opened and closed: the app was regular with it open and is an accessory again; core $core_pid still answers."
+}
+
 # What a stuck app was doing, then fail.
 fail() {
   echo "$1" >&2
@@ -108,6 +137,7 @@ for ending in TERM KILL; do
       capture_menu_open
       capture_dark_menu_bar
     fi
+    check_window
   fi
   echo "App $app_pid is running core $(pgrep -x cc-core). Sending the app SIG$ending."
   kill "-$ending" "$app_pid"

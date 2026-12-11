@@ -1,0 +1,62 @@
+import CoreGraphics
+import SwiftUI
+
+/// Every screen the app draws, each in the states a reviewer needs to see, with fixture data:
+/// what RenderScreens draws to PNGs in CI, and what a window can open with
+/// ``CCWindowController/show(_:state:)``.
+///
+/// A screen task adds its entry here, with a state for each case its screen must get right
+/// (empty, loading, an error, long copy) and the fixture data that puts the screen in it.
+/// The first entries are the token specimen and the canary of standard controls.
+public enum CCCatalog {
+    /// Every entry, in the order RenderScreens draws them. Their ids are unique.
+    public static let entries: [CCCatalogEntry] = [CCSpecimen.entry, CCCanary.entry]
+
+    /// The second size every state is drawn at, after the screen's minimum: 1440×960 points.
+    public static let wideSize = CGSize(width: 1440, height: 960)
+
+    /// The entry of a screen, by its id.
+    public static func entry(_ id: String) -> CCCatalogEntry? {
+        entries.first { $0.screen.id == id }
+    }
+}
+
+/// A screen in the catalog, with its states.
+public struct CCCatalogEntry: Sendable, Identifiable {
+    public let screen: CCScreen
+    /// The states the screen is drawn in, the first the one a window opens in by default.
+    /// Their names are unique within the entry.
+    public let states: [CCCatalogState]
+
+    public var id: String { screen.id }
+
+    public init(screen: CCScreen, states: [CCCatalogState]) {
+        self.screen = screen
+        self.states = states
+    }
+
+    /// The state of this name.
+    public func state(named name: String) -> CCCatalogState? {
+        states.first { $0.name == name }
+    }
+}
+
+/// One state of a screen: its name, and the screen's view in that state, with the fixture
+/// data that puts it there.
+public struct CCCatalogState: Sendable, Identifiable {
+    /// A short name, unique within its entry, as it appears in each picture's file name.
+    public let name: String
+    private let make: @MainActor @Sendable () -> AnyView
+
+    public var id: String { name }
+
+    public init<Content: View>(_ name: String, @ViewBuilder view: @escaping @MainActor @Sendable () -> Content) {
+        self.name = name
+        self.make = { AnyView(view()) }
+    }
+
+    /// The screen in this state: a new view, with new fixture data, each time.
+    @MainActor public func view() -> AnyView {
+        make()
+    }
+}
