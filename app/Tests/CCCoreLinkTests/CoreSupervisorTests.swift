@@ -49,6 +49,35 @@ struct SupervisedCore {
     }
 }
 
+/// Whether Foundation hears a core's exit as it happens. On Linux it hears it only once
+/// every process the core left behind has exited too.
+let foundationHearsAnExitAsItHappens: Bool = {
+    #if os(macOS)
+    return true
+    #else
+    return false
+    #endif
+}()
+
+/// Every core a supervisor made, in order.
+final class MadeCores: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cores: [CoreProcess] = []
+
+    func add(_ core: CoreProcess) -> CoreProcess {
+        lock.lock()
+        defer { lock.unlock() }
+        cores.append(core)
+        return core
+    }
+
+    var first: CoreProcess? {
+        lock.lock()
+        defer { lock.unlock() }
+        return cores.first
+    }
+}
+
 /// The clock that counts restarts, moved by the test alone.
 final class ManualClock: @unchecked Sendable {
     private let lock = NSLock()
@@ -249,22 +278,38 @@ final class StateLog: @unchecked Sendable {
         }
     }
 
-    /// The first core answers hello only after it has exited, from a process it left
-    /// holding its output: it is never ready, and a request made meanwhile is answered by
-    /// the next core.
-    @Test func aCoreThatAnswersAfterItHasExitedIsNotReady() async throws {
+    /// The first core answers hello only after its exit is on record, from a process it
+    /// left holding its output: it is never ready, and a request made meanwhile is
+    /// answered by the next core. The stand-in's answer waits for the test to see the
+    /// exit. Only on macOS: Foundation on Linux hears an exit once every process the
+    /// core left has exited too, so there the exit is never on record first.
+    @Test(.enabled(if: foundationHearsAnExitAsItHappens, "Foundation on Linux hears an exit only once the processes it left have exited"))
+    func aCoreThatAnswersAfterItHasExitedIsNotReady() async throws {
         let core = try SupervisedCore(onRequest: #"""
             if [ "$method" = hello ] && [ ! -e "$log.once" ]; then
               touch "$log.once"
-              ( sleep 0.2; printf '{"id":%s,"result":{"name":"stand-in","version":"1.0.0","protocol":1}}\n' "$id" ) &
+              ( waited=0
+                while [ ! -e "$log.go" ] && [ "$waited" -lt 1000 ]; do sleep 0.01; waited=$((waited + 1)); done
+                printf '{"id":%s,"result":{"name":"stand-in","version":"1.0.0","protocol":1}}\n' "$id" ) &
               exit 0
             fi
             """#)
-        let supervisor = makeSupervisor(core)
+        let made = MadeCores()
+        let board = board
+        let supervisor = CoreSupervisor(
+            policy: CoreSupervisor.Policy(startTimeout: .seconds(5)), boards: { [board] }, now: { ContinuousClock.now }
+        ) { made.add(CoreProcess(executable: core.executable)) }
         let states = StateLog(supervisor)
         await supervisor.start()
-        let answer = try await supervisor.call(BoardsStatus.self, nil, timeout: .seconds(10))
-        #expect(answer.boards.isEmpty)
+        async let answer = supervisor.call(BoardsStatus.self, nil, timeout: .seconds(10))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while made.first?.terminationStatus == nil {
+            try #require(ContinuousClock.now < deadline, "the first core's exit was never heard")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(FileManager.default.createFile(atPath: core.log.path + ".go", contents: nil))
+        #expect(try await answer.boards.isEmpty)
+        try await states.waitUntilReady()
         #expect(try core.launches == 2)
         #expect(states.readyCount == 1)
         #expect(Array(states.all.prefix(2)) == [.starting(restart: 0), .starting(restart: 1)])
