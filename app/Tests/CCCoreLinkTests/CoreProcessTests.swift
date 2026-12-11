@@ -24,9 +24,22 @@ enum Fixtures {
     }
 
     /// A stand-in core: a shell script run with the core's filtered environment.
+    ///
+    /// Written through a descriptor that closes on exec. The tests start processes in
+    /// parallel, and one started while the script was open for writing would keep that
+    /// descriptor, so that starting the script fails with "Text file busy".
     static func fakeCore(_ script: String) throws -> URL {
-        let url = try file("fake-core", "#!/bin/sh\n" + script + "\n")
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        let url = try directory().appendingPathComponent("fake-core")
+        let bytes = Array(("#!/bin/sh\n" + script + "\n").utf8)
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o755)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(descriptor) }
+        var written = 0
+        while written < bytes.count {
+            let count = bytes[written...].withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+            guard count > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            written += count
+        }
         return url
     }
 

@@ -1,0 +1,320 @@
+// The core's client for the board's REST API. It only reads.
+//
+// Every call is a GET: to /v1/<tenant>/<repo>/<path> with the board's machine key,
+// or to /health without one. There is no other method in this file, and none of its
+// URLs can reach /v1/mcp, the board's MCP endpoint, which takes the same key and
+// offers writes. Pairing's POST and DELETE to /v1/pair belong to the pairing task and
+// will live in a module of their own.
+//
+// Each answer is mapped to a typed result. The client also keeps each board's calls
+// far under the key's allowance (300 a minute, shared with the board's MCP
+// connector), stops calling a board whose key the board no longer accepts, and
+// waits at least a minute after the board says it is rate limited.
+
+import { abortError, redact, type Runtime } from "../runtime/index.ts";
+
+/** The protocol this core speaks to the board, sent as the cc-protocol header. */
+export const BOARD_PROTOCOL = 1;
+
+/** A board as the app paired it: where it lives, and the machine key that reads it. */
+export type BoardCredential = { tenant: string; repo: string; base: string; key: string };
+
+export type GetResult =
+  /** A 2xx, or a 404 whose body is an answer rather than an error, such as {grant: null}. */
+  | { kind: "ok"; http: number; body: unknown }
+  /** 401: the board no longer accepts this key. Not called again until the key changes. */
+  | { kind: "not_paired"; message: string }
+  /** 404 "No such board.": the key is for another board, or the board is gone. */
+  | { kind: "wrong_board"; message: string }
+  /** Another 404: the board has no such task, plan or route. */
+  | { kind: "not_found"; message: string }
+  /** 400, or another 4xx with a JSON error: the board refused the request as sent. */
+  | { kind: "rejected"; http: number; message: string }
+  /** 426: the board no longer speaks this core's protocol. */
+  | { kind: "too_old"; message: string }
+  /** 429, now or before: not called again until `until`, at least a minute later. */
+  | { kind: "paused"; until: number; message: string }
+  /** A redirect, an HTML page, or an answer without the cc-protocol header. */
+  | { kind: "outside_perimeter"; message: string }
+  /** No answer, or a 5xx, after the retries. */
+  | { kind: "unreachable"; message: string }
+  /** This core's own budget for the board is spent; nothing was sent. */
+  | { kind: "over_budget"; message: string };
+
+export type HealthResult =
+  | { kind: "ok"; body: Record<string, unknown> }
+  | { kind: "outside_perimeter"; message: string }
+  | { kind: "unreachable"; message: string };
+
+export type ClientOptions = {
+  /** Requests a board may receive in any 60 seconds, counting retries. */
+  budgetPerMinute?: number;
+  /** How long to leave a board alone after a 429. */
+  pauseMs?: number;
+  /** Waits before each retry of a GET that got no answer or a 5xx. */
+  retryDelaysMs?: number[];
+};
+
+type BoardState = { sent: number[]; notPaired: boolean; pausedUntil: number };
+
+/** A tenant or repository name as the board writes them. */
+export const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+/**
+ * Tenants that would make a board's path one of the board's own routes: its MCP
+ * endpoint, and the identity routes it serves under /v1 before it looks for a board
+ * (pow/commitcycle apps/api/src/routes.ts). /health is not under /v1.
+ */
+const RESERVED_TENANTS = new Set(["mcp", "auth", "me", "projects", "pair", "machines", "members", "github"]);
+/** A path under a board: segments of safe characters, and an optional plain query. */
+const BOARD_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*(\?[A-Za-z0-9._=&-]+)?$/;
+
+export function isBoardName(tenant: string, repo: string): boolean {
+  return NAME.test(tenant) && NAME.test(repo) && !RESERVED_TENANTS.has(tenant);
+}
+
+/**
+ * A board's base address: https, or http only on this machine's loopback, where
+ * tests run a stub board. A key never travels in clear over a network.
+ */
+export function isBase(base: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password || url.search || url.hash) return false;
+  if (url.pathname !== "/" && url.pathname !== "") return false;
+  if (url.protocol === "https:") return true;
+  return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+}
+
+/** The base without a trailing slash. */
+export function origin(base: string): string {
+  return new URL(base).origin;
+}
+
+/** The URL of a path under a board. Throws on anything that would leave the board's routes. */
+export function boardUrl(board: BoardCredential, path: string): string {
+  if (!isBoardName(board.tenant, board.repo)) throw new Error("not a board name");
+  // Segments are judged without the query: "..?x=1" is a step up all the same.
+  const segments = (path.split("?")[0] ?? "").split("/");
+  if (!BOARD_PATH.test(path) || segments.some((segment) => segment === "." || segment === "..")) {
+    throw new Error("not a path under a board");
+  }
+  const url = `${origin(board.base)}/v1/${board.tenant}/${board.repo}/${path}`;
+  // The whole segment: a tenant such as "mcphee" is an ordinary board.
+  const pathname = new URL(url).pathname;
+  if (pathname === "/v1/mcp" || pathname.startsWith("/v1/mcp/")) throw new Error("the MCP endpoint is not read here");
+  return url;
+}
+
+export class BoardClient {
+  private readonly boards = new Map<string, BoardState>();
+  private readonly budget: number;
+  private readonly pauseMs: number;
+  private readonly retryDelays: number[];
+
+  constructor(
+    private readonly runtime: Runtime,
+    options: ClientOptions = {},
+  ) {
+    this.budget = options.budgetPerMinute ?? 60;
+    this.pauseMs = options.pauseMs ?? 60_000;
+    this.retryDelays = options.retryDelaysMs ?? [250, 1_000];
+  }
+
+  /** Forgets what the client knew of a board: its key changed, or it was unpaired. */
+  forget(board: string): void {
+    this.boards.delete(board);
+  }
+
+  private state(board: string): BoardState {
+    let state = this.boards.get(board);
+    if (!state) {
+      state = { sent: [], notPaired: false, pausedUntil: 0 };
+      this.boards.set(board, state);
+    }
+    return state;
+  }
+
+  /** Reads one path under a board. Rejects only with an AbortError, when `signal` aborts. */
+  async get(board: BoardCredential, path: string, signal: AbortSignal): Promise<GetResult> {
+    const url = boardUrl(board, path);
+    const id = `${board.tenant}/${board.repo}`;
+    const state = this.state(id);
+    const host = new URL(url).host;
+
+    let last: GetResult | null = null;
+    for (let attempt = 0; attempt <= this.retryDelays.length; attempt++) {
+      if (attempt > 0) await this.runtime.sleep(this.retryDelays[attempt - 1] ?? 0, signal);
+      // Before every try, retries included: another read of this board may have been
+      // refused, or told to wait, while this one waited to try again.
+      if (state.notPaired) {
+        return { kind: "not_paired", message: `${id} no longer accepts this Mac's key.` };
+      }
+      if (this.runtime.now() < state.pausedUntil) {
+        return { kind: "paused", until: state.pausedUntil, message: `${id} is rate limited; reading it again later.` };
+      }
+      const now = this.runtime.now();
+      state.sent = state.sent.filter((at) => now - at < 60_000);
+      if (state.sent.length >= this.budget) {
+        // A retry the budget stops ends with what the last try found: that try was sent.
+        return last ?? { kind: "over_budget", message: `This Mac already sent ${id} ${this.budget} requests in the last minute.` };
+      }
+      state.sent.push(now);
+
+      let response: Response;
+      try {
+        response = await this.runtime.fetch(url, {
+          method: "GET",
+          headers: {
+            authorization: `Bearer ${board.key}`,
+            "cc-protocol": String(BOARD_PROTOCOL),
+            accept: "application/json",
+          },
+          redirect: "manual",
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted) throw abortError();
+        last = { kind: "unreachable", message: `Could not reach ${host} (${errorName(error)}).` };
+        continue;
+      }
+
+      const result = await this.mapBoardAnswer(response, id, host, signal);
+      if ("retry" in result) {
+        last = { kind: "unreachable", message: result.retry };
+        continue;
+      }
+      if (result.kind === "not_paired") state.notPaired = true;
+      if (result.kind === "paused") state.pausedUntil = result.until;
+      return result;
+    }
+    return last ?? { kind: "unreachable", message: `Could not reach ${host}.` };
+  }
+
+  private async mapBoardAnswer(
+    response: Response,
+    id: string,
+    host: string,
+    signal: AbortSignal,
+  ): Promise<GetResult | { retry: string }> {
+    // A 5xx is retried first, even as an HTML page: a proxy's error page for a board
+    // that is down says the board is unreachable, not that something stands before it.
+    if (response.status >= 500) return { retry: `${host} answered ${response.status}.` };
+    const perimeter = outsidePerimeter(response, host);
+    if (perimeter) return perimeter;
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch (error) {
+      if (signal.aborted) throw abortError();
+      // Only a body that is not JSON is the answer of something else. A connection that
+      // drops while the body arrives is no answer, and is tried again.
+      if (!(error instanceof SyntaxError)) return { retry: `${host} stopped answering midway (${errorName(error)}).` };
+      return { kind: "outside_perimeter", message: `${host} answered ${response.status} with a body that is not JSON.` };
+    }
+    const error = errorText(body);
+    const status = response.status;
+    if (status >= 200 && status < 300) return { kind: "ok", http: status, body };
+    if (status === 401) return { kind: "not_paired", message: error ?? `${id} no longer accepts this Mac's key.` };
+    if (status === 404) {
+      if (error === "No such board.") return { kind: "wrong_board", message: `${id}: No such board.` };
+      if (error !== null) return { kind: "not_found", message: error };
+      return { kind: "ok", http: status, body };
+    }
+    if (status === 426) return { kind: "too_old", message: error ?? `${id} no longer speaks this app's protocol.` };
+    if (status === 429) {
+      return {
+        kind: "paused",
+        until: this.runtime.now() + this.pauseMs,
+        message: `${id} is rate limited; reading it again in ${Math.round(this.pauseMs / 1000)} s.`,
+      };
+    }
+    return { kind: "rejected", http: status, message: error ?? `${id} refused the request (${status}).` };
+  }
+
+  /** Reads the board's /health, which takes no key. */
+  async health(base: string, signal: AbortSignal): Promise<HealthResult> {
+    const url = `${origin(base)}/health`;
+    const host = new URL(url).host;
+    let last: HealthResult = { kind: "unreachable", message: `Could not reach ${host}.` };
+    for (let attempt = 0; attempt <= this.retryDelays.length; attempt++) {
+      if (attempt > 0) await this.runtime.sleep(this.retryDelays[attempt - 1] ?? 0, signal);
+      let response: Response;
+      try {
+        response = await this.runtime.fetch(url, {
+          method: "GET",
+          headers: { "cc-protocol": String(BOARD_PROTOCOL), accept: "application/json" },
+          redirect: "manual",
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted) throw abortError();
+        last = { kind: "unreachable", message: `Could not reach ${host} (${errorName(error)}).` };
+        continue;
+      }
+      if (response.status >= 500) {
+        last = { kind: "unreachable", message: `${host} answered ${response.status}.` };
+        continue;
+      }
+      const perimeter = outsidePerimeter(response, host);
+      if (perimeter) return perimeter;
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch (error) {
+        if (signal.aborted) throw abortError();
+        // As for a board's read: a connection that drops midway is no answer, and is tried again.
+        if (!(error instanceof SyntaxError)) {
+          last = { kind: "unreachable", message: `${host} stopped answering midway (${errorName(error)}).` };
+          continue;
+        }
+      }
+      if (response.ok && typeof body === "object" && body !== null && !Array.isArray(body)) {
+        return { kind: "ok", body: body as Record<string, unknown> };
+      }
+      return { kind: "outside_perimeter", message: `${host}/health answered ${response.status} without the board's JSON.` };
+    }
+    return last;
+  }
+}
+
+/** A redirect, an HTML page or an answer without the board's header: not the board itself. */
+function outsidePerimeter(response: Response, host: string): { kind: "outside_perimeter"; message: string } | null {
+  if (response.status >= 300 && response.status < 400) {
+    const location = response.headers.get("location");
+    let to = "another address";
+    if (location) {
+      try {
+        to = new URL(location, `https://${host}`).host;
+      } catch {}
+    }
+    return {
+      kind: "outside_perimeter",
+      message: `${host} redirected to ${to}: something stands in front of the board, such as a sign-in.`,
+    };
+  }
+  const type = response.headers.get("content-type") ?? "";
+  if (type.includes("text/html")) {
+    return { kind: "outside_perimeter", message: `${host} answered with a web page, not the board's API.` };
+  }
+  if (response.headers.get("cc-protocol") === null) {
+    return { kind: "outside_perimeter", message: `${host} answered ${response.status} without the cc-protocol header.` };
+  }
+  return null;
+}
+
+/** The board's error text, from {"error": "..."}, with anything shaped like a key redacted. */
+function errorText(body: unknown): string | null {
+  if (typeof body === "object" && body !== null && "error" in body) {
+    const error = (body as { error: unknown }).error;
+    if (typeof error === "string") return redact(error);
+  }
+  return null;
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
