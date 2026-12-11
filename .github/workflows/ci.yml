@@ -7,9 +7,11 @@ on:
 permissions:
   contents: read
 
+# A newer push cancels a run still going on its branch, but never on main: every
+# commit there keeps a complete run and its artifact.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   core:

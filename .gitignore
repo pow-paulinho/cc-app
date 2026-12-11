@@ -12,7 +12,7 @@ app/.build/
 app/.swiftpm/
 app/build/
 .swiftpm/
-*.zip
-*.tar
+/CC-for-Mac.zip
+/cores.tar
 
 .DS_Store

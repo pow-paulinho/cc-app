@@ -6,6 +6,9 @@ import SwiftUI
 /// The app's own log, in the unified log under the subsystem com.commitcycle.mac.
 @MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "lifecycle")
 
+/// SIGTERM's handler, which does nothing: the app quits from a dispatch source instead.
+private func catchTermination(_: Int32) {}
+
 /// CC for Mac: a menu bar item backed by the core.
 ///
 /// This skeleton starts the core, asks it who it is, and shows the answer. Quitting
@@ -18,8 +21,17 @@ struct CCForMacApp: App {
         MenuBarExtra {
             CoreMenu(core: appDelegate.core)
         } label: {
-            Text("CC")
+            CoreLabel(core: appDelegate.core)
         }
+    }
+}
+
+/// The menu bar item: "CC", and the core's version once the core has answered.
+struct CoreLabel: View {
+    @ObservedObject var core: CoreModel
+
+    var body: some View {
+        Text(core.version.map { "CC \($0)" } ?? "CC")
     }
 }
 
@@ -46,20 +58,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // bundle, so say it here too: a menu bar item, no Dock icon.
         NSApp.setActivationPolicy(.accessory)
 
-        // The core starts first: an ignored signal stays ignored across exec, and the
-        // core should not inherit the app's handling of SIGTERM below.
         log.notice("launched")
         core.start()
 
         // SIGTERM quits the way the menu does, so the core is stopped before the app goes.
-        signal(SIGTERM, SIG_IGN)
+        // The signal is caught by a handler that does nothing, not ignored: exec resets a
+        // caught signal to its default but keeps an ignored one ignored, so every core the
+        // app starts, now or later, can still be ended by SIGTERM. The dispatch source
+        // below sees the signal either way.
+        signal(SIGTERM, catchTermination)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler {
             MainActor.assumeIsolated {
                 log.notice("SIGTERM received: quitting")
                 // From the run loop, not from inside this dispatch block: terminating
                 // inside a block on the main queue can stall anything else queued there.
-                NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+                // In the common modes, so it runs while the menu is open too.
+                NSApp.perform(
+                    #selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0, inModes: [.common])
             }
         }
         source.resume()
@@ -76,6 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class CoreModel: ObservableObject {
     @Published private(set) var status = "Starting the core…"
+    /// The core's version, once it has answered hello.
+    @Published private(set) var version: String?
 
     private var process: CoreProcess?
     private var stopping = false
@@ -88,7 +106,6 @@ final class CoreModel: ObservableObject {
             return
         }
         let process = CoreProcess(executable: executable)
-        self.process = process
         do {
             try process.start()
         } catch {
@@ -96,11 +113,14 @@ final class CoreModel: ObservableObject {
             log.error("the core did not start: \(String(describing: error), privacy: .public)")
             return
         }
+        // Kept only once it runs, so that quitting never reports on a core that never started.
+        self.process = process
         log.notice("core started, pid \(process.processIdentifier, privacy: .public)")
         Task {
             do {
                 // Generous: a first launch can be slow while the system checks the core.
                 let hello = try await process.hello(timeout: .seconds(15))
+                version = hello.version
                 if hello.protocol == appProtocolVersion {
                     status = "\(hello.name) \(hello.version)"
                 } else {

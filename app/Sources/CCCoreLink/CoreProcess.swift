@@ -157,24 +157,37 @@ public final class CoreProcess: @unchecked Sendable {
     }
 
     /// Closes the core's stdin. The core exits when it reads the end of its input.
+    ///
+    /// A write in progress finishes first. ``stopAndWait(timeout:)`` waits for one
+    /// only until its deadline.
     public func stop() {
+        markStopped()
+        writeLock.lock()
+        closeInput()
+        writeLock.unlock()
+    }
+
+    private func markStopped() {
         lock.lock()
         stopped = true
         lock.unlock()
-        writeLock.lock()
+    }
+
+    /// Call with `writeLock` held.
+    private func closeInput() {
         if !inputClosed {
             inputClosed = true
             try? stdinPipe.fileHandleForWriting.close()
         }
-        writeLock.unlock()
     }
 
     /// Ends the core with SIGKILL, for a core that did not exit when its input closed.
     ///
-    /// Not SIGTERM: a child inherits the signal mask of the thread that started it,
-    /// and an ignored SIGTERM survives exec. On Linux, libdispatch's worker threads
-    /// block nearly every signal, so a SIGTERM sent to a core started from one stays
-    /// pending forever. SIGKILL cannot be blocked or ignored.
+    /// Not SIGTERM: an ignored SIGTERM survives exec, and bun keeps it ignored. A child
+    /// can also inherit a mask that blocks SIGTERM from the thread that started it: on
+    /// Linux, libdispatch's worker threads block nearly every signal, and the shell
+    /// stand-ins in the tests keep that mask, though bun clears it. SIGKILL can be
+    /// neither blocked nor ignored.
     public func forceStop() {
         guard process.isRunning else { return }
         _ = kill(process.processIdentifier, SIGKILL)
@@ -195,8 +208,18 @@ public final class CoreProcess: @unchecked Sendable {
     /// run again. Returns whether the core exited on its own.
     @discardableResult
     public func stopAndWait(timeout: Duration) -> Bool {
-        stop()
         let deadline = ContinuousClock.now + timeout
+        markStopped()
+        // A write in progress holds the input, and a core that does not read holds the
+        // write forever. Wait for it only until the deadline: past that, the kill fails
+        // the write, and the input closes with the app.
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        guard writeLock.lock(before: Date(timeIntervalSinceNow: max(0, remaining / .seconds(1)))) else {
+            forceStop()
+            return false
+        }
+        closeInput()
+        writeLock.unlock()
         while ContinuousClock.now < deadline {
             if terminationStatus != nil || !process.isRunning { return true }
             Thread.sleep(forTimeInterval: 0.005)
@@ -310,9 +333,11 @@ public final class CoreProcess: @unchecked Sendable {
             continuation.resume(with: result)
         }
         if foreign {
-            // Whatever is speaking through the core is not the core: end it.
-            stop()
+            // Whatever is speaking through the core is not the core: end it. The kill
+            // comes first, since closing the input waits for a write in progress, and a
+            // speaker that does not read never lets one finish.
             forceStop()
+            stop()
         }
     }
 

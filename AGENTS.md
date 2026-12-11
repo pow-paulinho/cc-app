@@ -60,8 +60,9 @@ interface, and a core built with bun is its only link to CC.
   macOS, and the signed app as a build artifact.
 
 No zones are agreed yet: the list above is empty on purpose (CC-1). Until a task
-agrees some, the board judges each task by what it declared, and nothing on a
-machine stops a write.
+agrees some, the board judges each task by what it declared. Nothing this
+repository ships stops a write; whether a machine checks anyway is what
+`cycle doctor` answers.
 
 ## Rules for the product
 

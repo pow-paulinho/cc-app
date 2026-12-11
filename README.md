@@ -4,8 +4,9 @@ A macOS app for CC that lives in the menu bar. It shows your board, your agents 
 what they are waiting on, without opening a browser.
 
 This is the first skeleton (CC-1): the app starts its core, asks it who it is, and
-shows the answer in its menu. Everything else is on the board `pow/cc-app`, in the
-plan P-1 "CC for Mac".
+shows the answer: the core's version on the menu bar item, "CC 0.1.0", and its name
+and version as the first line of the menu. Everything else is on the board
+`pow/cc-app`, in the plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
 
@@ -46,6 +47,14 @@ docker run --rm -v "$PWD":/w -w /w -e CC_CORE_BIN=/w/core/dist/cc-core swift:6.4
 
 ## Run
 
+The core on its own answers one JSON request per line, and exits when its stdin
+closes. From source, `bun run core/src/main.ts` does the same:
+
+```bash
+echo '{"id":1,"method":"hello"}' | core/dist/cc-core
+# {"id":1,"result":{"name":"cc-core","version":"0.1.0","protocol":1}}
+```
+
 From source, with no bundle, the app finds the core through `CC_CORE_BIN`:
 
 ```bash
@@ -76,7 +85,8 @@ log stream --level info --predicate 'subsystem == "com.commitcycle.mac"'
 ## Open a build from CI
 
 Every push builds the app on an Apple silicon runner and uploads `CC-for-Mac.zip`.
-Download it from the run's page, under Artifacts, and unzip it.
+On a branch, a newer push cancels the run of the one before it. Download the zip
+from the run's page, under Artifacts, and unzip it.
 
 The build is signed ad hoc, not with a Developer ID, so macOS refuses to open it the
 first time. Either open it once, then go to System Settings › Privacy & Security and
@@ -86,8 +96,10 @@ choose Open Anyway; or remove the download's quarantine flag yourself:
 xattr -dr com.apple.quarantine "CC for Mac.app"
 ```
 
-Do this only for a build you downloaded from this repository's own runs. Signing
-with a Developer ID and notarizing come with CC-3.
+Do this only for a build you downloaded from this repository's own runs. To check a
+build the way a person will meet it, use Open Anyway: `xattr -dr` also takes the
+flag off the core inside the app. Signing with a Developer ID and notarizing come
+with CC-3.
 
 ## Rules this code keeps
 
@@ -95,8 +107,12 @@ with a Developer ID and notarizing come with CC-3.
   CLI with `BUN_BE_BUN=1`, and runs code of the caller's choosing with
   `BUN_OPTIONS=--preload=…`, both under its own signature. `CoreEnvironment` passes
   only a fixed `PATH` and `HOME`, `TMPDIR` and the locale.
-- Anything on the core's stdout that is not an answer to a request the app sent
-  means something else is speaking through it: the app stops trusting it and ends it.
+- A line on the core's stdout that carries no id the app sent (not JSON, no id, or
+  an id it never used) means something else is speaking through it: the app stops
+  trusting the core and ends it. An answer of the wrong shape fails only its own
+  request, and a late or repeated answer is dropped. This catches a takeover that
+  speaks out of turn, but it cannot tell a forged answer from a real one: the
+  environment filter is what keeps other code out.
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.
