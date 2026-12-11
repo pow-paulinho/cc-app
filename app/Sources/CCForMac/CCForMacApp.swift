@@ -1,5 +1,6 @@
 import AppKit
 import CCCoreLink
+import CCDesign
 import os
 import SwiftUI
 
@@ -85,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         log.notice("launched")
         logMenuBarIcon()
+        registerFonts()
         core.start()
 
         // SIGTERM quits the way the menu does, so the core is stopped before the app goes.
@@ -121,6 +123,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .joined(separator: " and ")
         log.notice(
             "menu bar icon: \(kind, privacy: .public), \(Int(icon.size.width), privacy: .public)x\(Int(icon.size.height), privacy: .public) pt, \(pixels, privacy: .public) px")
+    }
+
+    /// Registers the fonts make-app.sh bundles, at launch, and says whether every face
+    /// resolves, which CI checks in the app's log. Run with `swift run`, outside a bundle,
+    /// there are none, and text falls back to the system's font.
+    private func registerFonts() {
+        Task {
+            let fonts = await CCFontRegistry.registerBundledFonts()
+            let resolved = fonts.resolved.map(\.postScriptName).joined(separator: ", ")
+            if fonts.isComplete {
+                log.notice("fonts: registered \(resolved, privacy: .public)")
+            } else {
+                let missing = fonts.missing.map(\.postScriptName).joined(separator: ", ")
+                let errors = fonts.errors.joined(separator: "; ")
+                log.error("fonts: missing \(missing, privacy: .public): \(errors, privacy: .public)")
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
