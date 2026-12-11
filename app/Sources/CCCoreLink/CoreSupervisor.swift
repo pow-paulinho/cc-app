@@ -108,11 +108,13 @@ public actor CoreSupervisor {
 
     /// Sends one request to the core once it is ready, and waits for its answer. A request
     /// made while a core starts waits for it, within `timeout`, which also bounds the
-    /// answer. A request in flight when the core exits fails with
-    /// ``CoreProcess/Failure/ended(status:)``: the app asks again, of the next core.
+    /// answer, and is held between 100 ms and 60 s as every request's is. A request in
+    /// flight when the core exits fails with ``CoreProcess/Failure/ended(status:)``: the
+    /// app asks again, of the next core.
     public func call<Method: CoreMethod>(
         _ method: Method.Type, _ params: Method.Params?, timeout: Duration = .seconds(10)
     ) async throws -> Method.Result {
+        let timeout = min(max(timeout, .milliseconds(100)), .seconds(60))
         let deadline = ContinuousClock.now + timeout
         let core = try await readyCore(within: timeout)
         let left = deadline - ContinuousClock.now
@@ -152,11 +154,19 @@ public actor CoreSupervisor {
             return
         }
         self.core = core
+        await handshake(core)
+        // Its exit is heard only once its start is decided. A core that refuses this app
+        // and exits at once is then given up on, for its refusal, and not started again.
+        // One that exits mid-start fails the request in flight, which decides it too.
         Task { [weak self] in
             let status = await core.exited()
             await self?.coreExited(core, status: status)
         }
+    }
 
+    /// boards.set, then hello, and what their answers decide: ready, given up, or ended
+    /// for its exit to start the next.
+    private func handshake(_ core: CoreProcess) async {
         // boards.set first; its answer is read only once hello has shown the core speaks
         // this app's protocol, so a core from another build fails for that reason.
         let list = await boards()
@@ -186,7 +196,8 @@ public actor CoreSupervisor {
             }
             return startFailed(core)
         }
-        guard self.core === core, !shutdown.isStopping else { return }
+        // One that answered and then exited is not ready: its exit starts the next.
+        guard self.core === core, !shutdown.isStopping, core.terminationStatus == nil else { return }
         set(.ready(hello))
         let waiters = waiting.values
         waiting.removeAll()

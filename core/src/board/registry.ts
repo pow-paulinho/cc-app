@@ -8,6 +8,7 @@
 
 import type { Runtime } from "../runtime/index.ts";
 import type { BoardStateMessage, BoardStatus } from "../protocol/messages.ts";
+import { cut } from "../protocol/schema.ts";
 import { type BoardClient, type BoardCredential, type GetResult, isBase, isBoardName, origin } from "./client.ts";
 
 type Entry = {
@@ -34,8 +35,17 @@ export function invalidBoards(boards: BoardCredential[]): string | null {
   return null;
 }
 
+/** What a service's /health said that its boards take on before they are read. */
+export type ServiceStatus = "too_old" | "outside_perimeter" | "unreachable";
+
 export class Registry {
   private entries = new Map<string, Entry>();
+  /**
+   * Services, by origin, whose /health said something every board there shares: a
+   * sign-in in front of it, or a protocol newer than this core's. Boards added later
+   * at that origin start with it. "unreachable" is not kept: it may pass.
+   */
+  private services = new Map<string, { status: ServiceStatus; message: string }>();
 
   constructor(
     private readonly client: BoardClient,
@@ -60,7 +70,13 @@ export class Registry {
         next.set(id, held);
       } else {
         this.client.forget(id);
-        next.set(id, { credential: { ...credential, base: origin(credential.base) }, status: "unchecked" });
+        const base = origin(credential.base);
+        const service = this.services.get(base);
+        next.set(id, {
+          credential: { ...credential, base },
+          status: service?.status ?? "unchecked",
+          message: service?.message,
+        });
       }
     }
     for (const id of this.entries.keys()) {
@@ -69,14 +85,50 @@ export class Registry {
     this.entries = next;
   }
 
+  /** The origins of the boards held, each once. */
+  origins(): string[] {
+    return [...new Set([...this.entries.values()].map((entry) => entry.credential.base))].sort();
+  }
+
+  /**
+   * Records what a service's /health said. When it is not ok, every board at that
+   * origin that has not been read yet takes the service's status and message; a board
+   * that has been read keeps what its own read said.
+   */
+  serviceAnswered(base: string, status: ServiceStatus, message: string): void {
+    if (status === "unreachable") {
+      this.services.delete(base);
+    } else {
+      this.services.set(base, { status, message });
+    }
+    for (const entry of this.entries.values()) {
+      if (entry.credential.base === base && entry.checkedAt === undefined) {
+        entry.status = status;
+        entry.message = message;
+      }
+    }
+  }
+
   credential(id: string): BoardCredential | undefined {
     return this.entries.get(id)?.credential;
   }
 
-  /** Updates a board's status from a read of it. A refusal of this core's own budget changes nothing. */
-  record(id: string, result: GetResult): void {
-    const entry = this.entries.get(id);
-    if (!entry || result.kind === "over_budget") return;
+  /**
+   * Updates a board's status from a read of it made with `credential`, and answers the
+   * board's state after it; undefined when the board is no longer held. A read made
+   * with a key that boards.set has replaced since changes nothing held: its state is
+   * answered from a copy, so the new key's status is never one the old key earned. A
+   * refusal of this core's own budget changes nothing either.
+   */
+  record(id: string, result: GetResult, credential: BoardCredential): BoardStateMessage | undefined {
+    const held = this.entries.get(id);
+    if (!held) return undefined;
+    const entry = held.credential === credential ? held : { ...held, credential };
+    if (result.kind !== "over_budget") this.apply(entry, result);
+    return this.stateOf(id, entry);
+  }
+
+  private apply(entry: Entry, result: Exclude<GetResult, { kind: "over_budget" }>): void {
     const now = this.runtime.now();
     entry.checkedAt = now;
     entry.until = undefined;
@@ -100,10 +152,13 @@ export class Registry {
 
   state(id: string): BoardStateMessage | undefined {
     const entry = this.entries.get(id);
-    if (!entry) return undefined;
+    return entry ? this.stateOf(id, entry) : undefined;
+  }
+
+  private stateOf(id: string, entry: Entry): BoardStateMessage {
     const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString());
     const state: BoardStateMessage = { board: id, base: entry.credential.base, status: entry.status };
-    if (entry.message !== undefined) state.message = entry.message.slice(0, 500);
+    if (entry.message !== undefined) state.message = cut(entry.message, 500);
     if (entry.until !== undefined) state.until = iso(entry.until);
     if (entry.checkedAt !== undefined) state.checked_at = iso(entry.checkedAt);
     if (entry.lastOkAt !== undefined) state.last_ok_at = iso(entry.lastOkAt);

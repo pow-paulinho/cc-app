@@ -29,6 +29,13 @@ export const anyOf = (...options: Schema[]): Schema => ({ t: "any_of", options }
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** `text` cut to at most `max` UTF-16 code units, never between the two halves of a surrogate pair. */
+export function cut(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  return /[\uD800-\uDBFF]$/.test(head) ? head.slice(0, -1) : head;
+}
+
 /** Every way `value` breaks `schema`, each naming where; empty when it fits. */
 export function problems(schema: Schema, value: unknown, at = "$"): string[] {
   switch (schema.t) {
@@ -57,15 +64,18 @@ export function problems(schema: Schema, value: unknown, at = "$"): string[] {
     case "object": {
       if (!isObject(value)) return [`${at} is not an object`];
       const found: string[] = [];
+      // Own fields only: `in` would also find constructor, toString or __proto__ on the
+      // prototype, and let a field of that name through as a known one.
       for (const key of Object.keys(value)) {
-        if (!(key in schema.fields)) found.push(`${at}.${key} is not a field this protocol knows`);
+        if (!Object.hasOwn(schema.fields, key)) found.push(`${at}.${key} is not a field this protocol knows`);
       }
       for (const [key, field] of Object.entries(schema.fields)) {
-        if (!(key in value) || value[key] === undefined) {
+        if (!Object.hasOwn(value, key) || value[key] === undefined) {
           if (!schema.optional?.includes(key)) found.push(`${at}.${key} is missing`);
           continue;
         }
-        found.push(...problems(field, value[key], `${at}.${key}`));
+        // One at a time: spreading a long list into push() overflows the stack.
+        for (const problem of problems(field, value[key], `${at}.${key}`)) found.push(problem);
       }
       return found;
     }
@@ -85,7 +95,7 @@ export function rebuild(schema: Schema, value: unknown): unknown {
   if (schema.t === "object" && isObject(value)) {
     const out: Record<string, unknown> = {};
     for (const [key, field] of Object.entries(schema.fields)) {
-      if (key in value && value[key] !== undefined) out[key] = rebuild(field, value[key]);
+      if (Object.hasOwn(value, key) && value[key] !== undefined) out[key] = rebuild(field, value[key]);
     }
     return out;
   }

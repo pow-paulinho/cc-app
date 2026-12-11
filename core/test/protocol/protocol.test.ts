@@ -194,6 +194,122 @@ describe("the core's answers", () => {
     });
   });
 
+  test("service.health reads only https, or http on this machine", async () => {
+    const { core } = inProcessCore();
+    for (const [id, base] of [
+      [30, "http://dash.commitcycle.com"],
+      [31, "https://user:pass@dash.commitcycle.com"],
+    ] as const) {
+      expect(await core.handle(line({ id, method: "service.health", params: { base } }))).toEqual({
+        id,
+        error: { code: "invalid_params", message: "$.params.base must be https, or http on this machine." },
+      });
+    }
+    // Not an address at all: the message schema refuses these before the method sees them.
+    for (const [id, base] of [
+      [32, "ftp://127.0.0.1"],
+      [33, "not an address"],
+    ] as const) {
+      expect(await core.handle(line({ id, method: "service.health", params: { base } }))).toMatchObject({
+        id,
+        error: { code: "invalid_params" },
+      });
+    }
+  });
+
+  test("a field named after one of every object's own members is as unknown as any other", async () => {
+    const { core } = inProcessCore();
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      const answer = await core.handle(`{"id":40,"method":"board.check","params":{"board":"pow/cc-app","${name}":1}}`);
+      expect(answer).toEqual({
+        id: 40,
+        error: { code: "invalid_params", message: `$.params.${name} is not a field this protocol knows.` },
+      });
+      expect(await core.handle(`{"id":41,"method":"hello","params":{"protocol":1,"${name}":"x"}}`)).toMatchObject({
+        error: { code: "invalid_params" },
+      });
+    }
+  });
+
+  test("a request with a million fields is checked without overflowing the stack", () => {
+    const board: Record<string, unknown> = { tenant: "pow", repo: "cc-app", base: stub.base, key: KEY };
+    for (let i = 0; i < 1_000_000; i++) board[`f${i}`] = 1;
+    const request = { id: 7, method: "boards.set", params: { boards: [board] } };
+    expect(problems(MESSAGE_TYPES["boards.set.request"]!, request)).toHaveLength(1_000_000);
+  });
+
+  test("an id is a whole number up to 2^53 - 1, which both sides hold exactly, or a string", async () => {
+    const { core, logged } = inProcessCore();
+    expect(await core.handle('{"id":9007199254740991,"method":"hello"}')).toMatchObject({ id: 9007199254740991 });
+    expect(await core.handle('{"id":9007199254740992,"method":"hello"}')).toBeNull();
+    expect(await core.handle('{"id":1e21,"method":"hello"}')).toBeNull();
+    expect(logged).toEqual([
+      "a request without a usable id went unanswered",
+      "a request without a usable id went unanswered",
+    ]);
+  });
+
+  test("an invalid_params message fits the 500 characters an error message may have", async () => {
+    const { core } = inProcessCore();
+    const field = "x".repeat(2_000);
+    const answer = await core.handle(`{"id":42,"method":"board.check","params":{"board":"pow/cc-app","${field}":1}}`);
+    expect(answer).toMatchObject({ id: 42, error: { code: "invalid_params" } });
+    expect(problems(MESSAGE_TYPES.error!, answer)).toEqual([]);
+  });
+
+  test("a message cut to its length never splits a character in two", async () => {
+    const { core } = inProcessCore();
+    await core.handle(setBoards(43));
+    stub.next("/v1/pow/cc-app/mode", { status: 400, body: { error: `${"x".repeat(499)}😀` } });
+    const answer = (await core.handle('{"id":44,"method":"board.check","params":{"board":"pow/cc-app"}}')) as {
+      result: { status: string; message: string };
+    };
+    expect(answer.result.status).toBe("rejected");
+    expect(answer.result.message).toBe("x".repeat(499));
+  });
+
+  test("a board removed while it is read is answered unknown_board, never an empty answer", async () => {
+    const { core } = inProcessCore();
+    await core.handle(setBoards(45));
+    stub.next("/v1/pow/cc-app/mode", { delayMs: 300, body: { mode: "memory" } });
+    const checking = core.handle('{"id":46,"method":"board.check","params":{"board":"pow/cc-app"}}');
+    await Bun.sleep(50);
+    expect(await core.handle('{"id":47,"method":"boards.set","params":{"boards":[]}}')).toEqual({
+      id: 47,
+      result: { boards: [] },
+    });
+    expect(await checking).toEqual({
+      id: 46,
+      error: { code: "unknown_board", message: "This core no longer holds a key for pow/cc-app." },
+    });
+  });
+
+  test("a read made with a key since replaced answers for that key, and leaves the new key's state alone", async () => {
+    const { core } = inProcessCore();
+    // The old key, which the board refuses while the new one is handed over.
+    await core.handle(setBoards(48, "ccm_fedcba9876543210fedcba9876543210"));
+    stub.next("/v1/pow/cc-app/mode", { delayMs: 300, status: 401, body: { error: "That session is not valid any more." } });
+    const checking = core.handle('{"id":49,"method":"board.check","params":{"board":"pow/cc-app"}}');
+    await Bun.sleep(50);
+    await core.handle(setBoards(50));
+    expect(await checking).toMatchObject({ id: 49, result: { board: "pow/cc-app", status: "not_paired" } });
+    expect(await core.handle('{"id":51,"method":"boards.status"}')).toMatchObject({
+      result: { boards: [{ board: "pow/cc-app", status: "unchecked" }] },
+    });
+    expect(await core.handle('{"id":52,"method":"board.check","params":{"board":"pow/cc-app"}}')).toMatchObject({
+      result: { status: "ok" },
+    });
+  });
+
+  test("service.health passes on only protocol numbers the app can hold", async () => {
+    const { core } = inProcessCore();
+    stub.next("/health", { body: { ok: true, protocol: 1e300, min_protocol: -1, latest: "0.1.26" } });
+    expect(await core.handle(line({ id: 53, method: "service.health", params: { base: stub.base } }))).toEqual({
+      id: 53,
+      result: { base: stub.base, status: "ok", latest: "0.1.26" },
+    });
+  });
+
   test("work that outlasts the time the request states is answered with a typed timeout", async () => {
     const { core } = inProcessCore();
     await core.handle(setBoards(18));
@@ -264,5 +380,15 @@ describe(COMPILED ? `the compiled core (${COMPILED})` : "the core run from sourc
     expect(status).toBe(0);
     // boards.set was answered; the check still waiting on the board was aborted, unanswered.
     expect(stdout.trim().split("\n").map((l) => JSON.parse(l).id)).toEqual([1]);
+  });
+});
+
+describe("after every test above", () => {
+  test("the core sent the board only GETs, and nothing to /v1/mcp", () => {
+    expect(stub.requests.length).toBeGreaterThan(10);
+    for (const request of stub.requests) {
+      expect(request.method).toBe("GET");
+      expect(request.path === "/v1/mcp" || request.path.startsWith("/v1/mcp/")).toBe(false);
+    }
   });
 });

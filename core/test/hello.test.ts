@@ -129,6 +129,17 @@ describe(COMPILED ? `the compiled core (${COMPILED})` : "the core run from sourc
     await core.exited;
   });
 
+  test("ends a line only at a newline: a carriage return inside one is JSON's whitespace", async () => {
+    const core = startCore();
+    core.stdin.write('{"id":1,\r"method":"hello"}\r\n{"id":2,"method":"hello"}');
+    await core.stdin.flush();
+    await core.stdin.end();
+    // The second request has no newline after it: the end of stdin ends it.
+    const lines = await readLines(core.stdout, 2);
+    expect(lines.map((line) => JSON.parse(line).id)).toEqual([1, 2]);
+    await core.exited;
+  });
+
   test("answers two requests sent in one write, in order", async () => {
     const core = startCore();
     core.stdin.write('{"id":1,"method":"hello"}\n{"id":2,"method":"hello"}\n');

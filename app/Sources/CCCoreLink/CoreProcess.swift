@@ -185,10 +185,11 @@ public final class CoreProcess: @unchecked Sendable {
         }
     }
 
-    /// A duration as the whole milliseconds a request may state: 100 to 60,000.
+    /// A duration as the whole milliseconds a request may state: 100 to 60,000. Its
+    /// seconds are held to 0...60 before they are multiplied, so no duration overflows.
     static func milliseconds(_ duration: Duration) -> Int {
         let (seconds, attoseconds) = duration.components
-        let milliseconds = seconds * 1000 + attoseconds / 1_000_000_000_000_000
+        let milliseconds = min(max(seconds, 0), 60) * 1000 + attoseconds / 1_000_000_000_000_000
         return Int(min(max(milliseconds, 100), 60_000))
     }
 

@@ -7,9 +7,9 @@
 // takes time is answered when it ends, or with a typed timeout once the time the
 // request states has passed; the core never sends anything unasked.
 
-import { BOARD_PROTOCOL, type BoardClient, type BoardCredential } from "../board/client.ts";
+import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
-import type { Runtime } from "../runtime/index.ts";
+import { redact, type Runtime } from "../runtime/index.ts";
 import pkg from "../../package.json" with { type: "json" };
 import {
   DEFAULT_TIMEOUT_MS,
@@ -23,7 +23,7 @@ import {
   PROTOCOL,
   REQUEST_ID,
 } from "./messages.ts";
-import { problems } from "./schema.ts";
+import { cut, problems } from "./schema.ts";
 
 export const NAME = "cc-core";
 export const VERSION: string = pkg.version;
@@ -48,12 +48,14 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 /** A method's name as an error message quotes it, cut short when it is long. */
 function quoted(method: string): string {
-  return JSON.stringify(method.length > 80 ? `${method.slice(0, 80)}…` : method);
+  return JSON.stringify(method.length > 80 ? `${cut(method, 80)}…` : method);
 }
 
 export class Core {
   private readonly inFlight = new Set<AbortController>();
   private readonly handlers: Record<Method, Handler>;
+  /** The services, by origin, whose /health this core has read, or is reading, since it started. */
+  private readonly servicesChecked = new Set<string>();
 
   constructor(
     private readonly runtime: Runtime,
@@ -113,7 +115,9 @@ export class Core {
     let params = request.params;
     if (params === undefined && PARAMS_OPTIONAL.has(known)) params = {};
     const found = params === undefined ? ["$.params is missing"] : problems(PARAMS[known], params, "$.params");
-    if (found.length > 0) return error("invalid_params", `${found[0]}.`);
+    // A problem names the field, which can be as long as the line: cut to the 500
+    // characters an error message may have.
+    if (found.length > 0) return error("invalid_params", cut(`${found[0]}.`, 500));
 
     const controller = new AbortController();
     this.inFlight.add(controller);
@@ -155,7 +159,45 @@ export class Core {
     const invalid = invalidBoards(boards);
     if (invalid) throw new Refusal("invalid_params", `${invalid}.`);
     this.registry.set(boards);
+    for (const base of this.registry.origins()) {
+      if (this.servicesChecked.has(base)) continue;
+      this.servicesChecked.add(base);
+      void this.checkService(base);
+    }
     return { boards: this.registry.states() };
+  }
+
+  /**
+   * Reads a service's /health once, at the start: the first time boards.set brings a
+   * board there. It runs on after boards.set has answered, and answers nothing itself:
+   * what it finds reaches the app as the state of the service's boards, in
+   * boards.status. A service behind a sign-in, one that needs a newer protocol, or one
+   * that does not answer marks its boards that have not been read yet.
+   */
+  private async checkService(base: string): Promise<void> {
+    const controller = new AbortController();
+    this.inFlight.add(controller);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, DEFAULT_TIMEOUT_MS);
+    try {
+      const answer = await this.serviceHealth(base, controller.signal);
+      if (answer.status !== "ok") this.registry.serviceAnswered(base, answer.status, answer.message);
+    } catch {
+      // Aborted. On a timeout the service did not answer; otherwise the core is exiting.
+      if (timedOut) {
+        this.registry.serviceAnswered(
+          base,
+          "unreachable",
+          `${new URL(base).host}/health did not answer within ${DEFAULT_TIMEOUT_MS / 1000} s.`,
+        );
+      }
+    } finally {
+      clearTimeout(timer);
+      this.inFlight.delete(controller);
+    }
   }
 
   /** Reads a cheap route of the board with its key, and answers the board's state after it. */
@@ -165,36 +207,52 @@ export class Core {
     if (!credential) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     const result = await this.client.get(credential, "mode", signal);
     if (result.kind === "over_budget") throw new Refusal("over_budget", result.message);
-    this.registry.record(id, result);
-    return this.registry.state(id);
+    // boards.set may have removed the board, or replaced its key, while it was read.
+    const state = this.registry.record(id, result, credential);
+    if (!state) throw new Refusal("unknown_board", `This core no longer holds a key for ${id}.`);
+    return state;
   }
 
   private async health(params: Record<string, unknown>, signal: AbortSignal) {
     const base = params.base as string;
-    let origin: string;
-    try {
-      origin = new URL(base).origin;
-    } catch {
-      throw new Refusal("invalid_params", "$.params.base is not an address.");
-    }
+    // The rule boards.set keeps for a board's base: https, or http on this machine.
+    if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
+    return this.serviceHealth(base, signal);
+  }
+
+  /** What a service's GET /health says, in the shape of service.health's result. */
+  private async serviceHealth(
+    base: string,
+    signal: AbortSignal,
+  ): Promise<
+    | { status: "ok"; base: string; [field: string]: unknown }
+    | { status: "too_old" | "outside_perimeter" | "unreachable"; base: string; message: string }
+  > {
+    const origin = new URL(base).origin;
     const result = await this.client.health(base, signal);
     if (result.kind !== "ok") return { base: origin, status: result.kind, message: result.message };
     const body = result.body;
     const answer: Record<string, unknown> = { base: origin, status: "ok" };
+    // Protocol numbers the app can hold: whole, not negative, and exact in a double.
     for (const field of ["protocol", "min_protocol"] as const) {
-      if (Number.isInteger(body[field])) answer[field] = body[field];
+      const value = body[field];
+      if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) answer[field] = value;
     }
     // The board's own words, cut to the lengths the protocol allows.
     const lengths = { latest: 50, ref: 100, commit: 64, started_at: 40 } as const;
     for (const [field, length] of Object.entries(lengths)) {
       const value = body[field];
-      if (typeof value === "string") answer[field] = value.slice(0, length);
+      if (typeof value === "string") answer[field] = cut(redact(value), length);
     }
     const minimum = answer.min_protocol;
     if (typeof minimum === "number" && minimum > BOARD_PROTOCOL) {
-      answer.status = "too_old";
-      answer.message = `The board needs protocol ${minimum} or later; this core speaks ${BOARD_PROTOCOL}.`;
+      return {
+        ...answer,
+        base: origin,
+        status: "too_old",
+        message: `The board needs protocol ${minimum} or later; this core speaks ${BOARD_PROTOCOL}.`,
+      };
     }
-    return answer;
+    return { ...answer, base: origin, status: "ok" };
   }
 }

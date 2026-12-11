@@ -11,7 +11,7 @@
 // connector), stops calling a board whose key the board no longer accepts, and
 // waits at least a minute after the board says it is rate limited.
 
-import { abortError, type Runtime } from "../runtime/index.ts";
+import { abortError, redact, type Runtime } from "../runtime/index.ts";
 
 /** The protocol this core speaks to the board, sent as the cc-protocol header. */
 export const BOARD_PROTOCOL = 1;
@@ -59,8 +59,12 @@ type BoardState = { sent: number[]; notPaired: boolean; pausedUntil: number };
 
 /** A tenant or repository name as the board writes them. */
 export const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
-/** Tenants that would make a board's path one of the board's own routes. */
-const RESERVED_TENANTS = new Set(["mcp", "pair", "me", "health"]);
+/**
+ * Tenants that would make a board's path one of the board's own routes: its MCP
+ * endpoint, and the identity routes it serves under /v1 before it looks for a board
+ * (pow/commitcycle apps/api/src/routes.ts). /health is not under /v1.
+ */
+const RESERVED_TENANTS = new Set(["mcp", "auth", "me", "projects", "pair", "machines", "members", "github"]);
 /** A path under a board: segments of safe characters, and an optional plain query. */
 const BOARD_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*(\?[A-Za-z0-9._=&-]+)?$/;
 
@@ -93,11 +97,15 @@ export function origin(base: string): string {
 /** The URL of a path under a board. Throws on anything that would leave the board's routes. */
 export function boardUrl(board: BoardCredential, path: string): string {
   if (!isBoardName(board.tenant, board.repo)) throw new Error("not a board name");
-  if (!BOARD_PATH.test(path) || path.split("/").some((segment) => segment === "." || segment === "..")) {
+  // Segments are judged without the query: "..?x=1" is a step up all the same.
+  const segments = (path.split("?")[0] ?? "").split("/");
+  if (!BOARD_PATH.test(path) || segments.some((segment) => segment === "." || segment === "..")) {
     throw new Error("not a path under a board");
   }
   const url = `${origin(board.base)}/v1/${board.tenant}/${board.repo}/${path}`;
-  if (new URL(url).pathname.startsWith("/v1/mcp")) throw new Error("the MCP endpoint is not read here");
+  // The whole segment: a tenant such as "mcphee" is an ordinary board.
+  const pathname = new URL(url).pathname;
+  if (pathname === "/v1/mcp" || pathname.startsWith("/v1/mcp/")) throw new Error("the MCP endpoint is not read here");
   return url;
 }
 
@@ -137,20 +145,22 @@ export class BoardClient {
     const state = this.state(id);
     const host = new URL(url).host;
 
-    if (state.notPaired) {
-      return { kind: "not_paired", message: `${id} no longer accepts this Mac's key.` };
-    }
-    if (this.runtime.now() < state.pausedUntil) {
-      return { kind: "paused", until: state.pausedUntil, message: `${id} is rate limited; reading it again later.` };
-    }
-
     let last: GetResult | null = null;
     for (let attempt = 0; attempt <= this.retryDelays.length; attempt++) {
       if (attempt > 0) await this.runtime.sleep(this.retryDelays[attempt - 1] ?? 0, signal);
+      // Before every try, retries included: another read of this board may have been
+      // refused, or told to wait, while this one waited to try again.
+      if (state.notPaired) {
+        return { kind: "not_paired", message: `${id} no longer accepts this Mac's key.` };
+      }
+      if (this.runtime.now() < state.pausedUntil) {
+        return { kind: "paused", until: state.pausedUntil, message: `${id} is rate limited; reading it again later.` };
+      }
       const now = this.runtime.now();
       state.sent = state.sent.filter((at) => now - at < 60_000);
       if (state.sent.length >= this.budget) {
-        return { kind: "over_budget", message: `This Mac already sent ${id} ${this.budget} requests in the last minute.` };
+        // A retry the budget stops ends with what the last try found: that try was sent.
+        return last ?? { kind: "over_budget", message: `This Mac already sent ${id} ${this.budget} requests in the last minute.` };
       }
       state.sent.push(now);
 
@@ -173,8 +183,8 @@ export class BoardClient {
       }
 
       const result = await this.mapBoardAnswer(response, id, host, signal);
-      if (result === "retry") {
-        last = { kind: "unreachable", message: `${host} answered ${response.status}.` };
+      if ("retry" in result) {
+        last = { kind: "unreachable", message: result.retry };
         continue;
       }
       if (result.kind === "not_paired") state.notPaired = true;
@@ -189,17 +199,20 @@ export class BoardClient {
     id: string,
     host: string,
     signal: AbortSignal,
-  ): Promise<GetResult | "retry"> {
+  ): Promise<GetResult | { retry: string }> {
     // A 5xx is retried first, even as an HTML page: a proxy's error page for a board
     // that is down says the board is unreachable, not that something stands before it.
-    if (response.status >= 500) return "retry";
+    if (response.status >= 500) return { retry: `${host} answered ${response.status}.` };
     const perimeter = outsidePerimeter(response, host);
     if (perimeter) return perimeter;
     let body: unknown;
     try {
       body = await response.json();
-    } catch {
+    } catch (error) {
       if (signal.aborted) throw abortError();
+      // Only a body that is not JSON is the answer of something else. A connection that
+      // drops while the body arrives is no answer, and is tried again.
+      if (!(error instanceof SyntaxError)) return { retry: `${host} stopped answering midway (${errorName(error)}).` };
       return { kind: "outside_perimeter", message: `${host} answered ${response.status} with a body that is not JSON.` };
     }
     const error = errorText(body);
@@ -248,13 +261,19 @@ export class BoardClient {
       }
       const perimeter = outsidePerimeter(response, host);
       if (perimeter) return perimeter;
+      let body: unknown;
       try {
-        const body = await response.json();
-        if (response.ok && typeof body === "object" && body !== null && !Array.isArray(body)) {
-          return { kind: "ok", body: body as Record<string, unknown> };
-        }
-      } catch {
+        body = await response.json();
+      } catch (error) {
         if (signal.aborted) throw abortError();
+        // As for a board's read: a connection that drops midway is no answer, and is tried again.
+        if (!(error instanceof SyntaxError)) {
+          last = { kind: "unreachable", message: `${host} stopped answering midway (${errorName(error)}).` };
+          continue;
+        }
+      }
+      if (response.ok && typeof body === "object" && body !== null && !Array.isArray(body)) {
+        return { kind: "ok", body: body as Record<string, unknown> };
       }
       return { kind: "outside_perimeter", message: `${host}/health answered ${response.status} without the board's JSON.` };
     }
@@ -287,11 +306,11 @@ function outsidePerimeter(response: Response, host: string): { kind: "outside_pe
   return null;
 }
 
-/** The board's error text, from {"error": "..."}. */
+/** The board's error text, from {"error": "..."}, with anything shaped like a key redacted. */
 function errorText(body: unknown): string | null {
   if (typeof body === "object" && body !== null && "error" in body) {
     const error = (body as { error: unknown }).error;
-    if (typeof error === "string") return error;
+    if (typeof error === "string") return redact(error);
   }
   return null;
 }

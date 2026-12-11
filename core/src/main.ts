@@ -8,7 +8,6 @@
 // file exists to prevent: requests still reading a board are aborted. The one thing
 // it waits for is its own answers: those already made are flushed before it goes.
 
-import { createInterface } from "node:readline";
 import { BoardClient } from "./board/client.ts";
 import { Registry } from "./board/registry.ts";
 import { Core } from "./protocol/dispatch.ts";
@@ -19,12 +18,10 @@ const client = new BoardClient(runtime);
 const core = new Core(runtime, client, new Registry(client, runtime));
 const pending = new Set<Promise<void>>();
 
-const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-
 // If the app can no longer read what the core writes, it has gone, and so does the core.
 process.stdout.on("error", () => process.exit(0));
 
-lines.on("line", (line) => {
+function answer(line: string): void {
   const answered = core.handle(line).then(
     (reply) => {
       if (reply !== null) process.stdout.write(`${JSON.stringify(reply)}\n`);
@@ -35,9 +32,38 @@ lines.on("line", (line) => {
   );
   pending.add(answered);
   void answered.finally(() => pending.delete(answered));
+}
+
+// Lines end at "\n" and nowhere else, as PROTOCOL.md frames them. node:readline would
+// also end one at a lone "\r", which JSON allows inside a line as whitespace.
+const decoder = new TextDecoder();
+let partial = "";
+process.stdin.on("data", (chunk: Uint8Array) => {
+  const text = decoder.decode(chunk, { stream: true });
+  if (!text.includes("\n")) {
+    partial += text;
+    return;
+  }
+  const lines = (partial + text).split("\n");
+  partial = lines.pop() ?? "";
+  for (const line of lines) answer(line);
 });
 
-lines.on("close", () => {
+let closed = false;
+const close = () => {
+  if (closed) return;
+  closed = true;
+  // A last line the app did not end with a newline is still a line.
+  partial += decoder.decode();
+  if (partial !== "") answer(partial);
+  partial = "";
+  finish();
+};
+process.stdin.on("end", close);
+process.stdin.on("close", close);
+process.stdin.on("error", close);
+
+function finish(): void {
   // Requests still reading a board are aborted and answer nothing. Those already done
   // are written first: answers that settle within half a second are still sent.
   core.abortAll();
@@ -48,4 +74,4 @@ lines.on("close", () => {
     // sooner drops them, and the callback of an empty write does not wait for them.
     process.stdout.end(() => process.exit(0));
   });
-});
+}

@@ -1,10 +1,12 @@
 # The core's protocol
 
 The app and its core speak JSON over the core's stdin and stdout: one object per
-line, UTF-8, each line ending in `\n`. The app starts the core, and the core is the
-app's only link to CC. This file is the protocol's contract. `core/protocol/fixtures/`
-holds one example of every message type in the table below. The tests on both sides
-decode each fixture and encode it again, and fail on a field they do not know.
+line, UTF-8, each line ending in `\n` and only there (a `\r` is JSON's whitespace,
+and a last line without its `\n` is read when stdin closes). The app starts the
+core, and the core is the app's only link to CC. This file is the protocol's
+contract. `core/protocol/fixtures/` holds one example of every message type in the
+table below. The tests on both sides decode each fixture and encode it again, and
+fail on a field they do not know.
 
 Protocol version: **1**. It changes when any message changes shape.
 
@@ -45,8 +47,8 @@ A request:
 {"id": 1, "method": "hello", "params": {"protocol": 1}, "timeout_ms": 5000}
 ```
 
-- `id`: a whole number from 1, or a string without spaces of up to 100 characters.
-  The answer echoes it.
+- `id`: a whole number from 1 to 2^53 − 1 (9007199254740991), which both sides hold
+  exactly, or a string without spaces of up to 100 characters. The answer echoes it.
 - `method`: one of the methods below.
 - `params`: an object, as the method defines it. `hello` and `boards.status` may
   leave it out.
@@ -110,5 +112,13 @@ The message is plain English, fit to show a person.
 - A board gets at most 60 calls in any minute, retries included, against the key's
   allowance of 300 a minute that it shares with the board's MCP connector.
 - Only GETs are retried: twice, after 250 ms and 1 s, on no answer or a 5xx.
-- `base` is https. Plain http is accepted only on this machine's loopback, where the
-  tests run a stub board.
+- **`/health` at the start.** The first time `boards.set` brings a board on a service,
+  the core reads that service's `GET /health` once, without a key, and `boards.set`
+  answers without waiting for it. The read answers nothing itself: a service behind a
+  sign-in (a redirect, a web page, or no `cc-protocol` header), one whose
+  `min_protocol` is newer than this core's, or one that does not answer marks its
+  boards that have not been read yet `outside_perimeter`, `too_old` or `unreachable`,
+  with the reason, and `boards.status` shows it. The first two hold for boards added
+  there later as well. `service.health` reads `/health` again whenever the app asks.
+- `base` is https, in `boards.set` and in `service.health` alike. Plain http is
+  accepted only on this machine's loopback, where the tests run a stub board.

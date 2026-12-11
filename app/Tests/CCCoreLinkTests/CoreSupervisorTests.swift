@@ -11,10 +11,15 @@ struct SupervisedCore {
     let log: URL
 
     /// `onLaunch` runs as the stand-in starts. `onRequest` runs for each request before
-    /// its answer, with `$method` set, and can exit to crash it.
-    init(onLaunch: String = "", onRequest: String = "", helloAnswer: String? = nil) throws {
+    /// its answer, with `$method` set, and can exit to crash it; `afterAnswer` runs once
+    /// the answer is written. The answers are printf formats, `%s` the request's id.
+    init(
+        onLaunch: String = "", onRequest: String = "", afterAnswer: String = "",
+        helloAnswer: String? = nil, boardsAnswer: String? = nil
+    ) throws {
         log = try Fixtures.file("log.txt", "")
         let hello = helloAnswer ?? #"{"id":%s,"result":{"name":"stand-in","version":"1.0.0","protocol":1}}"#
+        let boards = boardsAnswer ?? #"{"id":%s,"result":{"boards":[]}}"#
         executable = try Fixtures.fakeCore(#"""
             log='\#(log.path)'
             echo launch >> "$log"
@@ -27,8 +32,10 @@ struct SupervisedCore {
               \#(onRequest)
               case "$method" in
                 hello) printf '\#(hello)\n' "$id" ;;
+                boards.set) printf '\#(boards)\n' "$id" ;;
                 *) printf '{"id":%s,"result":{"boards":[]}}\n' "$id" ;;
               esac
+              \#(afterAnswer)
             done
             """#)
     }
@@ -210,6 +217,75 @@ final class StateLog: @unchecked Sendable {
         #expect(try core.launches == 1)
     }
 
+    /// Ways a core can refuse the app, each with the reason the supervisor gives.
+    static let refusals: [(name: String, hello: String?, boards: String?, reason: String)] = [
+        ("protocol_mismatch",
+         #"{"id":%s,"error":{"code":"protocol_mismatch","message":"This core speaks protocol 2 and the app speaks 1."}}"#,
+         nil, "The core refused this app: This core speaks protocol 2 and the app speaks 1."),
+        ("another protocol", #"{"id":%s,"result":{"name":"stand-in","version":"9.0.0","protocol":2}}"#, nil,
+         "The core speaks protocol 2 and this app 1: they come from different builds."),
+        ("refused boards", nil,
+         #"{"id":%s,"error":{"code":"invalid_params","message":"$.params.boards[0].key is not in the expected form."}}"#,
+         "The core refused the boards: $.params.boards[0].key is not in the expected form."),
+    ]
+
+    /// A core that refuses and exits straight away, as one from another build may: its exit
+    /// is heard only once the refusal has been read, so it is given up on, not restarted.
+    /// Before, the exit could win the race and start it again, in most runs.
+    @Test(arguments: 0..<3)
+    func aCoreThatRefusesAndExitsAtOnceIsNotStartedAgain(_ index: Int) async throws {
+        let refusal = Self.refusals[index]
+        for run in 1...8 {
+            let core = try SupervisedCore(
+                afterAnswer: #"[ "$method" = hello ] && exit 0"#, helloAnswer: refusal.hello, boardsAnswer: refusal.boards)
+            let supervisor = makeSupervisor(core)
+            let states = StateLog(supervisor)
+            await supervisor.start()
+            let reason = try await states.waitForFailure()
+            #expect(reason == refusal.reason, "\(refusal.name), run \(run)")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try core.launches == 1, "\(refusal.name), run \(run)")
+            #expect(states.all.last == .failed(refusal.reason), "\(refusal.name), run \(run)")
+        }
+    }
+
+    /// The first core answers hello only after it has exited, from a process it left
+    /// holding its output: it is never ready, and a request made meanwhile is answered by
+    /// the next core.
+    @Test func aCoreThatAnswersAfterItHasExitedIsNotReady() async throws {
+        let core = try SupervisedCore(onRequest: #"""
+            if [ "$method" = hello ] && [ ! -e "$log.once" ]; then
+              touch "$log.once"
+              ( sleep 0.2; printf '{"id":%s,"result":{"name":"stand-in","version":"1.0.0","protocol":1}}\n' "$id" ) &
+              exit 0
+            fi
+            """#)
+        let supervisor = makeSupervisor(core)
+        let states = StateLog(supervisor)
+        await supervisor.start()
+        let answer = try await supervisor.call(BoardsStatus.self, nil, timeout: .seconds(10))
+        #expect(answer.boards.isEmpty)
+        #expect(try core.launches == 2)
+        #expect(states.readyCount == 1)
+        #expect(Array(states.all.prefix(2)) == [.starting(restart: 0), .starting(restart: 1)])
+        supervisor.stopAndWait(timeout: .seconds(1))
+    }
+
+    /// A timeout of any length is held between 100 ms and 60 s, before any arithmetic.
+    @Test func aTimeoutOfAnyLengthIsHeldBetween100MsAnd60s() async throws {
+        #expect(CoreProcess.milliseconds(.seconds(Int.max)) == 60_000)
+        #expect(CoreProcess.milliseconds(.seconds(Int.min)) == 100)
+        #expect(CoreProcess.milliseconds(.seconds(59) + .milliseconds(999)) == 59_999)
+        #expect(CoreProcess.milliseconds(.milliseconds(-1_500)) == 100)
+        // While the core starts, the request waits for it, within the timeout it was held to.
+        let core = try SupervisedCore()
+        let supervisor = makeSupervisor(core)
+        await supervisor.start()
+        let answer = try await supervisor.call(BoardsStatus.self, nil, timeout: .seconds(Int.max))
+        #expect(answer.boards.isEmpty)
+        supervisor.stopAndWait(timeout: .seconds(1))
+    }
+
     @Test func stoppedByTheAppTheCoreExitsWithinASecondAndIsNotStartedAgain() async throws {
         let core = try SupervisedCore()
         let supervisor = makeSupervisor(core)
@@ -240,8 +316,7 @@ final class StateLog: @unchecked Sendable {
 
     @Test(.enabled(if: Fixtures.realCore != nil, "set CC_CORE_BIN to the compiled core"))
     func theRealCoreTakesTheBoardsAndReportsThemWithoutTheirKeys() async throws {
-        // A board on this machine's loopback, where nothing answers: the core holds it
-        // unchecked until asked to read it.
+        // A board on this machine's loopback, where nothing answers.
         let board = BoardCredential(tenant: "pow", repo: "cc-app", base: "http://127.0.0.1:9", key: "ccm_stand_in_not_a_key")
         let executable = try #require(Fixtures.realCore)
         let supervisor = CoreSupervisor(
@@ -255,8 +330,14 @@ final class StateLog: @unchecked Sendable {
             return
         }
         #expect(hello.name == "cc-core")
+        // The board, without its key. The core also reads the service's /health on
+        // boards.set, and once its retries find nothing there, the board is unreachable.
         let status = try await supervisor.call(BoardsStatus.self, nil)
-        #expect(status.boards == [BoardState(board: "pow/cc-app", base: "http://127.0.0.1:9", status: .unchecked)])
+        let held = try #require(status.boards.first)
+        #expect(status.boards.count == 1)
+        #expect(held.board == "pow/cc-app")
+        #expect(held.base == "http://127.0.0.1:9")
+        #expect([.unchecked, .unreachable].contains(held.status))
         let started = ContinuousClock.now
         #expect(supervisor.stopAndWait(timeout: .seconds(1)))
         #expect(ContinuousClock.now - started < .seconds(1))

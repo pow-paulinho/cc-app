@@ -117,6 +117,9 @@ decode every fixture, encode it again, and fail on a field they do not know.
   and makes at most 60 calls a minute to each board. A 401 marks the board not paired,
   a 429 pauses it for at least a minute, and an HTML page, a redirect or an answer
   without the `cc-protocol` header means something stands in front of the board.
+  The first time `boards.set` brings a service, the core reads its `/health` once,
+  so a sign-in in front of it, or a protocol newer than the core's, shows on its
+  boards before any of them is read.
 - `CoreSupervisor` keeps the core running. A core that dies is started again, at most
   three times a minute; after that the app stops trying and shows why.
 

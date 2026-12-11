@@ -10,16 +10,64 @@ const KEY = "ccm_stub0123456789abcdef";
 const stub = startStubBoard({ "pow/cc-app": KEY });
 afterAll(() => stub.stop());
 
-/** A runtime on the real network (the stub's loopback) with a clock the test moves. */
+/**
+ * A runtime on the real network (the stub's loopback) with a clock the test moves. Its
+ * waits last 5 ms at most, and it records how long each was asked to be.
+ */
 function testRuntime() {
   let now = Date.parse("2026-12-11T18:00:00Z");
+  const slept: number[] = [];
   const runtime: Runtime = {
     fetch: (url, init) => fetch(url, init),
     now: () => now,
-    sleep: (ms, signal) => sleep(Math.min(ms, 5), signal),
+    sleep: (ms, signal) => {
+      slept.push(ms);
+      return sleep(Math.min(ms, 5), signal);
+    },
     log: () => {},
   };
-  return { runtime, advance: (ms: number) => (now += ms) };
+  return { runtime, slept, advance: (ms: number) => (now += ms) };
+}
+
+/**
+ * A server that starts the board's answer, a 200 of JSON with the board's header, and
+ * drops the connection halfway through the body.
+ */
+function startDroppingServer() {
+  let connections = 0;
+  const server = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open() {
+        connections++;
+      },
+      data(socket) {
+        socket.write(
+          'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncc-protocol: 1\r\ncontent-length: 40\r\n\r\n{"mode":"mem',
+        );
+        socket.flush();
+        setTimeout(() => socket.terminate(), 10);
+      },
+    },
+  });
+  return { base: `http://127.0.0.1:${server.port}`, connections: () => connections, stop: () => server.stop(true) };
+}
+
+/** A runtime whose waits before a retry hold until `release()`; `asleep` settles at the first one. */
+function gatedRuntime(base: Runtime) {
+  let release!: () => void;
+  let sleeping!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const asleep = new Promise<void>((resolve) => (sleeping = resolve));
+  const runtime: Runtime = {
+    ...base,
+    sleep: () => {
+      sleeping();
+      return gate;
+    },
+  };
+  return { runtime, asleep, release };
 }
 
 const board: BoardCredential = { tenant: "pow", repo: "cc-app", base: stub.base, key: KEY };
@@ -108,6 +156,8 @@ describe("each answer the board gives maps to a typed result", () => {
       message: `${new URL(stub.base).host} answered 503.`,
     });
     expect(requestsTo("/v1/pow/cc-app/zones") - before).toBe(3);
+    // With backoff: 250 ms before the first retry, 1 s before the second.
+    expect(clock.slept).toEqual([250, 1000]);
   });
 
   test("a 5xx followed by an answer is the answer", async () => {
@@ -121,6 +171,58 @@ describe("each answer the board gives maps to a typed result", () => {
     closed.stop();
     const result = await client.get({ ...board, base }, "mode", signal());
     expect(result.kind).toBe("unreachable");
+  });
+
+  test("a connection that drops while the body arrives is no answer: tried again, then unreachable", async () => {
+    const dropping = startDroppingServer();
+    try {
+      const result = await client.get({ ...board, base: dropping.base }, "mode", signal());
+      expect(result.kind).toBe("unreachable");
+      expect(dropping.connections()).toBe(3);
+      expect(clock.slept).toEqual([250, 1000]);
+    } finally {
+      dropping.stop();
+    }
+  });
+
+  test("a read waiting to try again sends nothing once another read of the board is paused", async () => {
+    const gated = gatedRuntime(clock.runtime);
+    const paused = new BoardClient(gated.runtime, { retryDelaysMs: [250, 1000] });
+    stub.next("/v1/pow/cc-app/mode", { status: 503, body: { error: "Down." } });
+    const waiting = paused.get(board, "mode", signal());
+    await gated.asleep;
+    stub.next("/v1/pow/cc-app/mode", { status: 429, body: { error: "Slow down." }, headers: { "cc-rate": "limited" } });
+    expect((await paused.get(board, "mode", signal())).kind).toBe("paused");
+    const sent = requestsTo("/v1/pow/cc-app/mode");
+    gated.release();
+    expect((await waiting).kind).toBe("paused");
+    expect(requestsTo("/v1/pow/cc-app/mode")).toBe(sent);
+  });
+
+  test("a read waiting to try again sends nothing once the board has refused the key", async () => {
+    const gated = gatedRuntime(clock.runtime);
+    const refused = new BoardClient(gated.runtime, { retryDelaysMs: [250, 1000] });
+    stub.next("/v1/pow/cc-app/mode", { status: 503, body: { error: "Down." } });
+    const waiting = refused.get(board, "mode", signal());
+    await gated.asleep;
+    stub.next("/v1/pow/cc-app/mode", { status: 401, body: { error: "That session is not valid any more." } });
+    expect((await refused.get(board, "mode", signal())).kind).toBe("not_paired");
+    const sent = requestsTo("/v1/pow/cc-app/mode");
+    gated.release();
+    expect((await waiting).kind).toBe("not_paired");
+    expect(requestsTo("/v1/pow/cc-app/mode")).toBe(sent);
+  });
+
+  test("the board's own words are redacted before they reach a message", async () => {
+    stub.next("/v1/pow/cc-app/mode", {
+      status: 400,
+      body: { error: "pairing pair_9f8e7d6c5b4a3210 expired; key ccm_0123456789abcdef0123 refused" },
+    });
+    expect(await client.get(board, "mode", signal())).toEqual({
+      kind: "rejected",
+      http: 400,
+      message: "pairing pair_[redacted] expired; key ccm_[redacted] refused",
+    });
   });
 
   test("an HTML page, a redirect, or JSON without the cc-protocol header is outside the board's perimeter", async () => {
@@ -153,18 +255,21 @@ describe("the client keeps far under the key's allowance", () => {
     clock.advance(60_000);
     expect((await client.get(board, "mode", signal())).kind).toBe("ok");
   });
+
+  test("a try again that the budget stops ends with what the last try found, since it was sent", async () => {
+    const tight = new BoardClient(clock.runtime, { budgetPerMinute: 2, retryDelaysMs: [250, 1000] });
+    expect((await tight.get(board, "mode", signal())).kind).toBe("ok");
+    stub.next("/v1/pow/cc-app/mode", { status: 503, body: { error: "Down." } });
+    const before = requestsTo("/v1/pow/cc-app/mode");
+    expect(await tight.get(board, "mode", signal())).toEqual({
+      kind: "unreachable",
+      message: `${new URL(stub.base).host} answered 503.`,
+    });
+    expect(requestsTo("/v1/pow/cc-app/mode") - before).toBe(1);
+  });
 });
 
 describe("the client only reads", () => {
-  test("every request the stub received, in every test here, is a GET, and none reached /v1/mcp", () => {
-    expect(stub.requests.length).toBeGreaterThan(70);
-    for (const request of stub.requests) {
-      expect(request.method).toBe("GET");
-      expect(request.path.startsWith("/v1/mcp")).toBe(false);
-      expect(request.protocol).toBe("1");
-    }
-  });
-
   test("no board name or path can reach the board's own routes", () => {
     expect(isBoardName("mcp", "x")).toBe(false);
     expect(isBoardName("pair", "x")).toBe(false);
@@ -173,7 +278,25 @@ describe("the client only reads", () => {
     expect(() => boardUrl(board, "../../mcp")).toThrow();
     expect(() => boardUrl(board, "/v1/mcp")).toThrow();
     expect(() => boardUrl(board, "tasks/../../x")).toThrow();
+    // A dot segment is one whatever query follows it.
+    expect(() => boardUrl(board, "..?x=1")).toThrow();
+    expect(() => boardUrl(board, ".?x=1")).toThrow();
+    expect(() => boardUrl(board, "tasks/..?state=open")).toThrow();
     expect(boardUrl(board, "access-requests?state=pending")).toBe(`${stub.base}/v1/pow/cc-app/access-requests?state=pending`);
+    // The board's identity routes, which it serves under /v1 before any board.
+    for (const tenant of ["auth", "me", "projects", "pair", "machines", "members", "github"]) {
+      expect(isBoardName(tenant, "x")).toBe(false);
+    }
+  });
+
+  test("a tenant whose name only begins like a route of the board's is an ordinary board", async () => {
+    expect(isBoardName("mcphee", "app")).toBe(true);
+    expect(isBoardName("health", "app")).toBe(true);
+    const mcphee = { ...board, tenant: "mcphee", repo: "app" };
+    expect(boardUrl(mcphee, "mode")).toBe(`${stub.base}/v1/mcphee/app/mode`);
+    // The stub holds no such board for this key: a typed answer, from a request that was sent.
+    expect((await client.get(mcphee, "mode", signal())).kind).toBe("wrong_board");
+    expect(requestsTo("/v1/mcphee/app/mode")).toBe(1);
   });
 
   test("a key travels only over https, or plain http on this machine's loopback", () => {
@@ -196,5 +319,32 @@ describe("health", () => {
   test("an HTML page in its place is outside the perimeter", async () => {
     stub.next("/health", { text: "<!doctype html><p>Sign in</p>" });
     expect((await client.health(stub.base, signal())).kind).toBe("outside_perimeter");
+  });
+
+  test("a 5xx is tried again with the same backoff, then unreachable", async () => {
+    for (let i = 0; i < 3; i++) stub.next("/health", { status: 502, text: "<html>Bad gateway</html>" });
+    expect((await client.health(stub.base, signal())).kind).toBe("unreachable");
+    expect(clock.slept).toEqual([250, 1000]);
+  });
+
+  test("a connection that drops while the body arrives is no answer either", async () => {
+    const dropping = startDroppingServer();
+    try {
+      expect((await client.health(dropping.base, signal())).kind).toBe("unreachable");
+      expect(dropping.connections()).toBe(3);
+    } finally {
+      dropping.stop();
+    }
+  });
+});
+
+describe("after every test above", () => {
+  test("every request the stub received is a GET with cc-protocol 1, and none reached /v1/mcp", () => {
+    expect(stub.requests.length).toBeGreaterThan(70);
+    for (const request of stub.requests) {
+      expect(request.method).toBe("GET");
+      expect(request.path === "/v1/mcp" || request.path.startsWith("/v1/mcp/")).toBe(false);
+      expect(request.protocol).toBe("1");
+    }
   });
 });
