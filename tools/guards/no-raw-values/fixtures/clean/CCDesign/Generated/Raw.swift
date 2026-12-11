@@ -1,4 +1,4 @@
-// A Generated folder is written by tools/tokens/generate.ts, from the tokens: the guard
+// CCDesign/Generated is written by tools/tokens/generate.ts, from the tokens: the guard
 // skips it, raw values and all.
 import SwiftUI
 

@@ -54,15 +54,33 @@ import Testing
     }
 
     @Test func anOuterShadowShowsOutsideTheShapeOnly() throws {
-        // shadow-lg: 0 16px 40px. Under the box, the shadow; above it, far less; inside, the box.
-        let box = Rectangle().fill(CCColor.bgSolid).frame(width: 60, height: 60)
-            .ccShadow(.shadowLg, in: Rectangle())
+        // shadow-lg: 0 16px 40px around a clear box, so nothing hides what is drawn inside it.
+        let box = Color.clear.frame(width: 60, height: 60).ccShadow(.shadowLg, in: Rectangle())
         let pixels = try #require(Pixels(box.environment(\.colorScheme, .light), width: 160, height: 160))
-        let below = pixels.color(x: 80, y: 80 + 30 + 12)
-        let above = pixels.color(x: 80, y: 80 - 30 - 12)
-        #expect(below.alpha > 0)
-        #expect(below.alpha > above.alpha)
-        #expect(similar(pixels.color(x: 80, y: 80), CCColorToken.bgSolid.value.light, within: 1))
+        // Inside the box, nothing: the shadow is cut out of it.
+        for (x, y) in [(80, 80), (80, 105), (55, 80)] {
+            #expect(pixels.color(x: x, y: y).alpha == 0, "(\(x), \(y)): \(pixels.color(x: x, y: y))")
+        }
+        // Below the box, as much as CSS draws there: a Gaussian of half the blur radius.
+        let layer = try #require(CCShadowToken.shadowLg.value.light.first)
+        let frame = CGRect(x: 50, y: 50, width: 60, height: 60)
+        for (x, y) in [(80, 122), (80, 140), (120, 100)] {
+            let drawn = pixels.color(x: x, y: y).alpha
+            let css = cssAlpha(of: layer, around: frame, at: CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5))
+            #expect(abs(drawn - css) <= 3 / 255, "(\(x), \(y)): \(drawn), CSS \(css)")
+        }
+    }
+
+    /// The alpha CSS paints at a point for an outer shadow layer around a box: the colour's
+    /// alpha times the share of a Gaussian, of half the blur radius, that falls in the box
+    /// grown by the spread and moved by the offset.
+    private func cssAlpha(of layer: CCShadowLayer, around box: CGRect, at point: CGPoint) -> Double {
+        let sigma = layer.blur / 2
+        func below(_ edge: Double) -> Double { 0.5 * (1 + erf(edge / (sigma * 2.squareRoot()))) }
+        let shadow = box.insetBy(dx: -layer.spread, dy: -layer.spread).offsetBy(dx: layer.x, dy: layer.y)
+        let across = below(shadow.maxX - point.x) - below(shadow.minX - point.x)
+        let down = below(shadow.maxY - point.y) - below(shadow.minY - point.y)
+        return layer.color.alpha * across * down
     }
 
     @Test func anInsetShadowShowsInsideTheShapeOnly() throws {

@@ -72,7 +72,7 @@ private struct CCOuterShadow<S: InsettableShape>: View {
             .inset(by: -CGFloat(layer.spread))
             .fill(Color.cc(layer.color))
             .offset(x: CGFloat(layer.x), y: CGFloat(layer.y))
-            .blur(radius: CGFloat(layer.blur) / 2)
+            .blur(radius: CGFloat(layer.blur) / 2) // no-raw-values: CSS blur is twice SwiftUI's radius
             // Only outside the shape, as CSS clips an outer shadow to outside the border box.
             .mask {
                 CCOutside(shape: shape, margin: reach(layer)).fill(style: FillStyle(eoFill: true))
@@ -90,7 +90,7 @@ private struct CCInsetShadow<S: InsettableShape>: View {
         CCOutside(shape: shape.inset(by: CGFloat(layer.spread)), margin: reach(layer))
             .fill(Color.cc(layer.color), style: FillStyle(eoFill: true))
             .offset(x: CGFloat(layer.x), y: CGFloat(layer.y))
-            .blur(radius: CGFloat(layer.blur) / 2)
+            .blur(radius: CGFloat(layer.blur) / 2) // no-raw-values: CSS blur is twice SwiftUI's radius
             .clipShape(shape)
     }
 }

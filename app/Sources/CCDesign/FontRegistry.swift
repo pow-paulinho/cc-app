@@ -9,15 +9,16 @@ import Foundation
 public enum CCFontRegistry {
     /// What a registration left behind.
     public struct Outcome: Sendable, Equatable {
-        /// The faces that now resolve by their PostScript name.
+        /// The faces that now resolve by their PostScript name to their file in the folder.
         public let resolved: [CCFontFace]
-        /// The faces that do not: text in them falls back to another font.
+        /// The faces that do not: text in them falls back to another font, or to a copy of
+        /// the font installed on the Mac.
         public let missing: [CCFontFace]
         /// What Core Text reported, one line per error. A face registered before is not one.
         public let errors: [String]
 
-        /// Every bundled face resolves.
-        public var isComplete: Bool { missing.isEmpty }
+        /// Every bundled face resolves to its file, and Core Text reported nothing.
+        public var isComplete: Bool { missing.isEmpty && errors.isEmpty }
     }
 
     /// Contents/Resources/Fonts in the app's bundle.
@@ -28,7 +29,7 @@ public enum CCFontRegistry {
     /// Registers the fonts make-app.sh copied into the bundle.
     public static func registerBundledFonts() async -> Outcome {
         guard let folder = bundledFontsFolder else {
-            return outcome(errors: ["the app has no resources folder: it runs outside its bundle"])
+            return outcome(errors: ["the app has no resources folder: it runs outside its bundle"], folder: nil)
         }
         return await register(fontsIn: folder)
     }
@@ -48,7 +49,7 @@ public enum CCFontRegistry {
         if !urls.isEmpty {
             errors += await registerFontURLs(urls)
         }
-        return outcome(errors: errors)
+        return outcome(errors: errors, folder: folder)
     }
 
     /// The face's font at a size, only if it is that face: Core Text hands back another font
@@ -60,11 +61,19 @@ public enum CCFontRegistry {
         return font
     }
 
-    private static func outcome(errors: [String]) -> Outcome {
+    /// What a registration from `folder` left behind: a face resolves only to its file
+    /// there, not to a copy of the font that is installed on the Mac.
+    private static func outcome(errors: [String], folder: URL?) -> Outcome {
         // Any size will do to find a face.
         let size = NSFont.systemFontSize
-        let resolved = CCFontFace.allCases.filter { font($0, size: size) != nil }
-        let missing = CCFontFace.allCases.filter { font($0, size: size) == nil }
+        let resolved = CCFontFace.allCases.filter { face in
+            guard let folder, let font = font(face, size: size),
+                let url = CTFontCopyAttribute(font as CTFont, kCTFontURLAttribute) as? URL
+            else { return false }
+            let file = folder.appendingPathComponent(face.fileName)
+            return url.resolvingSymlinksInPath().path == file.resolvingSymlinksInPath().path
+        }
+        let missing = CCFontFace.allCases.filter { !resolved.contains($0) }
         return Outcome(resolved: resolved, missing: missing, errors: errors)
     }
 

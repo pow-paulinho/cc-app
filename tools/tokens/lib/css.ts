@@ -174,6 +174,8 @@ export function parseValue(text: string): Parsed {
   }
   const duration = whole(`(${NUMBER})(ms|s)`).exec(value);
   if (duration) return { kind: "duration", seconds: Number(duration[1]) / (duration[2] === "ms" ? 1000 : 1) };
+  // A bare 0 is a length in a shadow, but alone it could be a length or a number.
+  if (value === "0") throw new CSSError(`"0" alone could be a length or a number`);
   const px = length(value);
   if (px !== null) return { kind: "length", px };
   if (whole(NUMBER).test(value)) return { kind: "number", value: Number(value) };
@@ -181,7 +183,9 @@ export function parseValue(text: string): Parsed {
   if (layers.length > 0 && layers.every((layer) => /\d(px)?\s/.test(`${layer} `) && /\(|#/.test(layer))) {
     return { kind: "shadow", layers: layers.map((layer) => shadowLayer(layer, value)) };
   }
+  // One bare word is a keyword (none, transparent, ease, white), not a font stack: a stack
+  // of one font quotes its name.
   const families = family(value);
-  if (families) return families;
+  if (families && (families.names.length > 1 || /^['"]/.test(value))) return families;
   throw new CSSError(`generate.ts cannot read "${value}"`);
 }

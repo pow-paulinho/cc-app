@@ -69,9 +69,15 @@ import Testing
         #expect((attributes[.paragraphStyle] as? NSParagraphStyle)?.minimumLineHeight == body.lineHeight)
     }
 
+    /// Even when the fonts resolve, from a folder registered before or a copy installed on
+    /// the Mac, a folder without them is no complete registration.
     @Test func aFolderWithoutTheFontsIsReported() async {
+        _ = await CCFontRegistry.register(fontsIn: vendoredFonts)
         let empty = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let outcome = await CCFontRegistry.register(fontsIn: empty)
         #expect(outcome.errors.count == CCFontFace.allCases.count)
+        #expect(outcome.resolved == [])
+        #expect(outcome.missing == CCFontFace.allCases)
+        #expect(!outcome.isComplete)
     }
 }

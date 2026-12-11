@@ -184,6 +184,9 @@ function readTokens(root: string, skips: Skips, problems: string[]) {
       const light = resolve(name, "light", []);
       const dark = resolve(name, "dark", []);
       if (light.kind !== dark.kind) throw new CSSError(`its dark value is a ${dark.kind}, its light one a ${light.kind}`);
+      // generate.ts writes the color group's tokens as colours, and its own enum CCColor;
+      // anything else there would be written into a second enum CCColor.
+      if (group === "color" && light.kind !== "color") throw new CSSError(`the color group holds colours, and this is a ${light.kind}`);
       if (!THEMABLE.includes(light.kind) && JSON.stringify(light) !== JSON.stringify(dark)) {
         throw new CSSError(`a ${light.kind} has one value for both themes in Swift, but this one has two`);
       }

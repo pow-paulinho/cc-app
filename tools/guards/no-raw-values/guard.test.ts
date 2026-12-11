@@ -1,11 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Rule, lex, rawNumbers, scan, scanSource } from "./guard.ts";
 
 const here = import.meta.dir;
 const guard = join(here, "guard.ts");
+
+/** A new folder holding these files, by their paths in it. */
+function folder(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "no-raw-values-"));
+  for (const [path, source] of Object.entries(files)) {
+    mkdirSync(join(root, dirname(path)), { recursive: true });
+    writeFileSync(join(root, path), source);
+  }
+  return root;
+}
 
 /** The rules a single line of Swift breaks, in an ordinary file of the app. */
 const rules = (line: string, file = "app/Sources/CCForMac/View.swift") => scanSource(file, `${line}\n`).map((f) => f.rule);
@@ -26,6 +36,17 @@ const kinds: Record<Exclude<Rule, "waiver">, { fails: string[]; passes: string[]
       "view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor",
       ".shadow(color: .black, radius: CCLayer.scrimBlur)",
       'let tint = Color("Brand")',
+      "let brand = CCRGBA(red: 105, green: 61, blue: 255, alpha: 1)",
+      "let brand = Color.cc(CCRGBA(red: 0x69, green: 0x3D, blue: 0xFF, alpha: 1))",
+      "RoundedRectangle(cornerRadius: CCRadius.radiusMd).strokeBorder(.red, lineWidth: 1)",
+      "Text(title).overlay(.red)",
+      "let fill = LinearGradient(colors: [.purple, .blue], startPoint: .top, endPoint: .bottom)",
+      "let stops = Gradient(colors: [CCColor.primary, .blue])",
+      "let red = Color(nsColor: .systemRed)",
+      "let blue = Color(.systemBlue)",
+      "let ink = NSColor(deviceCyan: 1, magenta: 0, yellow: 0, black: 0, alpha: 1)",
+      "extension View { func alarming() -> some View { foregroundStyle(.red) } }",
+      "Badge(text: label, color: .blue)",
     ],
     passes: [
       "Text(title).foregroundStyle(CCColor.textSecondary)",
@@ -33,6 +54,12 @@ const kinds: Record<Exclude<Rule, "waiver">, { fails: string[]; passes: string[]
       "let fill = Color(nsColor: .cc(token))",
       "let fill = Color(.sRGB, red: Double(color.red) / Double(UInt8.max), green: g, blue: b, opacity: color.alpha)",
       "let mask: UInt8 = 0xFF",
+      "let clear = CCRGBA(red: 0, green: 0, blue: 0, alpha: 0)",
+      "Badge(text: label, color: .primary)",
+      "Divider().ccStroke(color: .secondary)",
+      "let fill = LinearGradient(colors: [.cc(.primary), .cc(.secondary)], startPoint: .top, endPoint: .bottom)",
+      "Text(title).background(Color.clear)",
+      'Text("#496")',
     ],
   },
   "font-size": {
@@ -44,6 +71,11 @@ const kinds: Record<Exclude<Rule, "waiver">, { fails: string[]; passes: string[]
       "let bigger = font.withSize(20)",
       "Text(title).font(.headline)",
       "Text(title).font(Font.body)",
+      "Text(title).font(.system(.title))",
+      "let font = Font.system(.body, design: .monospaced)",
+      "let style: Font = .system(.headline)",
+      "let font = NSFont.preferredFont(forTextStyle: .body)",
+      'Text(title).font(.custom("Plus Jakarta Sans", fixedSize: 13))',
     ],
     passes: [
       "Text(title).ccTextStyle(.body)",
@@ -61,12 +93,20 @@ const kinds: Record<Exclude<Rule, "waiver">, { fails: string[]; passes: string[]
       "Spacer(minLength: 16)",
       "stack.spacing = 6",
       "Text(title).lineSpacing(4)",
+      "Text(title).padding(0x10)",
+      "extension View { func card() -> some View { padding(12) } }",
+      "VStack(spacing:\n    8) { content }",
+      "CCCard(padding: 12)",
+      "view.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16)",
+      "Text(title).safeAreaPadding(12)",
+      "style.lineSpacing = 4",
     ],
     passes: [
       "Text(title).padding(CCSpace.space4)",
       "Text(title).padding(.horizontal)",
       "VStack(spacing: 0) { content }",
       "VStack(spacing: CCSpace.space2) { content }",
+      "func padding(_ length: CGFloat = 8) -> some View { self }",
     ],
   },
   "corner-radius": {
@@ -77,8 +117,26 @@ const kinds: Record<Exclude<Rule, "waiver">, { fails: string[]; passes: string[]
       "view.layer?.cornerRadius = 10",
       "NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)",
       "UnevenRoundedRectangle(topLeadingRadius: 18)",
+      "let path = CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil)",
+      "extension View { func rounded() -> some View { cornerRadius(6) } }",
     ],
     passes: ["RoundedRectangle(cornerRadius: CCRadius.radiusMd)", "RoundedRectangle(cornerRadius: 0)"],
+  },
+  shadow: {
+    fails: [
+      "Text(title).shadow(radius: 4)",
+      "Text(title).shadow(color: shade, radius: 8, x: 0, y: 4)",
+      "Text(title).blur(radius: 6)",
+      "view.layer?.shadowRadius = 4",
+      "view.layer?.shadowOffset = CGSize(width: 0, height: 2)",
+      "shadow.shadowBlurRadius = 6",
+      "extension View { func lifted() -> some View { shadow(radius: 4) } }",
+    ],
+    passes: [
+      "Text(title).ccShadow(.shadowMd, in: shape)",
+      "Text(title).blur(radius: CCLayer.scrimBlur)",
+      "view.layer?.shadowOpacity = 0",
+    ],
   },
   duration: {
     fails: [
@@ -86,6 +144,11 @@ const kinds: Record<Exclude<Rule, "waiver">, { fails: string[]; passes: string[]
       "let morph = Animation.timingCurve(0.77, 0, 0.175, 1, duration: 0.28)",
       "context.duration = 0.25",
       "let late = fade.delay(0.1)",
+      "let bounce = Animation.spring(response: 0.3, dampingFraction: 0.8)",
+      "let bounce = Animation.interpolatingSpring(stiffness: 100, damping: 10)",
+      "let curve = Animation.timingCurve(0.77, 0, 0.175, 1)",
+      "let spring = Spring(mass: 1, stiffness: 100, damping: 10)",
+      "let curve = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)",
     ],
     passes: ["let fade = CCMotion.spec(.easeOut, .durFast, trigger: .pointer, settings: settings)", "public let duration: TimeInterval"],
   },
@@ -96,8 +159,16 @@ const kinds: Record<Exclude<Rule, "waiver">, { fails: string[]; passes: string[]
       "withTransaction(transaction) { open.toggle() }",
       "NSAnimationContext.runAnimationGroup { _ in }",
       "view.animator().alphaValue = 0",
+      "extension View { func faded(_ on: Bool) -> some View { animation(.default, value: on) } }",
+      "Text(title).transaction { $0.animation = .default }",
+      "Text(title).phaseAnimator([false, true]) { view, phase in view }",
+      "CATransaction.begin()",
     ],
-    passes: ["Text(title).ccAnimation(.easeOut, .durFast, value: open)", "CCMotion.perform(.easeOut, .durFast) { open.toggle() }"],
+    passes: [
+      "Text(title).ccAnimation(.easeOut, .durFast, value: open)",
+      "CCMotion.perform(.easeOut, .durFast, trigger: .current, settings: motion) { open.toggle() }",
+      "func animation(for token: CCDurationToken) -> Double { .cc(token) }",
+    ],
   },
   "kit-name": {
     fails: [
@@ -108,7 +179,7 @@ const kinds: Record<Exclude<Rule, "waiver">, { fails: string[]; passes: string[]
       'let style = "text-meta"',
       'let style = "var(--night)"',
     ],
-    passes: ['Text("Good night")', "let tonight = midnight", "let meta = metadata"],
+    passes: ['Text("Good night")', "let tonight = midnight", "let meta = metadata", 'Text("Night")'],
   },
 };
 
@@ -136,9 +207,10 @@ describe("the planted fixture", () => {
       [12, "font-size"],
       [13, "spacing"],
       [14, "corner-radius"],
-      [15, "animation"],
-      [16, "kit-name"],
-      [17, "waiver"],
+      [15, "shadow"],
+      [16, "animation"],
+      [17, "kit-name"],
+      [18, "waiver"],
     ]);
     const kindsFound = new Set(findings.map((f) => f.rule));
     for (const kind of Object.keys(kinds)) expect(kindsFound.has(kind as Rule)).toBe(true);
@@ -147,7 +219,7 @@ describe("the planted fixture", () => {
   test("fails the command", () => {
     const run = Bun.spawnSync(["bun", guard, join(here, "fixtures", "planted")]);
     expect(run.exitCode).toBe(1);
-    expect(run.stderr.toString()).toContain("8 raw value(s)");
+    expect(run.stderr.toString()).toContain("9 raw value(s)");
   });
 });
 
@@ -167,18 +239,45 @@ describe("what the guard lets through", () => {
     ]);
   });
 
-  test("animation is allowed in CCDesign/Motion.swift only", () => {
-    expect(rules("withAnimation(motion, change)", "app/Sources/CCDesign/Motion.swift")).toEqual([]);
-    expect(rules("withAnimation(motion, change)", "app/Sources/CCDesign/Shadow.swift")).toEqual(["animation"]);
-    expect(rules("withAnimation(motion, change)", "app/Sources/NotCCDesign/Motion.swift")).toEqual(["animation"]);
+  test("animation is allowed in the folder's CCDesign/Motion.swift only", () => {
+    const root = folder({
+      "CCDesign/Motion.swift": "withAnimation(motion, change)\n",
+      "CCDesign/Shadow.swift": "withAnimation(motion, change)\n",
+      "Feature/CCDesign/Motion.swift": "withAnimation(motion, change)\n",
+      "NotCCDesign/Motion.swift": "withAnimation(motion, change)\n",
+    });
+    expect(scan(root, root).findings.map((f) => [f.file, f.rule])).toEqual([
+      [join("CCDesign", "Shadow.swift"), "animation"],
+      [join("Feature", "CCDesign", "Motion.swift"), "animation"],
+      [join("NotCCDesign", "Motion.swift"), "animation"],
+    ]);
+  });
+
+  test("only the two folders generate.ts writes are skipped", () => {
+    const raw = "let padded = Text(title).padding(12)\n";
+    const root = folder({
+      "CCDesign/Generated/A.swift": raw,
+      "CCTokens/Generated/B.swift": raw,
+      "CCForMac/Generated/C.swift": raw,
+      "Generated/D.swift": raw,
+    });
+    expect(scan(root, root)).toEqual({
+      files: 2,
+      findings: [
+        expect.objectContaining({ file: join("CCForMac", "Generated", "C.swift"), rule: "spacing" }),
+        expect.objectContaining({ file: join("Generated", "D.swift"), rule: "spacing" }),
+      ],
+    });
   });
 
   test("an empty folder is an error, not a pass", () => {
-    const empty = mkdtempSync(join(tmpdir(), "no-raw-values-"));
-    mkdirSync(join(empty, "Generated"));
-    writeFileSync(join(empty, "Generated", "Raw.swift"), "let x = Color(red: 1, green: 0, blue: 0)\n");
+    const empty = folder({ "CCTokens/Generated/Raw.swift": "let x = Color(red: 1, green: 0, blue: 0)\n" });
     const run = Bun.spawnSync(["bun", guard, empty]);
     expect(run.exitCode).toBe(2);
+  });
+
+  test("a call to the timing of a Core Animation transaction is both an animation and a duration", () => {
+    expect(rules("CATransaction.setAnimationDuration(0.3)")).toEqual(["animation", "duration"]);
   });
 });
 
@@ -198,6 +297,23 @@ describe("reading Swift", () => {
     expect(scanSource("View.swift", source).map((f) => [f.line, f.rule])).toEqual([[5, "spacing"]]);
   });
 
+  test("reads strings inside interpolations whole, escaped quotes and parentheses too", () => {
+    const source = [
+      'let s = "a \\(f("x\\"y")) b"',
+      "Text(t).padding(8)",
+      'let r = "\\(g(#"q"#, "(", "\\(h(")"))")) )"',
+      "Text(t).padding(4)",
+      'let m = "\\(k("\\\\"))"',
+      "Text(t).padding(2)",
+      "",
+    ].join("\n");
+    expect(scanSource("View.swift", source).map((f) => [f.line, f.rule])).toEqual([
+      [2, "spacing"],
+      [4, "spacing"],
+      [6, "spacing"],
+    ]);
+  });
+
   test("follows a call across lines", () => {
     const source = "let c = NSColor(\n    srgbRed: 0.41,\n    green: 0.24,\n    blue: 1,\n    alpha: 1\n)\n";
     expect(scanSource("View.swift", source).map((f) => [f.line, f.rule])).toEqual([[1, "colour"]]);
@@ -205,5 +321,6 @@ describe("reading Swift", () => {
 
   test("counts only numbers that are not zero, nor parts of names", () => {
     expect(rawNumbers("CCSpace.space4 * 2 + 0 + 0.0 + x1 + 1_000 + .5e3")).toEqual(["2", "1_000"]);
+    expect(rawNumbers("0x10 + 0x0 + 0b1 + 0o7 + 0x_1")).toEqual(["0x10", "0b1", "0o7"]);
   });
 });

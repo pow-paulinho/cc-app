@@ -3,12 +3,15 @@ import Foundation
 import Testing
 
 /// tools/tokens/pairs.json: a colour on a stack of grounds, and what it is used for there.
+/// Every pair is measured in both themes.
 struct ContrastPair: Decodable, CustomStringConvertible {
+    /// The only fields a pair may have: one the test does not know cannot change what it measures.
+    static let fields: Set = ["color", "on", "use", "note"]
+
     let color: String
     let on: [String]
     let use: String
     let note: String?
-    let themes: [String]?
 
     var description: String { "\(color) on \(on.joined(separator: " + ")) as \(use)" }
 }
@@ -57,10 +60,7 @@ func rounded(_ ratio: Double) -> Double {
         let pairs = try PairsFile.read().pairs
         #expect(!pairs.isEmpty)
         for pair in pairs {
-            let themes = try (pair.themes ?? CCTheme.allCases.map(\.rawValue)).map { name in
-                try #require(CCTheme(rawValue: name), "\(pair): \(name) is no theme")
-            }
-            for theme in themes {
+            for theme in CCTheme.allCases {
                 for problem in problems(pair, in: theme) {
                     Issue.record(Comment(rawValue: problem))
                 }
@@ -68,21 +68,32 @@ func rounded(_ ratio: Double) -> Double {
         }
     }
 
+    /// A pair holds only the fields above, so none can narrow what is measured.
+    @Test func everyPairHoldsOnlyTheFieldsTheTestReads() throws {
+        let file = try #require(try JSONSerialization.jsonObject(with: contents("tools/tokens/pairs.json")) as? [String: Any])
+        let pairs = try #require(file["pairs"] as? [[String: Any]])
+        #expect(!pairs.isEmpty)
+        for (index, pair) in pairs.enumerated() {
+            let unknown = Set(pair.keys).subtracting(ContrastPair.fields)
+            #expect(unknown.isEmpty, "pair \(index) has fields the test does not read: \(unknown.sorted())")
+        }
+    }
+
     /// The gate fails a pair under its minimum, and a restricted colour used as body text,
     /// even in a theme where it would measure enough.
     @Test func plantedPairsFail() {
-        let tertiaryAsBody = ContrastPair(color: "text-tertiary", on: ["canvas", "bg"], use: "body", note: nil, themes: nil)
+        let tertiaryAsBody = ContrastPair(color: "text-tertiary", on: ["canvas", "bg"], use: "body", note: nil)
         #expect(problems(tertiaryAsBody, in: .light).contains { $0.contains("under the 4.5:1") })
         #expect(problems(tertiaryAsBody, in: .dark).contains { $0.contains("only for large or non-essential") })
-        let mutedAsIcon = ContrastPair(color: "text-muted", on: ["bg-solid"], use: "icon", note: nil, themes: nil)
+        let mutedAsIcon = ContrastPair(color: "text-muted", on: ["bg-solid"], use: "icon", note: nil)
         #expect(!problems(mutedAsIcon, in: .dark).isEmpty)
-        let borderAsFocus = ContrastPair(color: "border", on: ["canvas"], use: "focus", note: nil, themes: nil)
+        let borderAsFocus = ContrastPair(color: "border", on: ["canvas"], use: "focus", note: nil)
         #expect(problems(borderAsFocus, in: .light).contains { $0.contains("under the 3.0:1") })
-        let primaryAsText = ContrastPair(color: "primary", on: ["canvas", "bg"], use: "body", note: nil, themes: nil)
+        let primaryAsText = ContrastPair(color: "primary", on: ["canvas", "bg"], use: "body", note: nil)
         #expect(problems(primaryAsText, in: .dark).contains { $0.contains("under the 4.5:1") })
-        let unexplained = ContrastPair(color: "text-muted", on: ["bg-solid"], use: "non-essential", note: nil, themes: nil)
+        let unexplained = ContrastPair(color: "text-muted", on: ["bg-solid"], use: "non-essential", note: nil)
         #expect(problems(unexplained, in: .light).contains { $0.contains("needs a note") })
-        let floating = ContrastPair(color: "text-primary", on: ["bg"], use: "body", note: nil, themes: nil)
+        let floating = ContrastPair(color: "text-primary", on: ["bg"], use: "body", note: nil)
         #expect(problems(floating, in: .dark).contains { $0.contains("not opaque") })
     }
 

@@ -32,12 +32,13 @@ export function parseXML(source: string): Node {
     const text = source.slice(at, next === -1 ? source.length : next);
     if (text.trim() !== "") stack.at(-1)!.text += decode(text);
     if (next === -1) break;
-    if (source.startsWith("<?xml", next)) {
-      at = source.indexOf("?>", next) + 2;
-      continue;
-    }
-    if (source.startsWith("<!--", next)) {
-      at = source.indexOf("-->", next) + 3;
+    // The XML declaration and comments are skipped whole; one that never closes is an error.
+    const skipped = source.startsWith("<?xml", next) ? ["<?xml", "?>"] : source.startsWith("<!--", next) ? ["<!--", "-->"] : null;
+    if (skipped) {
+      const [open, close] = skipped as [string, string];
+      const end = source.indexOf(close, next + open.length);
+      if (end === -1) throw new SVGError(`${open} is never closed`);
+      at = end + close.length;
       continue;
     }
     tag.lastIndex = next;

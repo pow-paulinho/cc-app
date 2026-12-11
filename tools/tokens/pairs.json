@@ -1,5 +1,5 @@
 {
-  "about": "The colour and ground pairs the app draws, which app/Tests/CCTokensTests/ContrastTests.swift measures in both themes with the WCAG 2.1 formula. `on` is the stack of grounds, bottom first, the bottom one opaque: in dark, `bg` and the other washes are translucent over the canvas. `use` sets the minimum: body 4.5:1; large (WCAG large text: 24px, or 18.66px at 600 and up), icon and focus 3:1; non-essential none, and it needs a `note` saying why. `themes` limits a pair to some themes; without it, it is measured in both. text-tertiary and text-muted are never body. Screen tasks add the pairs their screens draw.",
+  "about": "The colour and ground pairs the app draws, which app/Tests/CCTokensTests/ContrastTests.swift measures in both themes, always, with the WCAG 2.1 formula. `on` is the stack of grounds, bottom first, the bottom one opaque: in dark, `bg` and the other washes are translucent over the canvas. `use` sets the minimum: body 4.5:1; large (WCAG large text: 24px, or 18.66px at 600 and up), icon and focus 3:1; non-essential none, and it needs a `note` saying why. text-tertiary and text-muted are never body. Screen tasks add the pairs their screens draw.",
   "pairs": [
     {"color": "text-primary", "on": ["canvas"], "use": "body"},
     {"color": "text-primary", "on": ["canvas", "bg"], "use": "body"},

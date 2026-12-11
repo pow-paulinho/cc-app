@@ -4,6 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { GENERATED, HUGEICONS, REPOSITORY, check, locked } from "./generate.ts";
+import { parseXML } from "./lib/svg.ts";
 
 // generate.ts --check against a copy of what it reads and writes, each case changing one
 // byte: the copy as committed passes, and every change fails it for the reason it should.
@@ -182,6 +183,24 @@ describe("a token that is neither generated nor skipped fails", () => {
     });
   }
 
+  // More than one byte: a value whose kind generate.ts cannot tell, or puts in no group.
+  for (const { kind, value, problem } of [
+    { kind: "a bare 0", value: "0", problem: '"0" alone could be a length or a number' },
+    { kind: "a keyword", value: "transparent", problem: 'generate.ts cannot read "transparent"' },
+    { kind: "a number in the color group", value: "0.4", problem: "the color group holds colours, and this is a number" },
+  ]) {
+    test(kind, () => {
+      withFixture((root) => {
+        const from = '"name": "primary-tint",\n      "value": "rgba(105, 61, 255, 0.05)"';
+        const text = readFileSync(join(root, TOKENS), "utf8");
+        expect(text.split(from).length - 1).toBe(1);
+        writeFileSync(join(root, TOKENS), text.replace(from, `"name": "primary-tint",\n      "value": "${value}"`));
+        rerecord(root, "vendor/design-system", "tokens.json");
+        expect(check(root, HUGEICONS)).toContain(`tokens.json: color/primary-tint: ${problem}. ${UNREAD}.`);
+      });
+    });
+  }
+
   test("a group generate.ts does not know", () => {
     withFixture((root) => {
       replaceByte(root, TOKENS, '"layer": [', '"layes": [');
@@ -207,6 +226,14 @@ describe("skip.json", () => {
       writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`);
       expect(check(root, HUGEICONS)).toContain(`skip.json: token ${file.skip[0].token} needs a reason of a few words`);
     });
+  });
+});
+
+describe("reading SVG", () => {
+  test("a comment or an XML declaration that never closes is an error, not a loop", () => {
+    expect(() => parseXML('<svg>\n<!-- open <path d="M0 0"/></svg>')).toThrow("<!-- is never closed");
+    expect(() => parseXML('  <?xml version="1.0"\n<svg></svg>')).toThrow("<?xml is never closed");
+    expect(parseXML('<?xml version="1.0"?><!-- a -- b --><svg><!----></svg>').children.map((node) => node.name)).toEqual(["svg"]);
   });
 });
 

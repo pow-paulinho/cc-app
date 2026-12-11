@@ -82,10 +82,12 @@ To re-vendor, see first what changed upstream, against a checkout of pow/commitc
 bun tools/tokens/check-upstream.ts ../commitcycle
 ```
 
-The app takes every colour, font size, spacing, radius and duration from a token.
-`tools/guards/no-raw-values/` fails CI on a raw one in `app/Sources/`, on an
-animation outside `CCDesign/Motion.swift`, and on the old kit's names; a line that
-must keep a raw value says why, on that line: `// no-raw-values: <the reason>`.
+The app takes every colour, font size, spacing, radius, shadow and animation timing
+from a token. `tools/guards/no-raw-values/` fails CI on a raw one in `app/Sources/`,
+on an animation outside `CCDesign/Motion.swift`, and on the old kit's names; a line
+that must keep a raw value says why, on that line: `// no-raw-values: <the reason>`.
+The guard reads the code as text: it knows the calls and labels these values are
+written in, not every way a value can travel.
 
 ```bash
 bun tools/guards/no-raw-values/guard.ts app/Sources

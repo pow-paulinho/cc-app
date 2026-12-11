@@ -12,6 +12,7 @@ struct Planted: View {
             Text("CC").font(.system(size: 13))
             Text("CC").padding(12)
             Text("CC").background(RoundedRectangle(cornerRadius: 6))
+            Text("CC").shadow(radius: 4)
             Text("CC").animation(nil, value: open)
             Text("CC").foregroundStyle(CCColor.textMeta)
             Text("CC").padding(CCSpace.space4) // no-raw-values:

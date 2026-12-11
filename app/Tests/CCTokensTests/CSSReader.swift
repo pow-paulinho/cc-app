@@ -22,11 +22,16 @@ enum CSSReader {
         if text.hasPrefix("linear-gradient(") { return .gradient(try gradient(text)) }
         if text.hasPrefix("cubic-bezier(") { return .easing(try easing(text)) }
         if let seconds = duration(text) { return .duration(seconds) }
+        // As generate.ts reads it: alone, 0 could be a length or a number.
+        if text == "0" { throw Failure(description: "0 alone could be a length or a number") }
         if let length = length(text) { return .length(length) }
         if let number = Double(text) { return .number(number) }
         if let color = try? color(text) { return .color(color) }
         if let layers = try? shadow(text) { return .shadow(layers) }
-        if let names = try? family(text) { return .family(names) }
+        // One bare word is a keyword, not a font stack: a stack of one font quotes its name.
+        if let names = try? family(text), names.count > 1 || text.hasPrefix("'") || text.hasPrefix("\"") {
+            return .family(names)
+        }
         throw Failure(description: "\(text) is no value the tests can read")
     }
 
