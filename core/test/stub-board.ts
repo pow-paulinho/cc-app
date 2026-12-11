@@ -134,8 +134,11 @@ export type BoardFacts = {
 export type StubBoard = {
   base: string;
   requests: Recorded[];
-  /** Answers the next request whose path starts with `path` with `answer`. */
-  next(path: string, answer: Queued): void;
+  /**
+   * Answers the next request whose path starts with `path` with `answer`; with `key`,
+   * the next such request that carries that key.
+   */
+  next(path: string, answer: Queued, key?: string): void;
   /** What the stub holds for a board it was started with, such as "pow/cc-app". */
   facts(board?: string): BoardFacts;
   /** Answers one request in this process, as the server does over the network. */
@@ -231,7 +234,7 @@ export function stubPlan(fields: Partial<StubPlan> & { id: string; title: string
 
 export function startStubBoard(boards: Record<string, string> = { "pow/cc-app": "ccm_stub0123456789abcdef" }): StubBoard {
   const requests: Recorded[] = [];
-  const queue: { path: string; answer: Queued }[] = [];
+  const queue: { path: string; answer: Queued; key?: string }[] = [];
   const held = new Map<string, BoardFacts>();
   const facts = (board: string): BoardFacts => {
     let found = held.get(board);
@@ -299,7 +302,9 @@ export function startStubBoard(boards: Record<string, string> = { "pow/cc-app": 
       authorized: key !== null,
       protocol: request.headers.get("cc-protocol"),
     });
-    const queued = queue.findIndex((entry) => (url.pathname + url.search).startsWith(entry.path));
+    const queued = queue.findIndex(
+      (entry) => (url.pathname + url.search).startsWith(entry.path) && (entry.key === undefined || entry.key === key),
+    );
     if (queued !== -1) {
       const [entry] = queue.splice(queued, 1);
       return reply(entry!.answer);
@@ -338,7 +343,7 @@ export function startStubBoard(boards: Record<string, string> = { "pow/cc-app": 
   return {
     base: `http://127.0.0.1:${server.port}`,
     requests,
-    next: (path, answer) => queue.push({ path, answer }),
+    next: (path, answer, key) => queue.push({ path, answer, key }),
     facts: (board = "pow/cc-app") => facts(board),
     handle,
     stop: () => server.stop(true),
