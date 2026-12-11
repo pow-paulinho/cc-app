@@ -1,0 +1,16 @@
+{
+  "about": "Byte-for-byte copies of files from the CC design system. Never edit them here: copy them again from the commit below, and update this record.",
+  "repository": "pow-paulinho/commitcycle",
+  "board": "pow/commitcycle",
+  "commit": "21aeb122c7224b3545788a2e8585c7ab7e598898",
+  "files": {
+    "brand/favicon/favicon.svg": {
+      "upstream": "design-system/brand/favicon/favicon.svg",
+      "sha256": "e7f89f0aec3df94a813fa47a5877e1d0cec6ecc8b469e875e883225e55849caa"
+    },
+    "brand/app-icon/commitcycle-app-icon-rounded.svg": {
+      "upstream": "design-system/brand/app-icon/commitcycle-app-icon-rounded.svg",
+      "sha256": "4cdcef156b1798af676fa88e401e7d797d660ea64a34665932df07c9ce1397ac"
+    }
+  }
+}

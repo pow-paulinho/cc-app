@@ -26,6 +26,16 @@ cp "$bin/CCForMac" "$app/Contents/MacOS/CCForMac"
 cp "$core" "$app/Contents/MacOS/cc-core"
 chmod 755 "$app/Contents/MacOS/CCForMac" "$app/Contents/MacOS/cc-core"
 
+# The icons, rendered by tools/brand from the design system's own files: the menu bar
+# mark, which the app loads from here, and the app icon, built with iconutil.
+resources="$app/Contents/Resources"
+mkdir -p "$resources"
+cp "$package/Resources/MenuBarIcon.png" "$package/Resources/MenuBarIcon@2x.png" "$resources/"
+iconutil --convert icns --output "$resources/AppIcon.icns" "$package/Resources/AppIcon.iconset"
+for file in AppIcon.icns MenuBarIcon.png MenuBarIcon@2x.png; do
+  [ -s "$resources/$file" ] || { echo "make-app.sh: $file is missing from the bundle" >&2; exit 1; }
+done
+
 # Inside out: the core first, then the app, whose signature seals the core's.
 # Never --deep, which would sign the core again under the app's identity.
 codesign --force --sign - --identifier com.commitcycle.mac.core "$app/Contents/MacOS/cc-core"

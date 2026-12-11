@@ -4,9 +4,9 @@ A macOS app for CC that lives in the menu bar. It shows your board, your agents 
 what they are waiting on, without opening a browser.
 
 This is the first skeleton (CC-1): the app starts its core, asks it who it is, and
-shows the answer: the core's version on the menu bar item, "CC 0.1.0", and its name
-and version as the first line of the menu. Everything else is on the board
-`pow/cc-app`, in the plan P-1 "CC for Mac".
+shows the answer as the first line of the menu, "cc-core 0.1.0". The menu bar item
+is the CC mark (CC-10). Everything else is on the board `pow/cc-app`, in the plan
+P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
 
@@ -20,6 +20,10 @@ and version as the first line of the menu. Everything else is on the board
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
 - The app bundle carries the core at `Contents/MacOS/cc-core`.
+- `vendor/design-system/` holds byte-for-byte copies of the design system's files
+  the app uses, and `PROVENANCE.json` records where each came from. `tools/brand/`
+  renders the icons from them into `app/Resources/`; nothing in the app draws the
+  mark by hand.
 
 ## Build and test
 
@@ -81,6 +85,27 @@ The app writes what it does with the core to the unified log. To follow it:
 ```bash
 log stream --level info --predicate 'subsystem == "com.commitcycle.mac"'
 ```
+
+## Icons
+
+The menu bar item is the CC mark: the design system's small-size master,
+`brand/favicon/favicon.svg`, at 18 points. It is a template image, so macOS draws it
+black on a light menu bar and white on a dark one. The app icon is the brand's
+rounded app icon, `brand/app-icon/commitcycle-app-icon-rounded.svg`, on macOS's icon
+grid: the tile takes 824 of 1024 pixels, centred. `make-app.sh` puts both in
+`Contents/Resources`, building `AppIcon.icns` with `iconutil`.
+
+The PNGs in `app/Resources/` are rendered by resvg and committed. To render them
+again, on Linux x64 as CI checks there:
+
+```bash
+cd tools/brand && bun install --frozen-lockfile && bun run render.ts
+```
+
+`bun run render.ts --check` fails when a vendored file no longer has the SHA-256
+that `PROVENANCE.json` records, or when a PNG differs from what the script renders
+now. To take a newer version of a file, copy it again from the design system at a
+commit, and update that commit and the file's SHA-256 in `PROVENANCE.json`.
 
 ## Open a build from CI
 
