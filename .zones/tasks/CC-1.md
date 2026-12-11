@@ -1,7 +1,7 @@
 ---
 id: CC-1
 title: Set up the cc-app repository for CC, with a walking skeleton and CI on a macOS runner
-state: In Review
+state: Done
 plan_task: P-1#1
 owner: agent
 mode: standard
@@ -45,4 +45,5 @@ None (unprotected paths).
 
 | When | State | Note |
 |---|---|---|
-| 2026-12-11 | In Review | Recorded from the board |
+| 2026-12-11 | Done | Recorded from the board |
+

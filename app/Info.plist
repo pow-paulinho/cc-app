@@ -8,6 +8,8 @@
 	<string>CC for Mac</string>
 	<key>CFBundleExecutable</key>
 	<string>CCForMac</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.commitcycle.mac</string>
 	<key>CFBundleInfoDictionaryVersion</key>

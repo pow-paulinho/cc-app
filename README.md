@@ -4,9 +4,9 @@ A macOS app for CC that lives in the menu bar. It shows your board, your agents 
 what they are waiting on, without opening a browser.
 
 This is the first skeleton (CC-1): the app starts its core, asks it who it is, and
-shows the answer: the core's version on the menu bar item, "CC 0.1.0", and its name
-and version as the first line of the menu. Everything else is on the board
-`pow/cc-app`, in the plan P-1 "CC for Mac".
+shows the answer as the first line of the menu, "cc-core 0.1.0". The menu bar item
+is the CC mark (CC-10). Everything else is on the board `pow/cc-app`, in the plan
+P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
 
@@ -20,6 +20,10 @@ and version as the first line of the menu. Everything else is on the board
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
 - The app bundle carries the core at `Contents/MacOS/cc-core`.
+- `vendor/design-system/` holds byte-for-byte copies of the design system's files
+  the app uses, and `PROVENANCE.json` records where each came from. `tools/brand/`
+  renders the icons from them into `app/Resources/`; nothing in the app draws the
+  mark by hand.
 - `CCTokens` holds the design system's tokens, from a copy of pow/commitcycle's
   `design-system/` in `vendor/`: every value in both themes, the type styles, the
   icons and the logos as path data, and a WCAG contrast function. It is Foundation
@@ -133,6 +137,27 @@ The app writes what it does with the core to the unified log. To follow it:
 log stream --level info --predicate 'subsystem == "com.commitcycle.mac"'
 ```
 
+## Icons
+
+The menu bar item is the CC mark: the design system's small-size master,
+`brand/favicon/favicon.svg`, at 18 points. It is a template image, so macOS draws it
+black on a light menu bar and white on a dark one. The app icon is the brand's
+rounded app icon, `brand/app-icon/commitcycle-app-icon-rounded.svg`, on macOS's icon
+grid: the tile takes 824 of 1024 pixels, centred. `make-app.sh` puts both in
+`Contents/Resources`, building `AppIcon.icns` with `iconutil`.
+
+The PNGs in `app/Resources/` are rendered by resvg and committed. To render them
+again, on Linux x64 as CI checks there:
+
+```bash
+cd tools/brand && bun install --frozen-lockfile && bun run render.ts
+```
+
+`bun run render.ts --check` fails when a vendored file no longer has the SHA-256
+that `PROVENANCE.json` records, or when a PNG differs from what the script renders
+now. To take a newer version of a file, copy it again from the design system at a
+commit, and update that commit and the file's SHA-256 in `PROVENANCE.json`.
+
 ## Open a build from CI
 
 Every push builds the app on an Apple silicon runner and uploads `CC-for-Mac.zip`,
@@ -154,6 +179,33 @@ build the way a person will meet it, use Open Anyway: `xattr -dr` also takes the
 flag off the core inside the app. Signing with a Developer ID and notarizing come
 with CC-3.
 
+## The core's protocol
+
+[`core/PROTOCOL.md`](core/PROTOCOL.md) is the contract between the app and its core
+(CC-2): JSON lines with request ids, typed errors, a version the app names at `hello`,
+and one fixture per message type in `core/protocol/fixtures/`. The tests on both sides
+decode every fixture, encode it again, and fail on a field they do not know.
+
+- The app hands the core every paired board, with its key, in `boards.set`: the first
+  request each core gets, and again after every restart. The core keeps keys in memory
+  only, and never logs or echoes one.
+- The core reads a board with GETs only, sends `cc-protocol: 1`, follows no redirect,
+  and makes at most 60 calls a minute to each board. A 401 marks the board not paired,
+  a 429 pauses it for at least a minute, and an HTML page, a redirect or an answer
+  without the `cc-protocol` header means something stands in front of the board.
+  The first time `boards.set` brings a service, the core reads its `/health` once,
+  so a sign-in in front of it, or a protocol newer than the core's, shows on its
+  boards before any of them is read.
+- `CoreSupervisor` keeps the core running. A core that dies is started again, at most
+  three times a minute; after that the app stops trying and shows why.
+
+To ask CC's service, through the core, what it says of itself (the core answers once
+the board has, so its input stays open a moment):
+
+```bash
+{ echo '{"id":1,"method":"service.health","params":{"base":"https://dash.commitcycle.com"}}'; sleep 5; } | core/dist/cc-core
+```
+
 ## Rules this code keeps
 
 - The core never inherits the app's environment. A bun executable becomes the bun
@@ -165,7 +217,13 @@ with CC-3.
   trusting the core and ends it. An answer of the wrong shape fails only its own
   request, and a late or repeated answer is dropped. This catches a takeover that
   speaks out of turn, but it cannot tell a forged answer from a real one: the
-  environment filter is what keeps other code out.
+  environment filter is what keeps other code out. The core, for its part, writes
+  nothing that answers no request: a line it cannot answer (not JSON, or without a
+  usable id) gets no answer, only a note on stderr.
+- The app reaches CC only through its core, and opens console pages with
+  `NSWorkspace`. CI fails if any source under `app/Sources`, in any target, imports
+  `Network` or uses `URLSession`, `NSURLConnection` or CFNetwork:
+  `tools/guards/no-network-in-app/check.sh`.
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.

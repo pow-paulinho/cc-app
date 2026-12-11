@@ -43,6 +43,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  brand:
+    name: Icons against the design system
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/brand
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun test
+      - name: The vendored files match their record, and every PNG matches what they render
+        run: bun run render.ts --check
+
   tokens:
     name: Design tokens
     runs-on: ubuntu-latest
@@ -121,6 +137,8 @@ jobs:
         run: |
           codesign --display --verbose=2 "build/CC for Mac.app/Contents/MacOS/cc-core"
           codesign --display --verbose=2 "build/CC for Mac.app"
+      - name: The app starts its core again when it dies, three times a minute, then says why
+        run: app/scripts/restart-smoke.sh "build/CC for Mac.app"
       - name: The signed core answers, and delivers every answer before it exits
         shell: bash
         run: |
@@ -133,14 +151,28 @@ jobs:
           count=$(for i in $(seq 1 5000); do echo "{\"id\":$i,\"method\":\"hello\"}"; done | "$core" | { sleep 1; wc -l | tr -d ' '; })
           echo "$count of 5000 answers"
           test "$count" -eq 5000
-      - name: The core starts with the app and ends with it
-        run: app/scripts/smoke.sh "build/CC for Mac.app"
+      - name: The core starts with the app and ends with it, and the menu bar shows the mark
+        run: app/scripts/smoke.sh "build/CC for Mac.app" capture
       - name: The signed app registered its bundled fonts at launch
         shell: bash
         run: |
           log show --last 10m --style compact --predicate 'subsystem == "com.commitcycle.mac"' | grep "fonts:" | tee fonts.log
           grep -q "fonts: registered PlusJakartaSans-Light, PlusJakartaSans-Regular, PlusJakartaSans-Medium, PlusJakartaSans-SemiBold" fonts.log
           if grep -q "fonts: missing" fonts.log; then exit 1; fi
+      - name: Show what the bundle holds, and the app's icon in Finder
+        run: |
+          ls -l "build/CC for Mac.app/Contents/Resources"
+          plutil -extract CFBundleIconFile raw "build/CC for Mac.app/Contents/Info.plist"
+          open -R "build/CC for Mac.app"
+          sleep 3
+          screencapture -x capture/finder.png || echo "macOS refused a screen capture to this process."
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: menu-bar-capture
+          path: capture/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Zip the app
         run: ditto -c -k --keepParent "build/CC for Mac.app" CC-for-Mac.zip
       - uses: actions/upload-artifact@v7
@@ -149,3 +181,13 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+
+  guards:
+    name: The app reaches the network only through its core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The check refuses every planted case, in a target the app does not have yet
+        run: tools/guards/no-network-in-app/test.sh
+      - name: No source under app/Sources imports Network or uses URLSession, NSURLConnection or CFNetwork
+        run: tools/guards/no-network-in-app/check.sh

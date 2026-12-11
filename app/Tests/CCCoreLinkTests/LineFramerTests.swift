@@ -44,9 +44,9 @@ private func bytes(_ text: String) -> Data { Data(text.utf8) }
 }
 
 @Suite struct MessageTests {
-    @Test func helloIsOneCompactLine() throws {
-        let line = try CoreMessages.encode(HelloRequest(id: 1))
-        #expect(String(decoding: line, as: UTF8.self) == "{\"id\":1,\"method\":\"hello\"}\n")
+    @Test func helloIsOneCompactLineThatNamesTheAppsProtocol() throws {
+        let line = try CoreMessages.encode(CoreRequest<Hello>(id: 1, params: Hello.Params(), timeoutMs: 5000))
+        #expect(String(decoding: line, as: UTF8.self) == #"{"id":1,"method":"hello","params":{"protocol":1},"timeout_ms":5000}"# + "\n")
     }
 
     @Test func theCoreGetsOnlyTheAllowlistedEnvironment() {
