@@ -119,6 +119,25 @@ enum Fixtures {
         #expect(await core.waitForExit(timeout: .seconds(1)))
     }
 
+    @Test func stopAndWaitReturnsOnceTheCoreHasExited() async throws {
+        let core = CoreProcess(executable: try Fixtures.fakeCore("cat > /dev/null"))
+        try core.start()
+        let started = ContinuousClock.now
+        #expect(core.stopAndWait(timeout: .seconds(1)))
+        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(await core.waitForExit(timeout: .seconds(1)))
+    }
+
+    @Test func stopAndWaitEndsACoreThatIgnoresItsInput() async throws {
+        // `exec sleep` never reads stdin, so closing it changes nothing. Started from a
+        // test's thread, it also inherits a mask that blocks SIGTERM on Linux.
+        let core = CoreProcess(executable: try Fixtures.fakeCore("exec sleep 30"))
+        try core.start()
+        #expect(!core.stopAndWait(timeout: .milliseconds(300)))
+        #expect(await core.waitForExit(timeout: .seconds(2)))
+        #expect(core.terminationStatus == SIGKILL)
+    }
+
     @Test func requestsBeforeStartOrAfterStopAreRefused() async throws {
         let core = CoreProcess(executable: try Fixtures.fakeCore("cat > /dev/null"))
         await #expect(throws: CoreProcess.Failure.notStarted) { try await core.hello() }

@@ -165,9 +165,15 @@ public final class CoreProcess: @unchecked Sendable {
         writeLock.unlock()
     }
 
-    /// Sends the core SIGTERM, for a core that did not exit when its input closed.
-    public func terminate() {
-        if process.isRunning { process.terminate() }
+    /// Ends the core with SIGKILL, for a core that did not exit when its input closed.
+    ///
+    /// Not SIGTERM: a child inherits the signal mask of the thread that started it,
+    /// and an ignored SIGTERM survives exec. On Linux, libdispatch's worker threads
+    /// block nearly every signal, so a SIGTERM sent to a core started from one stays
+    /// pending forever. SIGKILL cannot be blocked or ignored.
+    public func forceStop() {
+        guard process.isRunning else { return }
+        _ = kill(process.processIdentifier, SIGKILL)
     }
 
     /// Waits for the core to exit, up to `timeout`. Returns whether it did.
@@ -178,6 +184,21 @@ public final class CoreProcess: @unchecked Sendable {
             try? await Task.sleep(for: .milliseconds(5))
         }
         return true
+    }
+
+    /// Closes the core's input and blocks up to `timeout` while it exits; past that,
+    /// ends it with ``forceStop()``. For the app's last moments, when no task will
+    /// run again. Returns whether the core exited on its own.
+    @discardableResult
+    public func stopAndWait(timeout: Duration) -> Bool {
+        stop()
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if terminationStatus != nil || !process.isRunning { return true }
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        forceStop()
+        return false
     }
 
     /// Waits until the core exits, and returns its status. Call it after ``start()``.
@@ -281,7 +302,7 @@ public final class CoreProcess: @unchecked Sendable {
         if foreign {
             // Whatever is speaking through the core is not the core: end it.
             stop()
-            terminate()
+            forceStop()
         }
     }
 

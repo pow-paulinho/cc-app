@@ -1,11 +1,15 @@
 import AppKit
 import CCCoreLink
+import os
 import SwiftUI
+
+/// The app's own log, in the unified log under the subsystem com.commitcycle.mac.
+@MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "lifecycle")
 
 /// CC for Mac: a menu bar item backed by the core.
 ///
 /// This skeleton starts the core, asks it who it is, and shows the answer. Quitting
-/// closes the core's input, waits for it to exit, and only then lets the app go.
+/// closes the core's input and waits for it to exit before the app goes.
 @main
 struct CCForMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -42,24 +46,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // bundle, so say it here too: a menu bar item, no Dock icon.
         NSApp.setActivationPolicy(.accessory)
 
+        // The core starts first: an ignored signal stays ignored across exec, and the
+        // core should not inherit the app's handling of SIGTERM below.
+        log.notice("launched")
+        core.start()
+
         // SIGTERM quits the way the menu does, so the core is stopped before the app goes.
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler {
-            MainActor.assumeIsolated { NSApplication.shared.terminate(nil) }
+            MainActor.assumeIsolated {
+                log.notice("SIGTERM received: quitting")
+                // From the run loop, not from inside this dispatch block: terminating
+                // inside a block on the main queue can stall anything else queued there.
+                NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+            }
         }
         source.resume()
         terminationSignal = source
-
-        core.start()
     }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Task {
-            await core.stop()
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
+    func applicationWillTerminate(_ notification: Notification) {
+        // The last thing the app does. Nothing async runs after this, so the core is
+        // stopped here, synchronously.
+        core.stopBeforeExit()
     }
 }
 
@@ -74,6 +84,7 @@ final class CoreModel: ObservableObject {
         guard process == nil else { return }
         guard let executable = Self.coreExecutable() else {
             status = "The core is missing from this build"
+            log.error("no core to start")
             return
         }
         let process = CoreProcess(executable: executable)
@@ -82,8 +93,10 @@ final class CoreModel: ObservableObject {
             try process.start()
         } catch {
             status = "The core did not start"
+            log.error("the core did not start: \(String(describing: error), privacy: .public)")
             return
         }
+        log.notice("core started, pid \(process.processIdentifier, privacy: .public)")
         Task {
             do {
                 // Generous: a first launch can be slow while the system checks the core.
@@ -93,24 +106,27 @@ final class CoreModel: ObservableObject {
                 } else {
                     status = "\(hello.name) \(hello.version) speaks protocol \(hello.protocol), this app \(appProtocolVersion)"
                 }
+                log.notice("core answered: \(hello.name, privacy: .public) \(hello.version, privacy: .public), protocol \(hello.protocol, privacy: .public)")
             } catch {
-                if !stopping { status = "The core did not answer" }
+                guard !stopping else { return }
+                status = "The core did not answer"
+                log.error("the core did not answer: \(String(describing: error), privacy: .public)")
             }
         }
         Task {
             let exitStatus = await process.exited()
-            if !stopping { status = "The core stopped (status \(exitStatus))" }
+            guard !stopping else { return }
+            status = "The core stopped (status \(exitStatus))"
+            log.error("the core stopped on its own, status \(exitStatus, privacy: .public)")
         }
     }
 
     /// Closes the core's input and waits up to a second for it to exit; past that, ends it.
-    func stop() async {
-        guard let process else { return }
+    func stopBeforeExit() {
         stopping = true
-        process.stop()
-        if await process.waitForExit(timeout: .seconds(1)) { return }
-        process.terminate()
-        _ = await process.waitForExit(timeout: .seconds(1))
+        guard let process else { return }
+        let exitedOnItsOwn = process.stopAndWait(timeout: .seconds(1))
+        log.notice("core stopped before the app exits; exited on its own: \(exitedOnItsOwn, privacy: .public)")
     }
 
     /// The core inside the app bundle. Run from `swift run`, there is no bundle, so

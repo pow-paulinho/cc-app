@@ -23,20 +23,46 @@ wait_for() {
 running() { pgrep -x "$1" >/dev/null; }
 gone() { ! pgrep -x "$1" >/dev/null; }
 
+# The app's own log lines, from the unified log.
+app_log() {
+  log show --last 3m --style compact --predicate 'subsystem == "com.commitcycle.mac"' 2>/dev/null | tail -30 || true
+}
+
+# What a stuck app was doing, then fail.
+fail() {
+  echo "$1" >&2
+  echo "--- processes" >&2
+  pgrep -lx CCForMac >&2 || true
+  pgrep -lx cc-core >&2 || true
+  if [ -n "${app_pid:-}" ] && kill -0 "$app_pid" 2>/dev/null; then
+    echo "--- the app's main thread" >&2
+    trace="$(mktemp)"
+    sample "$app_pid" 1 -file "$trace" >/dev/null 2>&1 || true
+    sed -n '/^Call graph:/,/^$/p' "$trace" | head -60 >&2 || true
+  fi
+  echo "--- the app's log" >&2
+  app_log >&2
+  exit 1
+}
+
 if running cc-core || running CCForMac; then
   echo "A core or the app is already running. Quit CC for Mac first." >&2
   exit 1
 fi
 
 for ending in TERM KILL; do
+  app_pid=""
   open -n "$app"
-  wait_for 200 running cc-core || { echo "No core 20 s after opening the app." >&2; exit 1; }
+  wait_for 200 running cc-core || fail "No core 20 s after opening the app."
   cores="$(pgrep -x cc-core | wc -l | tr -d ' ')"
-  [ "$cores" = 1 ] || { echo "Expected one core, found $cores:" >&2; pgrep -lx cc-core >&2; exit 1; }
+  [ "$cores" = 1 ] || fail "Expected one core, found $cores."
   app_pid="$(pgrep -x CCForMac)"
   echo "App $app_pid is running core $(pgrep -x cc-core). Sending the app SIG$ending."
   kill "-$ending" "$app_pid"
-  wait_for 50 gone CCForMac || { echo "The app is still running 5 s after SIG$ending." >&2; exit 1; }
-  wait_for 10 gone cc-core || { echo "The core outlived the app by more than 1 s:" >&2; pgrep -lx cc-core >&2; exit 1; }
+  wait_for 50 gone CCForMac || fail "The app is still running 5 s after SIG$ending."
+  wait_for 10 gone cc-core || fail "The core outlived the app by more than 1 s."
   echo "SIG$ending: the app and its core are both gone."
 done
+
+echo "--- the app's log"
+app_log
