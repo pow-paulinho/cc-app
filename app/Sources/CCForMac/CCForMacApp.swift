@@ -21,17 +21,42 @@ struct CCForMacApp: App {
         MenuBarExtra {
             CoreMenu(core: appDelegate.core)
         } label: {
-            CoreLabel(core: appDelegate.core)
+            MenuBarLabel(icon: MenuBarIcon.image)
         }
     }
 }
 
-/// The menu bar item: "CC", and the core's version while a core that has answered runs.
-struct CoreLabel: View {
-    @ObservedObject var core: CoreModel
+/// The CC mark for the menu bar item, from the bundle's Resources.
+///
+/// make-app.sh copies MenuBarIcon.png and MenuBarIcon@2x.png there. tools/brand renders
+/// them from the design system's small-size master, so the mark is never drawn here.
+enum MenuBarIcon {
+    /// The item's size, in points: 18 px at 1x, 36 px at 2x.
+    static let points = 18
+
+    /// A template image, which macOS draws black on a light menu bar and white on a dark
+    /// one; nil when the app runs outside its bundle, as from `swift run`.
+    @MainActor static let image: NSImage? = {
+        guard let image = Bundle.main.image(forResource: "MenuBarIcon") else { return nil }
+        image.isTemplate = true
+        image.size = NSSize(width: points, height: points)
+        return image
+    }()
+}
+
+/// The menu bar item: the CC mark, which VoiceOver reads as "CC", or the text "CC"
+/// when the mark is not in the bundle. The core's version is in the menu.
+struct MenuBarLabel: View {
+    let icon: NSImage?
 
     var body: some View {
-        Text(core.version.map { "CC \($0)" } ?? "CC")
+        if let icon {
+            Image(nsImage: icon)
+                .renderingMode(.template)
+                .accessibilityLabel("CC")
+        } else {
+            Text("CC")
+        }
     }
 }
 
@@ -59,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         log.notice("launched")
+        logMenuBarIcon()
         core.start()
 
         // SIGTERM quits the way the menu does, so the core is stopped before the app goes.
@@ -80,6 +106,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         source.resume()
         terminationSignal = source
+    }
+
+    /// Says how the menu bar item is drawn, which smoke.sh checks in CI.
+    private func logMenuBarIcon() {
+        guard let icon = MenuBarIcon.image else {
+            log.notice("menu bar icon: missing, showing the text CC")
+            return
+        }
+        let kind = icon.isTemplate ? "template" : "not a template"
+        let pixels = icon.representations
+            .map { "\($0.pixelsWide)x\($0.pixelsHigh)" }
+            .sorted()
+            .joined(separator: " and ")
+        log.notice(
+            "menu bar icon: \(kind, privacy: .public), \(Int(icon.size.width), privacy: .public)x\(Int(icon.size.height), privacy: .public) pt, \(pixels, privacy: .public) px")
     }
 
     func applicationWillTerminate(_ notification: Notification) {
