@@ -35,6 +35,41 @@ app_log() {
 # The app says how it draws the menu bar item once it has launched.
 menu_bar_icon_logged() { app_log | grep -q 'menu bar icon: template, 18x18 pt'; }
 
+# capture <file>: the whole screen into the capture directory, if macOS allows it.
+capture() {
+  if screencapture -x "$capture_dir/$1" 2>/dev/null; then
+    echo "Captured the screen into $capture_dir/$1."
+  else
+    echo "macOS refused a screen capture to this process."
+  fi
+}
+
+# The item's menu, open. Clicking a menu bar item through System Events can block
+# while the menu is open, so the click runs in the background and Escape closes the
+# menu. macOS may refuse this process the accessibility it needs; that is reported.
+capture_menu_open() {
+  local errors="$capture_dir/menu-open.err"
+  osascript -e 'tell application "System Events" to tell process "CCForMac" to click menu bar item 1 of menu bar 2' >/dev/null 2>"$errors" &
+  local click=$!
+  sleep 2
+  capture menu-open.png
+  osascript -e 'tell application "System Events" to key code 53' >/dev/null 2>>"$errors" || true
+  wait_for 50 gone_pid "$click" || kill "$click" 2>/dev/null || true
+  if [ -s "$errors" ]; then echo "Opening the menu: $(head -c 300 "$errors")"; fi
+}
+gone_pid() { ! kill -0 "$1" 2>/dev/null; }
+
+# The menu bar in dark mode, where the template image turns white, then light again.
+capture_dark_menu_bar() {
+  if osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' >/dev/null 2>&1; then
+    sleep 2
+    capture menu-bar-dark.png
+    osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null 2>&1 || true
+  else
+    echo "macOS refused this process the switch to dark mode."
+  fi
+}
+
 # What a stuck app was doing, then fail.
 fail() {
   echo "$1" >&2
@@ -69,11 +104,9 @@ for ending in TERM KILL; do
     if [ -n "$capture_dir" ]; then
       mkdir -p "$capture_dir"
       sleep 1
-      if screencapture -x "$capture_dir/menu-bar.png" 2>/dev/null; then
-        echo "Captured the screen into $capture_dir/menu-bar.png."
-      else
-        echo "macOS refused a screen capture to this process."
-      fi
+      capture menu-bar.png
+      capture_menu_open
+      capture_dark_menu_bar
     fi
   fi
   echo "App $app_pid is running core $(pgrep -x cc-core). Sending the app SIG$ending."
