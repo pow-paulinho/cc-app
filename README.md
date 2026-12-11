@@ -103,6 +103,30 @@ build the way a person will meet it, use Open Anyway: `xattr -dr` also takes the
 flag off the core inside the app. Signing with a Developer ID and notarizing come
 with CC-3.
 
+## The core's protocol
+
+[`core/PROTOCOL.md`](core/PROTOCOL.md) is the contract between the app and its core
+(CC-2): JSON lines with request ids, typed errors, a version the app names at `hello`,
+and one fixture per message type in `core/protocol/fixtures/`. The tests on both sides
+decode every fixture, encode it again, and fail on a field they do not know.
+
+- The app hands the core every paired board, with its key, in `boards.set`: the first
+  request each core gets, and again after every restart. The core keeps keys in memory
+  only, and never logs or echoes one.
+- The core reads a board with GETs only, sends `cc-protocol: 1`, follows no redirect,
+  and makes at most 60 calls a minute to each board. A 401 marks the board not paired,
+  a 429 pauses it for at least a minute, and an HTML page, a redirect or an answer
+  without the `cc-protocol` header means something stands in front of the board.
+- `CoreSupervisor` keeps the core running. A core that dies is started again, at most
+  three times a minute; after that the app stops trying and shows why.
+
+To ask CC's service, through the core, what it says of itself (the core answers once
+the board has, so its input stays open a moment):
+
+```bash
+{ echo '{"id":1,"method":"service.health","params":{"base":"https://dash.commitcycle.com"}}'; sleep 5; } | core/dist/cc-core
+```
+
 ## Rules this code keeps
 
 - The core never inherits the app's environment. A bun executable becomes the bun
@@ -114,7 +138,13 @@ with CC-3.
   trusting the core and ends it. An answer of the wrong shape fails only its own
   request, and a late or repeated answer is dropped. This catches a takeover that
   speaks out of turn, but it cannot tell a forged answer from a real one: the
-  environment filter is what keeps other code out.
+  environment filter is what keeps other code out. The core, for its part, writes
+  nothing that answers no request: a line it cannot answer (not JSON, or without a
+  usable id) gets no answer, only a note on stderr.
+- The app reaches CC only through its core, and opens console pages with
+  `NSWorkspace`. CI fails if any source under `app/Sources`, in any target, imports
+  `Network` or uses `URLSession`, `NSURLConnection` or CFNetwork:
+  `tools/guards/no-network-in-app/check.sh`.
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.

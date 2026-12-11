@@ -1,0 +1,1 @@
+{"id":3,"result":{"boards":[{"board":"pow/cc-app","base":"https://dash.commitcycle.com","status":"paused","message":"pow/cc-app is rate limited; reading it again in 60 s.","until":"2026-12-11T18:41:00.000Z","checked_at":"2026-12-11T18:40:00.000Z","last_ok_at":"2026-12-11T18:39:00.000Z"}]}}

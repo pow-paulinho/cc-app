@@ -1,0 +1,116 @@
+// The boards this core reads, with their keys, held in memory only.
+//
+// The app hands them over in boards.set, at start and after every restart of the
+// core, and nothing else gives the core a key: it reads no file, no environment
+// variable and no keychain. What the core learns of each board (its status, when
+// it was last read) is kept beside the key, and the key never leaves this module
+// except in the Authorization header of a GET to that board.
+
+import type { Runtime } from "../runtime/index.ts";
+import type { BoardStateMessage, BoardStatus } from "../protocol/messages.ts";
+import { type BoardClient, type BoardCredential, type GetResult, isBase, isBoardName, origin } from "./client.ts";
+
+type Entry = {
+  credential: BoardCredential;
+  status: BoardStatus;
+  message?: string;
+  until?: number;
+  checkedAt?: number;
+  lastOkAt?: number;
+};
+
+export const boardIdOf = (credential: { tenant: string; repo: string }) => `${credential.tenant}/${credential.repo}`;
+
+/** Why a set of boards cannot be held, or null when it can. */
+export function invalidBoards(boards: BoardCredential[]): string | null {
+  const seen = new Set<string>();
+  for (const [index, board] of boards.entries()) {
+    if (!isBoardName(board.tenant, board.repo)) return `$.params.boards[${index}] is not a board this core can read`;
+    if (!isBase(board.base)) return `$.params.boards[${index}].base must be https, or http on this machine`;
+    const id = boardIdOf(board);
+    if (seen.has(id)) return `$.params.boards[${index}] names ${id} twice`;
+    seen.add(id);
+  }
+  return null;
+}
+
+export class Registry {
+  private entries = new Map<string, Entry>();
+
+  constructor(
+    private readonly client: BoardClient,
+    private readonly runtime: Runtime,
+  ) {}
+
+  /**
+   * Holds exactly these boards from now on. A board whose base and key are unchanged
+   * keeps what the core learned of it; any other starts unchecked, and the client
+   * forgets it, so a board that stopped accepting an old key is read with the new one.
+   */
+  set(boards: BoardCredential[]): void {
+    const next = new Map<string, Entry>();
+    for (const credential of boards) {
+      const id = boardIdOf(credential);
+      const held = this.entries.get(id);
+      const same =
+        held !== undefined &&
+        held.credential.key === credential.key &&
+        origin(held.credential.base) === origin(credential.base);
+      if (held && same) {
+        next.set(id, held);
+      } else {
+        this.client.forget(id);
+        next.set(id, { credential: { ...credential, base: origin(credential.base) }, status: "unchecked" });
+      }
+    }
+    for (const id of this.entries.keys()) {
+      if (!next.has(id)) this.client.forget(id);
+    }
+    this.entries = next;
+  }
+
+  credential(id: string): BoardCredential | undefined {
+    return this.entries.get(id)?.credential;
+  }
+
+  /** Updates a board's status from a read of it. A refusal of this core's own budget changes nothing. */
+  record(id: string, result: GetResult): void {
+    const entry = this.entries.get(id);
+    if (!entry || result.kind === "over_budget") return;
+    const now = this.runtime.now();
+    entry.checkedAt = now;
+    entry.until = undefined;
+    entry.message = undefined;
+    switch (result.kind) {
+      case "ok":
+      case "not_found":
+        entry.status = "ok";
+        entry.lastOkAt = now;
+        return;
+      case "paused":
+        entry.status = "paused";
+        entry.until = result.until;
+        entry.message = result.message;
+        return;
+      default:
+        entry.status = result.kind;
+        entry.message = result.message;
+    }
+  }
+
+  state(id: string): BoardStateMessage | undefined {
+    const entry = this.entries.get(id);
+    if (!entry) return undefined;
+    const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString());
+    const state: BoardStateMessage = { board: id, base: entry.credential.base, status: entry.status };
+    if (entry.message !== undefined) state.message = entry.message.slice(0, 500);
+    if (entry.until !== undefined) state.until = iso(entry.until);
+    if (entry.checkedAt !== undefined) state.checked_at = iso(entry.checkedAt);
+    if (entry.lastOkAt !== undefined) state.last_ok_at = iso(entry.lastOkAt);
+    return state;
+  }
+
+  states(): BoardStateMessage[] {
+    return [...this.entries.keys()].sort().flatMap((id) => this.state(id) ?? []);
+  }
+}

@@ -60,6 +60,7 @@ public final class CoreProcess: @unchecked Sendable {
     private var conversationOver = false
     private var violation: String?
     private var stderrTail = Data()
+    private var errorOutputClosed = false
 
     /// A core that will start with the app's environment, filtered by ``CoreEnvironment``.
     public convenience init(
@@ -133,6 +134,7 @@ public final class CoreProcess: @unchecked Sendable {
             let bytes = handle.availableData
             if bytes.isEmpty {
                 handle.readabilityHandler = nil
+                self?.errorOutputDidClose()
             } else {
                 self?.keepStandardError(bytes)
             }
@@ -144,18 +146,67 @@ public final class CoreProcess: @unchecked Sendable {
         started = true
     }
 
-    /// Asks the core who it is. `timeout` counts from when the request has been written,
-    /// which happens off the caller's actor (see ``request(_:id:timeout:)``).
+    /// Asks the core who it is, naming this app's protocol, which the core refuses if it
+    /// speaks another.
     @concurrent
     public func hello(timeout: Duration = .seconds(5)) async throws -> HelloResult {
+        try await call(Hello.self, Hello.Params(), timeout: timeout)
+    }
+
+    /// How much longer than the time a request states the app waits for its answer. The
+    /// core's deadline starts when it reads the line, a little after the app wrote it, so
+    /// its own typed `timeout` comes first.
+    static let answerMargin: Duration = .seconds(1)
+
+    /// Sends one request and waits for its answer.
+    ///
+    /// The request states `timeout`, held between 100 ms and 60 s, and the core answers
+    /// with the error `timeout` when its work outlasts it. The app waits ``answerMargin``
+    /// longer, counted from when the request has been written, which happens off the
+    /// caller's actor (see ``request(_:id:timeout:)``), then fails with
+    /// ``Failure/timedOut``. An error answer throws ``Failure/refused(_:)``; an answer of
+    /// the wrong shape, or with a field this app does not know, fails this request alone
+    /// with ``Failure/unexpectedOutput(_:)``.
+    @concurrent
+    public func call<Method: CoreMethod>(
+        _ method: Method.Type, _ params: Method.Params?, timeout: Duration = .seconds(10)
+    ) async throws -> Method.Result {
+        let milliseconds = Self.milliseconds(timeout)
         let id = nextId()
-        let line = try await request(CoreMessages.encode(HelloRequest(id: id)), id: id, timeout: timeout)
-        guard let answer = try? JSONDecoder().decode(HelloAnswer.self, from: line) else {
+        let request = CoreRequest<Method>(id: id, params: params, timeoutMs: milliseconds)
+        let line = try await self.request(
+            CoreMessages.encode(request), id: id, timeout: .milliseconds(milliseconds) + Self.answerMargin)
+        do {
+            return try CoreMessages.result(of: method, from: line)
+        } catch let refusal as CoreError {
+            throw Failure.refused(refusal)
+        } catch {
             throw Failure.unexpectedOutput(String(decoding: line.prefix(200), as: UTF8.self))
         }
-        if let result = answer.result { return result }
-        if let error = answer.error { throw Failure.refused(error) }
-        throw Failure.unexpectedOutput(String(decoding: line.prefix(200), as: UTF8.self))
+    }
+
+    /// A duration as the whole milliseconds a request may state: 100 to 60,000.
+    static func milliseconds(_ duration: Duration) -> Int {
+        let (seconds, attoseconds) = duration.components
+        let milliseconds = seconds * 1000 + attoseconds / 1_000_000_000_000_000
+        return Int(min(max(milliseconds, 100), 60_000))
+    }
+
+    /// What the core wrote to stderr before it exited. Waits up to `limit` for its stderr
+    /// to close, as it does when the core exits, so that a line written just before the
+    /// exit is not missed. Machine keys and pairing tokens are cut out.
+    public func standardErrorAtExit(within limit: Duration = .milliseconds(250)) async -> String {
+        let deadline = ContinuousClock.now + limit
+        while !isErrorOutputClosed, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return CoreMessages.redacted(standardErrorTail)
+    }
+
+    private var isErrorOutputClosed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return errorOutputClosed
     }
 
     /// Closes the core's stdin. The core exits when it reads the end of its input.
@@ -275,7 +326,7 @@ public final class CoreProcess: @unchecked Sendable {
     /// actor), and `timeout` starts once the write returns: a line bigger than the pipe
     /// holds, sent to a core that does not read, holds that pool thread, and the
     /// caller's await, until the core, or a process that shares its input, reads or
-    /// closes it. The app's only request so far is one hello, which fits.
+    /// closes it. The app's requests are a few hundred bytes, and a pipe holds 64 KB.
     @concurrent
     func request(_ line: Data, id: Int, timeout: Duration) async throws -> Data {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, any Error>) in
@@ -373,6 +424,12 @@ public final class CoreProcess: @unchecked Sendable {
         if stderrTail.count > 4096 {
             stderrTail = Data(stderrTail.suffix(4096))
         }
+    }
+
+    private func errorOutputDidClose() {
+        lock.lock()
+        errorOutputClosed = true
+        lock.unlock()
     }
 
     private func outputDidClose() {

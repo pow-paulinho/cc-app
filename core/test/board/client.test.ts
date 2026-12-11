@@ -1,0 +1,200 @@
+// The board client against the stub board: every answer the board can give maps to
+// a typed result, and the client only ever reads.
+
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { BoardClient, type BoardCredential, boardUrl, isBase, isBoardName } from "../../src/board/client.ts";
+import { type Runtime, sleep } from "../../src/runtime/index.ts";
+import { startStubBoard } from "../stub-board.ts";
+
+const KEY = "ccm_stub0123456789abcdef";
+const stub = startStubBoard({ "pow/cc-app": KEY });
+afterAll(() => stub.stop());
+
+/** A runtime on the real network (the stub's loopback) with a clock the test moves. */
+function testRuntime() {
+  let now = Date.parse("2026-12-11T18:00:00Z");
+  const runtime: Runtime = {
+    fetch: (url, init) => fetch(url, init),
+    now: () => now,
+    sleep: (ms, signal) => sleep(Math.min(ms, 5), signal),
+    log: () => {},
+  };
+  return { runtime, advance: (ms: number) => (now += ms) };
+}
+
+const board: BoardCredential = { tenant: "pow", repo: "cc-app", base: stub.base, key: KEY };
+const signal = () => new AbortController().signal;
+let client: BoardClient;
+let clock: ReturnType<typeof testRuntime>;
+
+beforeEach(() => {
+  clock = testRuntime();
+  client = new BoardClient(clock.runtime, { retryDelaysMs: [250, 1000] });
+});
+
+const requestsTo = (path: string) => stub.requests.filter((r) => r.path === path).length;
+
+describe("each answer the board gives maps to a typed result", () => {
+  test("200 is ok, with the body", async () => {
+    expect(await client.get(board, "mode", signal())).toEqual({
+      kind: "ok",
+      http: 200,
+      body: { mode: "memory", chosen: false },
+    });
+  });
+
+  test("400 is rejected, with the board's words", async () => {
+    stub.next("/v1/pow/cc-app/tasks", { status: 400, body: { error: "Unknown filter." } });
+    expect(await client.get(board, "tasks?state=nope", signal())).toEqual({
+      kind: "rejected",
+      http: 400,
+      message: "Unknown filter.",
+    });
+  });
+
+  test("401 is not paired any more, and the board is not called again until the key changes", async () => {
+    const wrong = { ...board, key: "ccm_notthekey00000000" };
+    const before = stub.requests.length;
+    expect((await client.get(wrong, "mode", signal())).kind).toBe("not_paired");
+    expect((await client.get(wrong, "mode", signal())).kind).toBe("not_paired");
+    expect(stub.requests.length - before).toBe(1);
+    client.forget("pow/cc-app");
+    expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+  });
+
+  test('404 "No such board." is the wrong board', async () => {
+    const other = { ...board, repo: "other" };
+    expect(await client.get(other, "mode", signal())).toEqual({ kind: "wrong_board", message: "pow/other: No such board." });
+  });
+
+  test("404 {grant: null} is a normal answer, not an error", async () => {
+    stub.next("/v1/pow/cc-app/tasks/CC-9/grant", { status: 404, body: { grant: null } });
+    expect(await client.get(board, "tasks/CC-9/grant", signal())).toEqual({ kind: "ok", http: 404, body: { grant: null } });
+  });
+
+  test("another 404 is not found", async () => {
+    stub.next("/v1/pow/cc-app/tasks/CC-404", { status: 404, body: { error: "No such task." } });
+    expect(await client.get(board, "tasks/CC-404", signal())).toEqual({ kind: "not_found", message: "No such task." });
+  });
+
+  test("426 is too old", async () => {
+    stub.next("/v1/pow/cc-app/mode", { status: 426, body: { error: "Update the CLI." } });
+    expect(await client.get(board, "mode", signal())).toEqual({ kind: "too_old", message: "Update the CLI." });
+  });
+
+  test("429 pauses the board for a minute: nothing is sent until then", async () => {
+    stub.next("/v1/pow/cc-app/mode", {
+      status: 429,
+      body: { ok: false, failures: [{ field: "rate" }] },
+      headers: { "cc-rate": "limited" },
+    });
+    const first = await client.get(board, "mode", signal());
+    expect(first.kind).toBe("paused");
+    expect(first.kind === "paused" && first.until).toBe(clock.runtime.now() + 60_000);
+    const sent = requestsTo("/v1/pow/cc-app/mode");
+    clock.advance(59_000);
+    expect((await client.get(board, "mode", signal())).kind).toBe("paused");
+    expect(requestsTo("/v1/pow/cc-app/mode")).toBe(sent);
+    clock.advance(1_000);
+    expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+    expect(requestsTo("/v1/pow/cc-app/mode")).toBe(sent + 1);
+  });
+
+  test("a 5xx is retried twice, then reported unreachable", async () => {
+    for (let i = 0; i < 3; i++) stub.next("/v1/pow/cc-app/zones", { status: 503, text: "<html>Bad gateway</html>" });
+    const before = requestsTo("/v1/pow/cc-app/zones");
+    expect(await client.get(board, "zones", signal())).toEqual({
+      kind: "unreachable",
+      message: `${new URL(stub.base).host} answered 503.`,
+    });
+    expect(requestsTo("/v1/pow/cc-app/zones") - before).toBe(3);
+  });
+
+  test("a 5xx followed by an answer is the answer", async () => {
+    stub.next("/v1/pow/cc-app/mode", { status: 502, body: { error: "upstream" } });
+    expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+  });
+
+  test("no answer at all is unreachable, after the retries", async () => {
+    const closed = startStubBoard();
+    const base = closed.base;
+    closed.stop();
+    const result = await client.get({ ...board, base }, "mode", signal());
+    expect(result.kind).toBe("unreachable");
+  });
+
+  test("an HTML page, a redirect, or JSON without the cc-protocol header is outside the board's perimeter", async () => {
+    stub.next("/v1/pow/cc-app/mode", { text: "<!doctype html><p>Sign in with Cloudflare Access</p>" });
+    expect((await client.get(board, "mode", signal())).kind).toBe("outside_perimeter");
+    stub.next("/v1/pow/cc-app/mode", {
+      status: 302,
+      headers: { location: "https://example.cloudflareaccess.com/cdn-cgi/access/login" },
+      noProtocolHeader: true,
+    });
+    const redirect = await client.get(board, "mode", signal());
+    expect(redirect).toEqual({
+      kind: "outside_perimeter",
+      message: `${new URL(stub.base).host} redirected to example.cloudflareaccess.com: something stands in front of the board, such as a sign-in.`,
+    });
+    stub.next("/v1/pow/cc-app/mode", { body: { mode: "memory" }, noProtocolHeader: true });
+    expect((await client.get(board, "mode", signal())).kind).toBe("outside_perimeter");
+  });
+});
+
+describe("the client keeps far under the key's allowance", () => {
+  test("a board gets at most 60 requests in any minute; the 61st is refused without being sent", async () => {
+    const before = requestsTo("/v1/pow/cc-app/mode");
+    for (let i = 0; i < 60; i++) expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+    expect(await client.get(board, "mode", signal())).toEqual({
+      kind: "over_budget",
+      message: "This Mac already sent pow/cc-app 60 requests in the last minute.",
+    });
+    expect(requestsTo("/v1/pow/cc-app/mode") - before).toBe(60);
+    clock.advance(60_000);
+    expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+  });
+});
+
+describe("the client only reads", () => {
+  test("every request the stub received, in every test here, is a GET, and none reached /v1/mcp", () => {
+    expect(stub.requests.length).toBeGreaterThan(70);
+    for (const request of stub.requests) {
+      expect(request.method).toBe("GET");
+      expect(request.path.startsWith("/v1/mcp")).toBe(false);
+      expect(request.protocol).toBe("1");
+    }
+  });
+
+  test("no board name or path can reach the board's own routes", () => {
+    expect(isBoardName("mcp", "x")).toBe(false);
+    expect(isBoardName("pair", "x")).toBe(false);
+    expect(isBoardName("pow", "cc-app")).toBe(true);
+    expect(() => boardUrl({ ...board, tenant: "mcp" }, "mode")).toThrow();
+    expect(() => boardUrl(board, "../../mcp")).toThrow();
+    expect(() => boardUrl(board, "/v1/mcp")).toThrow();
+    expect(() => boardUrl(board, "tasks/../../x")).toThrow();
+    expect(boardUrl(board, "access-requests?state=pending")).toBe(`${stub.base}/v1/pow/cc-app/access-requests?state=pending`);
+  });
+
+  test("a key travels only over https, or plain http on this machine's loopback", () => {
+    expect(isBase("https://dash.commitcycle.com")).toBe(true);
+    expect(isBase("http://127.0.0.1:8787")).toBe(true);
+    expect(isBase("http://dash.commitcycle.com")).toBe(false);
+    expect(isBase("https://user:pass@dash.commitcycle.com")).toBe(false);
+    expect(isBase("https://dash.commitcycle.com/v1/mcp")).toBe(false);
+  });
+});
+
+describe("health", () => {
+  test("reads /health without a key", async () => {
+    const result = await client.health(stub.base, signal());
+    expect(result.kind).toBe("ok");
+    expect(result.kind === "ok" && result.body.commit).toBe("21aeb122c7224b3545788a2e8585c7ab7e598898");
+    expect(stub.requests.at(-1)).toEqual({ method: "GET", path: "/health", authorized: false, protocol: "1" });
+  });
+
+  test("an HTML page in its place is outside the perimeter", async () => {
+    stub.next("/health", { text: "<!doctype html><p>Sign in</p>" });
+    expect((await client.health(stub.base, signal())).kind).toBe("outside_perimeter");
+  });
+});

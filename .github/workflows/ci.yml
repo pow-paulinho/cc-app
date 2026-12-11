@@ -79,6 +79,8 @@ jobs:
         run: |
           codesign --display --verbose=2 "build/CC for Mac.app/Contents/MacOS/cc-core"
           codesign --display --verbose=2 "build/CC for Mac.app"
+      - name: The app starts its core again when it dies, three times a minute, then says why
+        run: app/scripts/restart-smoke.sh "build/CC for Mac.app"
       - name: The signed core answers, and delivers every answer before it exits
         shell: bash
         run: |
@@ -101,3 +103,13 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+
+  guards:
+    name: The app reaches the network only through its core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The check refuses every planted case, in a target the app does not have yet
+        run: tools/guards/no-network-in-app/test.sh
+      - name: No source under app/Sources imports Network or uses URLSession, NSURLConnection or CFNetwork
+        run: tools/guards/no-network-in-app/check.sh
