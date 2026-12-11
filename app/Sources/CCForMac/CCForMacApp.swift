@@ -133,77 +133,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class CoreModel: ObservableObject {
     @Published private(set) var status = "Starting the core…"
-    /// The core's version, from its answer to hello, for as long as it runs.
+    /// The core's version, from its answer to hello, while a core that has answered runs.
     @Published private(set) var version: String?
 
-    private var process: CoreProcess?
-    private var stopping = false
-    /// Set by the exit task as soon as it hears the core has gone.
-    private var coreHasExited = false
+    private var supervisor: CoreSupervisor?
 
+    /// Starts the core through a supervisor, which hands it the boards before anything
+    /// else and starts it again if it stops, at most three times a minute.
     func start() {
-        guard process == nil else { return }
+        guard supervisor == nil else { return }
         guard let executable = Self.coreExecutable() else {
             status = "The core is missing from this build"
             log.error("no core to start")
             return
         }
-        let process = CoreProcess(executable: executable)
-        do {
-            try process.start()
-        } catch {
-            status = "The core did not start"
-            log.error("the core did not start: \(String(describing: error), privacy: .public)")
-            return
-        }
-        // Kept only once it runs, so that quitting never reports on a core that never started.
-        self.process = process
-        log.notice("core started, pid \(process.processIdentifier, privacy: .public)")
-        // Both tasks run on the main actor, and the exit task marks the core gone before
-        // anything else: so whichever of them runs last, a core that has gone is shown
-        // as stopped, whatever CoreProcess reports by then.
+        // No board is paired yet: pairing is a task of its own, and its keys will come
+        // from the Keychain here, each time a core starts.
+        let supervisor = CoreSupervisor(executable: executable) { [] }
+        self.supervisor = supervisor
         Task {
-            do {
-                // Generous: a first launch can be slow while the system checks the core.
-                let hello = try await process.hello(timeout: .seconds(15))
-                log.notice("core answered: \(hello.name, privacy: .public) \(hello.version, privacy: .public), protocol \(hello.protocol, privacy: .public)")
-                guard !coreHasExited else { return }
-                version = hello.version
-                if hello.protocol == appProtocolVersion {
-                    status = "\(hello.name) \(hello.version)"
-                } else {
-                    status = "\(hello.name) \(hello.version) speaks protocol \(hello.protocol), this app \(appProtocolVersion)"
-                }
-            } catch {
-                guard !stopping else { return }
-                log.error("the core did not answer: \(String(describing: error), privacy: .public)")
-                guard !coreHasExited else { return }
-                status = "The core did not answer"
+            for await state in supervisor.states {
+                show(state)
             }
         }
         Task {
-            let exitStatus = await process.exited()
-            coreHasExited = true
-            guard !stopping else { return }
+            await supervisor.start()
+        }
+    }
+
+    private func show(_ state: CoreSupervisor.State) {
+        switch state {
+        case .notStarted, .stopped:
             version = nil
-            status = "The core stopped (status \(exitStatus))"
-            log.error("the core stopped while the app runs, status \(exitStatus, privacy: .public)")
+        case .starting(let restart):
+            version = nil
+            status = "Starting the core…"
+            if restart > 0 {
+                log.error("the core stopped while the app runs: starting it again, restart \(restart, privacy: .public) in the last minute")
+            }
+        case .ready(let hello):
+            version = hello.version
+            status = "\(hello.name) \(hello.version)"
+            log.notice("core answered: \(hello.name, privacy: .public) \(hello.version, privacy: .public), protocol \(hello.protocol, privacy: .public)")
+        case .failed(let reason):
+            version = nil
+            status = reason
+            // The reason is the supervisor's own words, with the core's last stderr line
+            // stripped of any key.
+            log.error("the core failed: \(reason, privacy: .public)")
         }
     }
 
     /// Closes the core's input and waits up to a second for it to exit; past that, ends it.
+    /// No core starts after this.
     func stopBeforeExit() {
-        stopping = true
-        guard let process else { return }
-        if process.stopAndWait(timeout: .seconds(1)) {
-            // Foundation can report the exit a moment before the status is set: wait a
-            // little for it, so the line says how the core ended.
-            let deadline = ContinuousClock.now + .milliseconds(100)
-            while process.terminationStatus == nil, ContinuousClock.now < deadline {
-                Thread.sleep(forTimeInterval: 0.001)
-            }
-            let exitStatus = process.terminationStatus.map { "\($0)" } ?? "not reported yet"
-            log.notice("core stopped before the app exits, status \(exitStatus, privacy: .public)")
+        guard let supervisor else { return }
+        if supervisor.stopAndWait(timeout: .seconds(1)) {
+            log.notice("core stopped before the app exits")
         } else {
             log.notice("core still running a second after the app stopped it: ended with SIGKILL")
         }

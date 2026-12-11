@@ -6,18 +6,35 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
-import { answer, NAME, PROTOCOL, VERSION } from "../src/protocol.ts";
+import { BoardClient } from "../src/board/client.ts";
+import { Registry } from "../src/board/registry.ts";
+import { Core, NAME, VERSION } from "../src/protocol/dispatch.ts";
+import { PROTOCOL } from "../src/protocol/messages.ts";
+import type { Runtime } from "../src/runtime/index.ts";
+
+/** A core with no network: these tests only send it lines that need none. */
+function offlineCore(logged: string[] = []): Core {
+  const runtime: Runtime = {
+    fetch: () => Promise.reject(new Error("no network in this test")),
+    now: () => Date.now(),
+    sleep: (ms) => Bun.sleep(ms),
+    log: (message) => logged.push(message),
+  };
+  const client = new BoardClient(runtime);
+  return new Core(runtime, client, new Registry(client, runtime));
+}
+const answer = (line: string) => offlineCore().handle(line);
 
 const CORE_DIR = join(import.meta.dir, "..");
 const COMPILED = process.env.CC_CORE_BIN;
 
 describe("answer", () => {
-  test("hello returns the core's name, version and protocol, and echoes the id", () => {
-    expect(answer('{"id":1,"method":"hello"}')).toEqual({
+  test("hello returns the core's name, version and protocol, and echoes the id", async () => {
+    expect(await answer('{"id":1,"method":"hello"}')).toEqual({
       id: 1,
       result: { name: "cc-core", version: pkg.version, protocol: 1 },
     });
-    expect(answer('{"id":"a-7","method":"hello"}')).toMatchObject({ id: "a-7" });
+    expect(await answer('{"id":"a-7","method":"hello"}')).toMatchObject({ id: "a-7" });
   });
 
   test("the version is the package's", () => {
@@ -26,24 +43,24 @@ describe("answer", () => {
     expect(PROTOCOL).toBe(1);
   });
 
-  test("a blank line is not a request", () => {
-    expect(answer("")).toBeNull();
-    expect(answer("   ")).toBeNull();
+  test("a blank line is not a request", async () => {
+    expect(await answer("")).toBeNull();
+    expect(await answer("   ")).toBeNull();
   });
 
-  test("a method that is not a string is malformed, however deep it is nested", () => {
-    expect(answer('{"id":4}')).toMatchObject({ id: 4, error: { code: "malformed" } });
-    expect(answer('{"id":5,"method":{"name":"hello"}}')).toMatchObject({ id: 5, error: { code: "malformed" } });
+  test("a method that is not a string is malformed, however deep it is nested", async () => {
+    expect(await answer('{"id":4}')).toMatchObject({ id: 4, error: { code: "malformed" } });
+    expect(await answer('{"id":5,"method":{"name":"hello"}}')).toMatchObject({ id: 5, error: { code: "malformed" } });
     const deep = "[".repeat(100_000) + "]".repeat(100_000);
-    expect(answer(`{"id":6,"method":${deep}}`)).toMatchObject({ id: 6, error: { code: "malformed" } });
+    expect(await answer(`{"id":6,"method":${deep}}`)).toMatchObject({ id: 6, error: { code: "malformed" } });
   });
 
-  test("an unknown method is named in the error, cut short when it is long", () => {
-    expect(answer('{"id":7,"method":"nope"}')).toEqual({
+  test("an unknown method is named in the error, cut short when it is long", async () => {
+    expect(await answer('{"id":7,"method":"nope"}')).toEqual({
       id: 7,
       error: { code: "unknown_method", message: 'This core does not know the method "nope".' },
     });
-    const long = answer(JSON.stringify({ id: 8, method: "x".repeat(10_000) }));
+    const long = await answer(JSON.stringify({ id: 8, method: "x".repeat(10_000) }));
     expect(long).toMatchObject({ id: 8, error: { code: "unknown_method" } });
     expect(JSON.stringify(long).length).toBeLessThan(300);
   });
@@ -109,6 +126,17 @@ describe(COMPILED ? `the compiled core (${COMPILED})` : "the core run from sourc
       result: { name: "cc-core", version: pkg.version, protocol: 1 },
     });
     await core.stdin.end();
+    await core.exited;
+  });
+
+  test("ends a line only at a newline: a carriage return inside one is JSON's whitespace", async () => {
+    const core = startCore();
+    core.stdin.write('{"id":1,\r"method":"hello"}\r\n{"id":2,"method":"hello"}');
+    await core.stdin.flush();
+    await core.stdin.end();
+    // The second request has no newline after it: the end of stdin ends it.
+    const lines = await readLines(core.stdout, 2);
+    expect(lines.map((line) => JSON.parse(line).id)).toEqual([1, 2]);
     await core.exited;
   });
 
