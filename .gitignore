@@ -1,0 +1,18 @@
+# One machine's own: the active task, CC's runtime state (the task's grant
+# included), agent worktrees and local settings. Never committed.
+CLAUDE.local.md
+.zones/state/
+.claude/worktrees/
+.claude/settings.local.json
+
+# Build output.
+core/node_modules/
+core/dist/
+app/.build/
+app/.swiftpm/
+app/build/
+.swiftpm/
+*.zip
+*.tar
+
+.DS_Store

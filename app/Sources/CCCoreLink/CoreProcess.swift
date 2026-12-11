@@ -1,0 +1,338 @@
+import Foundation
+
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+/// The core, as a child process of the app.
+///
+/// Started with an allowlisted environment (``CoreEnvironment``), spoken to in
+/// JSON lines over its stdin and stdout, and ended by closing its stdin: the core
+/// exits when its input ends. The system closes that pipe when the app exits or
+/// dies, so the core does not outlive the app.
+///
+/// The core writes nothing to stdout but answers. A line there that is not a JSON
+/// object means something else is speaking through the core: every pending
+/// request fails, every later request fails too, and the core is ended.
+public final class CoreProcess: @unchecked Sendable {
+    public enum Failure: Error, Equatable, Sendable {
+        case alreadyStarted
+        case notStarted
+        /// The app closed the core's input with ``stop()``.
+        case stopped
+        /// The core exited, with this status, before it answered.
+        case ended(status: Int32)
+        case timedOut
+        /// The core's stdout carried something that is not an answer.
+        case unexpectedOutput(String)
+        /// The core answered with an error.
+        case refused(CoreError)
+    }
+
+    public let executable: URL
+    let environment: [String: String]
+    let workingDirectory: URL
+
+    private let process = Process()
+    private let stdinPipe = Pipe()
+    private let stdoutPipe = Pipe()
+    private let stderrPipe = Pipe()
+    private let writeLock = NSLock()
+    /// Read and written under `writeLock`: once the input is closed, nothing more is written to it.
+    private var inputClosed = false
+
+    // Everything below is read and written under `lock`.
+    private let lock = NSLock()
+    private var framer = LineFramer()
+    private var waiting: [Int: CheckedContinuation<Data, any Error>] = [:]
+    private var exitWaiters: [CheckedContinuation<Int32, Never>] = []
+    private var lastId = 0
+    private var started = false
+    private var stopped = false
+    private var outputClosed = false
+    private var exitStatus: Int32?
+    private var conversationOver = false
+    private var violation: String?
+    private var stderrTail = Data()
+
+    /// A core that will start with the app's environment, filtered by ``CoreEnvironment``.
+    public convenience init(
+        executable: URL,
+        appEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        workingDirectory: URL = URL(fileURLWithPath: "/")
+    ) {
+        self.init(
+            executable: executable,
+            environment: CoreEnvironment.filtered(appEnvironment),
+            workingDirectory: workingDirectory
+        )
+    }
+
+    /// A core that will start with exactly `environment`. Tests use it to show what the filter prevents.
+    init(executable: URL, environment: [String: String], workingDirectory: URL) {
+        self.executable = executable
+        self.environment = environment
+        self.workingDirectory = workingDirectory
+    }
+
+    deinit {
+        stdoutPipe.fileHandleForReading.readabilityHandler = nil
+        stderrPipe.fileHandleForReading.readabilityHandler = nil
+    }
+
+    public var processIdentifier: Int32 { process.processIdentifier }
+
+    public var isRunning: Bool { process.isRunning }
+
+    /// The core's exit status, once it has exited.
+    public var terminationStatus: Int32? {
+        lock.lock()
+        defer { lock.unlock() }
+        return exitStatus
+    }
+
+    /// The last few kilobytes the core wrote to stderr, for a message when it fails.
+    public var standardErrorTail: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return String(decoding: stderrTail, as: UTF8.self)
+    }
+
+    public func start() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !started else { throw Failure.alreadyStarted }
+
+        // A write to a core that has just exited must fail, not end the app.
+        signal(SIGPIPE, SIG_IGN)
+
+        process.executableURL = executable
+        process.arguments = []
+        process.environment = environment
+        process.currentDirectoryURL = workingDirectory
+        process.standardInput = stdinPipe
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let bytes = handle.availableData
+            if bytes.isEmpty {
+                handle.readabilityHandler = nil
+                self?.outputDidClose()
+            } else {
+                self?.received(bytes)
+            }
+        }
+        stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let bytes = handle.availableData
+            if bytes.isEmpty {
+                handle.readabilityHandler = nil
+            } else {
+                self?.keepStandardError(bytes)
+            }
+        }
+        process.terminationHandler = { [weak self] process in
+            self?.processDidExit(status: process.terminationStatus)
+        }
+        try process.run()
+        started = true
+    }
+
+    /// Asks the core who it is.
+    public func hello(timeout: Duration = .seconds(5)) async throws -> HelloResult {
+        let id = nextId()
+        let line = try await request(CoreMessages.encode(HelloRequest(id: id)), id: id, timeout: timeout)
+        guard let answer = try? JSONDecoder().decode(HelloAnswer.self, from: line) else {
+            throw Failure.unexpectedOutput(String(decoding: line.prefix(200), as: UTF8.self))
+        }
+        if let result = answer.result { return result }
+        if let error = answer.error { throw Failure.refused(error) }
+        throw Failure.unexpectedOutput(String(decoding: line.prefix(200), as: UTF8.self))
+    }
+
+    /// Closes the core's stdin. The core exits when it reads the end of its input.
+    public func stop() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+        writeLock.lock()
+        if !inputClosed {
+            inputClosed = true
+            try? stdinPipe.fileHandleForWriting.close()
+        }
+        writeLock.unlock()
+    }
+
+    /// Sends the core SIGTERM, for a core that did not exit when its input closed.
+    public func terminate() {
+        if process.isRunning { process.terminate() }
+    }
+
+    /// Waits for the core to exit, up to `timeout`. Returns whether it did.
+    public func waitForExit(timeout: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while terminationStatus == nil {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    /// Waits until the core exits, and returns its status. Call it after ``start()``.
+    public func exited() async -> Int32 {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Int32, Never>) in
+            lock.lock()
+            if let exitStatus {
+                lock.unlock()
+                continuation.resume(returning: exitStatus)
+                return
+            }
+            exitWaiters.append(continuation)
+            lock.unlock()
+        }
+    }
+
+    // MARK: - Requests and answers
+
+    private func nextId() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        lastId += 1
+        return lastId
+    }
+
+    private func request(_ line: Data, id: Int, timeout: Duration) async throws -> Data {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, any Error>) in
+            lock.lock()
+            let refusal: Failure?
+            if !started {
+                refusal = .notStarted
+            } else if let violation {
+                refusal = .unexpectedOutput(violation)
+            } else if conversationOver, let exitStatus {
+                refusal = .ended(status: exitStatus)
+            } else if stopped {
+                refusal = .stopped
+            } else {
+                refusal = nil
+                waiting[id] = continuation
+            }
+            lock.unlock()
+            if let refusal {
+                continuation.resume(throwing: refusal)
+                return
+            }
+
+            // A write fails when the core has exited or closed its input. Its exit,
+            // or the timeout, then answers for this request.
+            writeLock.lock()
+            if !inputClosed {
+                try? stdinPipe.fileHandleForWriting.write(contentsOf: line)
+            }
+            writeLock.unlock()
+
+            Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                self?.fail(id, with: .timedOut)
+            }
+        }
+    }
+
+    private func fail(_ id: Int, with failure: Failure) {
+        lock.lock()
+        let continuation = waiting.removeValue(forKey: id)
+        lock.unlock()
+        continuation?.resume(throwing: failure)
+    }
+
+    private func received(_ bytes: Data) {
+        var resumes: [(CheckedContinuation<Data, any Error>, Result<Data, any Error>)] = []
+        var foreign = false
+        lock.lock()
+        if violation == nil {
+            do {
+                for line in try framer.append(bytes) {
+                    guard let envelope = try? JSONDecoder().decode(Envelope.self, from: line) else {
+                        violation = String(decoding: line.prefix(200), as: UTF8.self)
+                        break
+                    }
+                    // An answer nobody waits for any more (its request timed out) is dropped.
+                    if let id = envelope.id, let continuation = waiting.removeValue(forKey: id) {
+                        resumes.append((continuation, .success(line)))
+                    }
+                }
+            } catch {
+                violation = "a line longer than \(framer.maxLineLength) bytes"
+            }
+            if let violation {
+                foreign = true
+                for continuation in waiting.values {
+                    resumes.append((continuation, .failure(Failure.unexpectedOutput(violation))))
+                }
+                waiting.removeAll()
+            }
+        }
+        lock.unlock()
+        for (continuation, result) in resumes {
+            continuation.resume(with: result)
+        }
+        if foreign {
+            // Whatever is speaking through the core is not the core: end it.
+            stop()
+            terminate()
+        }
+    }
+
+    private func keepStandardError(_ bytes: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        stderrTail.append(bytes)
+        if stderrTail.count > 4096 {
+            stderrTail = Data(stderrTail.suffix(4096))
+        }
+    }
+
+    private func outputDidClose() {
+        lock.lock()
+        outputClosed = true
+        lock.unlock()
+        failPendingIfEnded()
+    }
+
+    private func processDidExit(status: Int32) {
+        lock.lock()
+        exitStatus = status
+        let waiters = exitWaiters
+        exitWaiters.removeAll()
+        lock.unlock()
+        for waiter in waiters {
+            waiter.resume(returning: status)
+        }
+        failPendingIfEnded()
+        // Output ends when the core exits, so its last answers are read before the
+        // requests still waiting fail. If something else holds the pipe open, stop
+        // waiting for it shortly after.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            self?.failPendingIfEnded(evenIfOutputIsOpen: true)
+        }
+    }
+
+    /// Once the core has exited and its output has been read to the end, fails every request still waiting.
+    private func failPendingIfEnded(evenIfOutputIsOpen: Bool = false) {
+        lock.lock()
+        guard let status = exitStatus, outputClosed || evenIfOutputIsOpen else {
+            lock.unlock()
+            return
+        }
+        conversationOver = true
+        let pending = Array(waiting.values)
+        waiting.removeAll()
+        lock.unlock()
+        for continuation in pending {
+            continuation.resume(throwing: Failure.ended(status: status))
+        }
+    }
+}

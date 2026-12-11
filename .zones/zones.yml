@@ -1,0 +1,21 @@
+# CC zone map — the parts of this codebase that are dangerous to touch.
+# Everything not listed here is unprotected: no approval needed inside a task.
+#
+# None are agreed yet (CC-1), so the list is empty on purpose. Add a zone by
+# agreement, in a task of its own, and rescope the open tasks that touch it.
+
+version: 1
+
+config:
+  spike_env: local
+  spike_cleanup: null
+  spike_verify: null
+  extra_commands: []
+
+# Exempt from the "diff within declared zones" check: generated, not authored.
+generated:
+  - core/bun.lock
+  - app/Package.resolved
+  - "**/dist/**"
+
+zones: []
