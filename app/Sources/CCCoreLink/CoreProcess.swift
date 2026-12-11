@@ -13,9 +13,11 @@ import Glibc
 /// exits when its input ends. The system closes that pipe when the app exits or
 /// dies, so the core does not outlive the app.
 ///
-/// The core writes nothing to stdout but answers. A line there that is not a JSON
-/// object means something else is speaking through the core: every pending
-/// request fails, every later request fails too, and the core is ended.
+/// The core writes nothing to stdout but answers. A line there that answers no
+/// request the app sent (not JSON, no id, or an id the app never used) means
+/// something else is speaking through the core: every pending request fails,
+/// every later request fails too, and the core is ended. An answer of the wrong
+/// shape fails only its own request.
 public final class CoreProcess: @unchecked Sendable {
     public enum Failure: Error, Equatable, Sendable {
         case alreadyStarted
@@ -25,7 +27,8 @@ public final class CoreProcess: @unchecked Sendable {
         /// The core exited, with this status, before it answered.
         case ended(status: Int32)
         case timedOut
-        /// The core's stdout carried something that is not an answer.
+        /// The core's stdout carried a line that answers no request the app sent,
+        /// or an answer of the wrong shape.
         case unexpectedOutput(String)
         /// The core answered with an error.
         case refused(CoreError)
