@@ -163,6 +163,17 @@ private final class StopOutcome: @unchecked Sendable {
         await #expect(throws: CoreProcess.Failure.ended(status: 3)) { try await core.hello() }
     }
 
+    @Test func exitedReturnsTheStatusAndTerminationStatusHoldsIt() async throws {
+        // Coverage of exited() and its promise. Its ordering is kept by processDidExit,
+        // and a regression there would fail this only by chance: the app does not rely on it.
+        let core = CoreProcess(executable: try Fixtures.fakeCore("exit 3"))
+        try core.start()
+        #expect(await core.exited() == 3)
+        #expect(core.terminationStatus == 3)
+        // Asked again once the core has gone, it answers at once.
+        #expect(await core.exited() == 3)
+    }
+
     @Test func outputThatIsNotAnAnswerFailsTheRequestAndEndsTheCore() async throws {
         let core = CoreProcess(executable: try Fixtures.fakeCore("""
             echo 'Bun is a fast JavaScript runtime'
@@ -303,6 +314,34 @@ private final class StopOutcome: @unchecked Sendable {
         #expect(exited)
         #expect(await core.waitForExit(timeout: .seconds(1)))
         #expect(core.terminationStatus == 0)
+        _ = await request.value
+    }
+
+    @Test func stopAndWaitReportsACoreThatExitedWhileAProcessItLeftHoldsTheWrite() async throws {
+        // The stand-in reads one byte of a request too big for the pipe, leaves behind
+        // a process that holds its input for two seconds and never reads, and exits 0.
+        // The write stays blocked after the core has gone, and stopAndWait must report
+        // the exit at once, not wait for the write until its deadline and then try to
+        // end the core. The process left behind closes every inherited descriptor above
+        // 2 but its input: on Linux, Foundation hears of the exit only once nothing else
+        // holds the socket it watches.
+        let core = CoreProcess(executable: try Fixtures.fakeCore("""
+            dd bs=1 count=1 of=/dev/null 2>/dev/null
+            exec 3<&0
+            bash -c 'for f in /dev/fd/*; do n=${f##*/}; [ "$n" -gt 2 ] && eval "exec $n>&-"; done; exec sleep 2' <&3 >/dev/null 2>&1 &
+            exit 0
+            """))
+        try core.start()
+        defer { core.forceStop() }
+        let request = Task { try? await core.request(Fixtures.bigRequest, id: 1, timeout: .seconds(10)) }
+        #expect(await core.waitForExit(timeout: .seconds(3)))
+        #expect(core.terminationStatus == 0)
+
+        let outcome = await core.stopAndWaitOnAThreadOfItsOwn(timeout: .seconds(1), within: .seconds(3))
+        let (exited, took) = try #require(outcome, "stopAndWait was still waiting after three seconds")
+        #expect(exited)
+        #expect(took < .milliseconds(500))
+        // The write ends when the process left behind exits and its copy of the input closes.
         _ = await request.value
     }
 

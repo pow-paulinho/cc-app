@@ -144,7 +144,9 @@ public final class CoreProcess: @unchecked Sendable {
         started = true
     }
 
-    /// Asks the core who it is. `timeout` counts from when the request has been written.
+    /// Asks the core who it is. `timeout` counts from when the request has been written,
+    /// which happens off the caller's actor (see ``request(_:id:timeout:)``).
+    @concurrent
     public func hello(timeout: Duration = .seconds(5)) async throws -> HelloResult {
         let id = nextId()
         let line = try await request(CoreMessages.encode(HelloRequest(id: id)), id: id, timeout: timeout)
@@ -209,7 +211,8 @@ public final class CoreProcess: @unchecked Sendable {
     ///
     /// A write in progress holds the input, which closes only once the write is done.
     /// If the write is still under way at the deadline, the core is ended with its
-    /// input open, and the input closes with the app.
+    /// input open, and the input closes with the app. A core that has already exited
+    /// is reported at once, its input left to close with the app.
     @discardableResult
     public func stopAndWait(timeout: Duration) -> Bool {
         let deadline = ContinuousClock.now + timeout
@@ -217,7 +220,10 @@ public final class CoreProcess: @unchecked Sendable {
         // A core that does not read holds a write, and with it the input, forever: wait
         // for it only until the deadline. The lock is polled against that deadline, not
         // awaited until a date, since a date follows the wall clock, which can be set.
+        // A process that shares the core's input can hold the write after the core has
+        // exited, so each pass also looks for the exit.
         while !writeLock.try() {
+            if hasExited { return true }
             guard ContinuousClock.now < deadline else {
                 forceStop()
                 return false
@@ -227,14 +233,19 @@ public final class CoreProcess: @unchecked Sendable {
         closeInput()
         writeLock.unlock()
         while ContinuousClock.now < deadline {
-            if terminationStatus != nil || !process.isRunning { return true }
+            if hasExited { return true }
             Thread.sleep(forTimeInterval: 0.005)
         }
         forceStop()
         return false
     }
 
+    /// Whether the core has exited, or was never started. Foundation can report the
+    /// exit a moment before ``terminationStatus`` is set.
+    private var hasExited: Bool { terminationStatus != nil || !process.isRunning }
+
     /// Waits until the core exits, and returns its status. Call it after ``start()``.
+    /// Once this returns, ``terminationStatus`` holds the same status.
     public func exited() async -> Int32 {
         await withCheckedContinuation { (continuation: CheckedContinuation<Int32, Never>) in
             lock.lock()
@@ -259,10 +270,13 @@ public final class CoreProcess: @unchecked Sendable {
 
     /// Sends one request line and waits for the answer with the same id. Internal so tests can choose the id.
     ///
-    /// The line is written on the caller's thread, and `timeout` starts once the write
-    /// returns: a line bigger than the pipe holds, sent to a core that does not read,
-    /// holds the caller until the core reads or exits. The app's only request so far
-    /// is one hello, which fits.
+    /// The line is written synchronously inside this call, on the cooperative-pool
+    /// thread that runs it (it is `@concurrent`, so never on a MainActor caller's
+    /// actor), and `timeout` starts once the write returns: a line bigger than the pipe
+    /// holds, sent to a core that does not read, holds that pool thread, and the
+    /// caller's await, until the core, or a process that shares its input, reads or
+    /// closes it. The app's only request so far is one hello, which fits.
+    @concurrent
     func request(_ line: Data, id: Int, timeout: Duration) async throws -> Data {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, any Error>) in
             lock.lock()
@@ -369,6 +383,8 @@ public final class CoreProcess: @unchecked Sendable {
     }
 
     private func processDidExit(status: Int32) {
+        // The status is recorded before the waiters resume: that order is what lets
+        // exited() promise that terminationStatus is set once it returns.
         lock.lock()
         exitStatus = status
         let waiters = exitWaiters
