@@ -120,8 +120,16 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version && uname -m && sw_vers
-      - name: Test CCCoreLink against the real core, CCTokens, CCDesign with the vendored fonts, and CCForMacUI's windows, keys and pictures
-        run: CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" swift test --package-path app
+      - name: Test CCCoreLink against the real core, CCTokens, and CCDesign with the vendored fonts
+        shell: bash
+        run: |
+          CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" swift test --package-path app --skip CCForMacUITests 2>&1 | tee swift-test.log
+          # A test process can exit with status 0 before its run has ended: every run that
+          # started must say it ended, and passed.
+          started=$(grep -c "Test run started" swift-test.log || true)
+          ended=$(grep -cE "Test run with [0-9]+ tests? .*passed" swift-test.log || true)
+          echo "Swift Testing runs started: $started; ended and passed: $ended"
+          test "$started" -ge 1 && test "$started" -eq "$ended"
       - name: Build RenderScreens, which links no core
         run: swift build --package-path app --product RenderScreens
       - name: RenderScreens draws nothing when a face of Plus Jakarta Sans does not resolve, and names the face
@@ -217,6 +225,19 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+      # Last, in a test process of their own: these tests open windows and bring the app
+      # forward, which nothing else in the job should wait on or share a process with.
+      - name: Test CCForMacUI's windows, keys and pictures
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          swift test --package-path app --filter CCForMacUITests 2>&1 | tee ui-tests.log
+          # A test process can exit with status 0 before its run has ended: every run that
+          # started must say it ended, and passed.
+          started=$(grep -c "Test run started" ui-tests.log || true)
+          ended=$(grep -cE "Test run with [0-9]+ tests? .*passed" ui-tests.log || true)
+          echo "Swift Testing runs started: $started; ended and passed: $ended"
+          test "$started" -ge 1 && test "$started" -eq "$ended"
 
   guards:
     name: The app reaches the network only through its core

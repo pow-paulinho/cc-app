@@ -34,8 +34,20 @@ public enum CCScreenRenderer {
             {
                 application.sendEvent(event)
             }
+            takeUpStop()
             try? await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    /// Takes up a stop of the main run loop that was meant for a loop of AppKit's own that
+    /// has already returned, before the main actor hands the thread back to the loop below.
+    /// Where that loop is the async `main`'s, as in a test run, its return ends the process
+    /// with status 0, mid-run. True when there was one.
+    @discardableResult
+    public static func takeUpStop() -> Bool {
+        guard CFRunLoopRunInMode(.defaultMode, 0, true) == .stopped else { return false }
+        FileHandle.standardError.write(Data("CCScreenRenderer: took up a stop of the main run loop\n".utf8))
+        return true
     }
 
     /// Draws a window's content into a picture, at ``CCPicture/scale`` pixels a point, in

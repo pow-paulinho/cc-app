@@ -174,7 +174,9 @@ one state in its window instead and prints the window's number, which
 `tools/render/compare.sh` uses to capture the canary's live window with
 `screencapture -l` and put the capture beside its picture: a control the capture
 shows and the picture misses is one `cacheDisplay` did not draw. macOS asks the first
-time whether the terminal may record the screen.
+time whether the terminal may record the screen. `cacheDisplay` leaves out what
+AppKit draws in layers of its own and SwiftUI's blur: scroll bars that are always
+shown are missing from a picture, and a shadow is drawn without its blur.
 
 ```bash
 tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
@@ -185,14 +187,18 @@ artifact `screens`, kept for 14 days: download it from the run's page, under
 Artifacts, or with `gh run download <run id> --name screens`.
 
 `smoke.sh` opens and closes a window in the built app with signals: SIGUSR1 has the
-app open the catalog's first screen and SIGUSR2 close every window. The app answers
-them from the same user only, and they open nothing but what the catalog draws, with
-its fixture data.
+app open the catalog's first screen and SIGUSR2 close every window. Only a process of
+the same user, or root, can send them, and they open nothing but what the catalog
+draws, with its fixture data.
 
 The tests in `app/Tests/CCForMacUITests` open windows through the controller and
 check the activation policy, press Tab and Return in the canary's window, through
 `NSApp.sendEvent`, with a helper that reports which element has focus, and draw a
-state to check its picture.
+state to check its picture. CI runs them last, in a test process of their own:
+
+```bash
+swift test --package-path app --filter CCForMacUITests
+```
 
 ## Icons
 

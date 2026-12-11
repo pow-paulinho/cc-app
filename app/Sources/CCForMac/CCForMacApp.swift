@@ -91,8 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // smoke.sh's way to open and close a window in the built app: SIGUSR1 opens the
         // catalog's first screen and SIGUSR2 closes every window. Only a process of the
-        // same user can send them; they open what the catalog draws, with its fixture data,
-        // and nothing else. Before anything is logged, so a script that waits for the log
+        // same user, or root, can send them; they open what the catalog draws, with its
+        // fixture data, and nothing else. Before anything is logged, so a script that waits for the log
         // finds them answered.
         answer(SIGUSR1) { $0.openCatalogWindow() }
         answer(SIGUSR2) { $0.closeWindows() }

@@ -154,7 +154,9 @@ struct CCWeightSample: View {
                 Text("Plus Jakarta Sans \(face.weight)")
                     .font(Font(font as CTFont))
                     .foregroundStyle(CCColor.textPrimary)
-                Text("\(face.postScriptName) · \(face.fileName)").ccTextStyle(.small, color: CCColor.textSecondary)
+                // The name and the file on lines of their own: side by side they pass the column.
+                Text(face.postScriptName).ccTextStyle(.small, color: CCColor.textSecondary)
+                Text(face.fileName).ccTextStyle(.small, color: CCColor.textSecondary)
             } else {
                 Text("\(face.postScriptName) does not resolve").ccTextStyle(.body, color: CCColor.danger)
             }
@@ -228,7 +230,9 @@ struct CCRadiusSample: View {
     let token: CCLengthToken
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: CGFloat.cc(token))
+        // As CSS draws a radius larger than half the box: no larger than half its height,
+        // so radius-pill (9999) is a capsule. SwiftUI draws a larger one out of shape.
+        let shape = RoundedRectangle(cornerRadius: min(CGFloat.cc(token), CCSpace.space12 / 2)) // no-raw-values: half the tile's height, as CSS clamps it
         VStack(alignment: .leading, spacing: CCSpace.space2) {
             shape
                 .fill(CCColor.primarySoft)

@@ -44,13 +44,44 @@ struct WindowKeys {
     }
 
     /// Makes the window the key window, which key events go to, waiting up to `timeout`. The
-    /// controller has asked to bring the app forward; where the system has not, the older
-    /// call that insists does.
+    /// controller has asked the system to bring the app forward. Where the system keeps
+    /// another app in front, as on a CI runner, where Finder stays active, the older call
+    /// that insists does, and the thread stays in this process's own loops for a second
+    /// while AppKit brings the app forward, so that a stop it sends after its own loop has
+    /// returned is taken up there.
     func makeKey(within timeout: Duration = .seconds(5)) async -> Bool {
-        if await poll(within: timeout / 2, until: { window.isKeyWindow }) { return true }
+        if await poll(within: timeout / 2, until: { window.isKeyWindow }) {
+            report("key after the controller asked the system to bring the app forward")
+            return true
+        }
         NSApplication.shared.activate(ignoringOtherApps: true)
+        CCScreenRenderer.takeUpStop()
         window.makeKeyAndOrderFront(nil)
-        return await poll(within: timeout / 2, until: { window.isKeyWindow })
+        pump(for: .seconds(1))
+        let isKey = await poll(within: timeout / 2, until: { window.isKeyWindow })
+        report(isKey ? "key after activate(ignoringOtherApps:)" : "never key: \(diagnosis)")
+        return isKey
+    }
+
+    /// Hands AppKit's events on for a while without letting the main actor go: the run loop
+    /// runs only inside this call.
+    private func pump(for duration: Duration) {
+        let application = NSApplication.shared
+        let clock = ContinuousClock()
+        let end = clock.now.advanced(by: duration)
+        while clock.now < end {
+            if let event = application.nextEvent(
+                matching: .any, until: Date(timeIntervalSinceNow: 0.01), inMode: .default, dequeue: true)
+            {
+                application.sendEvent(event)
+            }
+            CCScreenRenderer.takeUpStop()
+        }
+    }
+
+    /// A line in the test log about how the window became key, for a run that needs reading.
+    private func report(_ line: String) {
+        FileHandle.standardError.write(Data("WindowKeys: \(window.title): \(line)\n".utf8))
     }
 
     /// The element that has focus: the window's first responder, or for text being edited,

@@ -6,10 +6,15 @@ import SwiftUI
 import Testing
 
 /// Windows opened through the controller, keys pressed in them, and pictures drawn of them.
-/// One at a time: they share the application, its activation policy and its key window.
-@MainActor @Suite(.serialized) struct WindowTests {
+/// One at a time: they share the application, its activation policy and its key window. A
+/// class, so that each test's end is marked as its start is.
+@MainActor @Suite(.serialized) final class WindowTests {
     init() {
         TestApplication.prepare()
+    }
+
+    deinit {
+        TestApplication.running = nil
     }
 
     @Test func aWindowMakesTheAppRegularUntilTheLastOneCloses() async throws {
@@ -110,16 +115,57 @@ import Testing
     }
 }
 
-/// The application, as a test process has it: AppKit's, without a run loop of its own.
+/// The application, as a test process has it: AppKit's, without a run loop of its own. Its
+/// main loop is the async `main`'s, and the process exits with status 0 if that loop
+/// returns or AppKit terminates it: the delegate refuses to terminate, ``CCScreenRenderer``
+/// takes up stray stops of the loop, and CI requires the run's summary line.
 @MainActor
 enum TestApplication {
     private static var prepared = false
+    private static let delegate = TestApplicationDelegate()
 
-    /// Makes the shared application and finishes launching it, once.
+    /// The window test that is running, if one is: named if the process exits during it.
+    nonisolated(unsafe) static var running: String?
+
+    /// Makes the shared application and finishes launching it, once, and marks the test
+    /// that runs from now on.
     static func prepare() {
+        running = Test.current?.name
         guard !prepared else { return }
         prepared = true
-        NSApplication.shared.finishLaunching()
+        atexit(reportExitDuringWindowTest)
+        let application = NSApplication.shared
+        application.delegate = delegate
+        application.finishLaunching()
+    }
+}
+
+/// Names the window test that was running, with the stack, when the process exits during one.
+private func reportExitDuringWindowTest() {
+    guard let test = TestApplication.running else { return }
+    let stack = Thread.callStackSymbols.joined(separator: "\n")
+    FileHandle.standardError.write(Data("CCForMacUITests: the process exits while \(test) runs:\n\(stack)\n".utf8))
+}
+
+/// Keeps a test process alive when AppKit is asked to quit it, and says who asked.
+@MainActor
+final class TestApplicationDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let stack = Thread.callStackSymbols.joined(separator: "\n")
+        FileHandle.standardError.write(Data("CCForMacUITests: AppKit was asked to quit the test process:\n\(stack)\n".utf8))
+        return .terminateCancel
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        false
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
     }
 }
 
