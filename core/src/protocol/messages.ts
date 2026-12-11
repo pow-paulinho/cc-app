@@ -3,7 +3,7 @@
 // both sides decode every fixture with these definitions and fail on a field they
 // do not know.
 
-import { anyOf, array, int, literal, object, str, type Schema } from "./schema.ts";
+import { anyOf, array, bool, int, literal, object, str, type Schema } from "./schema.ts";
 
 /** Bumped when a message changes shape. The app sends its own at hello. */
 export const PROTOCOL = 1;
@@ -36,6 +36,63 @@ export const BOARD_STATUSES = [
 ] as const;
 export type BoardStatus = (typeof BOARD_STATUSES)[number];
 
+/** A board's status in its view: the statuses above, and updating while a full read is under way. */
+export const VIEW_STATUSES = [...BOARD_STATUSES, "updating"] as const;
+export type ViewStatus = (typeof VIEW_STATUSES)[number];
+
+/** The most rows each list of a board's view holds; each list says how many it left out. */
+export const VIEW_ROWS = {
+  in_progress: 30,
+  in_review: 30,
+  todo: 30,
+  requests: 20,
+  zones: 30,
+  plans: 20,
+  /** The zones of one task's grant. */
+  grant_zones: 4,
+} as const;
+
+/** The most UTF-16 code units each text of a view holds, its ellipsis included. */
+export const VIEW_TEXT = {
+  /** Ids of tasks, requests, zones and plans, and a plan's item. */
+  id: 40,
+  /** A task's or a plan's title, and a plan's current phase. */
+  title: 120,
+  /** A task's non-goals, and a request's reason and alternative. */
+  long: 300,
+  /** Who asked for access, and a zone's owner. */
+  person: 100,
+  /** A zone's name. */
+  name: 60,
+} as const;
+
+/** The most bytes one board's view may encode to: a quarter of the app's 1 MiB line. */
+export const VIEW_MAX_BYTES = 256 * 1024;
+
+export const PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
+export const RISKS = ["high", "medium", "low"] as const;
+export const POLICIES = ["deny", "read-only", "open"] as const;
+export const PLAN_STATES = ["active", "draft", "closed"] as const;
+export const ACCESS_MODES = ["read", "write"] as const;
+/** A view's counts of tasks, one for each of the board's states. */
+export const STATE_COUNTS = ["triage", "todo", "in_progress", "in_review", "done", "canceled"] as const;
+/** The counts of a plan's summary, as the board gives them. */
+export const PLAN_COUNTS = [
+  "unfiled",
+  "open",
+  "in_progress",
+  "in_review",
+  "stale",
+  "declared",
+  "proved",
+  "items",
+  "unplanned",
+  "holds",
+  "proposals",
+] as const;
+/** What board.refresh did. */
+export const REFRESH_OUTCOMES = ["reading", "too_soon", "paused", "not_paired", "hidden"] as const;
+
 export const ERROR_CODES = [
   "malformed",
   "unknown_method",
@@ -62,6 +119,112 @@ const boardState = object(
   ["message", "until", "checked_at", "last_ok_at"],
 );
 
+const count = int({ min: 0, max: Number.MAX_SAFE_INTEGER });
+const revision = str({ max: 16, pattern: /^[0-9a-f]{16}$/ });
+const viewText = (max: number) => str({ max });
+const rows = (row: Schema, max: number): Schema => object({ rows: array(row, max), left_out: count });
+const counts = (keys: readonly string[]): Schema => object(Object.fromEntries(keys.map((key) => [key, count])));
+const mode = str({ values: ACCESS_MODES });
+
+/** What one board's view holds: PROTOCOL.md, "A board's view". */
+const boardView = object(
+  {
+    board: boardId,
+    status: str({ values: VIEW_STATUSES }),
+    message,
+    until: isoTime,
+    last_ok_at: isoTime,
+    counts: counts(STATE_COUNTS),
+    in_progress: rows(
+      object(
+        {
+          id: viewText(VIEW_TEXT.id),
+          title: viewText(VIEW_TEXT.title),
+          plan_id: viewText(VIEW_TEXT.id),
+          plan_item: viewText(VIEW_TEXT.id),
+          grant: anyOf(
+            object({ state: literal("unread") }),
+            object({ state: literal("none") }),
+            object(
+              {
+                state: literal("granted"),
+                expires: isoTime,
+                zones: rows(
+                  object({ id: viewText(VIEW_TEXT.id), mode, expires: isoTime }, ["expires"]),
+                  VIEW_ROWS.grant_zones,
+                ),
+              },
+              ["expires"],
+            ),
+          ),
+        },
+        ["plan_id", "plan_item"],
+      ),
+      VIEW_ROWS.in_progress,
+    ),
+    in_review: rows(
+      object({ id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), updated_at: isoTime }, ["updated_at"]),
+      VIEW_ROWS.in_review,
+    ),
+    todo: rows(
+      object(
+        {
+          id: viewText(VIEW_TEXT.id),
+          title: viewText(VIEW_TEXT.title),
+          priority: str({ values: PRIORITIES }),
+          created_at: isoTime,
+        },
+        ["created_at"],
+      ),
+      VIEW_ROWS.todo,
+    ),
+    requests: rows(
+      object(
+        {
+          id: viewText(VIEW_TEXT.id),
+          task_id: viewText(VIEW_TEXT.id),
+          task_title: viewText(VIEW_TEXT.title),
+          task_non_goals: viewText(VIEW_TEXT.long),
+          zone_id: viewText(VIEW_TEXT.id),
+          zone_name: viewText(VIEW_TEXT.name),
+          mode,
+          reason: viewText(VIEW_TEXT.long),
+          alternative: viewText(VIEW_TEXT.long),
+          requested_by: viewText(VIEW_TEXT.person),
+          created_at: isoTime,
+        },
+        ["task_title", "task_non_goals", "zone_name", "created_at"],
+      ),
+      VIEW_ROWS.requests,
+    ),
+    zones: rows(
+      object({
+        id: viewText(VIEW_TEXT.id),
+        name: viewText(VIEW_TEXT.name),
+        risk: str({ values: RISKS }),
+        owner: viewText(VIEW_TEXT.person),
+        default_policy: str({ values: POLICIES }),
+        path_count: count,
+      }),
+      VIEW_ROWS.zones,
+    ),
+    plans: rows(
+      object(
+        {
+          id: viewText(VIEW_TEXT.id),
+          title: viewText(VIEW_TEXT.title),
+          state: str({ values: PLAN_STATES }),
+          counts: counts(PLAN_COUNTS),
+          current_phase: viewText(VIEW_TEXT.title),
+        },
+        ["current_phase"],
+      ),
+      VIEW_ROWS.plans,
+    ),
+  },
+  ["message", "until", "last_ok_at", "counts", "in_progress", "in_review", "todo", "requests", "zones", "plans"],
+);
+
 /** A request's envelope around its method's params, which hello and boards.status may leave out. */
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
@@ -86,6 +249,9 @@ export const params = {
   "boards.status": object({}),
   "board.check": object({ board: boardId }),
   "service.health": object({ base: baseUrl }),
+  "reader.visible": object({ visible: bool(), forward: bool() }, ["forward"]),
+  "board.view": object({ board: boardId, revision }, ["revision"]),
+  "board.refresh": object({ board: boardId }),
 } satisfies Record<string, Schema>;
 
 export type Method = keyof typeof params;
@@ -115,6 +281,12 @@ export const results = {
     },
     ["message", "protocol", "min_protocol", "latest", "ref", "commit", "started_at"],
   ),
+  "reader.visible": object({ visible: bool() }),
+  "board.view": anyOf(
+    object({ board: boardId, revision, view: boardView }),
+    object({ board: boardId, revision, unchanged: literal(true) }),
+  ),
+  "board.refresh": object({ board: boardId, outcome: str({ values: REFRESH_OUTCOMES }) }),
 } satisfies Record<Method, Schema>;
 
 /** Messages that carry a key or a poll token. Never logged, by either side. */

@@ -41,6 +41,22 @@ export type GetResult =
   /** This core's own budget for the board is spent; nothing was sent. */
   | { kind: "over_budget"; message: string };
 
+/** Counts the bytes of every answer a read receives, for the line the reader logs. */
+export type Meter = { bytes: number };
+
+export type GetOptions = {
+  /** Counts the bytes of every answer received. */
+  meter?: Meter;
+  /**
+   * Requests the board may have had in the last minute once this call is done, retries
+   * included: a try that would pass it is not sent. Never more than the client's budget.
+   */
+  limit?: number;
+};
+
+/** Why the client would send nothing to a board now. */
+export type Blocked = { kind: "not_paired" } | { kind: "paused"; until: number };
+
 export type HealthResult =
   | { kind: "ok"; body: Record<string, unknown> }
   | { kind: "outside_perimeter"; message: string }
@@ -138,12 +154,28 @@ export class BoardClient {
     return state;
   }
 
+  /** Why nothing would be sent to the board now: it refused this key, or asked to be left alone. */
+  blocked(board: string): Blocked | null {
+    const state = this.boards.get(board);
+    if (!state) return null;
+    if (state.notPaired) return { kind: "not_paired" };
+    if (this.runtime.now() < state.pausedUntil) return { kind: "paused", until: state.pausedUntil };
+    return null;
+  }
+
+  /** When each request sent to the board in the last minute went, retries included, oldest first. */
+  sentInLastMinute(board: string): number[] {
+    const now = this.runtime.now();
+    return (this.boards.get(board)?.sent ?? []).filter((at) => now - at < 60_000);
+  }
+
   /** Reads one path under a board. Rejects only with an AbortError, when `signal` aborts. */
-  async get(board: BoardCredential, path: string, signal: AbortSignal): Promise<GetResult> {
+  async get(board: BoardCredential, path: string, signal: AbortSignal, options: GetOptions = {}): Promise<GetResult> {
     const url = boardUrl(board, path);
     const id = `${board.tenant}/${board.repo}`;
     const state = this.state(id);
     const host = new URL(url).host;
+    const limit = Math.min(this.budget, options.limit ?? this.budget);
 
     let last: GetResult | null = null;
     for (let attempt = 0; attempt <= this.retryDelays.length; attempt++) {
@@ -158,9 +190,9 @@ export class BoardClient {
       }
       const now = this.runtime.now();
       state.sent = state.sent.filter((at) => now - at < 60_000);
-      if (state.sent.length >= this.budget) {
+      if (state.sent.length >= limit) {
         // A retry the budget stops ends with what the last try found: that try was sent.
-        return last ?? { kind: "over_budget", message: `This Mac already sent ${id} ${this.budget} requests in the last minute.` };
+        return last ?? { kind: "over_budget", message: `This Mac already sent ${id} ${limit} requests in the last minute.` };
       }
       state.sent.push(now);
 
@@ -182,7 +214,7 @@ export class BoardClient {
         continue;
       }
 
-      const result = await this.mapBoardAnswer(response, id, host, signal);
+      const result = await this.mapBoardAnswer(response, id, host, signal, options.meter);
       if ("retry" in result) {
         last = { kind: "unreachable", message: result.retry };
         continue;
@@ -199,6 +231,7 @@ export class BoardClient {
     id: string,
     host: string,
     signal: AbortSignal,
+    meter?: Meter,
   ): Promise<GetResult | { retry: string }> {
     // A 5xx is retried first, even as an HTML page: a proxy's error page for a board
     // that is down says the board is unreachable, not that something stands before it.
@@ -207,7 +240,11 @@ export class BoardClient {
     if (perimeter) return perimeter;
     let body: unknown;
     try {
-      body = await response.json();
+      // Read whole, then parsed: the bytes are counted, and JSON.parse throws the same
+      // SyntaxError as response.json() for a body that is not JSON.
+      const bytes = await response.arrayBuffer();
+      if (meter) meter.bytes += bytes.byteLength;
+      body = JSON.parse(new TextDecoder().decode(bytes));
     } catch (error) {
       if (signal.aborted) throw abortError();
       // Only a body that is not JSON is the answer of something else. A connection that

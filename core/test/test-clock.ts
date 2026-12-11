@@ -1,0 +1,142 @@
+// A clock a test moves by hand, and a runtime on it that reads the stub board in this
+// process: the core's runtime seam (src/runtime/index.ts) with no real timer and no
+// network. `advance` fires every sleep that falls due, in order, and lets each answer
+// the stub gives settle before it moves on, so ten minutes of reading run in a second
+// and every request happens at the time the reader meant it to.
+
+import { abortError, type Runtime } from "../src/runtime/index.ts";
+import type { StubBoard } from "./stub-board.ts";
+
+type Timer = { at: number; seq: number; fire: () => void };
+
+/** A request the reader sent, and when by the test's clock. */
+export type Sent = { at: number; method: string; path: string };
+
+export class TestClock {
+  private timers: Timer[] = [];
+  private seq = 0;
+  /** Requests answered by the stub that have not settled yet. */
+  inFlight = 0;
+
+  constructor(public now = Date.parse("2026-12-11T18:00:00.000Z")) {}
+
+  /** As the runtime's sleep: resolves when the clock reaches it, rejects when `signal` aborts. */
+  sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(abortError());
+        return;
+      }
+      const onAbort = () => {
+        this.timers = this.timers.filter((timer) => timer !== entry);
+        reject(abortError());
+      };
+      const entry: Timer = {
+        at: this.now + Math.max(ms, 0),
+        seq: this.seq++,
+        fire: () => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        },
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.timers.push(entry);
+    });
+
+  /** How many sleeps are waiting. */
+  get sleeping(): number {
+    return this.timers.length;
+  }
+
+  /** Lets everything that can happen without the clock moving happen: answers, and what they start. */
+  async settle(): Promise<void> {
+    let quiet = 0;
+    let last = "";
+    for (let turn = 0; turn < 100_000 && quiet < 5; turn++) {
+      await new Promise((resolve) => setImmediate(resolve));
+      const now = `${this.inFlight}:${this.timers.length}:${this.seq}`;
+      quiet = this.inFlight === 0 && now === last ? quiet + 1 : 0;
+      last = now;
+    }
+  }
+
+  /** Moves the clock `ms` forward, firing each sleep at its time, in order. */
+  async advance(ms: number): Promise<void> {
+    const end = this.now + ms;
+    await this.settle();
+    for (;;) {
+      const due = this.timers.filter((timer) => timer.at <= end);
+      if (due.length === 0) break;
+      const next = due.reduce((a, b) => (b.at < a.at || (b.at === a.at && b.seq < a.seq) ? b : a));
+      this.timers = this.timers.filter((timer) => timer !== next);
+      this.now = Math.max(this.now, next.at);
+      next.fire();
+      await this.settle();
+    }
+    this.now = end;
+    await this.settle();
+  }
+}
+
+/**
+ * A runtime on the test clock whose fetch is answered by the stub in this process. A
+ * request held with `hold` waits until the test releases it; an abort ends it at once,
+ * as a real fetch does.
+ */
+export function testRuntime(clock: TestClock, stub: StubBoard) {
+  const sent: Sent[] = [];
+  const logged: string[] = [];
+  const held = new Map<string, Array<() => void>>();
+  const runtime: Runtime = {
+    fetch: (url, init) =>
+      new Promise<Response>((resolve, reject) => {
+        const signal = init.signal ?? undefined;
+        if (signal?.aborted) {
+          reject(abortError());
+          return;
+        }
+        const target = new URL(url);
+        const path = target.pathname + target.search;
+        sent.push({ at: clock.now, method: init.method ?? "GET", path });
+        let settled = false;
+        let counted = false;
+        const finish = (settle: () => void) => {
+          if (settled) return;
+          settled = true;
+          if (counted) clock.inFlight -= 1;
+          settle();
+        };
+        signal?.addEventListener("abort", () => finish(() => reject(abortError())), { once: true });
+        const answer = () => {
+          if (settled) return;
+          counted = true;
+          clock.inFlight += 1;
+          stub.handle(new Request(url, { method: init.method, headers: init.headers })).then(
+            (response) => finish(() => resolve(response)),
+            (error: unknown) => finish(() => reject(error)),
+          );
+        };
+        const gate = [...held.keys()].find((prefix) => path.startsWith(prefix));
+        if (gate === undefined) answer();
+        else held.get(gate)?.push(answer);
+      }),
+    now: () => clock.now,
+    sleep: clock.sleep,
+    log: (message) => logged.push(message),
+  };
+  return {
+    runtime,
+    sent,
+    logged,
+    /** Holds every request whose path starts with `prefix` until the release this returns. */
+    hold(prefix: string): () => Promise<void> {
+      held.set(prefix, []);
+      return async () => {
+        const waiting = held.get(prefix) ?? [];
+        held.delete(prefix);
+        for (const go of waiting) go();
+        await clock.settle();
+      };
+    },
+  };
+}

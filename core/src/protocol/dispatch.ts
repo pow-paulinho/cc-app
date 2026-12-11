@@ -8,6 +8,7 @@
 // request states has passed; the core never sends anything unasked.
 
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
+import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
 import pkg from "../../package.json" with { type: "json" };
@@ -61,6 +62,7 @@ export class Core {
     private readonly runtime: Runtime,
     private readonly client: BoardClient,
     private readonly registry: Registry,
+    private readonly reader: Reader = new Reader(runtime, client, registry),
   ) {
     this.handlers = {
       hello: (params) => this.hello(params),
@@ -68,11 +70,15 @@ export class Core {
       "boards.status": () => ({ boards: this.registry.states() }),
       "board.check": (params, signal) => this.checkBoard(params, signal),
       "service.health": (params, signal) => this.health(params, signal),
+      "reader.visible": (params) => this.readerVisible(params),
+      "board.view": (params) => this.boardView(params),
+      "board.refresh": (params) => this.refreshBoard(params),
     };
   }
 
-  /** Ends every request still running: the app has gone, and nobody reads their answers. */
+  /** Ends every request still running, and every read: the app has gone, and nobody reads their answers. */
   abortAll(): void {
+    this.reader.stop();
     for (const controller of this.inFlight) controller.abort();
   }
 
@@ -159,6 +165,7 @@ export class Core {
     const invalid = invalidBoards(boards);
     if (invalid) throw new Refusal("invalid_params", `${invalid}.`);
     this.registry.set(boards);
+    this.reader.boardsChanged();
     for (const base of this.registry.origins()) {
       if (this.servicesChecked.has(base)) continue;
       this.servicesChecked.add(base);
@@ -211,6 +218,29 @@ export class Core {
     const state = this.registry.record(id, result, credential);
     if (!state) throw new Refusal("unknown_board", `This core no longer holds a key for ${id}.`);
     return state;
+  }
+
+  private readerVisible(params: Record<string, unknown>) {
+    const visible = params.visible as boolean;
+    const forward = params.forward === true;
+    if (forward && !visible) throw new Refusal("invalid_params", "$.params.forward is true only with visible.");
+    this.reader.setVisible(visible, forward);
+    return { visible };
+  }
+
+  private boardView(params: Record<string, unknown>) {
+    const id = params.board as string;
+    const held = this.reader.view(id);
+    if (!held) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    if (params.revision === held.revision) return { board: id, revision: held.revision, unchanged: true };
+    return { board: id, revision: held.revision, view: held.view };
+  }
+
+  private refreshBoard(params: Record<string, unknown>) {
+    const id = params.board as string;
+    const outcome = this.reader.refresh(id);
+    if (!outcome) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    return { board: id, outcome };
   }
 
   private async health(params: Record<string, unknown>, signal: AbortSignal) {

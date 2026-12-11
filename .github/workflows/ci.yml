@@ -34,8 +34,12 @@ jobs:
       - run: bun run build:darwin-arm64
       - name: Test the compiled core
         run: CC_CORE_BIN="$PWD/dist/cc-core-linux-x64" bun test
-      - name: Pack the compiled cores, keeping their exec bits
-        run: tar -cf "$GITHUB_WORKSPACE/cores.tar" -C dist cc-core-linux-x64 cc-core-darwin-arm64
+      - name: Build the stub board the app's tests read through the core
+        run: bun run build:stub:linux-x64 && bun run build:stub:darwin-arm64
+      - name: Pack the compiled cores and stub boards, keeping their exec bits
+        run: >-
+          tar -cf "$GITHUB_WORKSPACE/cores.tar" -C dist
+          cc-core-linux-x64 cc-core-darwin-arm64 stub-board-linux-x64 stub-board-darwin-arm64
       - uses: actions/upload-artifact@v7
         with:
           name: cores
@@ -73,8 +77,11 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version
-      - name: Test CCCoreLink against the real core
-        run: CC_CORE_BIN="$GITHUB_WORKSPACE/core/dist/cc-core-linux-x64" swift test --package-path app
+      - name: Test CCCoreLink against the real core, and its board reader against the stub board
+        run: >-
+          CC_CORE_BIN="$GITHUB_WORKSPACE/core/dist/cc-core-linux-x64"
+          CC_STUB_BOARD_BIN="$GITHUB_WORKSPACE/core/dist/stub-board-linux-x64"
+          swift test --package-path app
 
   app-macos:
     name: App on macOS
@@ -87,8 +94,11 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version && uname -m && sw_vers
-      - name: Test CCCoreLink against the real core
-        run: CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" swift test --package-path app
+      - name: Test CCCoreLink against the real core, and its board reader against the stub board
+        run: >-
+          CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64"
+          CC_STUB_BOARD_BIN="$PWD/core/dist/stub-board-darwin-arm64"
+          swift test --package-path app
       - name: Build and sign the app
         run: app/scripts/make-app.sh core/dist/cc-core-darwin-arm64 build
       - name: Show the signatures
