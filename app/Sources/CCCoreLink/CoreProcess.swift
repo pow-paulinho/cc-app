@@ -48,6 +48,7 @@ public final class CoreProcess: @unchecked Sendable {
     private var framer = LineFramer()
     private var waiting: [Int: CheckedContinuation<Data, any Error>] = [:]
     private var exitWaiters: [CheckedContinuation<Int32, Never>] = []
+    /// The highest id sent so far. Ids run from 1, so an answer's id must be in 1...lastId.
     private var lastId = 0
     private var started = false
     private var stopped = false
@@ -224,7 +225,8 @@ public final class CoreProcess: @unchecked Sendable {
         return lastId
     }
 
-    private func request(_ line: Data, id: Int, timeout: Duration) async throws -> Data {
+    /// Sends one request line and waits for the answer with the same id. Internal so tests can choose the id.
+    func request(_ line: Data, id: Int, timeout: Duration) async throws -> Data {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, any Error>) in
             lock.lock()
             let refusal: Failure?
@@ -232,13 +234,14 @@ public final class CoreProcess: @unchecked Sendable {
                 refusal = .notStarted
             } else if let violation {
                 refusal = .unexpectedOutput(violation)
-            } else if conversationOver, let exitStatus {
-                refusal = .ended(status: exitStatus)
             } else if stopped {
                 refusal = .stopped
+            } else if conversationOver, let exitStatus {
+                refusal = .ended(status: exitStatus)
             } else {
                 refusal = nil
                 waiting[id] = continuation
+                lastId = max(lastId, id)
             }
             lock.unlock()
             if let refusal {
@@ -275,12 +278,16 @@ public final class CoreProcess: @unchecked Sendable {
         if violation == nil {
             do {
                 for line in try framer.append(bytes) {
-                    guard let envelope = try? JSONDecoder().decode(Envelope.self, from: line) else {
+                    // An answer carries the id of a request this app sent. Anything else,
+                    // JSON or not, is not the core speaking.
+                    guard let envelope = try? JSONDecoder().decode(Envelope.self, from: line),
+                          let id = envelope.id, id >= 1, id <= lastId
+                    else {
                         violation = String(decoding: line.prefix(200), as: UTF8.self)
                         break
                     }
                     // An answer nobody waits for any more (its request timed out) is dropped.
-                    if let id = envelope.id, let continuation = waiting.removeValue(forKey: id) {
+                    if let continuation = waiting.removeValue(forKey: id) {
                         resumes.append((continuation, .success(line)))
                     }
                 }

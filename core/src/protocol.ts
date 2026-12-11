@@ -25,6 +25,11 @@ function idOf(value: unknown): Id {
   return typeof value === "number" || typeof value === "string" ? value : null;
 }
 
+/** A method's name as an error message quotes it, cut short when it is long. */
+function quoted(method: string): string {
+  return JSON.stringify(method.length > 80 ? `${method.slice(0, 80)}…` : method);
+}
+
 /**
  * Answer one line. Returns null for a blank line, which is not a request.
  * Never throws: a line the core cannot read gets an error answer, so one bad
@@ -42,11 +47,14 @@ export function answer(line: string): Answer | null {
     return { id: null, error: { code: "malformed", message: "A request is a JSON object." } };
   }
   const { id, method } = request as { id?: unknown; method?: unknown };
+  if (typeof method !== "string") {
+    return { id: idOf(id), error: { code: "malformed", message: "A request names its method in a string." } };
+  }
   if (method === "hello") {
     return { id: idOf(id), result: { name: NAME, version: VERSION, protocol: PROTOCOL } };
   }
   return {
     id: idOf(id),
-    error: { code: "unknown_method", message: `This core does not know the method ${JSON.stringify(method)}.` },
+    error: { code: "unknown_method", message: `This core does not know the method ${quoted(method)}.` },
   };
 }

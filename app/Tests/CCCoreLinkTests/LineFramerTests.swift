@@ -35,6 +35,12 @@ private func bytes(_ text: String) -> Data { Data(text.utf8) }
         var complete = LineFramer(maxLineLength: 8)
         #expect(throws: LineFramer.LineTooLong(limit: 8)) { try complete.append(bytes("123456789\n")) }
     }
+
+    @Test func aLineAtTheLimitIsAcceptedWhenItsCarriageReturnAndNewlineArriveApart() throws {
+        var framer = LineFramer(maxLineLength: 8)
+        #expect(try framer.append(bytes("12345678\r")).isEmpty)
+        #expect(try framer.append(bytes("\n")) == [bytes("12345678")])
+    }
 }
 
 @Suite struct MessageTests {

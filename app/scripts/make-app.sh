@@ -21,7 +21,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$package/Info.plist" "$app/Contents/Info.plist"
 cp "$bin/CCForMac" "$app/Contents/MacOS/CCForMac"
-# Never strip the core: a bun executable carries its program after the Mach-O data.
+# Never strip or patch the core: bun keeps the program inside the executable, in a
+# section of its own (__BUN on macOS), and any rewrite of the binary voids its signature.
 cp "$core" "$app/Contents/MacOS/cc-core"
 chmod 755 "$app/Contents/MacOS/CCForMac" "$app/Contents/MacOS/cc-core"
 

@@ -34,7 +34,9 @@ public struct LineFramer: Sendable {
             start = pending.index(after: newline)
         }
         pending = Data(pending[start...])
-        guard pending.count <= maxLineLength else { throw LineTooLong(limit: maxLineLength) }
+        // A carriage return at the end may be waiting for its newline: it is not part of the line.
+        let waitingLength = pending.last == 0x0D ? pending.count - 1 : pending.count
+        guard waitingLength <= maxLineLength else { throw LineTooLong(limit: maxLineLength) }
         return lines
     }
 

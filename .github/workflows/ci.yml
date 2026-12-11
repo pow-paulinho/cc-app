@@ -77,8 +77,18 @@ jobs:
         run: |
           codesign --display --verbose=2 "build/CC for Mac.app/Contents/MacOS/cc-core"
           codesign --display --verbose=2 "build/CC for Mac.app"
-      - name: The signed core answers hello
-        run: echo '{"id":1,"method":"hello"}' | "build/CC for Mac.app/Contents/MacOS/cc-core"
+      - name: The signed core answers, and delivers every answer before it exits
+        shell: bash
+        run: |
+          core="build/CC for Mac.app/Contents/MacOS/cc-core"
+          answer=$(echo '{"id":1,"method":"hello"}' | "$core")
+          echo "$answer"
+          grep -q '"result":{"name":"cc-core"' <<<"$answer"
+          # A reader that waits a second: the answers back up in the pipe, and the
+          # core still has to deliver all of them once its stdin has closed.
+          count=$(for i in $(seq 1 5000); do echo "{\"id\":$i,\"method\":\"hello\"}"; done | "$core" | { sleep 1; wc -l | tr -d ' '; })
+          echo "$count of 5000 answers"
+          test "$count" -eq 5000
       - name: The core starts with the app and ends with it
         run: app/scripts/smoke.sh "build/CC for Mac.app"
       - name: Zip the app

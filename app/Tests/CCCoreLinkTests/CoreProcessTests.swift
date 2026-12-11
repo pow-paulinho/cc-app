@@ -61,11 +61,33 @@ enum Fixtures {
             cat > /dev/null
             """))
         try core.start()
-        async let a = core.hello()
-        async let b = core.hello()
-        let versions = Set(try await [a.version, b.version])
-        #expect(versions == ["one", "two"])
+        // Ids chosen here, so each answer can be checked against its own request.
+        async let first = core.request(Data(#"{"id":1,"method":"hello"}"#.utf8 + [0x0A]), id: 1, timeout: .seconds(5))
+        async let second = core.request(Data(#"{"id":2,"method":"hello"}"#.utf8 + [0x0A]), id: 2, timeout: .seconds(5))
+        let (one, two) = try await (first, second)
+        #expect(String(decoding: one, as: UTF8.self).contains(#""version":"one""#))
+        #expect(String(decoding: two, as: UTF8.self).contains(#""version":"two""#))
         core.stop()
+        #expect(await core.waitForExit(timeout: .seconds(1)))
+    }
+
+    @Test(arguments: [
+        #"{"result":{"name":"fake","version":"x","protocol":1}}"#,
+        #"{"id":null,"result":{"name":"fake","version":"x","protocol":1}}"#,
+        #"{"id":99,"result":{"name":"fake","version":"x","protocol":1}}"#,
+        #"{"id":"1","result":{"name":"fake","version":"x","protocol":1}}"#,
+        "[1,2,3]",
+    ])
+    func jsonThatAnswersNoRequestOfOursIsForeign(_ line: String) async throws {
+        // The stand-in prints the line from a file, so the shell never parses it.
+        let answer = try Fixtures.file("answer.txt", line + "\n")
+        let core = CoreProcess(executable: try Fixtures.fakeCore("""
+            read request
+            cat '\(answer.path)'
+            cat > /dev/null
+            """))
+        try core.start()
+        await #expect(throws: CoreProcess.Failure.unexpectedOutput(line)) { try await core.hello() }
         #expect(await core.waitForExit(timeout: .seconds(1)))
     }
 
@@ -144,8 +166,9 @@ enum Fixtures {
         try core.start()
         #expect(throws: CoreProcess.Failure.alreadyStarted) { try core.start() }
         core.stop()
-        await #expect(throws: CoreProcess.Failure.self) { try await core.hello() }
         #expect(await core.waitForExit(timeout: .seconds(1)))
+        // Refused for the app's own stop, not for the exit the stop caused.
+        await #expect(throws: CoreProcess.Failure.stopped) { try await core.hello() }
     }
 
     // MARK: The real core

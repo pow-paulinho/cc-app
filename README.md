@@ -14,7 +14,7 @@ plan P-1 "CC for Mac".
 - `core/` is the core: TypeScript, compiled by [bun](https://bun.sh) into one
   executable, `cc-core`. It is the app's only link to CC. It reads one JSON request
   per line on stdin, writes one answer per line on stdout, and exits when its stdin
-  closes, so it cannot outlive the app.
+  closes, once its last answers are out, so it cannot outlive the app.
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
@@ -67,6 +67,12 @@ or is killed:
 app/scripts/smoke.sh "app/build/CC for Mac.app"
 ```
 
+The app writes what it does with the core to the unified log. To follow it:
+
+```bash
+log stream --level info --predicate 'subsystem == "com.commitcycle.mac"'
+```
+
 ## Open a build from CI
 
 Every push builds the app on an Apple silicon runner and uploads `CC-for-Mac.zip`.
@@ -89,10 +95,11 @@ with a Developer ID and notarizing come with CC-3.
   CLI with `BUN_BE_BUN=1`, and runs code of the caller's choosing with
   `BUN_OPTIONS=--preload=…`, both under its own signature. `CoreEnvironment` passes
   only a fixed `PATH` and `HOME`, `TMPDIR` and the locale.
-- Anything on the core's stdout that is not a JSON answer means something else is
-  speaking through it: the app stops trusting it and ends it.
-- Never strip the core: a bun executable keeps its program after the Mach-O data.
-  Sign from the inside out, the core and then the app, and never with `--deep`.
+- Anything on the core's stdout that is not an answer to a request the app sent
+  means something else is speaking through it: the app stops trusting it and ends it.
+- Never strip or patch the core: bun keeps the program inside the executable, in a
+  section of its own, and any rewrite of the binary voids its signature. Sign from
+  the inside out, the core and then the app, and never with `--deep`.
 - Keys live in the Keychain, never in files, logs or the environment.
 
 ## Working on it
