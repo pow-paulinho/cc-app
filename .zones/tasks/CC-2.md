@@ -1,7 +1,7 @@
 ---
 id: CC-2
 title: The core: the app's only link to CC, over an inherited pipe
-state: In Progress
+state: In Review
 plan_task: P-1#2
 owner: agent
 mode: standard
@@ -64,5 +64,5 @@ A 401 marks the board not paired any more and never deletes its key. A 429 pause
 
 | When | State | Note |
 |---|---|---|
-| 2026-12-11 | In Progress | Recorded from the board |
+| 2026-12-11 | In Review | Recorded from the board |
 
