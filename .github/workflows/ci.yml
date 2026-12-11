@@ -109,10 +109,13 @@ jobs:
           test "$count" -eq 5000
       - name: The core starts with the app and ends with it, and the menu bar shows the mark
         run: app/scripts/smoke.sh "build/CC for Mac.app" capture
-      - name: Show what the bundle holds
+      - name: Show what the bundle holds, and the app's icon in Finder
         run: |
           ls -l "build/CC for Mac.app/Contents/Resources"
           plutil -extract CFBundleIconFile raw "build/CC for Mac.app/Contents/Info.plist"
+          open -R "build/CC for Mac.app"
+          sleep 3
+          screencapture -x capture/finder.png || echo "macOS refused a screen capture to this process."
       - uses: actions/upload-artifact@v7
         if: always()
         with:
