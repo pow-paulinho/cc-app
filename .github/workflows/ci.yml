@@ -59,6 +59,39 @@ jobs:
       - name: The vendored files match their record, and every PNG matches what they render
         run: bun run render.ts --check
 
+  tokens:
+    name: Design tokens
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Check bun matches the pin in tools/tokens/package.json
+        run: test "bun@$(bun --version)" = "$(jq -r .packageManager tools/tokens/package.json)"
+      - name: Install the generator's one dependency, the Hugeicons set
+        working-directory: tools/tokens
+        run: bun install --frozen-lockfile
+      - name: Test the generator and check-upstream.ts, a byte changed at a time
+        working-directory: tools/tokens
+        run: bun test
+      - name: The generated Swift is what generate.ts writes, and vendor/ matches its records
+        run: bun tools/tokens/generate.ts --check
+
+  no-raw-values:
+    name: No raw values in app/Sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Test the guard on its fixtures, one planted case of each kind
+        working-directory: tools/guards/no-raw-values
+        run: bun test
+      - name: Every value in app/Sources comes from a token
+        run: bun tools/guards/no-raw-values/guard.ts app/Sources
+
   link-linux:
     name: CCCoreLink on Linux
     needs: core
@@ -73,7 +106,7 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version
-      - name: Test CCCoreLink against the real core
+      - name: Test CCCoreLink against the real core, and CCTokens against tokens.json and pairs.json
         run: CC_CORE_BIN="$GITHUB_WORKSPACE/core/dist/cc-core-linux-x64" swift test --package-path app
 
   app-macos:
@@ -87,10 +120,19 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version && uname -m && sw_vers
-      - name: Test CCCoreLink against the real core
+      - name: Test CCCoreLink against the real core, CCTokens, and CCDesign with the vendored fonts
         run: CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" swift test --package-path app
       - name: Build and sign the app
         run: app/scripts/make-app.sh core/dist/cc-core-darwin-arm64 build
+      - name: The signed app holds the four weights and their licence, and nothing else, in Resources/Fonts
+        shell: bash
+        run: |
+          fonts="build/CC for Mac.app/Contents/Resources/Fonts"
+          ls -l "$fonts"
+          expected="OFL-PlusJakartaSans.txt PlusJakartaSans-Light.ttf PlusJakartaSans-Medium.ttf PlusJakartaSans-Regular.ttf PlusJakartaSans-SemiBold.ttf"
+          test "$(ls "$fonts" | LC_ALL=C sort | xargs)" = "$expected"
+          for file in $expected; do cmp "$fonts/$file" "vendor/design-system/fonts/$file"; done
+          codesign --verify --strict --verbose=2 "build/CC for Mac.app"
       - name: Show the signatures
         run: |
           codesign --display --verbose=2 "build/CC for Mac.app/Contents/MacOS/cc-core"
@@ -111,6 +153,12 @@ jobs:
           test "$count" -eq 5000
       - name: The core starts with the app and ends with it, and the menu bar shows the mark
         run: app/scripts/smoke.sh "build/CC for Mac.app" capture
+      - name: The signed app registered its bundled fonts at launch
+        shell: bash
+        run: |
+          log show --last 10m --style compact --predicate 'subsystem == "com.commitcycle.mac"' | grep "fonts:" | tee fonts.log
+          grep -q "fonts: registered PlusJakartaSans-Light, PlusJakartaSans-Regular, PlusJakartaSans-Medium, PlusJakartaSans-SemiBold" fonts.log
+          if grep -q "fonts: missing" fonts.log; then exit 1; fi
       - name: Show what the bundle holds, and the app's icon in Finder
         run: |
           ls -l "build/CC for Mac.app/Contents/Resources"

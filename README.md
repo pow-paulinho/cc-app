@@ -24,6 +24,13 @@ P-1 "CC for Mac".
   the app uses, and `PROVENANCE.json` records where each came from. `tools/brand/`
   renders the icons from them into `app/Resources/`; nothing in the app draws the
   mark by hand.
+- `CCTokens` holds the design system's tokens, from a copy of pow/commitcycle's
+  `design-system/` in `vendor/`: every value in both themes, the type styles, the
+  icons and the logos as path data, and a WCAG contrast function. It is Foundation
+  only, and its tests run on Linux too. `CCDesign`, on macOS, turns them into AppKit
+  and SwiftUI: colours that follow the appearance, the bundled Plus Jakarta Sans,
+  spacing, radii, shadows, gradients, the one motion helper, and the icons and logos
+  as shapes. See [Design tokens](#design-tokens).
 
 ## Build and test
 
@@ -49,6 +56,47 @@ On Linux, run the same tests in the official Swift container, with the Linux cor
 docker run --rm -v "$PWD":/w -w /w -e CC_CORE_BIN=/w/core/dist/cc-core swift:6.4-noble swift test --package-path app
 ```
 
+## Design tokens
+
+The Swift under `app/Sources/*/Generated/` is written by `tools/tokens/generate.ts`
+from what `vendor/` holds, and CI fails when it differs. Never edit it: change the
+sources and run the generator.
+
+- `vendor/design-system/` is a byte copy of files of `design-system/` in
+  pow/commitcycle, at the commit `PROVENANCE.json` records with each file's SHA-256.
+  CI never fetches pow/commitcycle; it checks the copy against its record.
+- `vendor/hugeicons/icons.json` holds the icons `tools/tokens/icons.txt` lists, from
+  `@iconify-json/hugeicons`, pinned in `tools/tokens/package.json` and `bun.lock`.
+- `tools/tokens/skip.json` lists, with a reason, each token the app does not generate.
+  A token that is neither generated nor skipped fails the check.
+- `tools/tokens/pairs.json` lists the colour and ground pairs the app draws, with what
+  each is for; a Linux test measures each in both themes against WCAG's minimum for
+  that use. A screen adds the pairs it draws.
+
+```bash
+cd tools/tokens && bun install --frozen-lockfile && bun test && cd ../..
+bun tools/tokens/generate.ts           # write the Swift, and vendor/hugeicons
+bun tools/tokens/generate.ts --check   # what CI runs
+```
+
+To re-vendor, see first what changed upstream, against a checkout of pow/commitcycle
+(CI never runs this):
+
+```bash
+bun tools/tokens/check-upstream.ts ../commitcycle
+```
+
+The app takes every colour, font size, spacing, radius, shadow and animation timing
+from a token. `tools/guards/no-raw-values/` fails CI on a raw one in `app/Sources/`,
+on an animation outside `CCDesign/Motion.swift`, and on the old kit's names; a line
+that must keep a raw value says why, on that line: `// no-raw-values: <the reason>`.
+The guard reads the code as text: it knows the calls and labels these values are
+written in, not every way a value can travel.
+
+```bash
+bun tools/guards/no-raw-values/guard.ts app/Sources
+```
+
 ## Run
 
 The core on its own answers one JSON request per line, and exits when its stdin
@@ -71,7 +119,10 @@ To build the app itself, signed ad hoc, at `app/build/CC for Mac.app`:
 app/scripts/make-app.sh core/dist/cc-core
 ```
 
-A bundled app only ever runs the core inside it, and never reads `CC_CORE_BIN`.
+A bundled app only ever runs the core inside it, and never reads `CC_CORE_BIN`. It
+also carries the four weights of Plus Jakarta Sans and their licence in
+`Contents/Resources/Fonts`, which it registers at launch; run with `swift run`, text
+falls back to the system's font.
 
 To check that the core starts with the app and ends with it, whether the app quits
 or is killed:
@@ -177,6 +228,10 @@ the board has, so its input stays open a moment):
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.
 - Keys live in the Keychain, never in files, logs or the environment.
+- Every colour, font, size, spacing, radius, shadow and duration comes from a token
+  of the design system, and every animation goes through `CCMotion`, which plays
+  none with Reduce Motion on or for a change made from the keyboard. The CC mark and
+  logo are drawn only from their official path data, never redrawn or recoloured.
 
 ## Working on it
 

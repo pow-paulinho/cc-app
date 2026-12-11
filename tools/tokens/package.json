@@ -1,0 +1,9 @@
+{
+  "name": "cc-app-tokens",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "devDependencies": {
+    "@iconify-json/hugeicons": "1.2.32"
+  }
+}

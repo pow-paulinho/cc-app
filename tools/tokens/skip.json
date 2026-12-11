@@ -1,0 +1,21 @@
+{
+  "about": "Tokens generate.ts leaves out of the Swift on purpose, each with its reason. A token of tokens.json that is neither generated nor listed here fails generate.ts --check.",
+  "skip": [
+    {
+      "token": "radius-2xl",
+      "reason": "Not for interface: it exceeds the 18px container cap (tokens.json; DESIGN.md, The 18px Ceiling Rule). It stays upstream for marketing art."
+    },
+    {
+      "token": "radius-3xl",
+      "reason": "Not for interface: it exceeds the 18px container cap (tokens.json; DESIGN.md, The 18px Ceiling Rule). It stays upstream for marketing art."
+    },
+    {
+      "typeStyle": "t-display",
+      "reason": "The marketing hero only (DESIGN.md, Typography). The app draws interface, which tops out at t-h1."
+    },
+    {
+      "token": "fs-display",
+      "reason": "The size of t-display, the marketing hero only (tokens.json); skipped with it."
+    }
+  ]
+}

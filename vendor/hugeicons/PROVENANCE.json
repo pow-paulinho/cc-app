@@ -1,0 +1,17 @@
+{
+  "about": "Hugeicons (MIT), limited to the names in tools/tokens/icons.txt. generate.ts writes icons.json from the package below, pinned in tools/tokens/package.json and bun.lock, and --check fails when it differs. Never edit these files here.",
+  "package": "@iconify-json/hugeicons",
+  "version": "1.2.32",
+  "integrity": "sha512-J+iRbVCR9jZnX619pHzTuB5XSVJIPVE66i0a3TFcTjsjhoaULpjl/kgqDByQABhcNxhz0GnBIXHHke5XdDA36A==",
+  "files": {
+    "icons.json": {
+      "upstream": "icons.json, limited to tools/tokens/icons.txt",
+      "sha256": "b170c134503988338034806f1ec04a273f28b93d96f339158aee1800da46f146"
+    },
+    "LICENSE.md": {
+      "upstream": "LICENSE.md of @hugeicons/core-free-icons 4.5.0 (sha512-rtYzoqplxsB+pY9FRMkSb3CC8wCQkI8yNcBv4b1323SyYbQHpghK4hn4Mg7RxvA8hPtDka0aPXnyz/iZRzCn9w==)",
+      "note": "@iconify-json/hugeicons declares MIT, with Hugeicons as the author, but ships no licence text. This is the MIT licence Hugeicons publishes with its own free icons.",
+      "sha256": "1658d8213209df7b9b86dfc05d724ede48d00dbc27abc15976ec7adec9601cde"
+    }
+  }
+}

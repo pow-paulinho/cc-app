@@ -1,0 +1,34 @@
+# The Hugeicons the app may draw, by their names in @iconify-json/hugeicons. generate.ts
+# vendors these and no others into vendor/hugeicons/icons.json, and writes them as CCIcon.
+# Check a name against the set before adding it: generate.ts fails on one it lacks.
+#
+# The console's most used icons, as the design system's iconography diagram shows them
+# (scripts/make-brand-guidelines.py in pow/commitcycle):
+task-01
+git-branch
+shield-01
+key-01
+lock
+user
+user-group
+folder-01
+search-01
+settings-01
+alert-circle
+checkmark-circle-02
+tick-02
+cancel-01
+arrow-right-01
+link-01
+note-01
+inbox
+queue-01
+plus-sign
+eye
+cloud
+legal-document-01
+help-circle
+# The DataTable's other arrows (design-system/README.md, Components):
+arrow-up-01
+arrow-down-01
+arrow-left-01

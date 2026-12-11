@@ -36,6 +36,19 @@ for file in AppIcon.icns MenuBarIcon.png MenuBarIcon@2x.png; do
   [ -s "$resources/$file" ] || { echo "make-app.sh: $file is missing from the bundle" >&2; exit 1; }
 done
 
+# The fonts the app registers at launch (CCFontRegistry): the four weights of Plus Jakarta
+# Sans that tokens.json names, with their licence, from the vendored design system. Never
+# a Bold or an ExtraBold. And the Hugeicons licence, for the icons CCTokens draws.
+repository="$(cd "$package/.." && pwd)"
+vendor="$repository/vendor/design-system/fonts"
+fonts="$app/Contents/Resources/Fonts"
+mkdir -p "$fonts" "$app/Contents/Resources/Licenses"
+for file in PlusJakartaSans-Light.ttf PlusJakartaSans-Regular.ttf PlusJakartaSans-Medium.ttf \
+  PlusJakartaSans-SemiBold.ttf OFL-PlusJakartaSans.txt; do
+  cp "$vendor/$file" "$fonts/$file"
+done
+cp "$repository/vendor/hugeicons/LICENSE.md" "$app/Contents/Resources/Licenses/Hugeicons-LICENSE.md"
+
 # Inside out: the core first, then the app, whose signature seals the core's.
 # Never --deep, which would sign the core again under the app's identity.
 codesign --force --sign - --identifier com.commitcycle.mac.core "$app/Contents/MacOS/cc-core"
