@@ -44,8 +44,8 @@ CC_CORE_BIN="$PWD/core/dist/cc-core" CC_STUB_BOARD_BIN="$PWD/core/dist/stub-boar
 ```
 
 Without `CC_CORE_BIN`, the tests that need the real core are skipped and the rest
-run against stand-in cores; without `CC_STUB_BOARD_BIN` as well, so are the board
-reader's.
+run against stand-in cores. The board reader's tests need `CC_STUB_BOARD_BIN` too,
+and are skipped without it.
 
 On Linux, run the same tests in the official Swift container, with the Linux core:
 
