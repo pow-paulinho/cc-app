@@ -553,6 +553,27 @@ describe("stopping", () => {
     expect((await t.view()).status).toBe("ok");
   });
 
+  test("a board moved to another address keeps its minute: at most 10 grant reads in it, at either address", async () => {
+    const t = setup();
+    const facts = t.stub.facts();
+    for (let i = 1; i <= 12; i++) {
+      facts.tasks.push(stubTask(BOARD, { id: `CC-${i}`, title: `Task ${i}`, state: "In Progress", updated_at: t.at(-i * 1_000) }));
+    }
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(5_000);
+    const grants = () => t.reads().filter((request) => request.path.endsWith("/grant")).map((request) => request.at);
+    expect(grants()).toHaveLength(10);
+    // The test's fetch answers every address from the same stub.
+    const moved = await t.call("boards.set", { boards: [{ tenant: "pow", repo: "cc-app", base: "http://127.0.0.1:1", key: KEY }] });
+    expect(moved.result.boards[0].base).toBe("http://127.0.0.1:1");
+    await t.clock.advance(3 * MINUTE);
+    const times = grants();
+    // Every task's grant is read again at the new address, and never 11 in a minute.
+    expect(times.filter((at) => at > t.clock.now - 3 * MINUTE)).toHaveLength(12);
+    for (let i = 0; i + 10 < times.length; i++) expect(times[i + 10]! - times[i]!).toBeGreaterThanOrEqual(MINUTE);
+  });
+
   test("forward and refresh never read a board twice within 20 seconds", async () => {
     const t = setup();
     smallBoard(t);

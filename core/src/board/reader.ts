@@ -154,9 +154,12 @@ export class Reader {
       }
       if (credential === state.credential) continue;
       // Paired again, or moved. What was read at the same address is still that
-      // board's; what was read at another is not.
+      // board's; what was read at another is not. Its grant reads of the last minute
+      // count either way, as its last full read does for the floor.
       const moved = credential.base !== state.credential.base;
-      const fresh = moved ? this.fresh(credential) : { ...state, credential, reading: null, wake: null };
+      const fresh = moved
+        ? { ...this.fresh(credential), grantTimes: state.grantTimes }
+        : { ...state, credential, reading: null, wake: null };
       fresh.soon = true;
       fresh.version = state.version + 1;
       this.boards.set(id, fresh);
