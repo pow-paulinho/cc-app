@@ -256,6 +256,18 @@ describe("the client keeps far under the key's allowance", () => {
     expect((await client.get(board, "mode", signal())).kind).toBe("ok");
   });
 
+  test("a new key does not start the minute again: what the old key sent still counts", async () => {
+    const wrong = { ...board, key: "ccm_notthekey00000000" };
+    for (let i = 0; i < 59; i++) expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+    expect((await client.get(wrong, "mode", signal())).kind).toBe("not_paired");
+    client.forget("pow/cc-app");
+    const before = requestsTo("/v1/pow/cc-app/mode");
+    expect((await client.get(board, "mode", signal())).kind).toBe("over_budget");
+    expect(requestsTo("/v1/pow/cc-app/mode") - before).toBe(0);
+    clock.advance(60_000);
+    expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+  });
+
   test("a try again that the budget stops ends with what the last try found, since it was sent", async () => {
     const tight = new BoardClient(clock.runtime, { budgetPerMinute: 2, retryDelaysMs: [250, 1000] });
     expect((await tight.get(board, "mode", signal())).kind).toBe("ok");

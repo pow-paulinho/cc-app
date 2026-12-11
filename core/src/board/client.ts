@@ -140,9 +140,16 @@ export class BoardClient {
     this.retryDelays = options.retryDelaysMs ?? [250, 1_000];
   }
 
-  /** Forgets what the client knew of a board: its key changed, or it was unpaired. */
+  /**
+   * Forgets what the board said of the key it was read with: its key changed, or it was
+   * unpaired. The requests sent to it in the last minute stay counted: the budget is the
+   * board's, whatever the key.
+   */
   forget(board: string): void {
-    this.boards.delete(board);
+    const now = this.runtime.now();
+    const sent = (this.boards.get(board)?.sent ?? []).filter((at) => now - at < 60_000);
+    if (sent.length === 0) this.boards.delete(board);
+    else this.boards.set(board, { sent, notPaired: false, pausedUntil: 0 });
   }
 
   private state(board: string): BoardState {

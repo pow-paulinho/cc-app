@@ -158,9 +158,10 @@ of tasks, the bytes and the milliseconds (`read pow/cc-app: 1500 tasks, 812345 b
   expires, or 10 minutes after the last read of it, whichever comes first. At most 10
   grant reads in any minute per board, and only while the board's last full read worked.
 - **Under 20 requests a minute.** Those reads need at most 18 requests to one board in
-  any minute: three full reads, zones, plans and ten grants. The core sends a board
-  nothing more once it has had 19 from this Mac in the last minute, retries included:
-  the read waits, and a retry that would pass 19 is not sent.
+  any minute: three full reads, zones, plans and ten grants. The reader sends a board
+  nothing more once the board has had 19 from this Mac in the last minute, retries,
+  `board.check` and an earlier key's requests included: the read waits, and a retry
+  that would pass 19 is not sent.
 - **No other reads.** Never `export`, `files`, `audit`, `related`, a task's events or its
   dossier.
 - **When a read fails**, the full read stops there, the board's status is what the

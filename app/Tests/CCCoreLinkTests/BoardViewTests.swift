@@ -37,11 +37,12 @@ struct StubBoard {
     }
 
     static func start() async throws -> StubBoard {
+        let url = try #require(executable)
         let process = Process()
         let input = Pipe()
         let output = Pipe()
         let lines = ChildLines(output)
-        process.executableURL = try #require(executable)
+        process.executableURL = url
         process.environment = CoreEnvironment.filtered(ProcessInfo.processInfo.environment)
         process.standardInput = input
         process.standardOutput = output
