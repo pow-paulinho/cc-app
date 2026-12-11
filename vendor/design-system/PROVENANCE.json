@@ -1,0 +1,40 @@
+{
+  "about": "Byte-for-byte copies of files from the CC design system. Never edit them here: copy them again from the commit below, and update this record.",
+  "repository": "pow-paulinho/commitcycle",
+  "board": "pow/commitcycle",
+  "commit": "21aeb122c7224b3545788a2e8585c7ab7e598898",
+  "files": {
+    "tokens.json": {
+      "upstream": "design-system/tokens.json",
+      "sha256": "2ec06a84fb171beee426c1acb8607844420aa4b09985239aae83033c9976cd8d"
+    },
+    "fonts/PlusJakartaSans-Light.ttf": {
+      "upstream": "design-system/fonts/PlusJakartaSans-Light.ttf",
+      "sha256": "77d041c195f8cb50e9e19b6418b0d8471e193a44053ae637b348a4137cf1136e"
+    },
+    "fonts/PlusJakartaSans-Regular.ttf": {
+      "upstream": "design-system/fonts/PlusJakartaSans-Regular.ttf",
+      "sha256": "bd6276d4060e3b1ebc45047469e0bb86b08f301ba681cdf1ceb6245ea10478d2"
+    },
+    "fonts/PlusJakartaSans-Medium.ttf": {
+      "upstream": "design-system/fonts/PlusJakartaSans-Medium.ttf",
+      "sha256": "c77bab757d7402ec6d9341d5f7ddaafb2474e17026792697ba4624c7dc89caf7"
+    },
+    "fonts/PlusJakartaSans-SemiBold.ttf": {
+      "upstream": "design-system/fonts/PlusJakartaSans-SemiBold.ttf",
+      "sha256": "65dbcedb6596a41c30869729eb31cb57d1f5edfe365684314bba8a1994eaa4cb"
+    },
+    "fonts/OFL-PlusJakartaSans.txt": {
+      "upstream": "design-system/fonts/OFL-PlusJakartaSans.txt",
+      "sha256": "f9a8e776b4b048227f2f046b8716083eb04b1539d9ad1d4b87e81c1df28f86e3"
+    },
+    "logos/commitcycle-logo.svg": {
+      "upstream": "design-system/logos/commitcycle-logo.svg",
+      "sha256": "9d648845bdbf8d62b54d548fe4b930b4aa527ba2dd997e4b46e0127f774ba1e0"
+    },
+    "logos/commitcycle-logo-on-dark.svg": {
+      "upstream": "design-system/logos/commitcycle-logo-on-dark.svg",
+      "sha256": "19ab0ee4f7b163a647a451a5ba4aac69411c13c47bbd66e9224fa91277d0e56d"
+    }
+  }
+}
