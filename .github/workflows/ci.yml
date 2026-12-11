@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push cancels a run still going on its branch. On main every run has a group
+# of its own, so none is cancelled, or replaced while it waits.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  core:
+    name: Core
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Check bun matches the pin in package.json
+        run: test "bun@$(bun --version)" = "$(jq -r .packageManager package.json)"
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run build:linux-x64
+      - run: bun run build:darwin-arm64
+      - name: Test the compiled core
+        run: CC_CORE_BIN="$PWD/dist/cc-core-linux-x64" bun test
+      - name: Pack the compiled cores, keeping their exec bits
+        run: tar -cf "$GITHUB_WORKSPACE/cores.tar" -C dist cc-core-linux-x64 cc-core-darwin-arm64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cores
+          path: cores.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  link-linux:
+    name: CCCoreLink on Linux
+    needs: core
+    runs-on: ubuntu-latest
+    # The official swift:6.4-noble image, pulled from Docker's mirror on ECR Public,
+    # which does not share Docker Hub's anonymous pull limit.
+    container: public.ecr.aws/docker/library/swift:6.4-noble
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: cores
+      - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
+      - run: swift --version
+      - name: Test CCCoreLink against the real core
+        run: CC_CORE_BIN="$GITHUB_WORKSPACE/core/dist/cc-core-linux-x64" swift test --package-path app
+
+  app-macos:
+    name: App on macOS
+    needs: core
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: cores
+      - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
+      - run: swift --version && uname -m && sw_vers
+      - name: Test CCCoreLink against the real core
+        run: CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" swift test --package-path app
+      - name: Build and sign the app
+        run: app/scripts/make-app.sh core/dist/cc-core-darwin-arm64 build
+      - name: Show the signatures
+        run: |
+          codesign --display --verbose=2 "build/CC for Mac.app/Contents/MacOS/cc-core"
+          codesign --display --verbose=2 "build/CC for Mac.app"
+      - name: The signed core answers, and delivers every answer before it exits
+        shell: bash
+        run: |
+          core="build/CC for Mac.app/Contents/MacOS/cc-core"
+          answer=$(echo '{"id":1,"method":"hello"}' | "$core")
+          echo "$answer"
+          grep -q '"result":{"name":"cc-core"' <<<"$answer"
+          # A reader that waits a second: the answers back up in the pipe, and the
+          # core still has to deliver all of them once its stdin has closed.
+          count=$(for i in $(seq 1 5000); do echo "{\"id\":$i,\"method\":\"hello\"}"; done | "$core" | { sleep 1; wc -l | tr -d ' '; })
+          echo "$count of 5000 answers"
+          test "$count" -eq 5000
+      - name: The core starts with the app and ends with it
+        run: app/scripts/smoke.sh "build/CC for Mac.app"
+      - name: Zip the app
+        run: ditto -c -k --keepParent "build/CC for Mac.app" CC-for-Mac.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: CC-for-Mac.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

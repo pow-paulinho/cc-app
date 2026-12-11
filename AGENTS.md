@@ -1,0 +1,100 @@
+# Agent guide
+
+<!-- cc:begin -->
+## CommitCycle
+
+### Nothing here is enforcing this
+
+The zone map below is policy this repository agreed. **This repository configures no hook**,
+so nothing it ships will stop a write — and whether something installed on the machine
+reading this is checking anyway is a question only that machine can answer.
+`cycle doctor` answers it.
+
+Treat it as binding anyway. The policy is real, the record is real, and the diff is
+checked against what the task declared when it closes — so a write outside the map
+is not stopped here, it is found there. Install the binary from the board to have it
+stopped at the write instead.
+
+### Where the tasks are
+
+This repository answers to the board `pow/cc-app` at
+https://dash.commitcycle.com. Tasks, their specs and the record of what was decided are kept there —
+`.zones/board.json` is the binding.
+
+Nothing starts by editing files: a task is filed, scoped with four answers, and passes
+the gate, which is what issues the branch and opens whatever it is allowed to touch.
+
+Asked for a plan, make it on the board rather than a list of tasks — `cycle plan import
+<file.md>`, or `cc_plan` with the Markdown — and file each task on its item
+(`cycle start --plan P-n#item`, or `cc_intake` with `plan`). A plan an agent makes is a
+draft until a person activates it.
+
+Hand in with your final report as the note — `cycle submit --note "…"`, or `cc_submit`
+with `note` — under the headings "## Done", "## Verification" and "## Criteria". The board
+keeps it on the ticket; a hand-in without one leaves the reviewer only the diff.
+
+### Protected zones
+
+
+If a change needs one of these paths, do not just make it. Ask for access with a
+reason and an alternative, or carry on with the rest of the task and say you stopped.
+
+### Deploys
+
+Never remove `cycle guard-deploy` from a deploy command, and never set
+`CC_ALLOW_BRANCH_DEPLOY=1` to make a build pass — it exists so a branch cannot
+reach production, and a deploy that needs it gone is the deploy it was written for.
+<!-- cc:end -->
+
+## This repository
+
+CC for Mac: a macOS app for CC that runs in the menu bar. A Swift app holds the
+interface, and a core built with bun is its only link to CC.
+
+- `core/`: the core, in TypeScript, compiled by bun into one executable. It speaks
+  JSON lines over stdin and stdout, and exits when its stdin closes.
+- `app/`: the Swift package. `CCCoreLink` starts the core and talks to it; it uses
+  Foundation only and is tested on macOS and on Linux. `CCForMac` is the menu bar
+  app, declared on macOS only.
+- `.github/workflows/ci.yml`: the core's tests, the Swift tests on Linux and on
+  macOS, and the signed app as a build artifact.
+
+No zones are agreed yet: the list above is empty on purpose (CC-1). Until a task
+agrees some, the board judges each task by what it declared. Nothing this
+repository ships stops a write; whether a machine checks anyway is what
+`cycle doctor` answers.
+
+## Rules for the product
+
+These hold in every task, whatever it touches.
+
+- **CC is read-only from here** unless a task says otherwise. The app shows what
+  the board holds; changing the board is a decision for a task to make.
+- **Never type into the owner's terminals, and never send to their Claude Code
+  sessions.** The app watches and shows; it does not drive.
+- **Keys live in the Keychain**: never in a file, a log, the environment or a
+  message. A machine key is a full key to the board and does not expire.
+- **The core never inherits the app's environment.** `CoreEnvironment` allowlists
+  what it gets: `BUN_BE_BUN` turns the core into the bun CLI, and `BUN_OPTIONS`
+  runs code before it, both under the core's own signature.
+- **Never strip the core**, and sign from the inside out: the core, then the app.
+  Never `codesign --deep`.
+- Apple silicon only, macOS 13 or later.
+
+## Before a hand-in
+
+```bash
+cd core && bun install --frozen-lockfile && bun run typecheck && bun test
+```
+
+```bash
+cd core && bun run build && CC_CORE_BIN="$PWD/dist/cc-core" bun test
+```
+
+```bash
+CC_CORE_BIN="$PWD/core/dist/cc-core" swift test --package-path app
+```
+
+On Linux, the Swift tests run in the `swift:6.4-noble` container. The app itself
+builds only on macOS: CI builds, signs and uploads it, and what only a person at a
+Mac can see goes in the hand-in as the owner's check.

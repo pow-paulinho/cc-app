@@ -1,0 +1,5 @@
+{
+  "api_url": "https://dash.commitcycle.com",
+  "tenant": "pow",
+  "repo": "cc-app"
+}

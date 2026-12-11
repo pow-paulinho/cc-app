@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Builds "CC for Mac.app" from the Swift package and a compiled core, and signs it ad hoc.
+#
+#   app/scripts/make-app.sh <cc-core for darwin-arm64> [output directory]
+#
+# Apple silicon only. An ad hoc signature is no Developer ID: macOS will not open
+# the app from a download until the owner allows it (see the README). Signing with
+# a Developer ID and notarizing are CC-3's.
+set -euo pipefail
+
+package="$(cd "$(dirname "$0")/.." && pwd)"
+core="${1:?usage: make-app.sh <cc-core for darwin-arm64> [output directory]}"
+out="${2:-$package/build}"
+
+swift build --package-path "$package" -c release --arch arm64 --product CCForMac
+bin="$(swift build --package-path "$package" -c release --arch arm64 --show-bin-path)"
+
+mkdir -p "$out"
+app="$(cd "$out" && pwd)/CC for Mac.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS"
+cp "$package/Info.plist" "$app/Contents/Info.plist"
+cp "$bin/CCForMac" "$app/Contents/MacOS/CCForMac"
+# Never strip or patch the core: bun keeps the program inside the executable, in a
+# section of its own (__BUN on macOS), and any rewrite of the binary voids its signature.
+cp "$core" "$app/Contents/MacOS/cc-core"
+chmod 755 "$app/Contents/MacOS/CCForMac" "$app/Contents/MacOS/cc-core"
+
+# Inside out: the core first, then the app, whose signature seals the core's.
+# Never --deep, which would sign the core again under the app's identity.
+codesign --force --sign - --identifier com.commitcycle.mac.core "$app/Contents/MacOS/cc-core"
+codesign --force --sign - "$app"
+codesign --verify --strict --verbose=2 "$app"
+
+echo "$app"
