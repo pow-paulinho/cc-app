@@ -144,7 +144,7 @@ public final class CoreProcess: @unchecked Sendable {
         started = true
     }
 
-    /// Asks the core who it is.
+    /// Asks the core who it is. `timeout` counts from when the request has been written.
     public func hello(timeout: Duration = .seconds(5)) async throws -> HelloResult {
         let id = nextId()
         let line = try await request(CoreMessages.encode(HelloRequest(id: id)), id: id, timeout: timeout)
@@ -205,18 +205,24 @@ public final class CoreProcess: @unchecked Sendable {
 
     /// Closes the core's input and blocks up to `timeout` while it exits; past that,
     /// ends it with ``forceStop()``. For the app's last moments, when no task will
-    /// run again. Returns whether the core exited on its own.
+    /// run again. Returns false if it had to end the core itself.
+    ///
+    /// A write in progress holds the input, which closes only once the write is done.
+    /// If the write is still under way at the deadline, the core is ended with its
+    /// input open, and the input closes with the app.
     @discardableResult
     public func stopAndWait(timeout: Duration) -> Bool {
         let deadline = ContinuousClock.now + timeout
         markStopped()
-        // A write in progress holds the input, and a core that does not read holds the
-        // write forever. Wait for it only until the deadline: past that, the kill fails
-        // the write, and the input closes with the app.
-        let remaining = ContinuousClock.now.duration(to: deadline)
-        guard writeLock.lock(before: Date(timeIntervalSinceNow: max(0, remaining / .seconds(1)))) else {
-            forceStop()
-            return false
+        // A core that does not read holds a write, and with it the input, forever: wait
+        // for it only until the deadline. The lock is polled against that deadline, not
+        // awaited until a date, since a date follows the wall clock, which can be set.
+        while !writeLock.try() {
+            guard ContinuousClock.now < deadline else {
+                forceStop()
+                return false
+            }
+            Thread.sleep(forTimeInterval: 0.001)
         }
         closeInput()
         writeLock.unlock()
@@ -252,6 +258,11 @@ public final class CoreProcess: @unchecked Sendable {
     }
 
     /// Sends one request line and waits for the answer with the same id. Internal so tests can choose the id.
+    ///
+    /// The line is written on the caller's thread, and `timeout` starts once the write
+    /// returns: a line bigger than the pipe holds, sent to a core that does not read,
+    /// holds the caller until the core reads or exits. The app's only request so far
+    /// is one hello, which fits.
     func request(_ line: Data, id: Int, timeout: Duration) async throws -> Data {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, any Error>) in
             lock.lock()

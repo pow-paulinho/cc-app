@@ -84,9 +84,11 @@ log stream --level info --predicate 'subsystem == "com.commitcycle.mac"'
 
 ## Open a build from CI
 
-Every push builds the app on an Apple silicon runner and uploads `CC-for-Mac.zip`.
-On a branch, a newer push cancels the run of the one before it. Download the zip
-from the run's page, under Artifacts, and unzip it.
+Every push builds the app on an Apple silicon runner and uploads `CC-for-Mac.zip`,
+which is kept for 14 days. On a branch, a newer push cancels the run of the one
+before it. Download the zip in a browser, from the run's page under Artifacts, and
+unzip it. A download with `gh run download` or `curl` carries no quarantine flag, so
+macOS opens the app without the check below.
 
 The build is signed ad hoc, not with a Developer ID, so macOS refuses to open it the
 first time. Either open it once, then go to System Settings › Privacy & Security and

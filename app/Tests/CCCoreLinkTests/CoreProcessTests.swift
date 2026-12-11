@@ -29,6 +29,55 @@ enum Fixtures {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         return url
     }
+
+    /// A request line bigger than a pipe holds: written to a core that stops reading, it blocks.
+    static let bigRequest = Data(repeating: 0x20, count: 1 << 20) + [0x0A]
+}
+
+extension CoreProcess {
+    /// Waits until the core has written `text` to stderr: how a stand-in says how far it has got.
+    func waitForStandardError(containing text: String, within limit: Duration = .seconds(5)) async throws {
+        let deadline = ContinuousClock.now + limit
+        while !standardErrorTail.contains(text) {
+            try #require(ContinuousClock.now < deadline, "the stand-in never wrote \(text) to stderr")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Runs ``stopAndWait(timeout:)`` on a thread of its own, so that one that hangs
+    /// fails the test instead of hanging the run. Nil if it was still waiting after `limit`.
+    func stopAndWaitOnAThreadOfItsOwn(timeout: Duration, within limit: Duration) async -> (exited: Bool, took: Duration)? {
+        let outcome = StopOutcome()
+        Thread.detachNewThread {
+            let started = ContinuousClock.now
+            let exited = self.stopAndWait(timeout: timeout)
+            outcome.set((exited, ContinuousClock.now - started))
+        }
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline {
+            if let value = outcome.get() { return value }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return outcome.get()
+    }
+}
+
+/// What stopAndWait returned and how long it took, handed from its thread to the test's.
+private final class StopOutcome: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: (exited: Bool, took: Duration)?
+
+    func set(_ value: (exited: Bool, took: Duration)) {
+        lock.lock()
+        self.value = value
+        lock.unlock()
+    }
+
+    func get() -> (exited: Bool, took: Duration)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
 }
 
 /// Every test here starts a process, so they run one at a time.
@@ -53,35 +102,37 @@ enum Fixtures {
         #expect(await core.waitForExit(timeout: .seconds(1)))
     }
 
-    @Test func twoAnswersInOneWriteReachTheirOwnRequests() async throws {
-        // The stand-in says on stderr when it has read the first request, then answers
-        // both in one write, the second first. A request is registered before it is
-        // written, so the second is sent only once the first is waiting: an answer
-        // routed by order rather than by id reaches the wrong request.
+    @Test func answersInOneWriteReachTheirOwnRequestsWhateverTheirOrder() async throws {
+        // A request is registered before it is written, and each is sent only once the
+        // stand-in has said on stderr that it read the one before, so they wait in the
+        // order 1, 2, 3. The answers come back in one write as 2, 3, 1: handed out
+        // oldest first or newest first, rather than by id, they reach the wrong requests.
+        let answers = try Fixtures.file("answers.txt", [2, 3, 1].map { id in
+            #"{"id":\#(id),"result":{"name":"fake","version":"\#(id)","protocol":1}}"# + "\n"
+        }.joined())
         let core = CoreProcess(executable: try Fixtures.fakeCore("""
             read first
-            echo read-first >&2
+            echo got-1 >&2
             read second
-            printf '{"id":2,"result":{"name":"fake","version":"two","protocol":1}}\\n{"id":1,"result":{"name":"fake","version":"one","protocol":1}}\\n'
+            echo got-2 >&2
+            read third
+            cat '\(answers.path)'
             cat > /dev/null
             """))
         try core.start()
         // Ids chosen here, so each answer can be checked against its own request.
-        let first = Task {
-            try await core.request(Data(#"{"id":1,"method":"hello"}"#.utf8 + [0x0A]), id: 1, timeout: .seconds(5))
+        func send(_ id: Int) -> Task<Data, any Error> {
+            Task { try await core.request(Data(#"{"id":\#(id),"method":"hello"}"#.utf8 + [0x0A]), id: id, timeout: .seconds(5)) }
         }
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !core.standardErrorTail.contains("read-first") {
-            try #require(ContinuousClock.now < deadline, "the stand-in never read the first request")
-            try await Task.sleep(for: .milliseconds(5))
+        let first = send(1)
+        try await core.waitForStandardError(containing: "got-1")
+        let second = send(2)
+        try await core.waitForStandardError(containing: "got-2")
+        let third = send(3)
+        for (id, request) in [(1, first), (2, second), (3, third)] {
+            let answer = String(decoding: try await request.value, as: UTF8.self)
+            #expect(answer.contains(#""version":"\#(id)""#), "request \(id) got \(answer)")
         }
-        let second = Task {
-            try await core.request(Data(#"{"id":2,"method":"hello"}"#.utf8 + [0x0A]), id: 2, timeout: .seconds(5))
-        }
-        let one = try await first.value
-        let two = try await second.value
-        #expect(String(decoding: one, as: UTF8.self).contains(#""version":"one""#))
-        #expect(String(decoding: two, as: UTF8.self).contains(#""version":"two""#))
         core.stop()
         #expect(await core.waitForExit(timeout: .seconds(1)))
     }
@@ -141,6 +192,24 @@ enum Fixtures {
         #expect(core.terminationStatus == SIGKILL)
     }
 
+    @Test func foreignOutputEndsTheCoreEvenWhileAWriteIsBlocked() async throws {
+        // The stand-in reads one byte of a request too big for the pipe, so the write is
+        // under way and blocked, then speaks out of turn and never reads again. Closing
+        // its input would wait for that write forever: only a kill sent first ends it.
+        let core = CoreProcess(executable: try Fixtures.fakeCore("""
+            dd bs=1 count=1 of=/dev/null 2>/dev/null
+            echo junk
+            exec sleep 30
+            """))
+        try core.start()
+        let request = Task { try await core.request(Fixtures.bigRequest, id: 1, timeout: .seconds(10)) }
+        #expect(await core.waitForExit(timeout: .seconds(3)))
+        #expect(core.terminationStatus == SIGKILL)
+        // If the app did not end the core, the test does, so the request returns now.
+        core.forceStop()
+        await #expect(throws: CoreProcess.Failure.unexpectedOutput("junk")) { try await request.value }
+    }
+
     @Test func aCoreThatDoesNotAnswerTimesOut() async throws {
         let core = CoreProcess(executable: try Fixtures.fakeCore("cat > /dev/null"))
         try core.start()
@@ -189,49 +258,51 @@ enum Fixtures {
     }
 
     @Test func stopAndWaitKeepsItsDeadlineWhileAWriteIsBlocked() async throws {
-        // A core that never reads, and a request bigger than a pipe holds: the write
-        // blocks, and stopAndWait must not wait for it past its own deadline.
-        let core = CoreProcess(executable: try Fixtures.fakeCore("exec sleep 30"))
+        // The stand-in reads one byte of a request too big for the pipe, says so on
+        // stderr, and never reads again: the write is under way and blocked, and
+        // stopAndWait must not wait for it past its own deadline.
+        let core = CoreProcess(executable: try Fixtures.fakeCore("""
+            dd bs=1 count=1 of=/dev/null 2>/dev/null
+            echo read-a-byte >&2
+            exec sleep 30
+            """))
         try core.start()
-        let big = Data(repeating: 0x20, count: 1 << 20) + [0x0A]
-        let request = Task { try? await core.request(big, id: 1, timeout: .seconds(10)) }
-        try await Task.sleep(for: .milliseconds(200))
+        // Whatever fails below, the stand-in does not run on for its 30 seconds.
+        defer { core.forceStop() }
+        let request = Task { try? await core.request(Fixtures.bigRequest, id: 1, timeout: .seconds(10)) }
+        try await core.waitForStandardError(containing: "read-a-byte")
 
-        // On a thread of its own, so a stopAndWait that hangs fails this test instead
-        // of hanging the run: past two seconds the test ends the core itself.
-        final class Outcome: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value: (exitedOnItsOwn: Bool, took: Duration)?
-            func set(_ value: (exitedOnItsOwn: Bool, took: Duration)) {
-                lock.lock()
-                self.value = value
-                lock.unlock()
-            }
-            func get() -> (exitedOnItsOwn: Bool, took: Duration)? {
-                lock.lock()
-                defer { lock.unlock() }
-                return value
-            }
-        }
-        let outcome = Outcome()
-        Thread.detachNewThread {
-            let started = ContinuousClock.now
-            let exited = core.stopAndWait(timeout: .milliseconds(300))
-            outcome.set((exited, ContinuousClock.now - started))
-        }
-        let deadline = ContinuousClock.now + .seconds(2)
-        var result = outcome.get()
-        while result == nil, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-            result = outcome.get()
-        }
-        if result == nil { _ = kill(core.processIdentifier, SIGKILL) }
-
-        let (exitedOnItsOwn, took) = try #require(result, "stopAndWait was still waiting after two seconds")
-        #expect(!exitedOnItsOwn)
+        let outcome = await core.stopAndWaitOnAThreadOfItsOwn(timeout: .milliseconds(300), within: .seconds(2))
+        let (exited, took) = try #require(outcome, "stopAndWait was still waiting after two seconds")
+        #expect(!exited)
         #expect(took < .seconds(1))
         #expect(await core.waitForExit(timeout: .seconds(2)))
         #expect(core.terminationStatus == SIGKILL)
+        core.forceStop()
+        _ = await request.value
+    }
+
+    @Test func stopAndWaitWaitsForAWriteThatFinishes() async throws {
+        // The stand-in reads one byte of a request too big for the pipe, says so, and
+        // reads the rest half a second later. stopAndWait starts while the write is
+        // blocked, waits for it to finish, then closes the input, and the stand-in
+        // exits on its own.
+        let core = CoreProcess(executable: try Fixtures.fakeCore("""
+            dd bs=1 count=1 of=/dev/null 2>/dev/null
+            echo read-a-byte >&2
+            sleep 0.5
+            exec cat > /dev/null
+            """))
+        try core.start()
+        defer { core.forceStop() }
+        let request = Task { try? await core.request(Fixtures.bigRequest, id: 1, timeout: .seconds(10)) }
+        try await core.waitForStandardError(containing: "read-a-byte")
+
+        let outcome = await core.stopAndWaitOnAThreadOfItsOwn(timeout: .seconds(3), within: .seconds(5))
+        let (exited, _) = try #require(outcome, "stopAndWait was still waiting after five seconds")
+        #expect(exited)
+        #expect(await core.waitForExit(timeout: .seconds(1)))
+        #expect(core.terminationStatus == 0)
         _ = await request.value
     }
 

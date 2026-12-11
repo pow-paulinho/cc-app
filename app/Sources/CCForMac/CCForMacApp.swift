@@ -26,7 +26,7 @@ struct CCForMacApp: App {
     }
 }
 
-/// The menu bar item: "CC", and the core's version once the core has answered.
+/// The menu bar item: "CC", and the core's version while a core that has answered runs.
 struct CoreLabel: View {
     @ObservedObject var core: CoreModel
 
@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class CoreModel: ObservableObject {
     @Published private(set) var status = "Starting the core…"
-    /// The core's version, once it has answered hello.
+    /// The core's version, from its answer to hello, for as long as it runs.
     @Published private(set) var version: String?
 
     private var process: CoreProcess?
@@ -116,28 +116,33 @@ final class CoreModel: ObservableObject {
         // Kept only once it runs, so that quitting never reports on a core that never started.
         self.process = process
         log.notice("core started, pid \(process.processIdentifier, privacy: .public)")
+        // When the core exits, its status is set before the second task hears of it: so
+        // whichever of these two runs last, a core that has gone is shown as stopped.
         Task {
             do {
                 // Generous: a first launch can be slow while the system checks the core.
                 let hello = try await process.hello(timeout: .seconds(15))
+                log.notice("core answered: \(hello.name, privacy: .public) \(hello.version, privacy: .public), protocol \(hello.protocol, privacy: .public)")
+                guard process.terminationStatus == nil else { return }
                 version = hello.version
                 if hello.protocol == appProtocolVersion {
                     status = "\(hello.name) \(hello.version)"
                 } else {
                     status = "\(hello.name) \(hello.version) speaks protocol \(hello.protocol), this app \(appProtocolVersion)"
                 }
-                log.notice("core answered: \(hello.name, privacy: .public) \(hello.version, privacy: .public), protocol \(hello.protocol, privacy: .public)")
             } catch {
                 guard !stopping else { return }
-                status = "The core did not answer"
                 log.error("the core did not answer: \(String(describing: error), privacy: .public)")
+                guard process.terminationStatus == nil else { return }
+                status = "The core did not answer"
             }
         }
         Task {
             let exitStatus = await process.exited()
             guard !stopping else { return }
+            version = nil
             status = "The core stopped (status \(exitStatus))"
-            log.error("the core stopped on its own, status \(exitStatus, privacy: .public)")
+            log.error("the core stopped while the app runs, status \(exitStatus, privacy: .public)")
         }
     }
 
@@ -145,8 +150,12 @@ final class CoreModel: ObservableObject {
     func stopBeforeExit() {
         stopping = true
         guard let process else { return }
-        let exitedOnItsOwn = process.stopAndWait(timeout: .seconds(1))
-        log.notice("core stopped before the app exits; exited on its own: \(exitedOnItsOwn, privacy: .public)")
+        if process.stopAndWait(timeout: .seconds(1)) {
+            let exitStatus = process.terminationStatus.map { "\($0)" } ?? "not reported yet"
+            log.notice("core stopped before the app exits, status \(exitStatus, privacy: .public)")
+        } else {
+            log.notice("core still running a second after the app stopped it: ended with SIGKILL")
+        }
     }
 
     /// The core inside the app bundle. Run from `swift run`, there is no bundle, so
