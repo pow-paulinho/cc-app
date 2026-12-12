@@ -118,4 +118,23 @@ import Testing
         let direction = (x: sin(135 * Double.pi / 180), y: -cos(135 * Double.pi / 180))
         #expect(abs((0 - startPoint.x) * direction.x + (0 - startPoint.y) * direction.y) < 1e-9)
     }
+
+    @Test func aGradientMixesItsColoursInSRGBAsCSSDoes() throws {
+        // gradient-hero runs at 135deg, from the top left corner to the bottom right: in a
+        // square of 101, the pixel at (x, y) lies (x + y + 1) / 202 of the way along it.
+        let side = 101
+        let token = CCGradientToken.gradientHero
+        let value = token.value.light
+        let first = try #require(value.stops.first?.color)
+        let last = try #require(value.stops.last?.color)
+        let box = CGSize(width: side, height: side)
+        let pixels = try #require(Pixels(LinearGradient.cc(token, theme: .light, size: box), width: side, height: side))
+        for (x, y) in [(50, 50), (25, 25), (75, 75), (50, 10)] {
+            let drawn = pixels.color(x: x, y: y)
+            let css = first.mixed(with: last, at: Double(x + y + 1) / Double(2 * side))
+            #expect(similar(drawn, css), "(\(x), \(y)): \(drawn), CSS \(css)")
+        }
+        // The middle, where SwiftUI's own mixing gives (69, 115, 250).
+        #expect(similar(pixels.color(x: 50, y: 50), CCRGBA(red: 82, green: 89, blue: 248, alpha: 1)))
+    }
 }

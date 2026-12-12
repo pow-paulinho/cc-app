@@ -45,6 +45,22 @@ public struct CCRGBA: Sendable, Hashable, CustomStringConvertible {
         }
         return "rgba(\(red), \(green), \(blue), \(alpha))"
     }
+
+    /// The colour `fraction` of the way from this one to `other`, as CSS mixes the stops of
+    /// a gradient: in sRGB as its bytes hold it, not in linear light or a perceptual space,
+    /// with each colour premultiplied by its alpha, and rounded to bytes.
+    public func mixed(with other: CCRGBA, at fraction: Double) -> CCRGBA {
+        let alpha = self.alpha + (other.alpha - self.alpha) * fraction
+        func channel(_ from: UInt8, _ to: UInt8) -> UInt8 {
+            guard alpha > 0 else { return 0 }
+            let start = Double(from) * self.alpha
+            let premultiplied = start + (Double(to) * other.alpha - start) * fraction
+            return UInt8(min(Double(UInt8.max), max(0, (premultiplied / alpha).rounded())))
+        }
+        return CCRGBA(
+            red: channel(red, other.red), green: channel(green, other.green), blue: channel(blue, other.blue),
+            alpha: alpha)
+    }
 }
 
 /// A CSS cubic-bezier() easing curve.
@@ -102,6 +118,26 @@ public struct CCLinearGradient: Sendable, Hashable {
     public init(angle: Double, stops: [CCGradientStop]) {
         self.angle = angle
         self.stops = stops
+    }
+
+    /// The stops, with `steps` spans between each two of them, each new stop the colour CSS
+    /// draws there (``CCRGBA/mixed(with:at:)``). A renderer that mixes colours its own way
+    /// between stops, as SwiftUI does in a perceptual space, then draws the gradient as CSS
+    /// does, to within a level of each channel.
+    public func cssStops(steps: Int = 16) -> [CCGradientStop] {
+        guard let last = stops.last, steps > 1 else { return stops }
+        var expanded: [CCGradientStop] = []
+        for (from, to) in zip(stops, stops.dropFirst()) {
+            for step in 0..<steps {
+                let fraction = Double(step) / Double(steps)
+                expanded.append(
+                    CCGradientStop(
+                        color: from.color.mixed(with: to.color, at: fraction),
+                        location: from.location + (to.location - from.location) * fraction))
+            }
+        }
+        expanded.append(last)
+        return expanded
     }
 }
 
