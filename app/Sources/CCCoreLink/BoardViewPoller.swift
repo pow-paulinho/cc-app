@@ -53,6 +53,10 @@ extension CoreCalling {
 /// board's, and the poller publishes nothing for it. A round that fails, while the core
 /// starts again for instance, publishes nothing, and the next one asks again.
 ///
+/// Every `reader.visible` goes out one at a time, each once the one before it was
+/// answered, in the order the window's events came: the core never ends up reading for a
+/// window that closed, or not reading for one that is open.
+///
 /// The core is never asked to do anything else: the poll reads what the core holds,
 /// and only the core reads the board.
 public actor BoardViewPoller {
@@ -69,9 +73,14 @@ public actor BoardViewPoller {
     private let publish: AsyncStream<Change>.Continuation
     private let core: any CoreCalling
     private let interval: Duration
-    /// The revision of each board's last published view.
+    /// The revision of each board's last published view, kept while no window is open, so
+    /// a board unpaired meanwhile is reported removed when one opens again.
     private var revisions: [String: String] = [:]
+    /// The boards whose view the first rounds since a window opened publish again.
+    private var republish: Set<String> = []
     private var polling: Task<Void, Never>?
+    /// The last `reader.visible` sent, which the next one waits for.
+    private var visibleSent: Task<Bool, Never>?
 
     public init(core: any CoreCalling, interval: Duration = .seconds(2)) {
         self.core = core
@@ -85,18 +94,19 @@ public actor BoardViewPoller {
         publish.finish()
     }
 
-    /// A window that shows boards opened: the poll runs until ``windowClosed()``, and its
-    /// first round publishes every board's view.
+    /// A window that shows boards opened: the poll runs until ``windowClosed()``. Its first
+    /// round publishes every board's view again, and reports removed the boards unpaired
+    /// while no window was open.
     public func windowOpened() {
         guard polling == nil else { return }
-        revisions.removeAll()
+        republish = Set(revisions.keys)
         polling = Task { await self.run() }
     }
 
     /// The window came forward: the core reads each board it has not read in the last 20 seconds.
     public func windowCameForward() async {
         guard polling != nil else { return }
-        _ = try? await core.readerVisible(true, forward: true)
+        _ = await sendVisible(true, forward: true).value
     }
 
     /// ⌘R or Retry: the core reads the board now, unless it did within 20 seconds.
@@ -104,13 +114,33 @@ public actor BoardViewPoller {
         try await core.refreshBoard(board)
     }
 
-    /// The window closed: the poll stops, its last round done, then the core stops reading.
+    /// The window closed: the poll stops, its last round done, and the core stops reading.
     public func windowClosed() async {
         guard let polling else { return }
         self.polling = nil
         polling.cancel()
+        // In line before the poll's round can send anything more: it sends nothing once cancelled.
+        let closed = sendVisible(false)
         await polling.value
-        _ = try? await core.readerVisible(false)
+        _ = await closed.value
+    }
+
+    /// Sends `reader.visible` once the one sent before it was answered, and answers whether
+    /// the core took it.
+    private func sendVisible(_ visible: Bool, forward: Bool = false) -> Task<Bool, Never> {
+        let previous = visibleSent
+        let core = self.core
+        let sent = Task<Bool, Never> {
+            _ = await previous?.value
+            do {
+                try await core.readerVisible(visible, forward: forward)
+                return true
+            } catch {
+                return false
+            }
+        }
+        visibleSent = sent
+        return sent
     }
 
     private func run() async {
@@ -121,18 +151,23 @@ public actor BoardViewPoller {
     }
 
     private func round() async {
+        // Checked with nothing in between: once the window closed, no true follows its false.
+        guard !Task.isCancelled else { return }
+        guard await sendVisible(true).value, !Task.isCancelled else { return }
         do {
-            try await core.readerVisible(true)
             let boards = try await core.boardsStatus().map(\.board)
             for board in boards {
                 guard !Task.isCancelled else { return }
-                let answer = try await core.boardView(board, holding: revisions[board])
-                guard let view = answer.view, answer.revision != revisions[board] else { continue }
+                let again = republish.contains(board)
+                let answer = try await core.boardView(board, holding: again ? nil : revisions[board])
+                guard let view = answer.view, again || answer.revision != revisions[board] else { continue }
                 revisions[board] = answer.revision
+                republish.remove(board)
                 publish.yield(.view(view, revision: answer.revision))
             }
             for board in revisions.keys.sorted() where !boards.contains(board) {
                 revisions[board] = nil
+                republish.remove(board)
                 publish.yield(.removed(board: board))
             }
         } catch {

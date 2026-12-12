@@ -153,15 +153,26 @@ final class RecordingCore: CoreCalling, @unchecked Sendable {
     }
 }
 
-/// A core that answers from a script: one board, whose revision and view the test sets.
+/// A core that answers from a script: boards, whose revision and view the test sets, and a
+/// note of every call it took, in order.
 final class ScriptedCore: CoreCalling, @unchecked Sendable {
     private let lock = NSLock()
-    private var board: String? = "pow/cc-app"
+    private var boards: [String]
     private var revision = "0000000000000001"
     private var status = "unchecked"
     private var asked: [String?] = []
+    private var taken: [String] = []
+    private var forwardsArrived = 0
+    private let forwardTakes: Duration
 
-    /// The board's view from now on, or no board at all.
+    /// `forwardTakes`: how long the core takes to take a `reader.visible` that says the
+    /// window came forward, as one starting again would.
+    init(boards: [String] = ["pow/cc-app"], forwardTakes: Duration = .zero) {
+        self.boards = boards
+        self.forwardTakes = forwardTakes
+    }
+
+    /// The boards' view from now on.
     func set(revision: String, status: String) {
         lock.lock()
         defer { lock.unlock() }
@@ -169,10 +180,11 @@ final class ScriptedCore: CoreCalling, @unchecked Sendable {
         self.status = status
     }
 
-    func removeBoard() {
+    /// The core holds the board no more.
+    func removeBoard(_ board: String = "pow/cc-app") {
         lock.lock()
         defer { lock.unlock() }
-        board = nil
+        boards.removeAll { $0 == board }
     }
 
     /// The revision each board.view named, in order.
@@ -182,11 +194,54 @@ final class ScriptedCore: CoreCalling, @unchecked Sendable {
         return asked
     }
 
+    /// Every call taken, in order: `reader.visible true`, `reader.visible true forward`,
+    /// `reader.visible false`, `boards.status`, or `board.view` and the board.
+    var calls: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return taken
+    }
+
+    /// The `visible` of each `reader.visible` taken, in order.
+    var visibles: [Bool] {
+        calls.compactMap { call in
+            guard call.hasPrefix(ReaderVisible.name) else { return nil }
+            return call.contains("true")
+        }
+    }
+
+    /// Waits until a `reader.visible` that says the window came forward has reached the
+    /// core, taken or not.
+    func waitForAForward(within limit: Duration) async throws {
+        let deadline = ContinuousClock.now + limit
+        while arrivedForwards == 0 {
+            try #require(ContinuousClock.now < deadline, "no forward reached the core: \(calls)")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    private var arrivedForwards: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return forwardsArrived
+    }
+
     func call<Method: CoreMethod>(
         _ method: Method.Type, _ params: Method.Params?, timeout: Duration
     ) async throws -> Method.Result {
-        let json = answer(Method.name, try JSONEncoder().encode(params))
+        let encoded = try JSONEncoder().encode(params)
+        if Method.name == ReaderVisible.name, try JSONDecoder().decode(ReaderVisible.Params.self, from: encoded).forward == true {
+            arriveForward()
+            try await Task.sleep(for: forwardTakes)
+        }
+        let json = answer(Method.name, encoded)
         return try JSONDecoder().decode(Method.Result.self, from: Data(json.utf8))
+    }
+
+    private func arriveForward() {
+        lock.lock()
+        defer { lock.unlock() }
+        forwardsArrived += 1
     }
 
     private func answer(_ method: String, _ params: Data) -> String {
@@ -194,17 +249,22 @@ final class ScriptedCore: CoreCalling, @unchecked Sendable {
         defer { lock.unlock() }
         switch method {
         case ReaderVisible.name:
-            return #"{"visible":true}"#
+            let said = (try? JSONDecoder().decode(ReaderVisible.Params.self, from: params)) ?? ReaderVisible.Params(visible: false)
+            taken.append("\(method) \(said.visible)" + (said.forward == true ? " forward" : ""))
+            return #"{"visible":\#(said.visible)}"#
         case BoardsStatus.name:
-            guard let board else { return #"{"boards":[]}"# }
-            return #"{"boards":[{"board":"\#(board)","base":"https://dash.commitcycle.com","status":"\#(status)"}]}"#
+            taken.append(method)
+            let rows = boards.map { #"{"board":"\#($0)","base":"https://dash.commitcycle.com","status":"\#(status)"}"# }
+            return #"{"boards":[\#(rows.joined(separator: ","))]}"#
         default:
-            let held = (try? JSONDecoder().decode(BoardView.Params.self, from: params))?.revision
-            asked.append(held)
-            if held == revision {
-                return #"{"board":"pow/cc-app","revision":"\#(revision)","unchanged":true}"#
+            let said = try? JSONDecoder().decode(BoardView.Params.self, from: params)
+            let board = said?.board ?? ""
+            taken.append("\(method) \(board)")
+            asked.append(said?.revision)
+            if said?.revision == revision {
+                return #"{"board":"\#(board)","revision":"\#(revision)","unchanged":true}"#
             }
-            return #"{"board":"pow/cc-app","revision":"\#(revision)","view":{"board":"pow/cc-app","status":"\#(status)"}}"#
+            return #"{"board":"\#(board)","revision":"\#(revision)","view":{"board":"\#(board)","status":"\#(status)"}}"#
         }
     }
 }
@@ -246,8 +306,13 @@ final class ChangeLog: @unchecked Sendable {
     func waitUntil(
         within limit: Duration, _ done: ([(view: BoardView.Snapshot, revision: String)]) -> Bool
     ) async throws {
+        try await waitForChanges(within: limit) { _ in done(views) }
+    }
+
+    /// Waits until the changes published so far satisfy `done`.
+    func waitForChanges(within limit: Duration, _ done: ([BoardViewPoller.Change]) -> Bool) async throws {
         let deadline = ContinuousClock.now + limit
-        while !done(views) {
+        while !done(all) {
             try #require(ContinuousClock.now < deadline, "never got there: \(all)")
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -324,6 +389,19 @@ extension BoardView.Snapshot {
         try await Task.sleep(for: .milliseconds(200))
         #expect(core.revisionsAsked.count == asked)
         #expect(log.all.count == 3)
+
+        // Each round said first that the window is open, and the close said last that it is not.
+        var saidOpen = false
+        for call in core.calls {
+            if call == "\(ReaderVisible.name) true" { saidOpen = true }
+            if call == BoardsStatus.name {
+                #expect(saidOpen, "a round asked before it said the window is open: \(core.calls)")
+                saidOpen = false
+            }
+        }
+        #expect(core.calls.filter { $0 == BoardsStatus.name }.count > 3)
+        #expect(core.visibles.last == false)
+        #expect(core.visibles.dropLast().allSatisfy { $0 })
     }
 
     @Test func aWindowOpenedAgainPublishesEveryViewAgain() async throws {
@@ -337,6 +415,42 @@ extension BoardView.Snapshot {
         try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
         await poller.windowClosed()
         #expect(log.views.map(\.revision) == ["0000000000000001", "0000000000000001"])
+    }
+
+    @Test func aBoardUnpairedWhileNoWindowWasOpenIsReportedRemovedWhenOneOpens() async throws {
+        let core = ScriptedCore(boards: ["pow/cc-app", "pow/other"])
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
+        let log = ChangeLog(poller)
+        await poller.windowOpened()
+        try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
+        await poller.windowClosed()
+
+        core.removeBoard("pow/other")
+        await poller.windowOpened()
+        try await log.waitForChanges(within: .seconds(5)) { $0.count == 4 }
+        // Rounds go on, and report nothing more.
+        try await Task.sleep(for: .milliseconds(200))
+        await poller.windowClosed()
+        #expect(log.views.map(\.view.board) == ["pow/cc-app", "pow/other", "pow/cc-app"])
+        #expect(log.all.count == 4)
+        #expect(log.all.last == .removed(board: "pow/other"))
+    }
+
+    @Test func theCoreTakesTheWindowsEventsInTheOrderTheyCame() async throws {
+        // The core is slow to take the forward: the close waits for it, so the core ends
+        // up told the window is closed.
+        let core = ScriptedCore(forwardTakes: .milliseconds(300))
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
+        let log = ChangeLog(poller)
+        await poller.windowOpened()
+        try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
+        let forward = Task { await poller.windowCameForward() }
+        try await core.waitForAForward(within: .seconds(5))
+        await poller.windowClosed()
+        await forward.value
+        #expect(core.calls.contains("\(ReaderVisible.name) true forward"))
+        #expect(core.visibles.last == false)
+        #expect(core.visibles.dropLast().allSatisfy { $0 })
     }
 }
 
@@ -454,6 +568,7 @@ extension BoardView.Snapshot {
         // The window closes: the poll stops, and the core reads the board no more.
         await poller.windowClosed()
         #expect(core.methods.last == ReaderVisible.name)
+        #expect(try await supervisor.refreshBoard(stub.board) == .hidden)
         let asked = core.methods.count
         let sent = try await stub.requests().count
         try await Task.sleep(for: .seconds(3))
