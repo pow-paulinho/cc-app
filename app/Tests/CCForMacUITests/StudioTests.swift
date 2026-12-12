@@ -1,0 +1,517 @@
+import AppKit
+import CCCoreLink
+import CCForMacUI
+import CCStudioModel
+import Foundation
+import Testing
+
+/// The Studio's window: its keys, pressed with the key helper in a window the controller
+/// opens, what each of its controls calls, and what a session with it leaves behind. In
+/// ``WindowTests``, whose tests run one at a time: each brings the app forward and takes
+/// the key window.
+///
+/// AppKit cannot name SwiftUI's buttons (see the pairing view's keys tests), so each stop Tab
+/// reaches is told by what pressing it does: the Studio under test records each press, one
+/// of its four actions or a board's room asked for, and changes nothing.
+extension WindowTests {
+    @Test func tabReachesEveryControlInReadingOrderAndEachCallsOneOfTheFourActions() async throws {
+        guard try fullKeyboardAccess() else { return }
+        for (name, state) in CCStudioStates.named {
+            let studio = RecordedStudio(state)
+            let expected = readingOrder(of: studio.screen)
+            try await withStudio(studio, named: name) { keys in
+                let walked = await walk(studio, with: keys, pressing: .space, stops: expected.count)
+                check(walked, against: expected, in: name)
+            }
+        }
+    }
+
+    @Test func returnOpensARowsLinkCommandRReadsTheBoardAgainAndABoardShowsItsRoom() async throws {
+        let counts = try #require(CCStudioStates.state(named: "counts"))
+        let studio = RecordedStudio(counts)
+        let expected = readingOrder(of: studio.screen)
+        try await withStudio(studio, named: "counts") { keys in
+            // ⌘R reads the board shown again, wherever focus is.
+            await keys.press(.r, modifiers: .command)
+            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            #expect(studio.presses == [.action(.readAgain(CCStudioStates.commitcycle))], "\(studio.presses)")
+            studio.presses = []
+            // Return on each control does what Space does: each row opens its own page.
+            if try fullKeyboardAccess() {
+                let walked = await walk(studio, with: keys, pressing: .return, stops: expected.count)
+                check(walked, against: expected, in: "counts, with Return")
+            }
+        }
+
+        // With the app's own model, a board pressed shows its room, and calls none of the four.
+        let recorded = RecordedActions()
+        let model = CCStudioStates.model(counts, actions: recorded.actions)
+        try await withStudio(model, named: "counts, the app's model") { keys in
+            #expect(model.screen.room?.board == CCStudioStates.commitcycle)
+            guard try fullKeyboardAccess() else { return }
+            for _ in 0..<expected.count where model.screen.room?.board != CCStudioStates.ccApp {
+                await keys.press(.tab)
+                let pressed = recorded.presses.count
+                await keys.press(.space)
+                if model.screen.room?.board == CCStudioStates.ccApp {
+                    #expect(recorded.presses.count == pressed, "the board's press called \(recorded.presses.dropFirst(pressed))")
+                }
+            }
+            #expect(model.screen.room?.board == CCStudioStates.ccApp, "no press showed pow/cc-app's room: \(keys.diagnosis)")
+        }
+    }
+
+    @Test func commandWClosesTheWindowAndLeavesTheMenuBarItemAndTheCoreRunning() async throws {
+        let application = NSApplication.shared
+        // The main menu as SwiftUI gives this app, whose only scene is a menu bar extra:
+        // Edit with Paste, and no Close anywhere.
+        let menu = application.mainMenu
+        application.mainMenu = swiftUIMainMenu()
+        defer { application.mainMenu = menu }
+        #expect(!CCMainMenu.hasClose(application.mainMenu))
+
+        // The menu bar item, which stays, and the core with the board reader on it, as the
+        // app has them, when this run has a core.
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.title = "CC"
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let core = try await startCore()
+        defer { core?.stopAndWait(timeout: .seconds(2)) }
+        let reader = core.map { BoardViewPoller(core: $0) }
+        let heard = HeardEvents()
+        let events = CCStudioWindow.Events(
+            opened: {
+                heard.list.append("opened")
+                await reader?.windowOpened()
+            },
+            cameForward: {
+                heard.list.append("came forward")
+                await reader?.windowCameForward()
+            },
+            closed: {
+                heard.list.append("closed")
+                await reader?.windowClosed()
+            })
+
+        let controller = CCWindowController()
+        let counts = try #require(CCStudioStates.state(named: "counts"))
+        let studio = CCStudioWindow(model: CCStudioStates.model(counts), windows: controller, events: events)
+        let window = CCScreenRenderer.nested { studio.show() }
+        defer { CCScreenRenderer.nested { controller.closeAll() } }
+        // Opening it gave the main menu Close, Command-W.
+        #expect(CCMainMenu.hasClose(application.mainMenu), "\(CCMainMenu.describe(application.mainMenu))")
+        report("the main menu with the Studio open: \(CCMainMenu.describe(application.mainMenu))")
+        let keys = WindowKeys(window: window)
+        let isKey = await keys.makeKey()
+        try #require(isKey, "the Studio's window never became key: \(keys.diagnosis)")
+        await studio.eventsHandled()
+        let forward = heard.list.filter { $0 == "came forward" }.count
+
+        // Another window takes the keys, and closes: the Studio came forward, once.
+        let other = NSWindow(
+            contentRect: CGRect(origin: .zero, size: CCCanary.screen.minimumSize), styleMask: [.titled, .closable],
+            backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        CCScreenRenderer.nested { other.makeKeyAndOrderFront(nil) }
+        _ = await poll(within: .seconds(2)) { other.isKeyWindow }
+        #expect(!window.isKeyWindow, "\(keys.diagnosis)")
+        CCScreenRenderer.nested { other.close() }
+        let isKeyAgain = await keys.makeKey()
+        try #require(isKeyAgain, "the Studio's window did not become key again: \(keys.diagnosis)")
+        await studio.eventsHandled()
+        #expect(heard.list.filter { $0 == "came forward" }.count == forward + 1, "\(heard.list)")
+
+        // ⌘W, through the key helper, closes the window through the main menu's Close.
+        await keys.press(.w, modifiers: .command)
+        _ = await poll(within: .seconds(3)) { studio.window == nil }
+        #expect(
+            studio.window == nil && !window.isVisible,
+            "⌘W did not close the Studio: \(keys.diagnosis); main menu \(CCMainMenu.describe(application.mainMenu))")
+        #expect(controller.openScreens.isEmpty)
+        #expect(application.activationPolicy() == .accessory)
+        await studio.eventsHandled()
+        // Each event once, in order: opened first, closed last.
+        #expect(heard.list.first == "opened" && heard.list.last == "closed", "\(heard.list)")
+        #expect(heard.list.filter { $0 != "came forward" } == ["opened", "closed"], "\(heard.list)")
+        // The menu bar item stays, and the core still answers.
+        #expect(item.isVisible)
+        if let core {
+            let hello = try await core.call(Hello.self, Hello.Params(), timeout: .seconds(5))
+            #expect(hello.name == "cc-core")
+            report("⌘W closed the Studio, and the core still answers: \(hello.name) \(hello.version)")
+        }
+    }
+
+    @Test func aSessionWritesOnlyTheAppsOwnDefaultsAndNoTaskTitleToDisk() async throws {
+        let titles = CCStudioStates.named.flatMap { taskTitles(in: $0.state) }
+        try #require(titles.count > 50)
+        let before = AppDefaultsDomain.values()
+        let defaults = UserDefaults.standard
+        let appearanceBefore = defaults.object(forKey: AppDefaults.appearance)
+        defer {
+            defaults.set(appearanceBefore, forKey: AppDefaults.appearance)
+            NSApplication.shared.appearance = nil
+        }
+        // The menu bar item, as the app has one, about which AppKit keeps keys of its own.
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.title = "CC"
+        defer { NSStatusBar.system.removeStatusItem(item) }
+
+        // A person opens the Studio in each state, reads the board again, tries each
+        // appearance, opens a page, and closes the window.
+        let store = AppearanceStore(defaults: defaults)
+        let opened = OpenedPages()
+        for (name, state) in CCStudioStates.named {
+            let actions = StudioActions(
+                openPage: { opened.urls.append($0) }, readAgain: { _ in }, showPairing: {},
+                setAppearance: { $0.apply(to: NSApplication.shared) })
+            let model = CCStudioStates.model(state, actions: actions, appearance: store)
+            try await withStudio(model, named: name) { keys in
+                await keys.press(.r, modifiers: .command)
+                for appearance in [Appearance.dark, .light, .system] {
+                    CCScreenRenderer.nested { model.actions.setAppearance(appearance) }
+                    await CCScreenRenderer.settle(for: .milliseconds(100))
+                }
+                if let url = model.screen.room?.newTask.url {
+                    model.actions.openPage(url)
+                }
+                await keys.press(.w, modifiers: .command)
+            }
+        }
+        #expect(!opened.urls.isEmpty)
+
+        // The defaults the session wrote are the app's own, and AppKit's for the menu bar item.
+        let after = AppDefaultsDomain.values()
+        let written = after.keys.filter { after[$0] != before[$0] }.sorted()
+        report("the session wrote these defaults: \(written)")
+        #expect(written.contains(AppDefaults.appearance))
+        for key in written where !AppDefaults.owned.contains(key) {
+            let reason = AppDefaultsDomain.appKitKeys.first { key.hasPrefix($0.prefix) }?.reason
+            #expect(reason != nil, "the session wrote \(key), which is neither the app's key nor one of AppKit's listed")
+        }
+        // No value of the app's defaults holds a task's title.
+        for (key, value) in after {
+            for title in titles where value.contains(title) {
+                Issue.record("the defaults key \(key) holds a task's title: \(title)")
+            }
+        }
+        // No file under the app's Application Support or Caches holds one.
+        var read = 0
+        for folder in AppDefaultsDomain.folders() {
+            for file in files(under: folder) {
+                read += 1
+                guard let data = try? Data(contentsOf: file) else { continue }
+                for title in titles where data.range(of: Data(title.utf8)) != nil {
+                    Issue.record("\(file.path) holds a task's title: \(title)")
+                }
+            }
+        }
+        report("read \(read) files under \(AppDefaultsDomain.folders().map(\.path))")
+    }
+}
+
+/// The Studio's catalog entry: every state the task names, in its frame.
+@Suite struct StudioCatalogTests {
+    @Test func everyStateOfTheStudioIsInTheCatalogAtItsMinimumSize() {
+        #expect(CCCatalog.entry("studio")?.screen == CCStudioPage.screen)
+        #expect(CCStudioPage.entry.showsFocus)
+        #expect(
+            CCStudioPage.entry.states.map(\.name) == [
+                "no-board-paired", "loading", "counts", "long-titles", "1500-tasks", "no-zones-no-requests",
+                "cannot-be-reached", "not-paired", "paused", "wrong-board", "too-old", "outside-perimeter",
+                "core-not-running", "stale-after-restart",
+            ])
+        // The console's frame: a 250-point sidebar, in a window wider than 880 points.
+        #expect(CCStudioPage.screen.minimumSize.width > 880)
+    }
+}
+
+// MARK: - What a press did
+
+/// What one press in the Studio did: one of its four actions, or a board's room asked for.
+enum StudioPress: Equatable, CustomStringConvertible {
+    case action(StudioAction)
+    case select(BoardName)
+
+    var description: String {
+        switch self {
+        case .action(.openPage(let url)): "open \(url.absoluteString)"
+        case .action(.readAgain(let board)): "read \(board) again"
+        case .action(.showPairing): "open the pairing window"
+        case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
+        case .select(let board): "show \(board)'s room"
+        }
+    }
+}
+
+/// The four actions, each recording its call and doing nothing else.
+@MainActor
+final class RecordedActions {
+    var presses: [StudioPress] = []
+
+    var actions: StudioActions {
+        StudioActions(
+            openPage: { [weak self] in self?.presses.append(.action(.openPage($0))) },
+            readAgain: { [weak self] in self?.presses.append(.action(.readAgain($0))) },
+            showPairing: { [weak self] in self?.presses.append(.action(.showPairing)) },
+            setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) })
+    }
+}
+
+/// A Studio held in one of the catalog's states: every press is recorded, the board a
+/// press asks for included, and none changes what the window shows.
+@MainActor
+final class RecordedStudio: StudioViewModel {
+    private let fixture: StudioModel
+    private let recorded = RecordedActions()
+    var onChange: (@MainActor () -> Void)?
+
+    init(_ state: StudioState) {
+        fixture = CCStudioStates.model(state)
+    }
+
+    var presses: [StudioPress] {
+        get { recorded.presses }
+        set { recorded.presses = newValue }
+    }
+
+    var screen: StudioScreen { fixture.screen }
+    var actions: StudioActions { recorded.actions }
+
+    func select(_ board: BoardName) {
+        recorded.presses.append(.select(board))
+    }
+}
+
+/// Every control of a screen, in reading order, by what pressing it does: the sidebar's
+/// boards, the room's top bar, its line and its rows from the top, then the This Mac card
+/// and the appearance control at the sidebar's foot. The URLs are the presenters'.
+@MainActor
+func readingOrder(of screen: StudioScreen) -> [StudioPress] {
+    var stops = screen.boards.map { StudioPress.select($0.board) }
+    if let room = screen.room {
+        stops.append(.action(.openPage(room.newTask.url)))
+        if let button = room.notice?.button {
+            stops.append(.action(button.action))
+        }
+        if let counts = room.counts {
+            stops.append(.action(.openPage(counts.url)))
+        }
+        if let list = room.inProgress {
+            stops += list.rows.map { StudioPress.action(.openPage($0.url)) }
+            if let more = list.more {
+                stops.append(.action(.openPage(more.url)))
+            }
+        }
+        if let waiting = room.waiting {
+            if let requests = waiting.requests {
+                stops.append(.action(.openPage(requests.url)))
+            }
+            stops += waiting.review.map { StudioPress.action(.openPage($0.url)) }
+            if let more = waiting.more {
+                stops.append(.action(.openPage(more.url)))
+            }
+        }
+        if let zones = room.zones {
+            stops.append(.action(.openPage(zones.url)))
+        }
+    } else if screen.empty != nil {
+        stops.append(.action(.showPairing))
+    }
+    stops.append(.action(.showPairing))
+    stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
+    return stops
+}
+
+// MARK: - Walking the window with the keys
+
+/// The stops Tab reached, each with what the key pressed there did.
+struct Walk: CustomStringConvertible {
+    struct Stop {
+        let frame: CGRect?
+        let presses: [StudioPress]
+    }
+
+    /// What had focus before the first Tab.
+    let start: CGRect?
+    var stops: [Stop] = []
+    /// Where the Tab after the last stop went.
+    var end: CGRect?
+
+    var description: String {
+        stops.enumerated().map { index, stop in
+            "\(index): \(describe(stop.frame)): \(stop.presses.map(\.description).joined(separator: "; "))"
+        }.joined(separator: "\n")
+    }
+}
+
+/// Presses Tab, then `key`, `stops` times, recording what each press did, then Tab once more.
+@MainActor
+func walk(_ studio: RecordedStudio, with keys: WindowKeys, pressing key: WindowKeys.Key, stops: Int) async -> Walk {
+    var walk = Walk(start: stop(keys.focus))
+    for _ in 0..<stops {
+        await keys.press(.tab)
+        let frame = stop(keys.focus)
+        let pressed = studio.presses.count
+        await keys.press(key)
+        walk.stops.append(Walk.Stop(frame: frame, presses: Array(studio.presses[pressed...])))
+    }
+    await keys.press(.tab)
+    walk.end = stop(keys.focus)
+    return walk
+}
+
+/// The walk pressed every control once, each calling one thing, in reading order, and the Tab
+/// after the last came back to the first: Tab goes round the window's controls in reading
+/// order, from wherever focus starts.
+@MainActor
+func check(_ walk: Walk, against expected: [StudioPress], in name: String) {
+    let did = walk.stops.map { $0.presses.count == 1 ? $0.presses[0] : nil }
+    let shown = expected.enumerated().map { "\($0.offset): \($0.element)" }.joined(separator: "\n")
+    #expect(!did.contains(nil), "\(name): a stop did not do one thing:\n\(walk)")
+    #expect(walk.end == walk.stops.first?.frame, "\(name): the Tab after the last stop went to \(describe(walk.end))")
+    // From wherever focus started: the order round the window is the reading order.
+    let turn = (0..<max(did.count, 1)).first { offset in
+        Array(did[offset...] + did[..<offset]) == expected.map(Optional.some)
+    }
+    #expect(turn != nil, "\(name): Tab and the key pressed did\n\(walk)\nand reading order is\n\(shown)")
+    if let turn {
+        report("\(name): \(expected.count) stops in reading order, from stop \(turn), with focus first at \(describe(walk.start))")
+    }
+}
+
+/// Opens a Studio of `model` in a window of its own, makes it key, runs `body`, and closes it.
+@MainActor
+func withStudio(
+    _ model: any StudioViewModel, named name: String, _ body: @MainActor (WindowKeys) async throws -> Void
+) async throws {
+    let controller = CCWindowController()
+    let studio = CCStudioWindow(model: model, windows: controller, events: .none)
+    let window = CCScreenRenderer.nested { studio.show() }
+    defer { CCScreenRenderer.nested { controller.closeAll() } }
+    let keys = WindowKeys(window: window)
+    let isKey = await keys.makeKey()
+    try #require(isKey, "\(name): the Studio's window never became key: \(keys.diagnosis)")
+    await CCScreenRenderer.settle(for: .milliseconds(300))
+    try await body(keys)
+    _ = await poll(within: .seconds(2)) { studio.window == nil || !window.isVisible }
+}
+
+// MARK: - The app's surroundings
+
+/// The main menu SwiftUI gives an app whose only scene is a menu bar extra: the app menu,
+/// Edit with its shortcuts, View, Window without Close, and Help.
+@MainActor
+func swiftUIMainMenu() -> NSMenu {
+    let menu = NSMenu()
+    func add(_ title: String, _ items: [NSMenuItem]) {
+        let submenu = NSMenu(title: title)
+        for item in items {
+            submenu.addItem(item)
+        }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        menu.addItem(item)
+    }
+    add("CC for Mac", [NSMenuItem(title: "Quit CC for Mac", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")])
+    add(
+        "Edit",
+        CCMainMenu.editShortcuts.map { shortcut in
+            let item = NSMenuItem(title: NSStringFromSelector(shortcut.action), action: shortcut.action, keyEquivalent: shortcut.key)
+            item.keyEquivalentModifierMask = shortcut.modifiers
+            return item
+        })
+    add("View", [])
+    add("Window", [NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")])
+    add("Help", [])
+    return menu
+}
+
+/// The core at CC_CORE_BIN, started by a supervisor with no board, as the app starts it,
+/// once it has answered. Nil where the run has no core; CI always gives one.
+@MainActor
+func startCore() async throws -> CoreSupervisor? {
+    guard let path = ProcessInfo.processInfo.environment["CC_CORE_BIN"], !path.isEmpty else {
+        try #require(ProcessInfo.processInfo.environment["CI"] != "true", "CI runs the window tests with CC_CORE_BIN set")
+        report("CC_CORE_BIN is not set, so whether the core still runs was not checked")
+        return nil
+    }
+    let supervisor = CoreSupervisor(executable: URL(fileURLWithPath: path)) { [] }
+    await supervisor.start()
+    let hello = try await supervisor.call(Hello.self, Hello.Params(), timeout: .seconds(15))
+    report("the core answers before the window opens: \(hello.name) \(hello.version)")
+    return supervisor
+}
+
+/// The window's events, as the app hears them, in order.
+@MainActor
+final class HeardEvents {
+    var list: [String] = []
+}
+
+/// Every task title a fixture state holds.
+func taskTitles(in state: StudioState) -> [String] {
+    state.views.values.flatMap { held in
+        (held.view.inProgress?.rows.map(\.title) ?? []) + (held.view.inReview?.rows.map(\.title) ?? [])
+    }
+}
+
+/// The defaults of this process, which a session with the Studio writes as the app writes its
+/// own, and the folders the app could keep files in.
+enum AppDefaultsDomain {
+    /// The keys AppKit writes of its own for an app with a menu bar item, by exact prefix,
+    /// each with its reason.
+    static let appKitKeys: [(prefix: String, reason: String)] = [
+        ("NSStatusItem Preferred Position ", "AppKit keeps where in the menu bar the menu bar item sits"),
+        ("NSStatusItem Visible", "AppKit keeps whether the menu bar item is shown in the menu bar"),
+    ]
+
+    /// Every key of this process's own domain, for the current user on any host, with its
+    /// value written out as text: a string's, a number's, data's as UTF-8, and every value in
+    /// an array or a dictionary.
+    static func values() -> [String: String] {
+        let app = kCFPreferencesCurrentApplication
+        CFPreferencesAppSynchronize(app)
+        let keys = (CFPreferencesCopyKeyList(app, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String]) ?? []
+        var values: [String: String] = [:]
+        for key in keys {
+            values[key] = text(of: CFPreferencesCopyValue(key as CFString, app, kCFPreferencesCurrentUser, kCFPreferencesAnyHost))
+        }
+        return values
+    }
+
+    /// The app's Application Support and Caches folders, under its bundle identifier and
+    /// under this process's.
+    static func folders() -> [URL] {
+        let names = Set(["com.commitcycle.mac", Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName])
+        let bases = [FileManager.SearchPathDirectory.applicationSupportDirectory, .cachesDirectory].flatMap {
+            FileManager.default.urls(for: $0, in: .userDomainMask)
+        }
+        return bases.flatMap { base in names.sorted().map { base.appendingPathComponent($0, isDirectory: true) } }
+    }
+
+    private static func text(of value: Any?) -> String {
+        switch value {
+        case let data as Data: String(decoding: data, as: UTF8.self)
+        case let array as [Any]: array.map(text(of:)).joined(separator: "\n")
+        case let dictionary as [String: Any]: dictionary.map { "\($0.key)=\(text(of: $0.value))" }.joined(separator: "\n")
+        case let value?: String(describing: value)
+        case nil: ""
+        }
+    }
+}
+
+/// Every file under a folder, if it exists.
+func files(under folder: URL) -> [URL] {
+    guard let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey]) else {
+        return []
+    }
+    return enumerator.compactMap { $0 as? URL }.filter { url in
+        (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+}
+
+/// A line in the test log, for the run's record of what the keys did.
+private func report(_ line: String) {
+    FileHandle.standardError.write(Data("StudioTests: \(line)\n".utf8))
+}

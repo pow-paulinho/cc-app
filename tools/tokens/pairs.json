@@ -48,6 +48,19 @@
     {"color": "text-muted", "on": ["bg-solid"], "use": "non-essential", "note": "Placeholders and disabled text, never something a person must read: 3.9:1 on white in light (README, Accessibility)."},
     {"color": "primary", "on": ["canvas"], "use": "focus", "note": "The focus outline, 2px and offset 2px, drawn on the surface around the control."},
     {"color": "primary", "on": ["canvas", "bg"], "use": "focus", "note": "The focus outline, 2px and offset 2px, drawn on the surface around the control."},
-    {"color": "primary", "on": ["bg-solid"], "use": "focus", "note": "The focus outline, 2px and offset 2px, drawn on the surface around the control."}
+    {"color": "primary", "on": ["bg-solid"], "use": "focus", "note": "The focus outline, 2px and offset 2px, drawn on the surface around the control."},
+    {"color": "text-primary", "on": ["canvas", "bg-elev-1"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. Titles, and the This Mac card and the appearance chosen."},
+    {"color": "text-secondary", "on": ["canvas", "bg-elev-1"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. Ids, times and grants, and the This Mac card."},
+    {"color": "warning", "on": ["canvas", "bg-elev-1"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. An expired grant, and The core stopped on the This Mac card."},
+    {"color": "primary-text", "on": ["canvas", "bg-elev-1"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. The board shown, in light, whose row is raised to bg-elev-1."},
+    {"color": "primary-text", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. The board shown, in dark, whose row is raised to bg-elev-2, as the console's sidebar does."},
+    {"color": "text-secondary", "on": ["canvas", "bg-hover"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. A board under the pointer."},
+    {"color": "primary-text", "on": ["canvas", "primary-soft"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. A board's 'N waiting', as the console's sb-count."},
+    {"color": "primary-text", "on": ["canvas", "bg-elev-1", "primary-soft"], "use": "body", "note": "The Studio (CC-14): a task's plan chip in the room, and 'N waiting' on the board shown, in light."},
+    {"color": "primary-text", "on": ["canvas", "bg-elev-2", "primary-soft"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. 'N waiting' on the board shown, in dark."},
+    {"color": "warning", "on": ["canvas", "bg-elev-1", "warning-soft"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. The line at its top: a board that cannot be reached, a core that is not running."},
+    {"color": "danger", "on": ["canvas", "bg-elev-1", "danger-soft"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. The line at its top: a key that no longer works, a wrong board."},
+    {"color": "info", "on": ["canvas", "bg-elev-1", "info-soft"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. The line at its top: a paused board, rows from before the core started again."},
+    {"color": "text-tertiary", "on": ["canvas", "bg-elev-1"], "use": "non-essential", "note": "The Studio (CC-14): its room, the inset panel over the canvas. The arrow at the end of a row that opens the console: the row's words say where it goes."}
   ]
 }

@@ -8,8 +8,9 @@ import SwiftUI
 /// time, with its SwiftUI view in an NSHostingView (``CCScreenWindow``), and brings it
 /// forward every time. While any of these windows is open, the app uses the regular
 /// activation policy, so it has a Dock icon, with the app icon from its bundle, an app menu
-/// and the standard Edit shortcuts. Once the last one closes, the app is an accessory again:
-/// the menu bar item and the core carry on, as they did before the window opened.
+/// and the standard Edit shortcuts, and Close, Command-W, in its main menu whenever one of
+/// them is key. Once the last one closes, the app is an accessory again: the menu bar item
+/// and the core carry on, as they did before the window opened.
 ///
 /// ```swift
 /// windows.show(CCPairingPage.screen) { CCPairingView(model: pairing) }
@@ -17,7 +18,7 @@ import SwiftUI
 @MainActor
 public final class CCWindowController {
     private var windows: [String: NSWindow] = [:]
-    private var observers: [String: any NSObjectProtocol] = [:]
+    private var observers: [String: [any NSObjectProtocol]] = [:]
 
     public init() {}
 
@@ -40,6 +41,7 @@ public final class CCWindowController {
             application.setActivationPolicy(.regular)
         }
         CCMainMenu.installIfMissing(in: application)
+        CCMainMenu.addCloseIfMissing(in: application)
         window.makeKeyAndOrderFront(nil)
         Self.bringForward(application)
         return window
@@ -85,21 +87,29 @@ public final class CCWindowController {
         let window = CCScreenWindow.make(screen, content: content)
         let id = screen.id
         windows[id] = window
-        // Posted on the main thread, as the window closes, whoever closes it: the close
-        // button, Command-W, or `close(_:)`. No queue, so it runs before close() returns.
-        observers[id] = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: nil
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.closed(id)
-            }
-        }
+        let center = NotificationCenter.default
+        observers[id] = [
+            // Posted on the main thread, as the window closes, whoever closes it: the close
+            // button, Command-W, or `close(_:)`. No queue, so it runs before close() returns.
+            center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.closed(id)
+                }
+            },
+            // SwiftUI can make its main menu again while the app runs, without the Close it
+            // was given: it is given Close again each time one of these windows is key.
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: nil) { _ in
+                MainActor.assumeIsolated {
+                    CCMainMenu.addCloseIfMissing(in: NSApplication.shared)
+                }
+            },
+        ]
         return window
     }
 
     private func closed(_ id: String) {
         windows[id] = nil
-        if let observer = observers.removeValue(forKey: id) {
+        for observer in observers.removeValue(forKey: id) ?? [] {
             NotificationCenter.default.removeObserver(observer)
         }
         if windows.isEmpty {

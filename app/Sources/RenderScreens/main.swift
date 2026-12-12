@@ -32,17 +32,6 @@ import VirtualDisplay
 // it first draws the same window with cacheDisplay into that folder, as
 // <picture>-cachedisplay.png, and prints `cachedisplay <file>`.
 
-let application = NSApplication.shared
-// A tool, not an app: no Dock icon, no menu bar, and never the regular policy.
-application.setActivationPolicy(.accessory)
-let renderer = RenderScreensDelegate(arguments: Array(CommandLine.arguments.dropFirst()))
-application.delegate = renderer
-application.run()
-// RenderScreens ends with exit(), with the status its pictures earn. AppKit's loop returns
-// only when something stopped it first, which must not pass for a run that drew them.
-fail("AppKit's run loop returned before RenderScreens had finished")
-exit(1)
-
 @MainActor
 final class RenderScreensDelegate: NSObject, NSApplicationDelegate {
     private let arguments: [String]
@@ -685,3 +674,15 @@ func say(_ line: String) {
 func fail(_ line: String) {
     FileHandle.standardError.write(Data(("RenderScreens: " + line + "\n").utf8))
 }
+
+// The tool runs from here, below every declaration it uses: code after exit(1) is never run.
+let application = NSApplication.shared
+// A tool, not an app: no Dock icon, no menu bar, and never the regular policy.
+application.setActivationPolicy(.accessory)
+let renderer = RenderScreensDelegate(arguments: Array(CommandLine.arguments.dropFirst()))
+application.delegate = renderer
+application.run()
+// RenderScreens ends with exit(), with the status its pictures earn. AppKit's loop returns
+// only when something stopped it first, which must not pass for a run that drew them.
+fail("AppKit's run loop returned before RenderScreens had finished")
+exit(1)

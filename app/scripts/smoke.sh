@@ -5,7 +5,8 @@
 # bar item uses the CC mark as a template image, and that a window opens and closes:
 # SIGUSR1 has the app open the catalog's first screen and SIGUSR2 close every window.
 # The app is regular while the window is open and an accessory after, and the same
-# core still answers.
+# core still answers. The main menu has Close, Command-W, while the window is open, and
+# the app says whether the Studio opened at launch: only while a board is paired.
 #
 #   app/scripts/smoke.sh "<path to CC for Mac.app>" [directory for a screen capture]
 #
@@ -43,6 +44,10 @@ this_app_log() { app_log "$app_pid"; }
 
 # The app says how it draws the menu bar item once it has launched.
 menu_bar_icon_logged() { this_app_log | grep -q 'menu bar icon: template, 18x18 pt'; }
+# And whether the Studio opened at launch: it opens only while a board is paired.
+studio_launch_logged() {
+  this_app_log | grep -q -e 'studio: no board is paired, so the window stays closed at launch' -e 'studio: opened at launch; boards paired: [1-9]'
+}
 
 # capture <file>: the whole screen into the capture directory, if macOS allows it.
 capture() {
@@ -81,6 +86,10 @@ capture_dark_menu_bar() {
 
 # What the app logs as a window opens and closes, and the core's answer after.
 window_opened_logged() { this_app_log | grep -q 'window: opened specimen, .*; activation policy regular;'; }
+# Close, Command-W, is in the main menu the app shows: as the window opens, and still
+# when it is about to close, whatever SwiftUI did to its menu in between.
+close_in_menu_logged() { this_app_log | grep -q 'window: opened specimen, .*; main menu .*; Close: Command-W'; }
+close_still_in_menu_logged() { this_app_log | grep -q 'window: closing every window; main menu .*; Close: Command-W'; }
 window_closed_logged() { this_app_log | grep -q 'window: closed every window; open: 0; activation policy accessory'; }
 core_answered_logged() { this_app_log | grep -q 'core answered after the window closed: cc-core '; }
 
@@ -91,12 +100,15 @@ check_window() {
   kill -USR1 "$app_pid"
   wait_for 100 window_opened_logged || fail "The app did not open a window, with the regular policy, 10 s after SIGUSR1."
   this_app_log | grep 'window: opened' | tail -1 || true
+  close_in_menu_logged || fail "The main menu had no Close, Command-W, as the window opened."
   if [ -n "$capture_dir" ]; then
     sleep 2
     capture window-open.png
   fi
   kill -USR2 "$app_pid"
   wait_for 100 window_closed_logged || fail "The app did not close its window, back to an accessory, 10 s after SIGUSR2."
+  close_still_in_menu_logged || fail "The main menu had lost Close, Command-W, by the time the window closed."
+  this_app_log | grep 'window: closing every window' | tail -1 || true
   wait_for 100 core_answered_logged || fail "The core did not answer once the window had closed."
   this_app_log | grep -e 'window: closed' -e 'core answered after the window closed' | tail -2 || true
   running CCForMac || fail "The app stopped once its window closed."
@@ -135,6 +147,8 @@ for ending in TERM KILL; do
   app_pid="$(pgrep -x CCForMac)"
   if [ "$ending" = TERM ]; then
     wait_for 100 menu_bar_icon_logged || fail "The app did not log a template menu bar icon of 18x18 pt."
+    wait_for 100 studio_launch_logged || fail "The app did not say whether the Studio opened at launch."
+    this_app_log | grep 'studio: ' | tail -1 || true
     if [ -n "$capture_dir" ]; then
       mkdir -p "$capture_dir"
       sleep 1

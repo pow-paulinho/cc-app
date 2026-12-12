@@ -21,16 +21,16 @@ private func catchSignal(_: Int32) {}
 /// CC for Mac: a menu bar item backed by the core.
 ///
 /// It starts the core, hands it the key of every paired board, asks it who it is, and
-/// shows the answer. The menu lists the paired boards, with Pair a board… and each
-/// board's Unpair…. Quitting closes the core's input and waits for it to exit before the
-/// app goes.
+/// shows the answer. The menu opens the Studio, the window with a room for each paired
+/// board, and lists the paired boards, with Pair a board… and each board's Unpair….
+/// Quitting closes the core's input and waits for it to exit before the app goes.
 @main
 struct CCForMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
         MenuBarExtra {
-            CoreMenu(core: appDelegate.core, pairing: appDelegate.pairing)
+            CoreMenu(core: appDelegate.core, pairing: appDelegate.pairing, studio: appDelegate.studio)
         } label: {
             MenuBarLabel(icon: MenuBarIcon.image)
         }
@@ -74,8 +74,11 @@ struct MenuBarLabel: View {
 struct CoreMenu: View {
     @ObservedObject var core: CoreModel
     let pairing: AppPairing
+    let studio: AppStudio
 
     var body: some View {
+        Button("Open CC") { studio.show() }
+        Divider()
         Text(core.status)
         Divider()
         // The boards this Mac holds a key for, each with its Unpair….
@@ -111,6 +114,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
         return pairing
     }()
+    /// The Studio window, and what feeds it. Its ``AppStudio/show()`` is every way in: Open
+    /// CC, a reopen from Finder or the Dock, a launch with a board paired, and the onboarding.
+    lazy var studio = AppStudio(core: core, windows: windows) { [weak self] in
+        self?.pairing.showPairing()
+    }
     private var terminationSignal: DispatchSourceSignal?
     private var windowSignals: [DispatchSourceSignal] = []
 
@@ -132,7 +140,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registerFonts()
         core.refreshBoards()
         _ = pairing
+        _ = studio
         core.start()
+        // A launch while a board is paired opens the Studio.
+        if core.boards.isEmpty {
+            log.notice("studio: no board is paired, so the window stays closed at launch")
+        } else {
+            studio.show()
+            log.notice("studio: opened at launch; boards paired: \(self.core.boards.count, privacy: .public)")
+        }
 
         // SIGTERM quits the way the menu does, so the core is stopped before the app goes.
         // The signal is caught by a handler that does nothing, not ignored: exec resets a
@@ -186,8 +202,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// SIGUSR2: closes every window, says what the app became, and asks the core who it is,
-    /// which smoke.sh checks: the menu bar item and the core carry on without a window.
+    /// which smoke.sh checks: the menu bar item and the core carry on without a window. It
+    /// says first what the main menu holds by then, Close included.
     private func closeWindows() {
+        let menu = CCMainMenu.describe(NSApp.mainMenu)
+        log.notice("window: closing every window; main menu \(menu, privacy: .public)")
         windows.closeAll()
         let count = windows.openScreens.count
         let policy = NSApp.activationPolicy().name
@@ -198,6 +217,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app stays in the menu bar when its last window closes.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// Opening the app again, from Finder or the Dock, opens the Studio.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        studio.show()
+        return false
     }
 
     /// Says how the menu bar item is drawn, which smoke.sh checks in CI.
@@ -245,7 +270,15 @@ final class CoreModel: ObservableObject {
     /// The core's version, from its answer to hello, while a core that has answered runs.
     @Published private(set) var version: String?
     /// Every board this Mac holds a key for, in order: what the menu lists.
-    @Published private(set) var boards: [BoardName] = []
+    @Published private(set) var boards: [BoardName] = [] {
+        didSet { if boards != oldValue { boardsChanged?(boards) } }
+    }
+    var boardsChanged: (@MainActor ([BoardName]) -> Void)?
+    /// The core as the Studio shows it: starting, running with its version, or stopped.
+    private(set) var studioCore: StudioCore = .starting {
+        didSet { if studioCore != oldValue { studioCoreChanged?(studioCore) } }
+    }
+    var studioCoreChanged: (@MainActor (StudioCore) -> Void)?
     /// Whether the core can be asked anything: what the pairing view offers depends on it.
     private(set) var availability: CoreAvailability = .running {
         didSet { if availability != oldValue { availabilityChanged?(availability) } }
@@ -270,6 +303,7 @@ final class CoreModel: ObservableObject {
         }
         if supervisor == nil {
             availability = .notRunning("The core is missing from this build.")
+            studioCore = .stopped
         }
     }
 
@@ -301,24 +335,29 @@ final class CoreModel: ObservableObject {
         switch state {
         case .notStarted:
             version = nil
+            studioCore = .starting
         case .stopped:
             version = nil
             availability = .notRunning("CC's core was stopped.")
+            studioCore = .stopped
         case .starting(let restart):
             version = nil
             status = "Starting the core…"
+            studioCore = .starting
             if restart > 0 {
                 log.error("the core stopped while the app runs: starting it again, restart \(restart, privacy: .public) in the last minute")
             }
         case .ready(let hello):
             availability = .running
             version = hello.version
+            studioCore = .running(version: hello.version)
             status = "\(hello.name) \(hello.version)"
             log.notice("core answered: \(hello.name, privacy: .public) \(hello.version, privacy: .public), protocol \(hello.protocol, privacy: .public)")
         case .failed(let reason):
             version = nil
             status = reason
             availability = .notRunning(reason)
+            studioCore = .stopped
             // The reason is the supervisor's own words, with the core's last stderr line
             // stripped of any key.
             log.error("the core failed: \(reason, privacy: .public)")

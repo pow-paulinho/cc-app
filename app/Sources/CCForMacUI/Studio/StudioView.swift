@@ -1,0 +1,680 @@
+import AppKit
+import CCDesign
+import CCStudioModel
+import CCTokens
+import SwiftUI
+
+/// The Studio's window: one room for each paired board, read-only, where every row opens
+/// its page in the console.
+public enum CCStudioPage {
+    /// The console's frame: a 250-point sidebar beside the room, wide enough that every row
+    /// of the room reads whole. The console folds its sidebar away under 880 points; the
+    /// Studio never does, so its smallest width is above that.
+    public static let screen = CCScreen(id: "studio", title: "CC", minimumSize: CGSize(width: 960, height: 640))
+
+    /// Every state the task names, with fixture data, for RenderScreens.
+    public static let entry = CCCatalogEntry(screen: screen, states: CCStudioStates.all, showsFocus: true)
+
+    /// The sidebar's width, as the console's (app.css, `.cc-sidebar`).
+    static let sidebarWidth: CGFloat = 250
+    /// The top bar's height, as the console's (app.css, `.cc-topbar`): 56 points.
+    static let topBarHeight = CCSpace.space12 + CCSpace.space2
+    /// An icon beside a row's words.
+    static let iconSize = CCSpace.space4
+}
+
+/// The Studio of a model: the app's, or a fixture of the catalog. It draws the model's
+/// screen again each time the model says it changed, and each second, so that the times it
+/// shows count on while the window is open.
+public struct CCStudioView: View {
+    @StateObject private var observer: StudioObserver
+
+    public init(model: any StudioViewModel) {
+        _observer = StateObject(wrappedValue: StudioObserver(model))
+    }
+
+    public var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            CCStudioContent(screen: observer.model.screen, actions: observer.model.actions) { board in
+                observer.model.select(board)
+            }
+        }
+    }
+}
+
+/// Passes a model's changes on to SwiftUI.
+@MainActor
+final class StudioObserver: ObservableObject {
+    let model: any StudioViewModel
+
+    init(_ model: any StudioViewModel) {
+        self.model = model
+        model.onChange = { [weak self] in self?.objectWillChange.send() }
+    }
+}
+
+/// The Studio: a ``StudioScreen`` as the person sees it, in the console's frame. The words,
+/// the rows and what each opens are the screen's; this lays them out and hands each press
+/// to one of the four actions. Pressing a board in the sidebar shows its room: the window's
+/// own way between its boards, which leaves it for nothing.
+///
+/// The This Mac card and the appearance control sit at the foot of the sidebar, but come
+/// after the room in the view, so that Tab reaches the sidebar's boards, then the room's
+/// rows, then the card, in reading order.
+public struct CCStudioContent: View {
+    let screen: StudioScreen
+    let actions: StudioActions
+    let select: @MainActor (BoardName) -> Void
+
+    public init(screen: StudioScreen, actions: StudioActions, select: @escaping @MainActor (BoardName) -> Void) {
+        self.screen = screen
+        self.actions = actions
+        self.select = select
+    }
+
+    public var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            sidebar
+            panel
+        }
+        .overlay(alignment: .bottomLeading) {
+            footer.frame(width: CCStudioPage.sidebarWidth)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .foregroundStyle(CCColor.textPrimary)
+        .font(CCTextStyle.body.font)
+        .background(CCColor.canvas)
+    }
+
+    /// The canvas, with no background of its own: the logo, the boards, and room for the
+    /// footer, which is drawn over it.
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            StudioLogo()
+                .padding(CCSpace.space4)
+            Text(StudioScreen.boardsTitle)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .padding(.horizontal, CCSpace.space4)
+                .padding(.bottom, CCSpace.space2)
+                .accessibilityAddTraits(.isHeader)
+            ScrollView {
+                VStack(spacing: CCSpace.space1) {
+                    ForEach(screen.boards) { row in
+                        StudioBoardButton(row: row) { select(row.board) }
+                    }
+                }
+                .padding(.horizontal, CCSpace.space2)
+            }
+            // The footer's room, which the footer drawn over the sidebar fills.
+            footer
+                .hidden()
+                .disabled(true)
+                .accessibilityHidden(true)
+        }
+        .frame(width: CCStudioPage.sidebarWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// The This Mac card and the appearance control.
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space3) {
+            StudioThisMac(card: screen.thisMac) { actions.showPairing() }
+            StudioAppearanceControl(selected: screen.appearance) { actions.setAppearance($0) }
+        }
+        .padding(CCSpace.space3)
+    }
+
+    /// The room, or what the window says while no board is paired, on the inset panel.
+    private var panel: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
+        return Group {
+            if let room = screen.room {
+                StudioRoom(room: room, actions: actions)
+            } else if let empty = screen.empty {
+                StudioEmptyRoom(empty: empty) { actions.showPairing() }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipShape(shape)
+        .background {
+            shape.fill(CCColor.bgElev1).ccShadow(.shadowSm, in: shape)
+        }
+        .overlay { shape.strokeBorder(CCColor.border) }
+        .padding([.top, .bottom, .trailing], CCSpace.space3)
+    }
+}
+
+/// The CC logo, in the file for the theme the window is drawn in.
+struct StudioLogo: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let logo: CCLogo = colorScheme == .dark ? .logoOnDark : .logo
+        let height = CCSpace.space6
+        let aspect = CGFloat(logo.art.width / logo.art.height)
+        CCLogoView(logo).frame(width: height * aspect, height: height)
+    }
+}
+
+// MARK: - The sidebar
+
+/// A paired board: pressed, the window shows its room. The board shown is raised onto a
+/// card of its own, in the primary text colour, as the console's sidebar marks its page.
+struct StudioBoardButton: View {
+    let row: BoardRow
+    let press: () -> Void
+
+    var body: some View {
+        Button(action: press) {
+            HStack(spacing: CCSpace.space2) {
+                Text(row.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let waiting = row.waiting {
+                    Text(waiting)
+                        .ccTextStyle(.small, color: CCColor.primaryText)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, CCSpace.space2)
+                        .background(CCColor.primarySoft, in: Capsule())
+                }
+            }
+            .padding(.horizontal, CCSpace.space3)
+            .padding(.vertical, CCSpace.space2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioBoardStyle(isSelected: row.isSelected))
+        .accessibilityLabel(row.voiceOver)
+        .accessibilityAddTraits(row.isSelected ? .isSelected : [])
+    }
+}
+
+/// A board's row: the board shown on a raised card, bg-elev-1 in light and bg-elev-2 in
+/// dark, another under the pointer on bg-hover.
+struct StudioBoardStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        StudioBoardBody(configuration: configuration, isSelected: isSelected)
+    }
+}
+
+private struct StudioBoardBody: View {
+    let configuration: ButtonStyleConfiguration
+    let isSelected: Bool
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusMd)
+        configuration.label
+            .ccTextStyle(.body, color: isSelected ? CCColor.primaryText : CCColor.textSecondary)
+            .background {
+                if isSelected {
+                    shape.fill(colorScheme == .dark ? CCColor.bgElev2 : CCColor.bgElev1).ccShadow(.shadowSm, in: shape)
+                } else if isHovered || configuration.isPressed {
+                    shape.fill(CCColor.bgHover)
+                }
+            }
+            .overlay { shape.strokeBorder(isSelected ? CCColor.border : Color.clear) }
+            .onHover { isHovered = $0 }
+    }
+}
+
+/// This Mac: whether the core runs and which, what this Mac's keys can do, and Pair a
+/// board….
+struct StudioThisMac: View {
+    let card: ThisMacCard
+    let pair: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusCard)
+        VStack(alignment: .leading, spacing: CCSpace.space3) {
+            VStack(alignment: .leading, spacing: CCSpace.space1) {
+                Text(card.title).ccTextStyle(.h4)
+                Text(card.core)
+                    .ccTextStyle(.small, color: card.coreTone == .warning ? CCColor.warning : CCColor.textSecondary)
+                Text(card.note)
+                    .ccTextStyle(.small, color: CCColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            Button(card.pair, action: pair)
+                .buttonStyle(.bordered)
+        }
+        .padding(CCSpace.space4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { shape.fill(CCColor.bgElev1) }
+        .overlay { shape.strokeBorder(CCColor.border) }
+    }
+}
+
+/// System, Light and Dark: the appearance of every window of the app, as the console's
+/// theme toggle sets the console's.
+struct StudioAppearanceControl: View {
+    let selected: Appearance
+    let choose: (Appearance) -> Void
+
+    var body: some View {
+        let outer = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
+        HStack(spacing: CCSpace.space1) {
+            ForEach(Appearance.allCases, id: \.self) { appearance in
+                StudioAppearanceButton(appearance: appearance, isSelected: appearance == selected) { choose(appearance) }
+            }
+        }
+        .padding(CCSpace.space1)
+        .overlay { outer.strokeBorder(CCColor.border) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(StudioScreen.appearanceTitle)
+    }
+}
+
+struct StudioAppearanceButton: View {
+    let appearance: Appearance
+    let isSelected: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusMd)
+        Button(action: choose) {
+            Text(appearance.label)
+                .ccTextStyle(.small, color: isSelected ? CCColor.textPrimary : CCColor.textSecondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, CCSpace.space1)
+                .background {
+                    if isSelected {
+                        shape.fill(CCColor.bgElev1).ccShadow(.shadowSm, in: shape)
+                    }
+                }
+                .overlay { shape.strokeBorder(isSelected ? CCColor.border : Color.clear) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(appearance.label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// MARK: - The room
+
+/// A board's room: the top bar with its name, its last read and New task in the console,
+/// then the line about its state, its counts, its tasks In Progress, what waits, and its
+/// zones.
+struct StudioRoom: View {
+    let room: Room
+    let actions: StudioActions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            Rectangle().fill(CCColor.border).frame(height: 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: CCSpace.space6) {
+                    if let notice = room.notice {
+                        StudioNotice(notice: notice, actions: actions)
+                    }
+                    if let loading = room.loading {
+                        HStack(spacing: CCSpace.space2) {
+                            if loading.isBusy {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(loading.text).ccTextStyle(.body, color: CCColor.textSecondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    if let counts = room.counts {
+                        StudioCounts(counts: counts) { actions.openPage(counts.url) }
+                    }
+                    if let list = room.inProgress {
+                        StudioSection(title: list.title, count: list.count) {
+                            ForEach(Array(list.rows.enumerated()), id: \.offset) { index, row in
+                                StudioTaskButton(row: row, isFirst: index == 0) { actions.openPage(row.url) }
+                            }
+                            if let empty = list.empty {
+                                StudioEmptyLine(text: empty)
+                            }
+                            if let more = list.more {
+                                StudioLinkButton(row: more, icon: nil, isFirst: list.rows.isEmpty) { actions.openPage(more.url) }
+                            }
+                        }
+                    }
+                    if let waiting = room.waiting {
+                        StudioSection(title: waiting.title, count: waiting.count) {
+                            if let requests = waiting.requests {
+                                StudioLinkButton(row: requests, icon: .key01, isFirst: true) { actions.openPage(requests.url) }
+                            }
+                            ForEach(Array(waiting.review.enumerated()), id: \.offset) { index, row in
+                                StudioTaskButton(row: row, isFirst: index == 0 && waiting.requests == nil) {
+                                    actions.openPage(row.url)
+                                }
+                            }
+                            if let empty = waiting.empty {
+                                StudioEmptyLine(text: empty)
+                            }
+                            if let more = waiting.more {
+                                StudioLinkButton(row: more, icon: nil, isFirst: false) { actions.openPage(more.url) }
+                            }
+                        }
+                    }
+                    if let zones = room.zones {
+                        StudioCard {
+                            StudioLinkButton(row: zones, icon: .shield01, isFirst: true) { actions.openPage(zones.url) }
+                        }
+                    }
+                }
+                .padding(CCSpace.space6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// The board's name and its last read, and New task in the console.
+    private var topBar: some View {
+        HStack(spacing: CCSpace.space3) {
+            Text(room.title)
+                .ccTextStyle(.h4)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
+            Text(room.lastRead)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .lineLimit(1)
+                .fixedSize()
+            Spacer(minLength: CCSpace.space4)
+            Button {
+                actions.openPage(room.newTask.url)
+            } label: {
+                HStack(spacing: CCSpace.space2) {
+                    CCIconView(.plusSign).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                    Text(room.newTask.text)
+                }
+            }
+            .buttonStyle(.bordered)
+            .fixedSize()
+            .accessibilityLabel(room.newTask.voiceOver)
+        }
+        .padding(.horizontal, CCSpace.space6)
+        .frame(height: CCStudioPage.topBarHeight)
+    }
+}
+
+/// The room's one line about its state, toned, with its button when it has one.
+struct StudioNotice: View {
+    let notice: Notice
+    let actions: StudioActions
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
+        let tone = notice.tone.color
+        HStack(alignment: .center, spacing: CCSpace.space3) {
+            HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
+                CCIconView(notice.tone == .info ? .helpCircle : .alertCircle)
+                    .frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                    .foregroundStyle(tone)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - CCSpace.space1 }
+                Text(notice.text)
+                    .ccTextStyle(.body, color: tone)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: CCSpace.space3)
+            if let button = notice.button {
+                Button(button.label) { actions.perform(button.action) }
+                    .buttonStyle(.bordered)
+                    .fixedSize()
+            }
+        }
+        .padding(CCSpace.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(notice.tone.soft, in: shape)
+        .overlay { shape.strokeBorder(tone) }
+    }
+}
+
+/// Triage, Todo, In Progress, In Review and Done, in one card that opens the board.
+struct StudioCounts: View {
+    let counts: CountsRow
+    let open: () -> Void
+
+    var body: some View {
+        StudioCard {
+            Button(action: open) {
+                HStack(spacing: 0) {
+                    ForEach(Array(counts.counts.enumerated()), id: \.offset) { index, count in
+                        VStack(alignment: .leading, spacing: CCSpace.space1) {
+                            Text(count.value).ccTextStyle(.h3).monospacedDigit()
+                            Text(count.label).ccTextStyle(.small, color: CCColor.textSecondary).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, CCSpace.space4)
+                        .padding(.vertical, CCSpace.space3)
+                        .overlay(alignment: .leading) {
+                            if index > 0 {
+                                Rectangle().fill(CCColor.border).frame(width: 1)
+                            }
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(StudioRowStyle())
+            .accessibilityLabel(counts.voiceOver)
+        }
+    }
+}
+
+/// A part of the room: its title and how many, over a card of rows.
+struct StudioSection<Content: View>: View {
+    let title: String
+    let count: String
+    let content: Content
+
+    init(title: String, count: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.count = count
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space3) {
+            HStack(spacing: CCSpace.space2) {
+                Text(title).ccTextStyle(.h4)
+                Text(count)
+                    .ccTextStyle(.small, color: CCColor.textSecondary)
+                    .monospacedDigit()
+                    .padding(.horizontal, CCSpace.space2)
+                    .background(CCColor.bgElev2, in: Capsule())
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            StudioCard { content }
+        }
+    }
+}
+
+/// A card of rows: a border, the card radius, and the rows' own dividers.
+struct StudioCard<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusCard)
+        VStack(spacing: 0) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(CCColor.border) }
+    }
+}
+
+/// A task: its id and plan chip over its title, and its grant or its last update. Pressed,
+/// it opens in the console.
+struct StudioTaskButton: View {
+    let row: TaskRow
+    let isFirst: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .firstTextBaseline, spacing: CCSpace.space4) {
+                VStack(alignment: .leading, spacing: CCSpace.space1) {
+                    HStack(spacing: CCSpace.space2) {
+                        Text(row.id).ccTextStyle(.small, color: CCColor.textSecondary).lineLimit(1)
+                        if let plan = row.plan {
+                            Text(plan)
+                                .ccTextStyle(.small, color: CCColor.primaryText)
+                                .lineLimit(1)
+                                .padding(.horizontal, CCSpace.space2)
+                                .background(CCColor.primarySoft, in: Capsule())
+                        }
+                    }
+                    Text(row.title)
+                        .ccTextStyle(.body, color: CCColor.textPrimary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(row.detail)
+                    .ccTextStyle(.small, color: row.detailTone == .warning ? CCColor.warning : CCColor.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, CCSpace.space4)
+            .padding(.vertical, CCSpace.space3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioRowStyle())
+        .accessibilityLabel(row.voiceOver)
+        .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
+    }
+}
+
+/// A row that opens a page of the console: the requests, the zone map, or what a capped
+/// list left out.
+struct StudioLinkButton: View {
+    let row: LinkRow
+    let icon: CCIcon?
+    let isFirst: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: CCSpace.space3) {
+                if let icon {
+                    CCIconView(icon)
+                        .frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                        .foregroundStyle(CCColor.textSecondary)
+                }
+                Text(row.text)
+                    .ccTextStyle(.body, color: CCColor.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CCIconView(.arrowRight01)
+                    .frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                    .foregroundStyle(CCColor.textTertiary)
+            }
+            .padding(.horizontal, CCSpace.space4)
+            .padding(.vertical, CCSpace.space3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioRowStyle())
+        .accessibilityLabel(row.voiceOver)
+        .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
+    }
+}
+
+/// What an empty list says, in a row of its own.
+struct StudioEmptyLine: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .ccTextStyle(.body, color: CCColor.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, CCSpace.space4)
+            .padding(.vertical, CCSpace.space3)
+    }
+}
+
+/// The rule between two rows of a card.
+struct StudioDivider: View {
+    let isShown: Bool
+
+    var body: some View {
+        if isShown {
+            Rectangle().fill(CCColor.border).frame(height: 1)
+        }
+    }
+}
+
+/// A row of the room: bg-hover under the pointer and while pressed.
+struct StudioRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        StudioRowBody(configuration: configuration)
+    }
+}
+
+private struct StudioRowBody: View {
+    let configuration: ButtonStyleConfiguration
+    @State private var isHovered = false
+
+    var body: some View {
+        configuration.label
+            .background(isHovered || configuration.isPressed ? CCColor.bgHover : Color.clear)
+            .onHover { isHovered = $0 }
+    }
+}
+
+/// The window while no board is paired: what will be here, and Pair a board….
+struct StudioEmptyRoom: View {
+    let empty: EmptyRoom
+    let pair: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space4) {
+            CCIconView(.inbox)
+                .frame(width: CCSpace.space8, height: CCSpace.space8)
+                .foregroundStyle(CCColor.textSecondary)
+            VStack(alignment: .leading, spacing: CCSpace.space2) {
+                Text(empty.title).ccTextStyle(.h3)
+                Text(empty.text)
+                    .ccTextStyle(.body, color: CCColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(empty.button, action: pair)
+                .buttonStyle(.borderedProminent)
+                .tint(CCColor.primary)
+                .controlSize(.large)
+        }
+        .frame(maxWidth: CCStudioPage.emptyMeasure, alignment: .leading)
+        .padding(CCSpace.space8)
+    }
+}
+
+extension CCStudioPage {
+    /// The empty room's measure: a short column, so its lines stay short in a wide window.
+    static let emptyMeasure: CGFloat = 480
+}
+
+extension StudioTone {
+    /// The tone's colour: its words, its icon and its border.
+    var color: Color {
+        switch self {
+        case .info: CCColor.info
+        case .warning: CCColor.warning
+        case .danger: CCColor.danger
+        }
+    }
+
+    /// The tone's soft ground.
+    var soft: Color {
+        switch self {
+        case .info: CCColor.infoSoft
+        case .warning: CCColor.warningSoft
+        case .danger: CCColor.dangerSoft
+        }
+    }
+}

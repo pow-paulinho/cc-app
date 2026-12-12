@@ -114,12 +114,12 @@ extension WindowTests {
 /// Where the control that has focus lies in the window. A proxy view of SwiftUI's lies
 /// over the button it stands for.
 @MainActor
-private func stop(_ focus: Focus) -> CGRect? {
+func stop(_ focus: Focus) -> CGRect? {
     guard let view = focus.view, view.window != nil else { return nil }
     return view.convert(view.bounds, to: nil)
 }
 
-private func describe(_ frame: CGRect?) -> String {
+func describe(_ frame: CGRect?) -> String {
     frame.map { "(\(Int($0.minX)), \(Int($0.minY))) \(Int($0.width))x\(Int($0.height))" } ?? "nothing"
 }
 
@@ -141,7 +141,7 @@ private func report(_ line: String) {
 /// CC_FULL_KEYBOARD_ACCESS, which requires it; elsewhere, without it, the test says Tab
 /// was not checked.
 @MainActor
-private func fullKeyboardAccess() throws -> Bool {
+func fullKeyboardAccess() throws -> Bool {
     let isOn = NSApplication.shared.isFullKeyboardAccessEnabled
     if ProcessInfo.processInfo.environment["CC_FULL_KEYBOARD_ACCESS"] == "1" {
         try #require(isOn, "CC_FULL_KEYBOARD_ACCESS is set, and AppKit says Full Keyboard Access is off")
