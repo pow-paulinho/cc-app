@@ -102,12 +102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let windows = CCWindowController()
     /// The pairing view's window, and the flow behind it.
     lazy var pairing: AppPairing = {
-        let core = core
-        let pairing = AppPairing(core: core.supervisor ?? NoCore(), keys: keys, windows: windows) {
-            core.refreshBoards()
+        let model = self.core
+        let link: any PairingCore = if let supervisor = model.supervisor { supervisor } else { NoCore() }
+        let pairing = AppPairing(core: link, keys: self.keys, windows: self.windows) {
+            model.refreshBoards()
         }
-        pairing.flow.coreChanged(core.availability)
-        core.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
+        pairing.flow.coreChanged(model.availability)
+        model.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
         return pairing
     }()
     private var terminationSignal: DispatchSourceSignal?
