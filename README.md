@@ -33,6 +33,9 @@ P-1 "CC for Mac".
   and SwiftUI: colours that follow the appearance, the bundled Plus Jakarta Sans,
   spacing, radii, shadows, gradients, the one motion helper, and the icons and logos
   as shapes. See [Design tokens](#design-tokens).
+- `CCForMacUI`, on macOS, opens the app's screens in windows, and keeps the catalog of
+  screens that `RenderScreens` draws to PNGs in CI. See
+  [Windows and pictures](#windows-and-pictures).
 
 ## Build and test
 
@@ -129,7 +132,7 @@ also carries the four weights of Plus Jakarta Sans and their licence in
 falls back to the system's font.
 
 To check that the core starts with the app and ends with it, whether the app quits
-or is killed:
+or is killed, and that a window opens and closes while the core carries on:
 
 ```bash
 app/scripts/smoke.sh "app/build/CC for Mac.app"
@@ -139,6 +142,85 @@ The app writes what it does with the core to the unified log. To follow it:
 
 ```bash
 log stream --level info --predicate 'subsystem == "com.commitcycle.mac"'
+```
+
+## Windows and pictures
+
+Every screen opens in a window one way, and becomes a picture to review one way (CC-12).
+
+- `CCWindowController`, which the app delegate owns, shows a screen's SwiftUI view in
+  an AppKit window, through `NSHostingView`, and brings it forward. While any window
+  is open the app is a regular app: it has a Dock icon, the app icon in its bundle, an
+  app menu and the standard Edit shortcuts. Once the last window closes it is an
+  accessory again, and the menu bar item and the core carry on.
+- `CCCatalog` registers each screen with its states and the fixture data that puts it
+  in each. A screen task adds its entry there. The first two are the token specimen,
+  every colour, type style, spacing step, radius, shadow, gradient and icon and the
+  logo, a page to a state; and the canary of standard controls: a focused text field,
+  a default button, progress, a list, a table and a scroll view.
+- `RenderScreens` draws every entry and state, in light and in dark, at the screen's
+  minimum size and at 1440×960 points, into 2x sRGB PNGs, with an `index.json` that
+  names each file's screen, state, theme, size and pixel dimensions, and how it was
+  taken. Each picture is its window, opened through `NSHostingView` on a display of
+  RenderScreens' own at 2x and captured live with `screencapture -l`, its title bar cut
+  off. It fails when a face of Plus Jakarta Sans does not resolve, when macOS will not
+  make that display, and when a picture is missing, one flat colour, not 2x, or not the
+  canvas colour in its margin, or, for a screen that shows focus such as the canary,
+  taken while it was not the active app with the window key. It never starts the core,
+  and it is never part of the app.
+
+To draw them on a Mac, into `screens/`:
+
+```bash
+swift build --package-path app --product RenderScreens
+"$(swift build --package-path app --show-bin-path)/RenderScreens" screens
+```
+
+It registers the fonts in `vendor/design-system/fonts`; `--fonts <folder>` names
+another folder. A window draws at the scale of the display it is on, so on a 1x
+display, as a CI runner's is, a picture would be 1x text doubled: RenderScreens makes a
+virtual display at 2x, with CoreGraphics' `CGVirtualDisplay`, which macOS has but does
+not publish (`app/Sources/VirtualDisplay`). It shows as a second display while
+RenderScreens runs, and goes when it ends. The pictures are live captures because
+`cacheDisplay`, which drew them at first, leaves out what AppKit draws in layers of its
+own and SwiftUI's blur: the focus ring of the focused field and scroll bars that are
+always shown were missing from its pictures, and shadows were drawn without their
+blur. macOS asks the first time whether the terminal may record the screen.
+
+With `--live <screen> [--state <name>] [--theme light|dark]` it opens one state in its
+window instead and prints the window's number. `tools/render/compare.sh` uses it to put
+two more pictures beside each of the canary's minimum-size pictures: its live window,
+title bar and all, captured with `screencapture -l`, and the same window drawn with
+`cacheDisplay`, so that what one draws and the other misses shows. The script needs
+`jq`, which macOS includes from 15; on 13 and 14, `brew install jq`.
+
+```bash
+tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
+```
+
+In CI, the `App on macOS` job runs both on every push and uploads the folder as the
+artifact `screens`, kept 14 days from `main` and 3 from a branch: download it from the
+run's page, under Artifacts, or with `gh run download <run id> --name screens --dir screens`.
+
+`smoke.sh` opens and closes a window in the built app with signals: SIGUSR1 has the
+app open the catalog's first screen and SIGUSR2 close every window. Only a process of
+the same user, or root, can send them, and they open nothing but what the catalog
+draws, with its fixture data.
+
+The tests in `app/Tests/CCForMacUITests` open windows through the controller and
+check the activation policy and that a window, once laid out, keeps its screen's
+minimum size, press Tab and Return in the canary's window, through
+`NSApp.sendEvent`, with a helper that reports which element has focus, and draw a
+state to check its picture, or, on a 1x display, check that the renderer refuses it.
+The first window test waits until the test process's main run loop is held before it
+makes the shared application, so that no stop AppKit makes can end that loop. A test
+process whose run loop ends while a window test runs fails, naming the test, and one
+whose main thread stops answering for a minute and a half fails with that thread's
+stack. CI runs them in a test process of their own, after the smoke test and before it
+zips the app:
+
+```bash
+swift test --package-path app --filter CCForMacUITests
 ```
 
 ## Icons

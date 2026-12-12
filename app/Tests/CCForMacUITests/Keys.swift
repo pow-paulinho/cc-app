@@ -1,0 +1,159 @@
+import AppKit
+import CCForMacUI
+
+/// Presses keys in a window of this process, as AppKit delivers a key a person presses:
+/// each key down and up goes on this app's own event queue, comes off it, and goes through
+/// `NSApp.sendEvent` to the key window, so that it is AppKit's current event while it is
+/// handed on, as a key a person presses is. It reports which element has focus. It reaches
+/// only this process's own windows: nothing here posts an event to the system, and nothing
+/// can reach another app.
+///
+/// Every call that may stop the main run loop, activating the app, making the window key
+/// and sending an event, runs in an activation of the loop of its own
+/// (``CCScreenRenderer/nested(_:)``), so that a stop AppKit makes there ends that one.
+@MainActor
+struct WindowKeys {
+    enum Key {
+        case tab
+        case `return`
+
+        var code: UInt16 {
+            switch self {
+            case .tab: 48
+            case .return: 36
+            }
+        }
+
+        var characters: String {
+            switch self {
+            case .tab: "\t"
+            case .return: "\r"
+            }
+        }
+    }
+
+    let window: NSWindow
+
+    /// Presses a key, then lets AppKit and SwiftUI answer it. Each event goes on the front of
+    /// this app's queue and is taken off it again before `NSApp.sendEvent` hands it on: AppKit
+    /// reads its current event, the one last taken off the queue, as it handles some keys.
+    func press(_ key: Key, modifiers: NSEvent.ModifierFlags = []) async {
+        let application = NSApplication.shared
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let name = type == .keyDown ? "key down" : "key up"
+            guard
+                let event = NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: modifiers,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false,
+                    keyCode: key.code)
+            else {
+                report("AppKit made no \(name) event for \(key)")
+                continue
+            }
+            application.postEvent(event, atStart: true)
+            let mask: NSEvent.EventTypeMask = type == .keyDown ? .keyDown : .keyUp
+            guard
+                let taken = application.nextEvent(
+                    matching: mask, until: Date(timeIntervalSinceNow: 1), inMode: .default, dequeue: true)
+            else {
+                report("the \(name) event for \(key) did not come off the queue")
+                continue
+            }
+            CCScreenRenderer.nested { application.sendEvent(taken) }
+        }
+        await CCScreenRenderer.settle(for: .milliseconds(300))
+    }
+
+    /// Makes the window the key window, which key events go to, waiting up to `timeout`. The
+    /// controller has asked the system to bring the app forward. Where the system keeps
+    /// another app in front, as on a CI runner, where Finder stays active, the older call
+    /// that insists does, and AppKit's events are handed on for a second while it brings
+    /// the app forward.
+    func makeKey(within timeout: Duration = .seconds(5)) async -> Bool {
+        if await poll(within: timeout / 2, until: { window.isKeyWindow }) {
+            report("key after the controller asked the system to bring the app forward")
+            return true
+        }
+        CCScreenRenderer.nested {
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+        pump(for: .seconds(1))
+        let isKey = await poll(within: timeout / 2, until: { window.isKeyWindow })
+        report(isKey ? "key after activate(ignoringOtherApps:)" : "never key: \(diagnosis)")
+        return isKey
+    }
+
+    /// Hands AppKit's events on for a while without letting the main actor go: the run loop
+    /// runs only inside this call, and each event is handed on in an activation of its own.
+    private func pump(for duration: Duration) {
+        let application = NSApplication.shared
+        let clock = ContinuousClock()
+        let end = clock.now.advanced(by: duration)
+        while clock.now < end {
+            if let event = application.nextEvent(
+                matching: .any, until: Date(timeIntervalSinceNow: 0.01), inMode: .default, dequeue: true)
+            {
+                CCScreenRenderer.nested { application.sendEvent(event) }
+            }
+        }
+    }
+
+    /// A line in the test log about how the window became key, for a run that needs reading.
+    private func report(_ line: String) {
+        FileHandle.standardError.write(Data("WindowKeys: \(window.title): \(line)\n".utf8))
+    }
+
+    /// The element that has focus: the window's first responder, or for text being edited,
+    /// the text field it is in.
+    var focus: Focus {
+        guard let responder = window.firstResponder else { return Focus(element: "nothing", text: nil, view: nil) }
+        if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSTextField {
+            return Focus(element: "text field", text: editor.string, view: field)
+        }
+        switch responder {
+        case let field as NSTextField: return Focus(element: "text field", text: field.stringValue, view: field)
+        case let button as NSButton: return Focus(element: "button", text: button.title, view: button)
+        case let table as NSTableView: return Focus(element: "table", text: nil, view: table)
+        case is NSWindow: return Focus(element: "the window", text: nil, view: nil)
+        case let view as NSView: return Focus(element: "view", text: nil, view: view)
+        default: return Focus(element: String(describing: type(of: responder)), text: nil, view: nil)
+        }
+    }
+
+    /// What the app and the window say about key status, for a test that fails.
+    var diagnosis: String {
+        let application = NSApplication.shared
+        return "active: \(application.isActive), policy: \(application.activationPolicy().name), "
+            + "key window: \(application.keyWindow?.title ?? "none"), this window key: \(window.isKeyWindow), "
+            + "visible: \(window.isVisible), focus: \(focus), "
+            + "default button: \(window.defaultButtonCell.map { "\"\($0.title)\"" } ?? "none")"
+    }
+}
+
+/// The element that has focus in a window.
+struct Focus: CustomStringConvertible {
+    /// What it is: a text field, a button, a table.
+    let element: String
+    /// Its text: a field's contents, a button's title.
+    let text: String?
+    let view: NSView?
+
+    var description: String {
+        let kind = view.map { " (\(type(of: $0)))" } ?? ""
+        return "\(element)\(kind)\(text.map { ": \"\($0)\"" } ?? "")"
+    }
+}
+
+/// Lets AppKit and SwiftUI run until `condition` holds or `timeout` passes. True if it held.
+@MainActor
+func poll(within timeout: Duration, until condition: () -> Bool) async -> Bool {
+    let clock = ContinuousClock()
+    let end = clock.now.advanced(by: timeout)
+    while !condition() {
+        if clock.now >= end { return false }
+        await CCScreenRenderer.settle(for: .milliseconds(50))
+    }
+    return true
+}

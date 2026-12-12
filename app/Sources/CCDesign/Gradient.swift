@@ -3,14 +3,17 @@ import SwiftUI
 
 // The gradient tokens drawn as CSS draws linear-gradient(): the angle points the way the
 // gradient runs, 0deg up and 90deg to the right, along a line long enough that the
-// corners take the first and the last colour.
+// corners take the first and the last colour, and the colours between the stops are
+// mixed in sRGB. SwiftUI mixes them in a perceptual space of its own, which puts
+// gradient-hero's middle at (69, 115, 250) where CSS has (82, 89, 248), so each gradient
+// is given to it with the stops CSS draws between the token's (CCLinearGradient.cssStops).
 
 extension LinearGradient {
     /// A gradient token in a box of a size, in a theme.
     public static func cc(_ token: CCGradientToken, theme: CCTheme, size: CGSize) -> LinearGradient {
         let value = token.value[theme]
         let (start, end) = ccEndpoints(angle: value.angle, size: size)
-        let stops = value.stops.map { Gradient.Stop(color: .cc($0.color), location: $0.location) }
+        let stops = value.cssStops().map { Gradient.Stop(color: .cc($0.color), location: $0.location) }
         return LinearGradient(stops: stops, startPoint: start, endPoint: end)
     }
 

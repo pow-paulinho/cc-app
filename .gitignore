@@ -14,5 +14,7 @@ app/build/
 .swiftpm/
 /CC-for-Mac.zip
 /cores.tar
+/screens/
+/capture/
 
 .DS_Store
