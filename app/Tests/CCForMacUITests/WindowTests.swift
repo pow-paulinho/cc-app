@@ -4,6 +4,7 @@ import CCForMacUI
 import CCTokens
 import SwiftUI
 import Testing
+import os
 
 /// Windows opened through the controller, keys pressed in them, and pictures drawn of them.
 /// One at a time: they share the application, its activation policy and its key window. A
@@ -154,9 +155,11 @@ private func note(_ line: String) {
 /// main loop is the async `main`'s, and the process exits with status 0 if that loop
 /// returns or AppKit terminates it. So the delegate refuses to terminate; every call that
 /// can stop the loop runs in an activation of its own (``CCScreenRenderer/nested(_:)``);
-/// ``MainLoopHold`` keeps the async `main`'s loop under activations of the tests' own from
-/// the first window test on, for a stop that comes later, from a block on the main queue;
-/// an exit during a window test fails the process; and CI requires the run's summary line.
+/// ``MainLoopHold`` keeps the async `main`'s loop under activations of its own from the
+/// first window test on, for a stop that comes later, from a block on the main queue or
+/// an event; an exit during a window test fails the process; ``MainThreadWatchdog`` ends a
+/// process whose main thread stops answering, with its stack; and CI requires the run's
+/// summary line.
 @MainActor
 enum TestApplication {
     private static var prepared = false
@@ -176,6 +179,7 @@ enum TestApplication {
         application.delegate = delegate
         application.finishLaunching()
         MainLoopHold.start()
+        MainThreadWatchdog.start()
     }
 }
 
@@ -194,37 +198,119 @@ private func reportExitDuringWindowTest() {
 ///
 /// A stop of the main run loop ends its innermost activation. In a test process, while the
 /// main actor waits, that is the async `main`'s own, whose end is the process's, with status
-/// 0, and a stop can come then: from a block AppKit puts on the main queue, which that loop
-/// runs. From the first window test on, a block of the loop's runs the loop in activations
-/// of the tests' own, one after another, until the process exits: the main queue's blocks
-/// run in them, a stop ends one of them, and the next starts. Each stop taken up this way
-/// is logged, with the window test that was running.
+/// 0, and a stop can come then: from a block AppKit puts on the main queue, or from an event
+/// macOS hands on, which that loop runs. From the first window test on, the hold runs the
+/// loop in activations of its own, one after another, until the process exits: the main
+/// queue's blocks run in them, a stop ends one of them, and the next starts. Each stop
+/// taken up this way is logged, with the window test that was running.
+///
+/// The hold must start in the async `main`'s own activation, between two of the main
+/// queue's blocks. An activation that starts inside one of them, as the tests' own do,
+/// runs no other block of the main queue: held there, the main actor would never run
+/// again, and the process would hang. So a timer starts it, which fires in any activation
+/// and starts the hold only in that one: no activation that began after the hold was asked
+/// for is running, and no block of the main queue is on the stack. A timer, not a block
+/// put on the loop: a block that never returns keeps back the blocks put on with it, and a
+/// timer keeps back no other timer. Where the stack does not show the main queue's blocks,
+/// as main-actor code must find it does, there is no hold, and the log says so.
 enum MainLoopHold {
     /// How long one activation runs if nothing stops it: as long as `CFRunLoopRun`'s.
     private static let activation: CFTimeInterval = 1.0e10
+    /// libdispatch's entry point for the run loop, which runs the main queue's blocks.
+    private static let mainQueueEntry = "_dispatch_main_queue_callback_4CF"
     nonisolated(unsafe) private static var isStarted = false
+    /// The activations of the main run loop that began since the hold was asked for and have
+    /// not ended. Changed on the main thread only, by the loop's observer.
+    nonisolated(unsafe) private static var depth = 0
 
-    @MainActor static func start() {
+    /// Called by main-actor code, on the main thread. Not isolated to the main actor itself,
+    /// so that its closures, which the run loop calls, are not either.
+    static func start() {
         guard !isStarted else { return }
         isStarted = true
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
-            while true {
-                switch CFRunLoopRunInMode(.defaultMode, activation, false) {
-                case .stopped:
-                    let test = TestApplication.running ?? "no window test"
-                    FileHandle.standardError.write(
-                        Data("CCForMacUITests: took up a stop of the main run loop while \(test) ran\n".utf8))
-                case .finished:
-                    // The loop has nothing left to run, which the main loop always has: let
-                    // the async `main`'s loop carry on.
-                    FileHandle.standardError.write(Data("CCForMacUITests: the main run loop has nothing to run\n".utf8))
-                    return
-                default:
-                    continue
-                }
+        // Main-actor code runs in a block of the main queue: if the stack does not show it
+        // here, it cannot tell the timer where it fires either.
+        guard isInMainQueueBlock() else {
+            note("no hold: \(mainQueueEntry) is not on the main actor's stack")
+            return
+        }
+        let main = CFRunLoopGetMain()
+        let activities = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.exit.rawValue
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { _, activity in
+            depth += activity == .entry ? 1 : -1
+        }
+        CFRunLoopAddObserver(main, observer, .commonModes)
+        let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent(), 0.05, 0, 0) { timer in
+            guard depth == 0, !isInMainQueueBlock() else { return }
+            CFRunLoopTimerInvalidate(timer)
+            CFRunLoopRemoveObserver(main, observer, .commonModes)
+            hold()
+        }
+        CFRunLoopAddTimer(main, timer, .defaultMode)
+    }
+
+    /// Whether a block of the main queue runs below this frame.
+    private static func isInMainQueueBlock() -> Bool {
+        Thread.callStackSymbols.contains { $0.contains(mainQueueEntry) }
+    }
+
+    private static func hold() {
+        note("the async main's run loop is held from here on, while \(TestApplication.running ?? "no window test") runs")
+        while true {
+            switch CFRunLoopRunInMode(.defaultMode, activation, false) {
+            case .stopped:
+                note("took up a stop of the main run loop while \(TestApplication.running ?? "no window test") ran")
+            case .finished:
+                // The loop has nothing left to run, which the main loop always has: let the
+                // async `main`'s loop carry on.
+                note("the main run loop has nothing to run")
+                return
+            default:
+                continue
             }
         }
-        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+}
+
+/// Ends a test process whose main thread has not run a block of the main queue for a minute
+/// and a half, as a hung run loop does: it names the window test that was running, prints
+/// the main thread's stack, and exits with a failure, rather than leave CI to time the step
+/// out with nothing said. Every wait of the tests' lets the main queue run in a moment.
+enum MainThreadWatchdog {
+    private static let limit: TimeInterval = 90
+    private static let lastAnswer = OSAllocatedUnfairLock(initialState: Date())
+    nonisolated(unsafe) private static var mainThread: pthread_t?
+    nonisolated(unsafe) private static var timer: DispatchSourceTimer?
+    /// Room for the main thread's stack, made before it is needed: a signal handler should
+    /// not allocate.
+    nonisolated(unsafe) private static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 128)
+
+    /// Called by main-actor code, on the main thread. Not isolated to the main actor itself,
+    /// so that its timer's handler, which runs on another queue, is not either.
+    static func start() {
+        guard timer == nil else { return }
+        mainThread = pthread_self()
+        // Sent to the main thread, which prints its own stack.
+        signal(SIGUSR2) { _ in
+            let count = backtrace(MainThreadWatchdog.frames, 128)
+            backtrace_symbols_fd(MainThreadWatchdog.frames, count, STDERR_FILENO)
+        }
+        let source = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
+        source.schedule(deadline: .now() + 5, repeating: 5)
+        source.setEventHandler {
+            DispatchQueue.main.async { lastAnswer.withLock { $0 = Date() } }
+            let silence = Date().timeIntervalSince(lastAnswer.withLock { $0 })
+            guard silence > limit, let mainThread else { return }
+            note(
+                "the main thread has run no block of the main queue for \(Int(silence)) s, while "
+                    + "\(TestApplication.running ?? "no window test") ran: its stack follows, and the process exits")
+            pthread_kill(mainThread, SIGUSR2)
+            usleep(500_000)
+            fflush(nil)
+            _exit(EXIT_FAILURE)
+        }
+        source.resume()
+        timer = source
     }
 }
 

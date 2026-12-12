@@ -109,9 +109,10 @@ static Class RSVirtualDisplayLookUp(NSString *name, NSArray<NSString *> *selecto
         [descriptor setDispatchQueue:queue];
     }
     descriptor.name = name;
-    descriptor.maxPixelsWide = width * 2;
-    descriptor.maxPixelsHigh = height * 2;
-    // About 220 pixels an inch, as a Retina display has.
+    // Room for both of the modes below, however macOS reads them.
+    descriptor.maxPixelsWide = width * 4;
+    descriptor.maxPixelsHigh = height * 4;
+    // About 220 pixels an inch at width x height points and 2x, as a Retina display has.
     descriptor.sizeInMillimeters = CGSizeMake(width * 2 / 220.0 * 25.4, height * 2 / 220.0 * 25.4);
     descriptor.serialNum = 0x0C12;
     descriptor.productID = 0x0C12;
@@ -143,8 +144,11 @@ static Class RSVirtualDisplayLookUp(NSString *name, NSArray<NSString *> *selecto
         return nil;
     }
 
-    // HiDPI: macOS offers each mode at two pixels a point as well. Given in pixels and in
-    // points, so that one of them is width x height points at 2x, whichever macOS reads.
+    // HiDPI: macOS offers modes at two pixels a point as well. Chromium gives a mode's size
+    // in points, DeskPad in pixels: given both ways, one of them is width x height points at
+    // 2x whichever way macOS reads it, and the display's most pixels hold either. The
+    // caller finds that mode among the display's modes once macOS offers them, which it
+    // does a moment after this returns.
     id<RSCGVirtualDisplaySettings> settings = [[settingsClass alloc] init];
     settings.hiDPI = 1;
     settings.modes = @[

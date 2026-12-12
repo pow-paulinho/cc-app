@@ -433,9 +433,14 @@ struct Stage {
         "\(display.displayID), \(Displays.describe(screen)); \(modes)"
     }
 
-    /// Makes the display, sets its 2x mode, and waits until AppKit has it as a screen at
-    /// 2x. Fails, saying why, where macOS refuses any of it.
+    /// How long macOS has to add the display, to offer its modes, and to give AppKit its screen.
+    static let patience: Duration = .seconds(20)
+
+    /// Makes the display, waits until macOS offers its 2x mode, sets it, and waits until
+    /// AppKit has it as a screen at 2x. Says each step in the log, and fails, saying why,
+    /// where macOS refuses any of it.
     static func make() async throws -> Stage {
+        Displays.logChanges()
         let display: RSVirtualDisplay
         do {
             display = try RSVirtualDisplay(name: "RenderScreens", width: UInt32(width), height: UInt32(height))
@@ -443,38 +448,74 @@ struct Stage {
             throw CCPictureError("no virtual display: \(error.localizedDescription)")
         }
         let id = display.displayID
-        let modes = Displays.modes(of: id)
-        guard
-            let mode = modes.all.first(where: {
-                $0.width == width && $0.height == height && $0.pixelWidth == width * 2 && $0.pixelHeight == height * 2
-            })
-        else {
-            throw CCPictureError("the virtual display \(id) offers no mode of \(width)x\(height) pt at 2x: \(modes)")
+        let clock = ContinuousClock()
+        let start = clock.now
+        say("virtual display \(id): made; \(Displays.state(of: id)); \(Displays.modes(of: id))")
+
+        // macOS adds the display, and then its modes, a moment after it is made: the run
+        // loop runs meanwhile, which hands macOS's news of it on.
+        func isStageMode(_ mode: CGDisplayMode) -> Bool {
+            mode.width == width && mode.height == height && mode.pixelWidth == width * 2 && mode.pixelHeight == height * 2
         }
-        let isCurrent = modes.current.map { $0.width == mode.width && $0.pixelWidth == mode.pixelWidth } ?? false
-        if !isCurrent {
-            let result = CGDisplaySetDisplayMode(id, mode, nil)
-            guard result == .success else {
-                throw CCPictureError(
-                    "macOS refused the virtual display \(id) the mode \(Displays.describe(mode)): CGError \(result.rawValue); \(modes)")
+        var modes = Displays.modes(of: id)
+        var saidModes = !modes.all.isEmpty
+        while !modes.all.contains(where: isStageMode), clock.now < start.advanced(by: patience) {
+            await CCScreenRenderer.settle(for: .milliseconds(100))
+            modes = Displays.modes(of: id)
+            if !saidModes, !modes.all.isEmpty {
+                saidModes = true
+                say("virtual display \(id): offers modes after \(clock.now - start); \(Displays.state(of: id)); \(modes)")
             }
         }
+        guard let mode = modes.all.first(where: { isStageMode($0) && $0.isUsableForDesktopGUI() }) ?? modes.all.first(where: isStageMode)
+        else {
+            throw CCPictureError(
+                "after \(clock.now - start), the virtual display \(id) offers no mode of \(width)x\(height) pt at 2x: "
+                    + "\(Displays.state(of: id)); \(modes); online displays: \(Displays.online)")
+        }
+        let isCurrent = modes.current.map(isStageMode) ?? false
+        if !isCurrent {
+            // For this process's life: with CGDisplaySetDisplayMode, and where macOS refuses
+            // that, in a configuration of the displays, as Chromium's tests set the modes of
+            // their virtual displays.
+            let result = CGDisplaySetDisplayMode(id, mode, nil)
+            if result != .success {
+                say("virtual display \(id): CGDisplaySetDisplayMode refused \(Displays.describe(mode)): CGError \(result.rawValue)")
+                var configuration: CGDisplayConfigRef?
+                var configured = CGBeginDisplayConfiguration(&configuration)
+                if configured == .success {
+                    configured = CGConfigureDisplayWithDisplayMode(configuration, id, mode, nil)
+                    if configured == .success {
+                        configured = CGCompleteDisplayConfiguration(configuration, .forAppOnly)
+                    } else {
+                        _ = CGCancelDisplayConfiguration(configuration)
+                    }
+                }
+                guard configured == .success else {
+                    throw CCPictureError(
+                        "macOS refused the virtual display \(id) the mode \(Displays.describe(mode)): CGError \(result.rawValue), "
+                            + "and in a configuration of the displays, CGError \(configured.rawValue); \(Displays.state(of: id)); \(modes)")
+                }
+            }
+        }
+        say("virtual display \(id): in \(Displays.describe(mode)) after \(clock.now - start)")
+
         // AppKit learns of the display and of its mode through the run loop.
-        let clock = ContinuousClock()
-        let end = clock.now.advanced(by: .seconds(10))
+        let end = clock.now.advanced(by: patience)
         while clock.now < end {
             if let screen = NSScreen.screens.first(where: { $0.cgDisplayID == id }),
                 screen.backingScaleFactor == CGFloat(CCPicture.scale),
                 Int(screen.frame.width) == width, Int(screen.frame.height) == height
             {
+                say("virtual display \(id): AppKit's screen after \(clock.now - start), \(Displays.describe(screen))")
                 return Stage(display: display, screen: screen, modes: "\(Displays.modes(of: id))")
             }
             await CCScreenRenderer.settle(for: .milliseconds(100))
         }
         let screens = NSScreen.screens.map { "\($0.cgDisplayID.map { "\($0)" } ?? "?"): \(Displays.describe($0))" }
         throw CCPictureError(
-            "after 10 s, AppKit has no screen of the virtual display \(id) at \(width)x\(height) pt and 2x: "
-                + "its screens are \(screens.joined(separator: "; ")); \(Displays.modes(of: id))")
+            "after \(clock.now - start), AppKit has no screen of the virtual display \(id) at \(width)x\(height) pt and 2x: "
+                + "its screens are \(screens.joined(separator: "; ")); \(Displays.state(of: id)); \(Displays.modes(of: id))")
     }
 }
 
@@ -499,6 +540,40 @@ enum Displays {
 
     static func describe(_ mode: CGDisplayMode) -> String {
         "\(mode.width)x\(mode.height) pt (\(mode.pixelWidth)x\(mode.pixelHeight) px)"
+    }
+
+    /// Whether CoreGraphics has the display online and drawing, and where and how big.
+    static func state(of id: CGDirectDisplayID) -> String {
+        let bounds = CGDisplayBounds(id)
+        return "online: \(CGDisplayIsOnline(id) != 0), active: \(CGDisplayIsActive(id) != 0), "
+            + "at \(Int(bounds.minX)),\(Int(bounds.minY)) \(Int(bounds.width))x\(Int(bounds.height)) pt, "
+            + "\(CGDisplayPixelsWide(id))x\(CGDisplayPixelsHigh(id)) px"
+    }
+
+    /// The displays CoreGraphics has online.
+    static var online: String {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success else { return "unknown" }
+        let room = count
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(room))
+        guard CGGetOnlineDisplayList(room, &ids, &count) == .success else { return "unknown" }
+        return ids.prefix(Int(count)).map { "\($0)" }.joined(separator: ", ")
+    }
+
+    /// Says in the log each change macOS makes to its displays, from now on.
+    static func logChanges() {
+        CGDisplayRegisterReconfigurationCallback(
+            { id, flags, _ in
+                let names: [(flag: CGDisplayChangeSummaryFlags, name: String)] = [
+                    (.beginConfigurationFlag, "begins"), (.addFlag, "added"), (.removeFlag, "removed"),
+                    (.enabledFlag, "enabled"), (.disabledFlag, "disabled"), (.setModeFlag, "mode set"),
+                    (.movedFlag, "moved"), (.setMainFlag, "made main"), (.mirrorFlag, "mirrored"),
+                    (.unMirrorFlag, "unmirrored"), (.desktopShapeChangedFlag, "desktop reshaped"),
+                ]
+                let said = names.filter { flags.contains($0.flag) }.map { $0.name }
+                let line = "display \(id) changes: \(said.isEmpty ? "flags \(flags.rawValue)" : said.joined(separator: ", "))"
+                FileHandle.standardOutput.write(Data((line + "\n").utf8))
+            }, nil)
     }
 
     @MainActor static func describe(_ screen: NSScreen) -> String {

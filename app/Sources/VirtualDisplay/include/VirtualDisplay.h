@@ -23,9 +23,10 @@ extern NSErrorDomain const RSVirtualDisplayErrorDomain;
 @property (nonatomic, readonly) CGDirectDisplayID displayID;
 
 /// Makes a display named `name` that offers a mode of `width` by `height` points at two
-/// pixels a point, with sRGB's primaries and white point. It does not choose the mode:
-/// the caller sets it with CGDisplaySetDisplayMode. Nil, with `error` saying why, when
-/// this macOS has no CGVirtualDisplay as declared here, or refuses the display.
+/// pixels a point, with sRGB's primaries and white point. macOS adds the display, and then
+/// its modes, a moment after this returns, and it does not choose the mode: the caller
+/// waits for the mode and sets it with CGDisplaySetDisplayMode. Nil, with `error` saying
+/// why, when this macOS has no CGVirtualDisplay as declared here, or refuses the display.
 - (nullable instancetype)initWithName:(NSString *)name
                                 width:(uint32_t)width
                                height:(uint32_t)height

@@ -211,8 +211,9 @@ The tests in `app/Tests/CCForMacUITests` open windows through the controller and
 check the activation policy, press Tab and Return in the canary's window, through
 `NSApp.sendEvent`, with a helper that reports which element has focus, and draw a
 state to check its picture, or, on a 1x display, check that the renderer refuses it.
-A test process whose run loop ends while a window test runs fails, naming the test.
-CI runs them last, in a test process of their own:
+A test process whose run loop ends while a window test runs fails, naming the test, and
+one whose main thread stops answering for a minute and a half fails with that thread's
+stack. CI runs them last, in a test process of their own:
 
 ```bash
 swift test --package-path app --filter CCForMacUITests
