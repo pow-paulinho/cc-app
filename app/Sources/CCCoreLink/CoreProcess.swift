@@ -181,7 +181,8 @@ public final class CoreProcess: @unchecked Sendable {
         } catch let refusal as CoreError {
             throw Failure.refused(refusal)
         } catch {
-            throw Failure.unexpectedOutput(String(decoding: line.prefix(200), as: UTF8.self))
+            // Redacted: the answer that hands a key over carries one.
+            throw Failure.unexpectedOutput(CoreMessages.redacted(String(decoding: line.prefix(200), as: UTF8.self)))
         }
     }
 

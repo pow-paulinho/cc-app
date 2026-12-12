@@ -10,6 +10,16 @@
 //                                                        updated_at moves to now
 //   {"requests": true}                                 → {"requests": [{"method", "path"}, …]}
 //
+// And pairing's, which do what the person and the network do (stub-board.ts):
+//
+//   {"pairings": true}                     → {"pairings": [{"code", "label", "board", "collected"}, …]},
+//                                            board null until approved
+//   {"approve": {"code", "board"}}         → {"ok": true}, or {"error": "<the board's message>"}
+//   {"expire": {"code"}}                   → {"ok": true}; the code's 10 minutes end now
+//   {"drop_collect": {"code"}}             → {"ok": true}; the answer that hands its key over is lost
+//   {"live": {"key"}}                      → {"live": true|false}: whether the key opens a board
+//   {"next": {"path", "method"?, "status", "body"?}} → {"ok": true}; answers the next such request
+//
 // It exits when its stdin closes.
 
 import { startStubBoard, stubGrant, stubPlan, stubRequest, stubTask, stubZone } from "./stub-board.ts";
@@ -58,6 +68,51 @@ const answer = (line: string) => {
   }
   if (command.requests === true) {
     write({ requests: stub.requests.map(({ method, path }) => ({ method, path })) });
+    return;
+  }
+  if (command.pairings === true) {
+    write({
+      pairings: stub.pairings.map((p) => ({
+        code: p.code,
+        label: p.label,
+        board: p.approved ? `${p.approved.tenant}/${p.approved.repo}` : null,
+        collected: p.collected,
+      })),
+    });
+    return;
+  }
+  const named = (field: string) => command[field] as Record<string, unknown> | undefined;
+  const approve = named("approve");
+  if (approve && typeof approve.code === "string" && typeof approve.board === "string") {
+    const refused = stub.approve(approve.code, approve.board);
+    write(refused === null ? { ok: true } : { error: refused });
+    return;
+  }
+  for (const [field, act] of [
+    ["expire", stub.expire],
+    ["drop_collect", stub.dropCollect],
+  ] as const) {
+    const target = named(field);
+    if (target && typeof target.code === "string") {
+      try {
+        act(target.code);
+        write({ ok: true });
+      } catch (error) {
+        write({ error: error instanceof Error ? error.message : "failed" });
+      }
+      return;
+    }
+  }
+  const live = named("live");
+  if (live && typeof live.key === "string") {
+    write({ live: stub.opens(live.key) !== null });
+    return;
+  }
+  const next = named("next");
+  if (next && typeof next.path === "string" && typeof next.status === "number") {
+    const method = typeof next.method === "string" ? next.method : undefined;
+    stub.next(next.path, { status: next.status, body: next.body ?? { error: `answered ${next.status}` } }, undefined, method);
+    write({ ok: true });
     return;
   }
   write({ error: "no such command" });

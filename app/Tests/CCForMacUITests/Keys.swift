@@ -16,11 +16,14 @@ struct WindowKeys {
     enum Key {
         case tab
         case `return`
+        /// The V key: with Command, Paste.
+        case v
 
         var code: UInt16 {
             switch self {
             case .tab: 48
             case .return: 36
+            case .v: 9
             }
         }
 
@@ -28,6 +31,7 @@ struct WindowKeys {
             switch self {
             case .tab: "\t"
             case .return: "\r"
+            case .v: "v"
             }
         }
     }

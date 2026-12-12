@@ -1,0 +1,573 @@
+// Pairing against the stub board: pair.start, the poll every 2 seconds, pair.wait,
+// pair.cancel and pair.revoke, in this process on a clock the test moves, and in the real
+// core as the app runs it. The last test holds every request these tests sent to
+// pairing's three: POST and DELETE /v1/pair, and GET /v1/pair/<poll token>.
+
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BoardClient } from "../../src/board/client.ts";
+import { Registry } from "../../src/board/registry.ts";
+import { PAIRING, Pairings } from "../../src/pairing/pairing.ts";
+import { Core } from "../../src/protocol/dispatch.ts";
+import { MESSAGE_TYPES } from "../../src/protocol/messages.ts";
+import { problems } from "../../src/protocol/schema.ts";
+import { type Queued, type StubBoard, startStubBoard } from "../stub-board.ts";
+import { type Sent, TestClock, testRuntime } from "../test-clock.ts";
+
+const LABEL = "CC for Mac · Mac15,6 · 2026-12-12";
+const KEY = "ccm_0123456789abcdef0123456789abcdef";
+const START = Date.parse("2026-12-12T09:00:00.000Z");
+
+/** Every request each test sent, by the runtime that sent it or by the stub that got it. */
+const everySent: Array<{ method: string; path: string }> = [];
+const stubs: StubBoard[] = [];
+afterAll(() => {
+  for (const stub of stubs) stub.stop();
+});
+
+type Answer = { id: number; result?: any; error?: { code: string; message: string } };
+
+/**
+ * A core in this process whose fetch the stub answers, on a clock the test moves. The
+ * stub's own clock is the test's, so a code's 10 minutes pass when the test says.
+ */
+function pairingCore(options: { boards?: Record<string, string>; frozenBoardClock?: boolean } = {}) {
+  const clock = new TestClock(START);
+  const stub = startStubBoard(options.boards ?? {}, { now: options.frozenBoardClock ? () => START : () => clock.now });
+  stubs.push(stub);
+  const { runtime, sent, logged, hold } = testRuntime(clock, stub);
+  const client = new BoardClient(runtime);
+  const core = new Core(runtime, client, new Registry(client, runtime), undefined, new Pairings(runtime));
+  let id = 0;
+  const answers: Answer[] = [];
+  /** One request, answered: every answer must fit the protocol's schema for it. */
+  const call = async (method: string, params: unknown, timeout_ms = 15_000): Promise<Answer> => {
+    const answer = (await core.handle(JSON.stringify({ id: ++id, method, params, timeout_ms }))) as Answer;
+    const type = answer.error ? "error" : `${method}.result`;
+    expect(problems(MESSAGE_TYPES[type]!, answer)).toEqual([]);
+    answers.push(answer);
+    return answer;
+  };
+  const start = async () => {
+    const answer = await call("pair.start", { base: stub.base, label: LABEL });
+    expect(answer.result?.status).toBe("waiting");
+    return answer.result as { pairing: string; code: string; expires_at: string };
+  };
+  const gets = () => sent.filter((request) => request.method === "GET");
+  return {
+    clock,
+    stub,
+    core,
+    call,
+    start,
+    sent,
+    gets,
+    logged,
+    hold,
+    answers,
+    /** Checked by each test at its end: no answer and no log line holds a poll token. */
+    done() {
+      everySent.push(...sent);
+      const tokens = stub.pairings.map((pairing) => pairing.pollToken);
+      for (const text of [...answers.map((a) => JSON.stringify(a)), ...logged]) {
+        for (const token of tokens) expect(text).not.toContain(token);
+        expect(text).not.toMatch(/pair_[0-9a-f]{8,}/);
+      }
+      for (const line of logged) expect(line).not.toMatch(/ccm_[0-9a-f]{8,}/);
+    },
+  };
+}
+
+const at = (sent: Sent[]) => sent.map((request) => request.at - START);
+
+describe("asking for a code", () => {
+  test("pair.start sends one POST with the label, and answers the code and its expiry, never the poll token", async () => {
+    const t = pairingCore();
+    const answer = await t.call("pair.start", { base: t.stub.base, label: LABEL });
+    const pairing = t.stub.pairings[0]!;
+    expect(answer.result).toEqual({
+      status: "waiting",
+      pairing: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      code: pairing.code,
+      expires_at: "2026-12-12T09:10:00.000Z",
+    });
+    expect(pairing.code).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    expect(pairing.label).toBe(LABEL);
+    expect(t.sent.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /v1/pair"]);
+    expect(t.stub.requests[0]).toMatchObject({ method: "POST", authorized: false, protocol: "1" });
+    expect(t.logged).toEqual(["pairing: 127.0.0.1:" + new URL(t.stub.base).port + " gave a code"]);
+    t.done();
+  });
+
+  test.each<{ name: string; answer: Queued; message: (host: string) => string }>([
+    {
+      name: "a 429 from the door",
+      answer: {
+        status: 429,
+        body: { ok: false, failures: [{ field: "rate", message: "Too many attempts from here. Wait a minute and try again." }] },
+        headers: { "cc-rate": "limited" },
+      },
+      message: () => "Too many attempts from here. Wait a minute and try again.",
+    },
+    {
+      name: "a 503",
+      answer: { status: 503, body: { error: "down" } },
+      message: (host: string) => `${host} answered 503, and nothing was sent again.`,
+    },
+    {
+      name: "a 426",
+      answer: {
+        status: 426,
+        body: { error: "this client speaks cc-protocol 0 and the board requires 1 or newer — upgrade the CLI" },
+      },
+      message: () => "this client speaks cc-protocol 0 and the board requires 1 or newer — upgrade the CLI",
+    },
+    {
+      name: "a redirect to a sign-in",
+      answer: { status: 302, headers: { location: "https://sso.example.com/login" }, noProtocolHeader: true },
+      message: (host: string) => `${host} redirected to sso.example.com: something stands in front of the board, such as a sign-in.`,
+    },
+    {
+      name: "a 201 from a page that is not the board",
+      answer: { status: 201, text: "<!doctype html><title>Welcome</title>", noProtocolHeader: true },
+      message: (host: string) => `${host} answered with a web page, not the board's API.`,
+    },
+  ])("pair.start is sent once and reports $name in the board's words", async ({ answer, message }) => {
+    const t = pairingCore();
+    t.stub.next("/v1/pair", answer, undefined, "POST");
+    const host = new URL(t.stub.base).host;
+    expect((await t.call("pair.start", { base: t.stub.base, label: LABEL })).result).toEqual({
+      status: "failed",
+      message: message(host),
+    });
+    await t.clock.advance(120_000);
+    expect(t.sent.map((r) => r.method)).toEqual(["POST"]);
+    t.done();
+  });
+
+  test("a POST that gets no answer within 10 seconds is reported, and not sent again", async () => {
+    const t = pairingCore();
+    const release = t.hold("/v1/pair");
+    const answering = t.call("pair.start", { base: t.stub.base, label: LABEL });
+    await t.clock.advance(PAIRING.requestTimeoutMs);
+    const host = new URL(t.stub.base).host;
+    expect((await answering).result).toEqual({
+      status: "failed",
+      message: `${host} did not answer within 10 s, and nothing was sent again.`,
+    });
+    await release();
+    await t.clock.advance(120_000);
+    expect(t.sent.map((r) => r.method)).toEqual(["POST"]);
+    expect(t.stub.pairings).toHaveLength(0);
+    t.done();
+  });
+
+  test("the door's ten a minute: an eleventh POST or DELETE within the minute is refused, in the board's words", async () => {
+    const t = pairingCore();
+    for (let i = 0; i < 6; i++) await t.start();
+    for (let i = 0; i < 4; i++) {
+      expect((await t.call("pair.revoke", { base: t.stub.base, key: KEY })).result.status).toBe("not_held");
+    }
+    expect((await t.call("pair.start", { base: t.stub.base, label: LABEL })).result).toEqual({
+      status: "failed",
+      message: "Too many attempts from here. Wait a minute and try again.",
+    });
+    expect(t.stub.pairings).toHaveLength(6);
+    await t.clock.advance(60_000);
+    await t.start();
+    expect(t.stub.pairings).toHaveLength(7);
+    t.done();
+  });
+
+  test("pair.start and pair.revoke reach only https, or http on this machine", async () => {
+    const t = pairingCore();
+    for (const [method, params] of [
+      ["pair.start", { base: "http://dash.commitcycle.com", label: LABEL }],
+      ["pair.revoke", { base: "http://dash.commitcycle.com", key: KEY }],
+    ] as const) {
+      expect(await t.call(method, params)).toMatchObject({
+        error: { code: "invalid_params", message: "$.params.base must be https, or http on this machine." },
+      });
+    }
+    expect(t.sent).toHaveLength(0);
+    t.done();
+  });
+});
+
+describe("waiting for the key", () => {
+  test("the core asks every 2 seconds, and pair.wait hands over the key once, for the board the person chose", async () => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    await t.clock.advance(6_000);
+    expect(at(t.gets())).toEqual([2_000, 4_000, 6_000]);
+    expect(t.gets()[0]?.path).toBe(`/v1/pair/${t.stub.pairings[0]?.pollToken}`);
+    expect(t.stub.requests.filter((r) => r.method === "GET").every((r) => !r.authorized && r.protocol === "1")).toBe(true);
+
+    const waiting = t.call("pair.wait", { pairing });
+    expect(t.stub.approve(code, "pow/commitcycle")).toBeNull();
+    await t.clock.advance(2_000);
+    const machine = t.stub.machines[0]!;
+    expect((await waiting).result).toEqual({
+      pairing,
+      status: "paired",
+      tenant: "pow",
+      repo: "commitcycle",
+      key: machine.key,
+    });
+    expect(machine.label).toBe(LABEL);
+    // The poll stops, and the core forgets the pairing and its key.
+    await t.clock.advance(10_000);
+    expect(t.gets()).toHaveLength(4);
+    expect(await t.call("pair.wait", { pairing })).toEqual({
+      id: expect.any(Number),
+      error: { code: "unknown_pairing", message: `This core holds no pairing ${pairing}.` },
+    });
+    expect(t.logged).toContain("pairing: ended paired with pow/commitcycle");
+    t.done();
+  });
+
+  test("a key handed over while nobody waits is held until a pair.wait takes it", async () => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    t.stub.approve(code, "pow/cc-app");
+    await t.clock.advance(60_000);
+    expect(t.gets()).toHaveLength(1);
+    expect((await t.call("pair.wait", { pairing })).result).toMatchObject({ status: "paired", key: t.stub.machines[0]?.key });
+    t.done();
+  });
+
+  test("a pair.wait whose time runs out is answered timeout and takes nothing: the next one gets the key", async () => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    expect(await t.call("pair.wait", { pairing }, 100)).toMatchObject({
+      error: { code: "timeout", message: "pair.wait did not finish within 100 ms." },
+    });
+    t.stub.approve(code, "pow/cc-app");
+    await t.clock.advance(2_000);
+    expect((await t.call("pair.wait", { pairing })).result.status).toBe("paired");
+    t.done();
+  });
+
+  test.each([
+    {
+      name: "expired after 10 minutes",
+      make: async (t: ReturnType<typeof pairingCore>) => {
+        await t.clock.advance(10 * 60_000);
+      },
+      status: "gone",
+      message: "That pairing expired — codes last 10 minutes. Run it again.",
+      polls: 300,
+    },
+    {
+      name: "unknown to the board",
+      make: async (t: ReturnType<typeof pairingCore>) => {
+        t.stub.pairings.splice(0);
+        await t.clock.advance(2_000);
+      },
+      status: "gone",
+      message: "That pairing does not exist.",
+      polls: 1,
+    },
+    {
+      name: "already collected",
+      make: async (t: ReturnType<typeof pairingCore>) => {
+        t.stub.pairings[0]!.collected = true;
+        await t.clock.advance(2_000);
+      },
+      status: "lost",
+      message: "That pairing was already collected.",
+      polls: 1,
+    },
+  ])("a code $name ends the pairing with the board's own message", async ({ make, status, message, polls }) => {
+    const t = pairingCore();
+    const { pairing } = await t.start();
+    const waiting = t.call("pair.wait", { pairing });
+    await make(t);
+    expect((await waiting).result).toEqual({ pairing, status, message });
+    expect(t.gets()).toHaveLength(polls);
+    await t.clock.advance(10_000);
+    expect(t.gets()).toHaveLength(polls);
+    t.done();
+  });
+
+  test("a collect answer lost on the way is reported lost, and the machine the board made stays live", async () => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    t.stub.approve(code, "pow/cc-app");
+    t.stub.dropCollect(code);
+    const waiting = t.call("pair.wait", { pairing });
+    await t.clock.advance(4_000);
+    expect((await waiting).result).toEqual({ pairing, status: "lost", message: "That pairing was already collected." });
+    // The key was made on the first poll, whose answer never arrived; the second learned it.
+    expect(at(t.gets())).toEqual([2_000, 4_000]);
+    expect(t.stub.machines).toHaveLength(1);
+    expect(t.stub.opens(t.stub.machines[0]!.key)).toBe("pow/cc-app");
+    t.done();
+  });
+
+  test("the poll asks again after no answer, a 5xx or a 429, and gives up 11 minutes on", async () => {
+    // The board's clock stands still: its code never expires, and only the core's limit ends the wait.
+    const t = pairingCore({ frozenBoardClock: true });
+    const { pairing } = await t.start();
+    t.stub.next("/v1/pair/", { status: 503, body: { error: "down" } }, undefined, "GET");
+    t.stub.next(
+      "/v1/pair/",
+      { text: "{not json", status: 200, headers: { "content-type": "application/json; charset=utf-8" } },
+      undefined,
+      "GET",
+    );
+    t.stub.next(
+      "/v1/pair/",
+      { status: 429, body: { ok: false, failures: [{ field: "rate", message: "Too many requests. Slow down and try again shortly." }] } },
+      undefined,
+      "GET",
+    );
+    await t.clock.advance(6_000);
+    await t.clock.advance(PAIRING.slowDownMs);
+    expect(at(t.gets())).toEqual([2_000, 4_000, 6_000, 6_000 + PAIRING.slowDownMs]);
+    const waiting = t.call("pair.wait", { pairing });
+    await t.clock.advance(PAIRING.pollLimitMs);
+    const host = new URL(t.stub.base).host;
+    expect((await waiting).result).toEqual({
+      pairing,
+      status: "failed",
+      message: `${host} did not hand over a key before the code expired: ask for a new code.`,
+    });
+    const polls = t.gets().length;
+    await t.clock.advance(60_000);
+    expect(t.gets()).toHaveLength(polls);
+    t.done();
+  });
+
+  test("a sign-in in front of the board ends the pairing, with the reason", async () => {
+    const t = pairingCore();
+    const { pairing } = await t.start();
+    t.stub.next("/v1/pair/", { status: 200, text: "<!doctype html><title>Sign in</title>", noProtocolHeader: true }, undefined, "GET");
+    const waiting = t.call("pair.wait", { pairing });
+    await t.clock.advance(2_000);
+    expect((await waiting).result).toEqual({
+      pairing,
+      status: "failed",
+      message: `${new URL(t.stub.base).host} answered with a web page, not the board's API.`,
+    });
+    t.done();
+  });
+
+  test("pair.cancel stops the poll, and a pair.wait waiting on it answers canceled", async () => {
+    const t = pairingCore();
+    const { pairing } = await t.start();
+    await t.clock.advance(2_000);
+    const waiting = t.call("pair.wait", { pairing });
+    expect((await t.call("pair.cancel", { pairing })).result).toEqual({ pairing, canceled: true });
+    expect((await waiting).result).toEqual({ pairing, status: "canceled" });
+    await t.clock.advance(60_000);
+    expect(t.gets()).toHaveLength(1);
+    expect(await t.call("pair.cancel", { pairing })).toMatchObject({ error: { code: "unknown_pairing" } });
+    t.done();
+  });
+
+  test("pair.cancel leaves a key the board already handed over for pair.wait", async () => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    t.stub.approve(code, "pow/cc-app");
+    await t.clock.advance(2_000);
+    expect((await t.call("pair.cancel", { pairing })).result).toEqual({ pairing, canceled: false });
+    expect((await t.call("pair.wait", { pairing })).result.status).toBe("paired");
+    t.done();
+  });
+
+  test("a new pair.start cancels the pairing still under way: one code at a time", async () => {
+    const t = pairingCore();
+    const first = await t.start();
+    const second = await t.start();
+    expect((await t.call("pair.wait", { pairing: first.pairing })).result).toEqual({
+      pairing: first.pairing,
+      status: "canceled",
+    });
+    await t.clock.advance(4_000);
+    const secondToken = t.stub.pairings[1]?.pollToken;
+    expect(t.gets().map((r) => r.path)).toEqual([`/v1/pair/${secondToken}`, `/v1/pair/${secondToken}`]);
+    expect(second.code).not.toBe(first.code);
+    t.done();
+  });
+
+  test("the core exiting stops every poll", async () => {
+    const t = pairingCore();
+    await t.start();
+    await t.clock.advance(2_000);
+    t.core.abortAll();
+    await t.clock.advance(60_000);
+    expect(t.gets()).toHaveLength(1);
+    t.done();
+  });
+});
+
+describe("revoking a key", () => {
+  test("pair.revoke sends one DELETE with the key; a 200 revokes it, and a second is a 401", async () => {
+    const t = pairingCore({ boards: { "pow/cc-app": KEY } });
+    expect((await t.call("pair.revoke", { base: t.stub.base, key: KEY })).result).toEqual({
+      status: "revoked",
+      tenant: "pow",
+      repo: "cc-app",
+    });
+    expect(t.stub.opens(KEY)).toBeNull();
+    expect((await t.call("pair.revoke", { base: t.stub.base, key: KEY })).result).toEqual({
+      status: "not_held",
+      message: "That is not a machine key this board is holding open.",
+    });
+    expect(t.stub.requests.map((r) => `${r.method} ${r.path} ${r.authorized}`)).toEqual([
+      "DELETE /v1/pair true",
+      "DELETE /v1/pair true",
+    ]);
+    t.done();
+  });
+
+  test("a key the core paired is revoked the same way", async () => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    t.stub.approve(code, "pow/cc-app");
+    await t.clock.advance(2_000);
+    const { key } = (await t.call("pair.wait", { pairing })).result;
+    expect(t.stub.opens(key)).toBe("pow/cc-app");
+    expect((await t.call("pair.revoke", { base: t.stub.base, key })).result.status).toBe("revoked");
+    expect(t.stub.opens(key)).toBeNull();
+    t.done();
+  });
+
+  test.each<{ name: string; answer: Queued; message: (host: string) => string }>([
+    { name: "a 503", answer: { status: 503, body: { error: "down" } }, message: (h: string) => `${h} answered 503, and nothing was sent again.` },
+    {
+      name: "a 429",
+      answer: {
+        status: 429,
+        body: { ok: false, failures: [{ field: "rate", message: "Too many attempts from here. Wait a minute and try again." }] },
+      },
+      message: () => "Too many attempts from here. Wait a minute and try again.",
+    },
+    {
+      name: "a sign-in page's 200",
+      answer: { status: 200, text: "<!doctype html><title>Sign in</title>", noProtocolHeader: true },
+      message: (h: string) => `${h} answered with a web page, not the board's API.`,
+    },
+  ])("pair.revoke reports $name as failed, sends nothing again, and the key stays live", async ({ answer, message }) => {
+    const t = pairingCore({ boards: { "pow/cc-app": KEY } });
+    t.stub.next("/v1/pair", answer, undefined, "DELETE");
+    const host = new URL(t.stub.base).host;
+    expect((await t.call("pair.revoke", { base: t.stub.base, key: KEY })).result).toEqual({
+      status: "failed",
+      message: message(host),
+    });
+    await t.clock.advance(120_000);
+    expect(t.sent.map((r) => r.method)).toEqual(["DELETE"]);
+    expect(t.stub.opens(KEY)).toBe("pow/cc-app");
+    t.done();
+  });
+
+  test("a DELETE that gets no answer within 10 seconds is reported, and not sent again", async () => {
+    const t = pairingCore({ boards: { "pow/cc-app": KEY } });
+    const release = t.hold("/v1/pair");
+    const answering = t.call("pair.revoke", { base: t.stub.base, key: KEY });
+    await t.clock.advance(PAIRING.requestTimeoutMs);
+    expect((await answering).result).toEqual({
+      status: "failed",
+      message: `${new URL(t.stub.base).host} did not answer within 10 s, and nothing was sent again.`,
+    });
+    await release();
+    await t.clock.advance(120_000);
+    expect(t.sent.map((r) => r.method)).toEqual(["DELETE"]);
+    t.done();
+  });
+});
+
+// The real core, as the app runs it: the compiled executable when CC_CORE_BIN names one,
+// or the source with bun, with HOME, TMPDIR and its working directory new and empty.
+const CORE_DIR = join(import.meta.dir, "..", "..");
+const COMPILED = process.env.CC_CORE_BIN;
+const CORE_COMMAND = COMPILED ? [COMPILED] : [process.execPath, "run", join(CORE_DIR, "src/main.ts")];
+
+test(`${COMPILED ? "the compiled core" : "the core run from source"} pairs, hands the key over once, and writes no poll token`, async () => {
+  const stub = startStubBoard({});
+  stubs.push(stub);
+  const dirs = ["home", "tmp", "work"].map((name) => mkdtempSync(join(tmpdir(), `cc-pairing-${name}-`)));
+  try {
+    const [home, tmp, work] = dirs as [string, string, string];
+    const proc = Bun.spawn(CORE_COMMAND, {
+      cwd: work,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: home,
+        TMPDIR: tmp,
+        ...(COMPILED ? {} : { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }),
+      },
+    });
+    const stderr = new Response(proc.stderr).text();
+    let stdout = "";
+    const waiting = new Map<number, (answer: Answer) => void>();
+    const reading = (async () => {
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for await (const chunk of proc.stdout) {
+        const text = decoder.decode(chunk, { stream: true });
+        stdout += text;
+        buffer += text;
+        for (let end = buffer.indexOf("\n"); end !== -1; end = buffer.indexOf("\n")) {
+          const answer = JSON.parse(buffer.slice(0, end)) as Answer;
+          buffer = buffer.slice(end + 1);
+          waiting.get(answer.id)?.(answer);
+          waiting.delete(answer.id);
+        }
+      }
+    })();
+    let next = 0;
+    const call = (method: string, params: unknown, timeout_ms = 15_000) =>
+      new Promise<Answer>((resolve) => {
+        const id = ++next;
+        waiting.set(id, resolve);
+        proc.stdin.write(`${JSON.stringify({ id, method, params, timeout_ms })}\n`);
+        void proc.stdin.flush();
+      });
+
+    expect((await call("boards.set", { boards: [] })).result).toEqual({ boards: [] });
+    const started = (await call("pair.start", { base: stub.base, label: LABEL })).result;
+    expect(started.status).toBe("waiting");
+    expect(stub.approve(started.code, "pow/cc-app")).toBeNull();
+    const paired = (await call("pair.wait", { pairing: started.pairing }, 10_000)).result;
+    const key = stub.machines[0]?.key ?? "";
+    expect(paired).toEqual({ pairing: started.pairing, status: "paired", tenant: "pow", repo: "cc-app", key });
+    expect((await call("pair.revoke", { base: stub.base, key })).result.status).toBe("revoked");
+
+    await proc.stdin.end();
+    await proc.exited;
+    await reading;
+    const log = await stderr;
+    const token = stub.pairings[0]?.pollToken ?? "";
+    // The key is on stdout once, in the answer that hands it over; the poll token never.
+    expect(stdout.split(key)).toHaveLength(2);
+    expect(stdout).not.toContain(token);
+    expect(stdout).not.toMatch(/pair_[0-9a-f]{8,}/);
+    expect(log).not.toContain(key);
+    expect(log).not.toContain(token);
+    expect(log).not.toMatch(/(ccm|pair)_[0-9a-f]{8,}/);
+    expect(log).toContain("pairing: ended paired with pow/cc-app");
+    expect(proc.exitCode).toBe(0);
+    everySent.push(...stub.requests);
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
+
+describe("after every test above", () => {
+  test("every request the pairing tests sent was POST or DELETE /v1/pair, or GET /v1/pair/<poll token>, and none reached /v1/mcp", () => {
+    expect(everySent.length).toBeGreaterThan(100);
+    for (const request of everySent) {
+      const shape = `${request.method} ${request.path.replace(/^\/v1\/pair\/pair_[0-9a-f]{32}$/, "/v1/pair/<poll token>")}`;
+      expect(["POST /v1/pair", "DELETE /v1/pair", "GET /v1/pair/<poll token>"]).toContain(shape);
+      expect(request.path === "/v1/mcp" || request.path.startsWith("/v1/mcp/")).toBe(false);
+    }
+  });
+});

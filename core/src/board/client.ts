@@ -391,7 +391,7 @@ export class BoardClient {
 }
 
 /** A redirect, an HTML page or an answer without the board's header: not the board itself. */
-function outsidePerimeter(response: Response, host: string): { kind: "outside_perimeter"; message: string } | null {
+export function outsidePerimeter(response: Response, host: string): { kind: "outside_perimeter"; message: string } | null {
   if (response.status >= 300 && response.status < 400) {
     const location = response.headers.get("location");
     let to = "another address";
@@ -424,6 +424,6 @@ function errorText(body: unknown): string | null {
   return null;
 }
 
-function errorName(error: unknown): string {
+export function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
 }

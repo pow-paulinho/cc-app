@@ -117,7 +117,7 @@ export function testRuntime(clock: TestClock, stub: StubBoard) {
           if (settled) return;
           counted = true;
           clock.inFlight += 1;
-          stub.handle(new Request(url, { method: init.method, headers: init.headers })).then(
+          stub.handle(new Request(url, { method: init.method, headers: init.headers, body: init.body })).then(
             (response) => finish(() => resolve(response)),
             (error: unknown) => finish(() => reject(error)),
           );

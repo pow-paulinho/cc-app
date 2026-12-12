@@ -85,7 +85,41 @@ enum ProtocolFiles {
             if row.2.contains("yes") { secret.insert(String(row.1)) }
         }
         #expect(secret == CoreMessages.secretTypes)
-        #expect(secret == ["boards.set.request"])
+        #expect(secret == ["boards.set.request", "pair.wait.result", "pair.revoke.request"])
+    }
+
+    @Test func aPairingsKeyNeverPrints() {
+        let key = "ccm_0123456789abcdef0123456789abcdef"
+        let paired = PairWait.Result(pairing: "p-1", status: .paired, tenant: "pow", repo: "cc-app", key: key)
+        let revoke = PairRevoke.Params(base: "https://dash.commitcycle.com", key: key)
+        var dumped = ""
+        dump(paired, to: &dumped)
+        dump(revoke, to: &dumped)
+        for text in [
+            "\(paired)", String(reflecting: paired), "\([paired])", "\(revoke)", String(reflecting: revoke), dumped,
+        ] {
+            #expect(!text.contains(key), "printed: \(text)")
+        }
+        #expect("\(paired)".contains("pow/cc-app"))
+    }
+
+    @Test func aMisshapenAnswerIsReportedWithoutTheKeyItCarries() async throws {
+        // An answer with a field this app does not know fails its request, quoting the line, redacted.
+        let core = CoreProcess(executable: try Fixtures.fakeCore(#"""
+            while IFS= read -r line; do
+              id=$(printf '%s\n' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
+              printf '{"id":%s,"result":{"key":"ccm_0123456789abcdef0123456789abcdef","pairing":"p-1","status":"paired","extra":1}}\n' "$id"
+            done
+            """#))
+        try core.start()
+        defer { core.forceStop() }
+        do {
+            _ = try await core.pairWait("p-1", timeout: .seconds(5))
+            Issue.record("a misshapen answer was taken")
+        } catch CoreProcess.Failure.unexpectedOutput(let text) {
+            #expect(text.contains("ccm_[redacted]"), "\(text)")
+            #expect(!text.contains("0123456789abcdef"), "\(text)")
+        }
     }
 
     @Test func aBoardCredentialNeverPrintsItsKey() {

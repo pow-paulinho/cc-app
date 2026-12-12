@@ -1,7 +1,9 @@
 // swift-tools-version: 6.0
 //
-// CC for Mac. The libraries CCCoreLink and CCTokens are Foundation only, so their tests
-// run on macOS and on Linux. CCDesign, which turns the tokens into AppKit and SwiftUI,
+// CC for Mac. The libraries CCCoreLink, CCTokens, CCStudioModel and CCPairing are
+// Foundation only, so their tests run on macOS and on Linux: CCStudioModel holds the
+// screens' states and the words they show, and links no core; CCPairing pairs this Mac
+// with a board through the core. CCDesign, which turns the tokens into AppKit and SwiftUI,
 // CCForMacUI, which opens screens in windows and keeps the catalog of screens, the menu
 // bar app and RenderScreens, which draws the catalog to PNGs, need Apple's frameworks, so
 // the manifest declares them on macOS only: `swift test` builds every target it can see,
@@ -14,6 +16,8 @@ import PackageDescription
 var products: [Product] = [
     .library(name: "CCCoreLink", targets: ["CCCoreLink"]),
     .library(name: "CCTokens", targets: ["CCTokens"]),
+    .library(name: "CCStudioModel", targets: ["CCStudioModel"]),
+    .library(name: "CCPairing", targets: ["CCPairing"]),
 ]
 
 var targets: [Target] = [
@@ -21,6 +25,10 @@ var targets: [Target] = [
     .testTarget(name: "CCCoreLinkTests", dependencies: ["CCCoreLink"]),
     .target(name: "CCTokens"),
     .testTarget(name: "CCTokensTests", dependencies: ["CCTokens"]),
+    .target(name: "CCStudioModel"),
+    .testTarget(name: "CCStudioModelTests", dependencies: ["CCStudioModel"]),
+    .target(name: "CCPairing", dependencies: ["CCCoreLink", "CCStudioModel"]),
+    .testTarget(name: "CCPairingTests", dependencies: ["CCPairing", "CCStudioModel", "CCCoreLink"]),
 ]
 
 #if os(macOS)
@@ -30,9 +38,14 @@ products.append(.executable(name: "CCForMac", targets: ["CCForMac"]))
 products.append(.executable(name: "RenderScreens", targets: ["RenderScreens"]))
 targets.append(.target(name: "CCDesign", dependencies: ["CCTokens"]))
 targets.append(.testTarget(name: "CCDesignTests", dependencies: ["CCDesign", "CCTokens"]))
-targets.append(.target(name: "CCForMacUI", dependencies: ["CCDesign", "CCTokens"]))
-targets.append(.testTarget(name: "CCForMacUITests", dependencies: ["CCForMacUI", "CCDesign", "CCTokens"]))
-targets.append(.executableTarget(name: "CCForMac", dependencies: ["CCCoreLink", "CCDesign", "CCForMacUI"]))
+targets.append(.target(name: "CCForMacUI", dependencies: ["CCDesign", "CCTokens", "CCStudioModel"]))
+targets.append(
+    .testTarget(
+        name: "CCForMacUITests",
+        dependencies: ["CCForMacUI", "CCDesign", "CCTokens", "CCStudioModel", "CCPairing", "CCCoreLink"]))
+targets.append(
+    .executableTarget(
+        name: "CCForMac", dependencies: ["CCCoreLink", "CCDesign", "CCForMacUI", "CCStudioModel", "CCPairing"]))
 // RenderScreens' own display: a virtual one at 2x, made with CoreGraphics' private
 // CGVirtualDisplay, whose interface Objective-C declares. Only RenderScreens links it.
 targets.append(.target(name: "VirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics")]))

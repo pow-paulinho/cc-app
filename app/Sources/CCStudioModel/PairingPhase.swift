@@ -1,0 +1,97 @@
+import Foundation
+
+/// Where a pairing stands: everything the pairing view shows comes from this, through
+/// ``PairingPresenter``.
+public enum PairingPhase: Equatable, Sendable {
+    /// Nothing under way: the board's name, and Ask for a code.
+    case empty
+    /// What the person typed is not a board's name.
+    case invalidBoard(String)
+    /// POST /v1/pair is on its way.
+    case asking(BoardName)
+    /// The board gave no code: its words, or the core's.
+    case noCode(BoardName, message: String)
+    /// The code, shown while the core asks the board every 2 seconds whether it was typed.
+    /// `label` is what the console will call this Mac.
+    case waiting(BoardName, code: String, expiresAt: Date, pairing: String, label: String)
+    /// The key is in the Keychain. `typed` is the board the person named, which the
+    /// console may have changed; `replaced`, how many older keys the board revoked.
+    case paired(BoardName, typed: BoardName, replaced: Int)
+    /// The key is in the Keychain, and the older ones are being revoked.
+    case revokingOld(BoardName, typed: BoardName)
+    /// The key is in the Keychain, and the board did not revoke the older one: both are kept.
+    case oldKeyLive(BoardName, typed: BoardName, message: String)
+    /// 410: the code expired, or the board does not know it.
+    case gone(BoardName, message: String)
+    /// The board may have made a key that never reached the Keychain: the machine named
+    /// `label` is to be removed in the console.
+    case lost(BoardName, KeyLoss, label: String)
+    /// Something else ended the pairing.
+    case failed(BoardName, message: String)
+    /// Unpair, to confirm.
+    case confirmUnpair(BoardName)
+    case unpairing(BoardName)
+    /// The board did not revoke a key: it stays in the Keychain.
+    case unpairFailed(BoardName, message: String)
+    /// The board revoked every key, or held none of them open, and the Keychain holds none.
+    case unpaired(BoardName)
+
+    /// The board the phase is about, if it is about one.
+    public var board: BoardName? {
+        switch self {
+        case .empty, .invalidBoard: nil
+        case .asking(let board), .noCode(let board, _), .waiting(let board, _, _, _, _), .paired(let board, _, _),
+            .revokingOld(let board, _), .oldKeyLive(let board, _, _), .gone(let board, _), .lost(let board, _, _),
+            .failed(let board, _), .confirmUnpair(let board), .unpairing(let board), .unpairFailed(let board, _),
+            .unpaired(let board):
+            board
+        }
+    }
+}
+
+/// How a key the board made can fail to reach the Keychain.
+public enum KeyLoss: Equatable, Sendable {
+    /// The board's 410 "already collected": it made the key, and its answer never arrived.
+    case answerLost(String)
+    /// The core stopped while it waited, and whatever it held went with it.
+    case coreStopped
+    /// The Keychain did not take the key.
+    case notStored(String)
+}
+
+/// Whether the core can be asked anything.
+public enum CoreAvailability: Equatable, Sendable {
+    case running
+    /// No core runs: the supervisor's reason.
+    case notRunning(String)
+}
+
+/// What the person can do in the pairing view.
+public enum PairingOperation: Hashable, Sendable {
+    case askForCode
+    /// Opens the console's Connect a machine for the board, in the browser.
+    case openConsole
+    /// Stops waiting for the code.
+    case cancelPairing
+    case pairAnother
+    /// Revokes the older keys again.
+    case revokeOldKeys
+    case unpair
+    /// Leaves Unpair without unpairing.
+    case keepPaired
+    case close
+}
+
+/// What the pairing view draws and what its buttons do: the app's `PairingFlow` (in
+/// CCPairing), or a fixed state of the catalog's.
+@MainActor
+public protocol PairingViewModel: AnyObject {
+    /// The screen to draw now.
+    var screen: PairingScreen { get }
+    /// What the board's field holds.
+    var boardText: String { get set }
+    /// Does what a button does.
+    func perform(_ operation: PairingOperation)
+    /// Called after every change of the screen: the view's, to draw it again.
+    var onChange: (@MainActor () -> Void)? { get set }
+}

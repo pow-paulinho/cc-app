@@ -12,7 +12,7 @@ import SwiftUI
 /// the menu bar item and the core carry on, as they did before the window opened.
 ///
 /// ```swift
-/// windows.show(PairingScreen.screen) { PairingView(model: pairing) }
+/// windows.show(CCPairingPage.screen) { CCPairingView(model: pairing) }
 /// ```
 @MainActor
 public final class CCWindowController {

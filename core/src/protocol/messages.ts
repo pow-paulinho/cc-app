@@ -99,6 +99,7 @@ export const ERROR_CODES = [
   "invalid_params",
   "protocol_mismatch",
   "unknown_board",
+  "unknown_pairing",
   "over_budget",
   "timeout",
   "internal",
@@ -225,6 +226,13 @@ const boardView = object(
   ["message", "until", "last_ok_at", "counts", "in_progress", "in_review", "todo", "requests", "zones", "plans"],
 );
 
+/** A machine key, as the board writes it: `ccm_` and 32 hex digits. */
+const machineKey = str({ max: 200, pattern: /^ccm_[A-Za-z0-9_-]{8,}$/ });
+/** The core's own name for a pairing: never the poll token, which stays in the core. */
+const pairingId = str({ max: 64, pattern: /^[a-z0-9-]{1,64}$/ });
+/** A tenant or repository name, as the board writes them. */
+const boardName = str({ max: 63, pattern: /^[a-z0-9][a-z0-9._-]{0,62}$/ });
+
 /** A request's envelope around its method's params, which hello and boards.status may leave out. */
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
@@ -241,7 +249,7 @@ export const params = {
         tenant: str({ max: 63 }),
         repo: str({ max: 63 }),
         base: baseUrl,
-        key: str({ max: 200, pattern: /^ccm_[A-Za-z0-9_-]{8,}$/ }),
+        key: machineKey,
       }),
       MAX_BOARDS,
     ),
@@ -252,6 +260,10 @@ export const params = {
   "reader.visible": object({ visible: bool(), forward: bool() }, ["forward"]),
   "board.view": object({ board: boardId, revision }, ["revision"]),
   "board.refresh": object({ board: boardId }),
+  "pair.start": object({ base: baseUrl, label: str({ max: 80 }) }),
+  "pair.wait": object({ pairing: pairingId }),
+  "pair.cancel": object({ pairing: pairingId }),
+  "pair.revoke": object({ base: baseUrl, key: machineKey }),
 } satisfies Record<string, Schema>;
 
 export type Method = keyof typeof params;
@@ -287,10 +299,32 @@ export const results = {
     object({ board: boardId, revision, unchanged: literal(true) }),
   ),
   "board.refresh": object({ board: boardId, outcome: str({ values: REFRESH_OUTCOMES }) }),
+  "pair.start": anyOf(
+    object({
+      status: literal("waiting"),
+      pairing: pairingId,
+      code: str({ max: 9, pattern: /^[A-Z2-9]{4}-[A-Z2-9]{4}$/ }),
+      expires_at: isoTime,
+    }),
+    object({ status: literal("failed"), message }),
+  ),
+  "pair.wait": anyOf(
+    object({ pairing: pairingId, status: literal("paired"), tenant: boardName, repo: boardName, key: machineKey }),
+    object({ pairing: pairingId, status: str({ values: ["gone", "lost", "failed"] }), message }),
+    object({ pairing: pairingId, status: literal("canceled") }),
+  ),
+  "pair.cancel": object({ pairing: pairingId, canceled: bool() }),
+  "pair.revoke": anyOf(
+    object({ status: literal("revoked"), tenant: boardName, repo: boardName }, ["tenant", "repo"]),
+    object({ status: str({ values: ["not_held", "failed"] }), message }),
+  ),
 } satisfies Record<Method, Schema>;
 
-/** Messages that carry a key or a poll token. Never logged, by either side. */
-export const SECRET_TYPES = new Set(["boards.set.request"]);
+/**
+ * Messages that carry a key or a poll token, in the order of PROTOCOL.md's table. Never
+ * logged, by either side. No message carries a poll token: it never leaves the core.
+ */
+export const SECRET_TYPES = new Set(["boards.set.request", "pair.wait.result", "pair.revoke.request"]);
 
 /**
  * Every message type, by the name its fixture and its row in PROTOCOL.md use:

@@ -1,0 +1,307 @@
+import Foundation
+
+/// The pairing view's content in one state: every word it shows, and every button it
+/// offers, with whether each can be pressed now. The view lays it out; it decides nothing.
+public struct PairingScreen: Equatable, Sendable {
+    /// What a notice is about, which sets its colour and its icon.
+    public enum Tone: String, Sendable {
+        case success, warning, danger, info
+    }
+
+    /// A toned message: what happened, then what it means and what to do.
+    public struct Notice: Equatable, Sendable {
+        public let tone: Tone
+        public let title: String
+        public let detail: String
+
+        /// Whether a screen reader is to hear it as an alert: failures only.
+        public var isAlert: Bool { tone == .danger }
+    }
+
+    /// The board's field.
+    public struct Field: Equatable, Sendable {
+        public let label: String
+        public let placeholder: String
+        /// The format, said before the person asks for a code.
+        public let hint: String
+        /// What is wrong with what was typed, and how to put it right.
+        public let error: String?
+        public let isEnabled: Bool
+    }
+
+    /// The code the board gave, and what to do with it.
+    public struct Code: Equatable, Sendable {
+        public let code: String
+        /// The code as a screen reader is to say it: one character at a time.
+        public let spoken: String
+        public let timeLeft: String
+        public let steps: [String]
+    }
+
+    /// How a button looks and which key presses it: one primary, which Return presses; a
+    /// destructive one, which nothing presses but a click; cancel, which Escape presses.
+    public enum Role: String, Sendable {
+        case primary, secondary, destructive, cancel
+    }
+
+    /// A button.
+    public struct Action: Equatable, Sendable, Identifiable {
+        public let operation: PairingOperation
+        public let label: String
+        public let role: Role
+        /// False where pressing it could only fail, as when no core runs.
+        public let enabled: Bool
+        /// Its work is under way: it keeps its look, shows a spinner and does nothing.
+        public let busy: Bool
+
+        public var id: PairingOperation { operation }
+    }
+
+    public let title: String
+    public let lede: String
+    /// The notices, the most pressing first.
+    public let notices: [Notice]
+    public let field: Field?
+    public let code: Code?
+    /// Work under way that no button shows: shown with a spinner.
+    public let progress: String?
+    public let actions: [Action]
+    /// What a screen reader says as the view comes to this state, if anything.
+    public let announcement: String?
+}
+
+/// Turns a pairing's phase into its screen, and makes the console's address. Foundation
+/// only, so that the words of every state are tested on Linux.
+public enum PairingPresenter {
+    public static let pairTitle = "Pair a board"
+    static let pairLede =
+        "This Mac reads a board with a key of its own, which CC keeps in the Keychain. Name the board, and it gives a code to type in the console."
+
+    /// The screen for a phase, with what the person typed, whether a core runs, and the time
+    /// now, for the minutes the code has left.
+    public static func screen(phase: PairingPhase, boardText: String, core: CoreAvailability, now: Date) -> PairingScreen {
+        var notices: [PairingScreen.Notice] = []
+        let coreRuns = core == .running
+        if case .notRunning(let reason) = core {
+            notices.append(
+                .init(
+                    tone: .danger, title: "CC's core is not running.",
+                    detail: "\(sentence(reason)) Nothing can be paired or unpaired until it runs: quit CC and open it again."))
+        }
+        let typed = boardText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        func ask(_ label: String, busy: Bool = false, role: PairingScreen.Role = .primary) -> PairingScreen.Action {
+            .init(operation: .askForCode, label: label, role: role, enabled: coreRuns && !typed.isEmpty, busy: busy)
+        }
+        func field(error: String? = nil, enabled: Bool = true) -> PairingScreen.Field {
+            .init(
+                label: "Board", placeholder: "tenant/repo",
+                hint: "Its tenant and repository, with a slash between them, as the console shows the board.",
+                error: error, isEnabled: enabled)
+        }
+        func pairing(
+            lede: String = pairLede, notice: PairingScreen.Notice? = nil, field: PairingScreen.Field? = nil,
+            code: PairingScreen.Code? = nil, progress: String? = nil, actions: [PairingScreen.Action],
+            announcement: String? = nil
+        ) -> PairingScreen {
+            let all = notices + (notice.map { [$0] } ?? [])
+            return PairingScreen(
+                title: pairTitle, lede: lede, notices: all, field: field, code: code, progress: progress, actions: actions,
+                announcement: announcement ?? all.last.map { "\($0.title) \($0.detail)" })
+        }
+        func unpairing(
+            _ board: BoardName, notice: PairingScreen.Notice? = nil, busy: Bool = false, done: Bool = false
+        ) -> PairingScreen {
+            let all = notices + (notice.map { [$0] } ?? [])
+            let actions: [PairingScreen.Action] =
+                done
+                ? [
+                    .init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false),
+                    .init(operation: .pairAnother, label: "Pair a board", role: .secondary, enabled: true, busy: false),
+                ]
+                : [
+                    .init(operation: .unpair, label: busy ? "Unpairing…" : "Unpair", role: .destructive, enabled: coreRuns, busy: busy),
+                    .init(operation: .keepPaired, label: "Cancel", role: .cancel, enabled: !busy, busy: false),
+                ]
+            return PairingScreen(
+                title: done ? "\(board) is unpaired" : "Unpair \(board)?",
+                lede: done
+                    ? "The board revoked this Mac's key, and the Keychain no longer holds it. Pair the board again to read it here."
+                    : "The board revokes this Mac's key, and CC deletes it from the Keychain. This Mac stops reading \(board) until it is paired again.",
+                notices: all, field: nil, code: nil, progress: nil, actions: actions,
+                announcement: all.last.map { "\($0.title) \($0.detail)" }
+                    ?? (done ? "\(board) is unpaired. The board revoked this Mac's key." : nil))
+        }
+
+        switch phase {
+        case .empty:
+            return pairing(field: field(), actions: [ask("Ask for a code")])
+
+        case .invalidBoard(let text):
+            return pairing(field: field(error: invalidBoard(text)), actions: [ask("Ask for a code")])
+
+        case .asking:
+            return pairing(field: field(enabled: false), actions: [ask("Asking for a code…", busy: true)])
+
+        case .noCode(let board, let message):
+            return pairing(
+                notice: .init(tone: .danger, title: "No code from \(board).", detail: sentence(message)), field: field(),
+                actions: [ask("Ask for a code")])
+
+        case .waiting(let board, let code, let expiresAt, _, _):
+            return pairing(
+                lede: "\(board) gave this code. Type it in the console, and the board hands this Mac a key of its own.",
+                code: .init(
+                    code: code, spoken: spoken(code), timeLeft: timeLeft(until: expiresAt, now: now),
+                    steps: [
+                        "In the console, open Settings › Connect a machine for \(board).",
+                        "Choose From an editor, type the code, and press Connect.",
+                        "This Mac says Paired as soon as the key is in its Keychain.",
+                    ]),
+                progress: "Asking \(board) every 2 seconds whether the code was typed.",
+                actions: [
+                    .init(operation: .openConsole, label: "Open Connect a machine", role: .primary, enabled: true, busy: false),
+                    .init(operation: .cancelPairing, label: "Cancel", role: .cancel, enabled: true, busy: false),
+                ],
+                announcement: "\(board) gave the code \(spoken(code)). Type it in the console.")
+
+        case .paired(let board, let typed, let replaced):
+            var detail = "Its key is in this Mac's Keychain, and CC reads the board with it."
+            if typed != board {
+                detail = "The console paired this Mac with \(board), the board it had open, rather than \(typed). " + detail
+            }
+            if replaced == 1 {
+                detail += " The board revoked the older key this Mac held."
+            } else if replaced > 1 {
+                detail += " The board revoked the \(replaced) older keys this Mac held."
+            }
+            return pairing(
+                notice: .init(tone: .success, title: "Paired with \(board).", detail: detail),
+                actions: [
+                    .init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false),
+                    .init(operation: .pairAnother, label: "Pair another board", role: .secondary, enabled: true, busy: false),
+                ])
+
+        case .revokingOld(let board, _):
+            return pairing(
+                notice: .init(
+                    tone: .success, title: "Paired with \(board).",
+                    detail: "Its key is in this Mac's Keychain, and CC reads the board with it."),
+                progress: "Revoking the older key this Mac held for \(board)…",
+                actions: [.init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false)])
+
+        case .oldKeyLive(let board, _, let message):
+            return pairing(
+                notice: .init(
+                    tone: .warning, title: "The older key still opens \(board).",
+                    detail:
+                        "This Mac reads the board with its new key, and the board did not revoke the one this Mac held before. \(sentence(message)) "
+                        + "The Keychain keeps both until the board revokes the older one: revoke it again, or revoke the older machine in the console."),
+                actions: [
+                    .init(operation: .revokeOldKeys, label: "Revoke the older key", role: .primary, enabled: coreRuns, busy: false),
+                    .init(operation: .close, label: "Close", role: .secondary, enabled: true, busy: false),
+                ])
+
+        case .gone(_, let message):
+            return pairing(
+                notice: .init(tone: .info, title: "That code can no longer be used.", detail: sentence(message)), field: field(),
+                actions: [ask("Ask for a new code")])
+
+        case .lost(let board, let loss, let label):
+            let revoke = "in the console, open Settings › Connect a machine for \(board) and revoke “\(label)”, then ask for a new code."
+            let detail: String =
+                switch loss {
+                case .answerLost(let message):
+                    "\(board) made a key for this Mac, and the answer carrying it was lost."
+                        + (message.isEmpty ? "" : " The board says: “\(sentence(message))”")
+                        + " That key still opens the board: \(revoke)"
+                case .coreStopped:
+                    "CC's core stopped while it waited for the key, and anything the board handed it went with it. "
+                        + "If the console lists “\(label)” for \(board), revoke it there, then ask for a new code."
+                case .notStored(let message):
+                    "The Keychain did not take the key. \(sentence(message)) The key still opens \(board): \(revoke)"
+                }
+            return pairing(
+                notice: .init(tone: .danger, title: "The key never reached this Mac.", detail: detail),
+                actions: [
+                    .init(operation: .openConsole, label: "Open Connect a machine", role: .primary, enabled: true, busy: false),
+                    ask("Ask for a new code", role: .secondary),
+                ])
+
+        case .failed(_, let message):
+            return pairing(
+                notice: .init(tone: .danger, title: "The pairing stopped.", detail: sentence(message)), field: field(),
+                actions: [ask("Ask for a new code")])
+
+        case .confirmUnpair(let board):
+            return unpairing(board)
+
+        case .unpairing(let board):
+            return unpairing(board, busy: true)
+
+        case .unpairFailed(let board, let message):
+            return unpairing(
+                board,
+                notice: .init(
+                    tone: .danger, title: "\(board) is still paired.",
+                    detail: "The board did not revoke this Mac's key, so the Keychain keeps it. \(sentence(message))"))
+
+        case .unpaired(let board):
+            return unpairing(board, done: true)
+        }
+    }
+
+    /// The console's Connect a machine, for a board: `<base>/settings?board=<tenant>/<repo>#connect`.
+    /// Without a board, Settings opens on the board the console last showed.
+    public static func consoleURL(base: String, board: BoardName?) -> URL? {
+        guard var parts = URLComponents(string: base), let scheme = parts.scheme?.lowercased(),
+            scheme == "https" || scheme == "http", parts.host?.isEmpty == false
+        else { return nil }
+        parts.path = "/settings"
+        parts.queryItems = board.map { [URLQueryItem(name: "board", value: "\($0)")] }
+        parts.fragment = "connect"
+        return parts.url
+    }
+
+    /// The time an ISO 8601 answer names, with or without fractions of a second.
+    public static func date(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
+    }
+
+    /// The whole minutes a code has left, rounded down: what a person can count on.
+    static func timeLeft(until end: Date, now: Date) -> String {
+        let seconds = end.timeIntervalSince(now)
+        if seconds <= 0 { return "The code has expired" }
+        let minutes = Int(seconds / 60)
+        switch minutes {
+        case 0: return "Less than a minute left"
+        case 1: return "1 minute left"
+        default: return "\(minutes) minutes left"
+        }
+    }
+
+    /// What is wrong with a name that is not a board's, and how to write one.
+    static func invalidBoard(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fix = "Type its tenant and repository with a slash between them, as in pow/cc-app."
+        guard !trimmed.isEmpty else { return "Name the board first. \(fix)" }
+        let shown = trimmed.count > 40 ? "\(trimmed.prefix(40))…" : trimmed
+        return "“\(shown)” is not a board's name. \(fix)"
+    }
+
+    /// A code as a screen reader is to say it: "K X 7 P, M 3 Q H".
+    static func spoken(_ code: String) -> String {
+        code.split(separator: "-").map { $0.map(String.init).joined(separator: " ") }.joined(separator: ", ")
+    }
+
+    /// A message as the end of a sentence: it ends with a full stop.
+    static func sentence(_ message: String) -> String {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = trimmed.last else { return "" }
+        return ".!?…".contains(last) ? trimmed : trimmed + "."
+    }
+}

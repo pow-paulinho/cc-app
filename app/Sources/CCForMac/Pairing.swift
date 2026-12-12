@@ -1,0 +1,83 @@
+import AppKit
+import CCCoreLink
+import CCForMacUI
+import CCPairing
+import CCStudioModel
+import Darwin
+
+/// CC's address: where boards are paired, read and revoked, and where the console is.
+enum CCAddress {
+    static let base = "https://dash.commitcycle.com"
+}
+
+/// The Mac's model, as its hardware names it (`hw.model`, such as Mac15,6): the only thing
+/// the console's label says of this Mac besides the day it paired.
+enum MacModel {
+    static var current: String {
+        var size = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 else { return "Mac" }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &bytes, &size, nil, 0) == 0 else { return "Mac" }
+        return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+    }
+}
+
+/// The pairing view's window, and the flow behind it: the menu's Pair a board… and
+/// Unpair… open it. The flow stays while the window closes, so a key the board hands over
+/// after that is still stored.
+@MainActor
+final class AppPairing {
+    let flow: PairingFlow
+    private let windows: CCWindowController
+
+    init(core: any PairingCore, keys: any KeyStore, windows: CCWindowController, keysChanged: @escaping @MainActor () -> Void) {
+        self.windows = windows
+        flow = PairingFlow(
+            core: core, store: keys, base: CCAddress.base,
+            label: { MachineLabel.make(model: MacModel.current, date: Date()) })
+        flow.openURL = { url in _ = NSWorkspace.shared.open(url) }
+        flow.close = { [weak windows] in windows?.close(CCPairingPage.screen) }
+        flow.keysChanged = keysChanged
+    }
+
+    /// The menu's Pair a board….
+    func showPairing() {
+        flow.showPairing()
+        show()
+    }
+
+    /// The menu's Unpair… for a board.
+    func showUnpair(_ board: BoardName) {
+        flow.showUnpair(board)
+        show()
+    }
+
+    private func show() {
+        let flow = flow
+        windows.show(CCPairingPage.screen) { CCPairingView(model: flow) }
+    }
+}
+
+/// A core for the flow when the build has none: every request fails as one to a core that
+/// never started.
+struct NoCore: PairingCore {
+    func pairStart(base: String, label: String, timeout: Duration) async throws -> PairStart.Result {
+        throw CoreSupervisor.Failure.notStarted
+    }
+
+    func pairWait(_ pairing: String, timeout: Duration) async throws -> PairWait.Result {
+        throw CoreSupervisor.Failure.notStarted
+    }
+
+    func pairCancel(_ pairing: String, timeout: Duration) async throws -> PairCancel.Result {
+        throw CoreSupervisor.Failure.notStarted
+    }
+
+    func pairRevoke(base: String, key: String, timeout: Duration) async throws -> PairRevoke.Result {
+        throw CoreSupervisor.Failure.notStarted
+    }
+
+    func boardsChanged(timeout: Duration) async throws -> [BoardState] {
+        throw CoreSupervisor.Failure.notStarted
+    }
+}
