@@ -96,7 +96,7 @@ public struct CCPairingContent: View {
         .defaultFocus($fieldHasFocus, true)
         .onAppear { focusField() }
         .onChange(of: screen.field?.isEnabled) { _ in focusField() }
-        .onChange(of: screen.announcement) { text in announce(text) }
+        .onChange(of: screen.announcement) { text in announce(text, asAlert: screen.announcesAFailure) }
     }
 
     private func fieldView(_ field: PairingScreen.Field) -> some View {
@@ -121,12 +121,14 @@ public struct CCPairingContent: View {
         if screen.field?.isEnabled == true { fieldHasFocus = true }
     }
 
-    /// Says a change of state aloud, as the console's live regions do.
-    private func announce(_ text: String?) {
+    /// Says a change of state aloud, as the console's live regions do: a failure as an
+    /// alert, which interrupts, and progress or a result as a status, which waits its turn.
+    private func announce(_ text: String?, asAlert: Bool) {
         guard let text, !text.isEmpty else { return }
+        let priority: NSAccessibilityPriorityLevel = asAlert ? .high : .medium
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            userInfo: [.announcement: text, .priority: priority.rawValue])
     }
 }
 

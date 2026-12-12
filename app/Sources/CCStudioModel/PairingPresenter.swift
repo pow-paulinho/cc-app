@@ -68,6 +68,13 @@ public struct PairingScreen: Equatable, Sendable {
     public let actions: [Action]
     /// What a screen reader says as the view comes to this state, if anything.
     public let announcement: String?
+
+    /// Whether the announcement is a failure's, which a screen reader hears as an alert.
+    /// Progress and results are statuses.
+    public var announcesAFailure: Bool {
+        guard let announcement, let notice = notices.last else { return false }
+        return notice.isAlert && announcement.hasPrefix(notice.title)
+    }
 }
 
 /// Turns a pairing's phase into its screen, and makes the console's address. Foundation
@@ -119,10 +126,13 @@ public enum PairingPresenter {
                     .init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false),
                     .init(operation: .pairAnother, label: "Pair a board", role: .secondary, enabled: true, busy: false),
                 ]
-                : [
-                    .init(operation: .unpair, label: busy ? "Unpairing…" : "Unpair", role: .destructive, enabled: coreRuns, busy: busy),
-                    .init(operation: .keepPaired, label: "Cancel", role: .cancel, enabled: !busy, busy: false),
-                ]
+                : busy
+                    // The revoke is on its way, and cannot be taken back: no Cancel.
+                    ? [.init(operation: .unpair, label: "Unpairing…", role: .destructive, enabled: coreRuns, busy: true)]
+                    : [
+                        .init(operation: .unpair, label: "Unpair", role: .destructive, enabled: coreRuns, busy: false),
+                        .init(operation: .keepPaired, label: "Cancel", role: .cancel, enabled: true, busy: false),
+                    ]
             return PairingScreen(
                 title: done ? "\(board) is unpaired" : "Unpair \(board)?",
                 lede: done

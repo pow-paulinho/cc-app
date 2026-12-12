@@ -42,10 +42,12 @@ extension WindowTests {
         // Tab moves through the view in order: from the field to Ask for a code, and back.
         let everyControl = try fullKeyboardAccess()
         if everyControl {
+            _ = accessibleControls(in: window)
+            await CCScreenRenderer.settle(for: .milliseconds(300))
             await keys.press(.tab)
-            #expect(label(keys.focus) == "button: Ask for a code", "\(keys.diagnosis)")
+            #expect(control(keys.focus, in: window) == "button: Ask for a code", "\(keys.diagnosis)")
             await keys.press(.tab)
-            #expect(label(keys.focus) == "text field: pow/cc-app", "\(keys.diagnosis)")
+            #expect(control(keys.focus, in: window) == "text field: pow/cc-app", "\(keys.diagnosis)")
         }
 
         // Return asks for a code: the core is asked once, with this Mac's label, and the
@@ -62,7 +64,7 @@ extension WindowTests {
             var reached: [String] = []
             for _ in 0..<4 {
                 await keys.press(.tab)
-                reached.append(label(keys.focus))
+                reached.append(control(keys.focus, in: window))
             }
             let buttons = reached.filter { $0.hasPrefix("button: ") }
             let order = ["button: Open Connect a machine", "button: Cancel"]
@@ -91,13 +93,150 @@ private func fullKeyboardAccess() throws -> Bool {
     return isOn
 }
 
-/// What has focus, as "element: words": a button by its title, or what VoiceOver reads of it.
+/// What has focus, as "element: words": a text field and its text, or a button and its
+/// words. AppKit names its own controls. SwiftUI draws its buttons itself and puts a proxy
+/// view of its own in AppKit's key view loop for each, which AppKit cannot name: which
+/// button a proxy stands for, accessibility says, as VoiceOver hears it. Each Tab's answer
+/// goes in the log, with the way it was found, or with what each way saw.
 @MainActor
-private func label(_ focus: Focus) -> String {
-    guard let button = focus.view as? NSButton else { return focus.description }
-    let words = [button.title, button.attributedTitle.string, button.accessibilityLabel() ?? ""]
-        .first { !$0.isEmpty } ?? ""
-    return "button: \(words)"
+private func control(_ focus: Focus, in window: NSWindow) -> String {
+    if focus.element == "text field" { return "text field: \(focus.text ?? "")" }
+    if let button = focus.view as? NSButton {
+        let words = [button.title, button.attributedTitle.string, button.accessibilityLabel() ?? ""]
+            .first { !$0.isEmpty } ?? ""
+        return "button: \(words)"
+    }
+    guard let (element, way) = focusedElement(in: window, proxy: focus.view) else {
+        let report = accessibilityReport(window: window, proxy: focus.view)
+        FileHandle.standardError.write(Data("PairingKeys: no way named \(focus); \(report)\n".utf8))
+        return focus.description
+    }
+    let named = "\(element.kind): \(element.words ?? "")"
+    FileHandle.standardError.write(Data("PairingKeys: Tab reached \(named), by \(way)\n".utf8))
+    return named
+}
+
+/// The control with keyboard focus, as accessibility gives it, and the way it was found:
+/// the app's focused element, which VoiceOver asks for; the proxy's; the one control that
+/// says it has focus; or the one control the proxy lies within, ring and all.
+@MainActor
+private func focusedElement(in window: NSWindow, proxy: NSView?) -> (AccessibleElement, String)? {
+    func named(_ element: AccessibleElement?) -> AccessibleElement? {
+        guard let element, element.isControl, element.words != nil else { return nil }
+        return element
+    }
+    if let element = named(AccessibleElement(NSApplication.shared)?.focusedElement) {
+        return (element, "the app's focused element")
+    }
+    if let element = named(proxy.flatMap { AccessibleElement($0) }?.focusedElement) {
+        return (element, "the proxy's focused element")
+    }
+    let controls = accessibleControls(in: window)
+    let focused = controls.filter { $0.isFocused }
+    if focused.count == 1, let element = named(focused[0]) {
+        return (element, "the one control that says it has focus")
+    }
+    if let frame = proxy?.frameOnScreen {
+        let around = controls.filter { $0.frame.insetBy(dx: -8, dy: -8).contains(frame) }
+        if around.count == 1, let element = named(around[0]) {
+            return (element, "the control the proxy lies within")
+        }
+    }
+    return nil
+}
+
+/// What each way saw, for a Tab none of them named.
+@MainActor
+private func accessibilityReport(window: NSWindow, proxy: NSView?) -> String {
+    let controls = accessibleControls(in: window)
+    let proxyLine = proxy.map { view in
+        let ivars = ivarNames(of: type(of: view))
+        return "proxy \(type(of: view)) at \(view.frameOnScreen.map { "\($0)" } ?? "no frame"), "
+            + "an element: \(view.isAccessibilityElement()), its focused element: "
+            + "\(AccessibleElement(view)?.focusedElement?.summary ?? "none"), its ivars: \(ivars)"
+    }
+    return [
+        proxyLine ?? "no proxy",
+        "the app's focused element: \(AccessibleElement(NSApplication.shared)?.focusedElement?.summary ?? "none")",
+        "controls: \(controls.isEmpty ? "none" : controls.map { $0.summary }.joined(separator: "; "))",
+    ].joined(separator: "; ")
+}
+
+/// The buttons and text fields in a window's accessibility tree. Asking for them the first
+/// time is what has SwiftUI build its elements.
+@MainActor
+private func accessibleControls(in window: NSWindow) -> [AccessibleElement] {
+    AccessibleElement(window.contentView)?.descendants.filter { $0.isControl } ?? []
+}
+
+/// The names of a class's instance variables, Swift's stored properties among them.
+private func ivarNames(of type: AnyClass) -> [String] {
+    var count: UInt32 = 0
+    guard let list = class_copyIvarList(type, &count) else { return [] }
+    defer { free(list) }
+    return (0..<Int(count)).compactMap { ivar_getName(list[$0]).map { String(cString: $0) } }
+}
+
+extension NSView {
+    /// The view's frame in screen coordinates, as accessibility gives frames.
+    @MainActor fileprivate var frameOnScreen: NSRect? {
+        guard let window, !bounds.isEmpty else { return nil }
+        return window.convertToScreen(convert(bounds, to: nil))
+    }
+}
+
+/// An element of the accessibility tree, AppKit's or SwiftUI's, read through the getters
+/// every element answers, whichever protocol it declares. Only the main actor reads one.
+private struct AccessibleElement {
+    let object: NSObject
+
+    init?(_ element: Any?) {
+        guard let object = element as? NSObject else { return nil }
+        self.object = object
+    }
+
+    private func value(_ getter: String, key: String? = nil) -> Any? {
+        guard object.responds(to: NSSelectorFromString(getter)) else { return nil }
+        return object.value(forKey: key ?? getter)
+    }
+
+    var role: String? { value("accessibilityRole") as? String }
+    var isControl: Bool { role == NSAccessibility.Role.button.rawValue || role == NSAccessibility.Role.textField.rawValue }
+    var kind: String {
+        switch role ?? "" {
+        case NSAccessibility.Role.button.rawValue: "button"
+        case NSAccessibility.Role.textField.rawValue: "text field"
+        case "": "element"
+        case let other: other
+        }
+    }
+
+    /// What VoiceOver reads of it: its label, its title, or its value.
+    var words: String? {
+        ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"]
+            .compactMap { value($0) as? String }
+            .first { !$0.isEmpty }
+    }
+
+    var isFocused: Bool { value("isAccessibilityFocused", key: "accessibilityFocused") as? Bool ?? false }
+    var frame: NSRect { (value("accessibilityFrame") as? NSValue)?.rectValue ?? .zero }
+    var focusedElement: AccessibleElement? { AccessibleElement(value("accessibilityFocusedUIElement")) }
+
+    /// Every element under it, depth first, as far as a window's tree goes.
+    var descendants: [AccessibleElement] {
+        var found: [AccessibleElement] = []
+        var stack: [(AccessibleElement, Int)] = [(self, 0)]
+        while let (element, depth) = stack.popLast(), found.count < 2000 {
+            let children = (element.value("accessibilityChildren") as? [Any] ?? []).compactMap { AccessibleElement($0) }
+            found += children
+            if depth < 40 { stack += children.reversed().map { ($0, depth + 1) } }
+        }
+        return found
+    }
+
+    var summary: String {
+        "\(type(of: object)) \(kind) \"\(words ?? "")\" at \(frame), focused: \(isFocused)"
+    }
 }
 
 /// A core that gives one code and waits until the test ends, recording the label of each

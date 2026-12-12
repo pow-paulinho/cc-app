@@ -155,15 +155,19 @@ import Testing
             .init(operation: .unpair, label: "Unpair", role: .destructive, enabled: true, busy: false),
             .init(operation: .keepPaired, label: "Cancel", role: .cancel, enabled: true, busy: false),
         ])
+        #expect(!confirm.announcesAFailure)
+        // Once the revoke is on its way, nothing can take it back: Unpairing…, busy, alone.
         let unpairing = screen(.unpairing(board))
-        #expect(unpairing.actions.first == .init(operation: .unpair, label: "Unpairing…", role: .destructive, enabled: true, busy: true))
-        #expect(unpairing.actions.last?.enabled == false)
+        #expect(unpairing.actions == [.init(operation: .unpair, label: "Unpairing…", role: .destructive, enabled: true, busy: true)])
 
         let failed = screen(.unpairFailed(board, message: "dash.commitcycle.com answered 503, and nothing was sent again."))
         let notice = try #require(failed.notices.first)
         #expect(notice.title == "pow/cc-app is still paired.")
         #expect(notice.detail == "The board did not revoke this Mac's key, so the Keychain keeps it. dash.commitcycle.com answered 503, and nothing was sent again.")
         #expect(operations(failed) == [.unpair, .keepPaired])
+        // A failure is announced as an alert; a result, as a status.
+        #expect(failed.announcesAFailure)
+        #expect(!screen(.unpaired(board)).announcesAFailure)
 
         let unpaired = screen(.unpaired(board))
         #expect(unpaired.title == "pow/cc-app is unpaired")
