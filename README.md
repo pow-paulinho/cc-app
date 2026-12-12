@@ -281,7 +281,9 @@ revoke in the console, and offers a new code.
 **Cancel** takes the code back. If a poll is on its way, whose answer may carry the key,
 Cancel stays busy until that answer comes: a key it brings is stored and shown, and a key
 it may have lost is reported with the machine to remove. While a pairing or an unpairing
-is under way, **Pair a board…** and **Unpair…** bring the view forward as it stands. The
+is under way, and while the view says an older key still opens a board or a key never
+reached this Mac, **Pair a board…** and **Unpair…** bring the view forward as it stands:
+only its own buttons, **Pair another board** among them, take such a notice away. The
 core reads at most 20 boards, so a 21st is refused before the board is asked for a code.
 
 **Each new build asks for each key once.** The app is signed ad hoc, so to the

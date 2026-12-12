@@ -12,9 +12,11 @@ public enum PairedBoards {
     /// Every board's key in use, with its address, for boards.set: at launch and after each
     /// restart of the core. The core refuses the whole list for one entry it cannot take, so
     /// an entry it would refuse is left out and named in `skipped`: a key the store cannot
-    /// read, one not in a machine key's form, an address the core does not call, and every
-    /// board past the most it reads. Throws when the store cannot list its keys: a list made
-    /// from a failed listing would drop every board.
+    /// read, one not in a machine key's form, an address the core does not call, a board
+    /// handed over already, and every board past the most it reads. A store can list a board
+    /// twice, as a Keychain does whose search list holds its item in two keychains: the first
+    /// is kept. Throws when the store cannot list its keys: a list made from a failed listing
+    /// would drop every board.
     public static func credentials(in store: any KeyStore, skipped: (@Sendable (KeyEntry, any Error) -> Void)? = nil)
         throws -> [BoardCredential]
     {
@@ -23,6 +25,10 @@ public enum PairedBoards {
         for entry in inUse {
             guard isBase(entry.base) else {
                 skipped?(entry, Skipped(description: "its address is not one the core calls"))
+                continue
+            }
+            guard !boards.contains(where: { $0.tenant == entry.board.tenant && $0.repo == entry.board.repo }) else {
+                skipped?(entry, Skipped(description: "the store lists the board twice"))
                 continue
             }
             guard boards.count < PairingPhase.maxBoards else {

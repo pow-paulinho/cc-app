@@ -92,12 +92,53 @@ import Testing
         #expect(store.values == ["pow/cc-app": "ccm_new", "pow/cc-app#previous": "ccm_old"])
         #expect(flow.screen.notices.first?.title == "The older key still opens pow/cc-app.")
 
-        // Offered again, the revoke goes through, and the older key goes.
+        // Offered again, the revoke goes through, and the older key goes. The core took the
+        // boards with the new key: they are not handed to it again.
         core.answerRevoke(of: "ccm_old", PairRevoke.Result(status: .revoked, tenant: "pow", repo: "cc-app"))
         flow.perform(.revokeOldKeys)
         try await waitUntil(flow) { if case .paired = $0 { true } else { false } }
         #expect(flow.phase == .paired(board, typed: board, replaced: 1))
         #expect(store.values == ["pow/cc-app": "ccm_new"])
+        #expect(core.calls.filter { $0 == "boards.set" }.count == 1)
+    }
+
+    /// boards.set failed as the new key was stored, and the board did not revoke the older
+    /// key: the view says the core does not read the board with the new key. Revoke the
+    /// older key hands the core the boards first, then revokes, and says what is true of the
+    /// core: Paired, or Paired with why the core still did not take them.
+    @Test(arguments: [false, true])
+    func revokeTheOlderKeyAgainHandsTheCoreTheBoardsFirst(_ refusedAgain: Bool) async throws {
+        let store = MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_old")])
+        let noAnswer = "dash.commitcycle.com answered 503, and nothing was sent again."
+        core.answerRevoke(of: "ccm_old", PairRevoke.Result(status: .failed, message: noAnswer))
+        let refusal = "$.params.boards[1] names pow/cc-app twice."
+        core.refuseBoardsSet(CoreProcess.Failure.refused(CoreError(code: .invalidParams, message: refusal)))
+        let flow = makeFlow(store)
+        try await askForCode(flow)
+        core.endWait(paired(key: "ccm_new"))
+        try await waitUntil(flow) { if case .oldKeyLive = $0 { true } else { false } }
+        #expect(flow.phase == .oldKeyLive(board, typed: board, message: noAnswer, unread: refusal))
+        let live = try #require(flow.screen.notices.first)
+        #expect(live.detail.hasPrefix("The new key is in this Mac's Keychain, but CC does not read the board with it yet: \(refusal)"))
+        #expect(!live.detail.contains("This Mac reads the board"))
+
+        if !refusedAgain { core.refuseBoardsSet(nil) }
+        core.answerRevoke(of: "ccm_old", PairRevoke.Result(status: .revoked, tenant: "pow", repo: "cc-app"))
+        flow.perform(.revokeOldKeys)
+        try await waitUntil(flow) { if case .paired = $0 { true } else { false } }
+        // The boards first, then the revoke: the core never holds a key the board revoked.
+        #expect(core.calls.suffix(4) == ["boards.set", "pair.revoke ccm_old", "boards.set", "pair.revoke ccm_old"])
+        #expect(store.values == ["pow/cc-app": "ccm_new"])
+        let paired = try #require(flow.screen.notices.first)
+        if refusedAgain {
+            #expect(flow.phase == .paired(board, typed: board, replaced: 1, unread: refusal))
+            #expect(paired.tone == .warning)
+            #expect(!paired.detail.contains("CC reads the board with it"))
+        } else {
+            #expect(flow.phase == .paired(board, typed: board, replaced: 1))
+            #expect(paired.tone == .success)
+            #expect(paired.detail.hasPrefix("Its key is in this Mac's Keychain, and CC reads the board with it."))
+        }
     }
 
     @Test func aThirdPairingKeepsEveryKeyTheBoardStillHoldsOpen() async throws {
@@ -459,10 +500,9 @@ import Testing
         #expect(core.calls.filter { $0 == "pair.revoke ccm_old" }.count == 2)
     }
 
-    /// The menu's Pair a board… keeps what the person still has to act on: an older key the
-    /// board did not revoke, and a key the board may have made that never arrived.
-    @Test func pairABoardKeepsAnOlderKeyStillLiveAndALostKey() async throws {
-        let store = MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_old")])
+    /// pow/cc-app paired again, its older key in `store`: Return closes the window while the
+    /// older key is revoked, and the board does not revoke it.
+    func olderKeyStillLive(_ store: MemoryKeyStore) async throws -> PairingFlow {
         core.answerRevoke(of: "ccm_old", PairRevoke.Result(status: .failed, message: "dash.commitcycle.com did not answer within 10 s, and nothing was sent again."))
         let flow = makeFlow(store)
         var closes = 0
@@ -471,24 +511,93 @@ import Testing
         core.hold("pair.revoke")
         core.endWait(paired(key: "ccm_new"))
         try await waitUntil(flow) { if case .revokingOld = $0 { true } else { false } }
-        // Return closes the window while the revoke runs, and the revoke then fails.
         flow.perform(.close)
         #expect(closes == 1)
         core.letGo("pair.revoke")
         try await waitUntil(flow) { if case .oldKeyLive = $0 { true } else { false } }
+        #expect(flow.screen.notices.first?.title == "The older key still opens pow/cc-app.")
+        return flow
+    }
+
+    /// A pairing of pow/cc-app whose answer carrying the key was lost.
+    func lostKey(_ store: MemoryKeyStore) async throws -> PairingFlow {
+        let flow = makeFlow(store)
+        try await askForCode(flow)
+        core.endWait(.success(lost("That pairing was already collected.")))
+        try await waitUntil(flow) { if case .lost = $0 { true } else { false } }
+        return flow
+    }
+
+    /// The menu's Pair a board… keeps what the person still has to act on: an older key the
+    /// board did not revoke, and a key the board may have made that never arrived.
+    @Test func pairABoardKeepsAnOlderKeyStillLiveAndALostKey() async throws {
+        let flow = try await olderKeyStillLive(MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_old")]))
         let live = flow.phase
         flow.showPairing()
         #expect(flow.phase == live)
-        #expect(flow.screen.notices.first?.title == "The older key still opens pow/cc-app.")
 
         // A lost key, likewise.
-        let lostFlow = makeFlow(MemoryKeyStore())
-        try await askForCode(lostFlow)
-        core.endWait(.success(lost("That pairing was already collected.")))
-        try await waitUntil(lostFlow) { if case .lost = $0 { true } else { false } }
+        let lostFlow = try await lostKey(MemoryKeyStore())
         let lost = lostFlow.phase
         lostFlow.showPairing()
         #expect(lostFlow.phase == lost)
+    }
+
+    /// The menu's Unpair… for another board keeps them too, and unpairs nothing: the older
+    /// key stays in the Keychain, and so does the notice that says so.
+    @Test func unpairForAnotherBoardKeepsAnOlderKeyStillLiveAndALostKey() async throws {
+        let other = BoardName(tenant: "pow", repo: "commitcycle")!
+        let store = MemoryKeyStore([
+            (KeyEntry(board: board, base: Self.base), "ccm_old"), (KeyEntry(board: other, base: Self.base), "ccm_other"),
+        ])
+        let flow = try await olderKeyStillLive(store)
+        let live = flow.phase
+        flow.showUnpair(other)
+        #expect(flow.phase == live)
+        // Unpair and Cancel are not offered: pressed, they do nothing.
+        flow.perform(.unpair)
+        flow.perform(.keepPaired)
+        flow.showPairing()
+        #expect(flow.phase == live)
+        #expect(store.values == ["pow/cc-app": "ccm_new", "pow/cc-app#previous": "ccm_old", "pow/commitcycle": "ccm_other"])
+        #expect(!core.calls.contains("pair.revoke ccm_other"))
+
+        // A lost key, likewise.
+        let lostStore = MemoryKeyStore([(KeyEntry(board: other, base: Self.base), "ccm_other")])
+        let lostFlow = try await lostKey(lostStore)
+        let lost = lostFlow.phase
+        lostFlow.showUnpair(other)
+        #expect(lostFlow.phase == lost)
+        lostFlow.perform(.unpair)
+        lostFlow.perform(.keepPaired)
+        lostFlow.showPairing()
+        #expect(lostFlow.phase == lost)
+        #expect(lostStore.values == ["pow/commitcycle": "ccm_other"])
+        #expect(!core.calls.contains("pair.revoke ccm_other"))
+    }
+
+    /// Neither view has a field: Pair another board takes the notice away and brings the
+    /// field back, empty. The older key stays in the Keychain, and another board is paired.
+    @Test func pairAnotherBoardLeavesALostKeyOrAnOlderKeyStillLive() async throws {
+        let lostFlow = try await lostKey(MemoryKeyStore())
+        #expect(lostFlow.screen.field == nil)
+        lostFlow.perform(.pairAnother)
+        #expect(lostFlow.phase == .empty && lostFlow.boardText.isEmpty)
+        #expect(lostFlow.screen.field?.isEnabled == true)
+
+        let store = MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_old")])
+        let flow = try await olderKeyStillLive(store)
+        #expect(flow.screen.field == nil)
+        flow.perform(.pairAnother)
+        #expect(flow.phase == .empty && flow.boardText.isEmpty)
+        let other = BoardName(tenant: "pow", repo: "commitcycle")!
+        flow.boardText = "pow/commitcycle"
+        flow.submit()
+        try await waitUntil(flow) { if case .waiting(other, _, _, _, _) = $0 { true } else { false } }
+        core.endWait(paired(key: "ccm_other", board: "pow/commitcycle"))
+        try await waitUntil(flow) { if case .paired = $0 { true } else { false } }
+        #expect(flow.phase == .paired(other, typed: other, replaced: 0))
+        #expect(store.values == ["pow/cc-app": "ccm_new", "pow/cc-app#previous": "ccm_old", "pow/commitcycle": "ccm_other"])
     }
 
     // MARK: - A store that cannot list its keys
@@ -693,6 +802,21 @@ import Testing
             "bad-port", "bad-punycode", "in-clear", "long-address", "no-address", "not-a-key", "number-last", "odd-host",
             "past-255", "short-key", "with-a-path", "with-a-query", "with-a-user",
         ])
+    }
+
+    /// A Keychain whose search list holds a board's item in two keychains lists it twice:
+    /// the core, which refuses a list that names a board twice, is handed it once.
+    @Test func aBoardTheStoreListsTwiceIsHandedOverOnceAndNamed() throws {
+        let cc = BoardName(tenant: "pow", repo: "cc-app")!
+        let commitcycle = BoardName(tenant: "pow", repo: "commitcycle")!
+        let store = TwiceListedKeyStore(
+            MemoryKeyStore([(KeyEntry(board: cc, base: base), "ccm_aaaaaaaa"), (KeyEntry(board: commitcycle, base: base), "ccm_bbbbbbbb")]),
+            twice: cc)
+        #expect(try store.entries().map(\.account) == ["pow/cc-app", "pow/commitcycle", "pow/cc-app"])
+        let skipped = Skips()
+        let boards = try PairedBoards.credentials(in: store) { entry, why in skipped.add("\(entry.account): \(why)") }
+        #expect(boards.map { "\($0.tenant)/\($0.repo) \($0.key)" } == ["pow/cc-app ccm_aaaaaaaa", "pow/commitcycle ccm_bbbbbbbb"])
+        #expect(skipped.all == ["pow/cc-app: the store lists the board twice"])
     }
 
     @Test func theCoreGetsAtMostTheBoardsItReads() throws {

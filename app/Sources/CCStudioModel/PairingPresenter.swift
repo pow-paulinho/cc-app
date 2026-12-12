@@ -220,16 +220,24 @@ public enum PairingPresenter {
                 progress: "Revoking the older key this Mac held for \(board)…",
                 actions: [.init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false)])
 
-        case .oldKeyLive(let board, _, let message):
+        case .oldKeyLive(let board, _, let message, let unread):
+            // Revoking it again hands the core the boards first, when it did not take them.
+            let detail =
+                if let unread {
+                    "The new key is in this Mac's Keychain, but CC does not read the board with it yet: \(sentence(unread)) "
+                        + "The board did not revoke the key this Mac held before. \(sentence(message)) "
+                        + "The Keychain keeps both until the board revokes the older one: revoke it again, which hands CC the new key first, "
+                        + "or revoke the older machine in the console."
+                } else {
+                    "This Mac reads the board with its new key, and the board did not revoke the one this Mac held before. \(sentence(message)) "
+                        + "The Keychain keeps both until the board revokes the older one: revoke it again, or revoke the older machine in the console."
+                }
             return pairing(
-                notice: .init(
-                    tone: .warning, title: "The older key still opens \(board).",
-                    detail:
-                        "This Mac reads the board with its new key, and the board did not revoke the one this Mac held before. \(sentence(message)) "
-                        + "The Keychain keeps both until the board revokes the older one: revoke it again, or revoke the older machine in the console."),
+                notice: .init(tone: .warning, title: "The older key still opens \(board).", detail: detail),
                 actions: [
                     .init(operation: .revokeOldKeys, label: "Revoke the older key", role: .primary, enabled: coreRuns, busy: false),
                     .init(operation: .close, label: "Close", role: .secondary, enabled: true, busy: false),
+                    .init(operation: .pairAnother, label: "Pair another board", role: .secondary, enabled: true, busy: false),
                 ])
 
         case .gone(_, let message):
@@ -264,6 +272,7 @@ public enum PairingPresenter {
                 actions: [
                     .init(operation: .openConsole, label: "Open Connect a machine", role: .primary, enabled: true, busy: false),
                     ask("Ask for a new code", role: .secondary),
+                    .init(operation: .pairAnother, label: "Pair another board", role: .secondary, enabled: true, busy: false),
                 ])
 
         case .failed(_, let message):
