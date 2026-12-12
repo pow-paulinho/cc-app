@@ -283,7 +283,7 @@ public enum StudioPresenter {
                 text: "\(message ?? "Something stands between this Mac and \(board), such as a sign-in page.") \(last) CC keeps trying.",
                 button: nil)
         case .rejected:
-            return Notice(tone: .danger, text: "\(message ?? "\(board) refused this Mac's read.") \(last)", button: nil)
+            return Notice(tone: .danger, text: "\(message ?? "\(board) refused this Mac's read.") \(last) CC keeps trying.", button: nil)
         }
     }
 

@@ -270,7 +270,11 @@ private let nb = "\u{00A0}"
                 "dash.commitcycle.com answered with a web page, not the board's API. \(last) CC keeps trying."
             ),
             (.outsidePerimeter, nil, "Something stands between this Mac and pow/cc-app, such as a sign-in page. \(last) CC keeps trying."),
-            (.rejected, nil, "pow/cc-app refused this Mac's read. \(last)"),
+            (.rejected, nil, "pow/cc-app refused this Mac's read. \(last) CC keeps trying."),
+            (
+                .rejected, "pow/cc-app answered tasks in a shape this app cannot read.",
+                "pow/cc-app answered tasks in a shape this app cannot read. \(last) CC keeps trying."
+            ),
         ]
         for (status, message, text) in lines {
             let shown = room(view(status: status, message: message))
