@@ -98,6 +98,36 @@ function smallBoard(t: ReturnType<typeof setup>) {
   return facts;
 }
 
+/** The most of `times` that fall within any 60 seconds. */
+function mostInAMinute(times: number[]): number {
+  const sorted = [...times].sort((a, b) => a - b);
+  let most = 0;
+  for (let i = 0, j = 0; i < sorted.length; i++) {
+    while (sorted[i]! - sorted[j]! >= MINUTE) j++;
+    most = Math.max(most, i - j + 1);
+  }
+  return most;
+}
+
+/** When each grant read went, by the test's clock. */
+const grantReads = (t: ReturnType<typeof setup>) => t.reads().filter((r) => r.path.endsWith("/grant")).map((r) => r.at);
+
+/** No 10 of `times` within a minute of each other's first. */
+function tenAMinute(times: number[]): boolean {
+  const sorted = [...times].sort((a, b) => a - b);
+  return sorted.every((at, i) => i < 10 || at - sorted[i - 10]! >= MINUTE);
+}
+
+/** A board with `count` tasks In Progress, CC-1 the most recently updated, each with a grant for `hours`. */
+function inProgressBoard(t: ReturnType<typeof setup>, count: number, hours = 8) {
+  const facts = t.stub.facts();
+  for (let i = 1; i <= count; i++) {
+    facts.tasks.push(stubTask(BOARD, { id: `CC-${i}`, title: `Task ${i}`, state: "In Progress", updated_at: t.at(-i * 1_000) }));
+    facts.grants.set(`CC-${i}`, stubGrant(BOARD, { task_id: `CC-${i}`, expires: t.at(hours * 3_600_000) }));
+  }
+  return facts;
+}
+
 describe("the budget", () => {
   test("ten minutes of a window brought forward and refreshed every second stay under 20 requests a minute", async () => {
     const t = setup();
@@ -215,11 +245,20 @@ describe("the budget", () => {
         expect({ task, gap: b - a, allowed: b - a >= 10 * MINUTE || updated || expired }).toMatchObject({ allowed: true });
       }
     }
-    // Each grant the view shows was read, at most 10 a minute; the changed and the expired ones again.
-    expect(grants.size).toBe(VIEW_ROWS.in_progress);
+    // The grant of each task In Progress was read, the 30 the view lists before the rest,
+    // and never more than 10 in a minute.
+    expect(grants.size).toBe(40);
+    const first = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => grants.get(`CC-${from + i}`)![0]!);
+    expect(Math.max(...first(1, VIEW_ROWS.in_progress))).toBeLessThan(Math.min(...first(VIEW_ROWS.in_progress + 1, 40)));
     const grantTimes = [...grants.values()].flat().sort((a, b) => a - b);
     for (let i = 0; i + 10 < grantTimes.length; i++) expect(grantTimes[i + 10]! - grantTimes[i]!).toBeGreaterThanOrEqual(MINUTE);
-    for (const task of ["CC-1", "CC-2", "CC-3", "CC-5", "CC-7"]) expect(grants.get(task)!.length).toBeGreaterThanOrEqual(2);
+    // A changed task's grant is read again soon after the change, and an expired grant
+    // soon after it expired: well before the 10-minute read, which falls at 600 s.
+    const readWithin = (task: string, from: number) =>
+      grants.get(task)!.some((at) => at >= from && at - from <= 2 * MINUTE);
+    for (const [task, times] of changed) for (const at of times) expect({ task, soon: readWithin(task, at) }).toEqual({ task, soon: true });
+    for (const task of ["CC-1", "CC-2", "CC-3"]) expect({ task, soon: readWithin(task, expires.get(task)!) }).toEqual({ task, soon: true });
 
     const view = await t.view();
     expect(view.status).toBe("ok");
@@ -231,6 +270,131 @@ describe("the budget", () => {
     expect(lines).toHaveLength(tasks.length);
     for (const message of lines) expect(message).toMatch(/^read pow\/cc-app: 1500 tasks, \d+ bytes, \d+ ms$/);
   }, 60_000);
+});
+
+describe("the budget, when retries and boards.set take some of it", () => {
+  test("with the first try of every request answered 503, retries and all, a board gets under 20 requests a minute", async () => {
+    const t = setup();
+    inProgressBoard(t, 40, 1);
+    await t.pair();
+    // Each request's first try gets a 503, and the retry 250 ms later the board's answer.
+    const handle = t.stub.handle;
+    let tries = 0;
+    t.stub.handle = (request) => {
+      if (new URL(request.url).pathname.startsWith(PREFIX) && tries++ % 2 === 0) {
+        return Promise.resolve(Response.json({ error: "down" }, { status: 503, headers: { "cc-protocol": "1" } }));
+      }
+      return handle(request);
+    };
+    for (let second = 0; second < 300; second++) {
+      await t.call("reader.visible", second === 0 ? { visible: true } : { visible: true, forward: true });
+      await t.call("board.refresh", { board: BOARD });
+      await t.clock.advance(1_000);
+    }
+    // The reads would take more than the board's 19 a minute: the cap binds, and holds.
+    expect(mostInAMinute(t.reads().map((request) => request.at))).toBe(READER.perMinute);
+  });
+
+  test("a retry the old key sends after a new key came still counts, and the reader waits for room", async () => {
+    const t = setup();
+    smallBoard(t);
+    await t.pair();
+    for (let i = 0; i < 17; i++) await t.call("board.check", { board: BOARD });
+    t.stub.next(`${PREFIX}mode`, { status: 503, body: { error: "down" } });
+    t.stub.next(`${PREFIX}mode`, { status: 503, body: { error: "down" } });
+    const check = t.call("board.check", { board: BOARD });
+    await t.clock.settle();
+    // While the 18th check waits to try again, a new key comes; its two retries still go.
+    const fresh = "ccm_rekeyed0123456789abcdef";
+    t.keys[BOARD] = fresh;
+    await t.pair(fresh);
+    await t.clock.advance(2_000);
+    await check;
+    expect(t.reads()).toHaveLength(20);
+    expect(t.client.sentInLastMinute(BOARD)).toHaveLength(20);
+    // The window opens: the reader's first request waits until the board has had fewer than 19 in a minute.
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(2 * MINUTE);
+    const reads = t.reads();
+    const first = reads[20]!;
+    expect(first.path).toBe(`${PREFIX}tasks`);
+    expect(reads.slice(0, 20).filter((r) => first.at - r.at < MINUTE).length).toBeLessThan(19);
+  });
+
+  for (const [variant, key] of [
+    ["the same key", KEY],
+    ["a new key", "ccm_repaired0123456789abcdef"],
+  ] as const) {
+    test(`a board dropped and paired again with ${variant} within the minute keeps that minute's grant reads`, async () => {
+      const t = setup();
+      inProgressBoard(t, 12);
+      await t.pair();
+      await t.call("reader.visible", { visible: true });
+      await t.clock.advance(5_000);
+      expect(grantReads(t)).toHaveLength(10);
+      await t.call("boards.set", { boards: [] });
+      t.keys[BOARD] = key;
+      await t.pair(key);
+      await t.clock.advance(16_000);
+      await t.call("reader.visible", { visible: true, forward: true });
+      await t.clock.advance(3 * MINUTE);
+      // Its grants are read again, being dropped took them, but never 11 in a minute.
+      expect(grantReads(t).length).toBeGreaterThan(12);
+      expect(tenAMinute(grantReads(t))).toBe(true);
+    });
+  }
+});
+
+describe("grants", () => {
+  test("a task that leaves the rows the view lists and comes back keeps the last read of its grant", async () => {
+    const t = setup();
+    const facts = inProgressBoard(t, VIEW_ROWS.in_progress + 1);
+    const start = t.clock.now;
+    const until = (seconds: number) => t.clock.advance(start + seconds * 1_000 - t.clock.now);
+    const listed = async () => (await t.view()).in_progress!.rows.some((row) => row.id === "CC-30");
+    const cc30 = () => t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-30/grant`).map((r) => (r.at - start) / 1_000);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    // Ten grants a minute, the listed ones first: CC-30's is read in the third minute.
+    await until(240);
+    expect(cc30()).toEqual([120]);
+    // CC-31 changes and goes to the top of the list: CC-30 drops out of it...
+    facts.tasks.find((task) => task.id === "CC-31")!.updated_at = t.at(0);
+    await until(300);
+    expect(await listed()).toBe(false);
+    // ...and comes back once CC-1 goes to In Review.
+    const first = facts.tasks.find((task) => task.id === "CC-1")!;
+    first.state = "In Review";
+    first.updated_at = t.at(0);
+    await until(360);
+    expect(await listed()).toBe(true);
+    // Nothing called for its grant: it is read again 10 minutes after the last read of it.
+    await until(719);
+    expect(cc30()).toEqual([120]);
+    await until(721);
+    expect(cc30()).toEqual([120, 720]);
+  });
+
+  test("grants are read only while the board's last full read worked", async () => {
+    const t = setup();
+    const facts = smallBoard(t);
+    facts.grants.get("CC-1")!.expires = t.at(90_000);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const cc1 = () => t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-1/grant`).length;
+    expect(cc1()).toBe(1);
+    // The full read at 60 s fails: three tries, three 503s.
+    for (let i = 0; i < 3; i++) t.stub.next(`${PREFIX}tasks`, { status: 503, body: { error: "down" } });
+    await t.clock.advance(MINUTE + 2_000);
+    expect((await t.view()).status).toBe("unreachable");
+    // CC-1's grant expires at 90 s, and waits for the full read at 120 s that works.
+    await t.clock.advance(40_000);
+    expect(cc1()).toBe(1);
+    await t.clock.advance(20_000);
+    expect((await t.view()).status).toBe("ok");
+    expect(cc1()).toBe(2);
+  });
 });
 
 describe("the facts", () => {
@@ -476,6 +640,63 @@ describe("the statuses", () => {
     const { view } = await readThen({ body: { tasks: "not a list" } });
     expect(view).toMatchObject({ status: "rejected" });
   });
+
+  test("a request that never gets an answer is given up after three tries of 10 seconds, and the board is read again on time", async () => {
+    const t = setup();
+    smallBoard(t);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const good = await t.view();
+    const release = t.hold(`${PREFIX}tasks`);
+    await t.clock.advance(MINUTE);
+    expect((await t.view()).status).toBe("updating");
+    // Three tries of 10 seconds each, and the waits of 250 ms and a second between them.
+    await t.clock.advance(3 * READER.requestTimeoutMs + 1_250 - 1);
+    expect((await t.view()).status).toBe("updating");
+    await t.clock.advance(1);
+    const unreachable = await t.view();
+    expect(unreachable).toMatchObject({ status: "unreachable", last_ok_at: good.last_ok_at });
+    expect(unreachable.message).toEndWith("did not answer within 10 s.");
+    expect(unreachable.in_progress).toEqual(good.in_progress!);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks`)).toHaveLength(4);
+    // The board answers again: the next full read, a minute after the last one started, reads it.
+    await release();
+    await t.clock.advance(MINUTE - 3 * READER.requestTimeoutMs - 1_250);
+    expect((await t.view()).status).toBe("ok");
+  });
+
+  test("a grant read that never gets an answer holds up nothing else", async () => {
+    const t = setup();
+    const facts = smallBoard(t);
+    await t.pair();
+    t.hold(`${PREFIX}tasks/CC-4/grant`);
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    facts.tasks.find((task) => task.id === "CC-3")!.state = "Done";
+    await t.clock.advance(2 * MINUTE);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks`)).toHaveLength(3);
+    expect((await t.view()).todo?.rows).toEqual([]);
+  });
+
+  test("board.view follows a status that board.check or the service's /health found, without another read", async () => {
+    const t = setup();
+    smallBoard(t);
+    // /health answers with a web page: the board, not read yet, is outside the perimeter.
+    t.stub.next("/health", { text: "<!doctype html><title>Sign in</title>", noProtocolHeader: true });
+    await t.pair();
+    expect((await t.view()).status).toBe("unchecked");
+    await t.clock.settle();
+    expect((await t.view()).status).toBe("outside_perimeter");
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    expect((await t.view()).status).toBe("ok");
+    t.stub.next(`${PREFIX}mode`, { status: 401, body: { error: "That session is not valid any more. Sign in again." } });
+    expect((await t.call("board.check", { board: BOARD })).result.status).toBe("not_paired");
+    const reads = t.reads().length;
+    expect((await t.view()).status).toBe("not_paired");
+    expect(t.reads()).toHaveLength(reads);
+  });
 });
 
 describe("stopping", () => {
@@ -553,6 +774,23 @@ describe("stopping", () => {
     expect((await t.view()).status).toBe("ok");
   });
 
+  test("a new key at the same address keeps the view until the new key's read", async () => {
+    const t = setup();
+    smallBoard(t);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const good = await t.view();
+    const fresh = "ccm_rekeyed0123456789abcdef";
+    t.keys[BOARD] = fresh;
+    await t.pair(fresh);
+    const kept = await t.view();
+    expect(kept.status).toBe("unchecked");
+    expect({ ...kept, status: "", revision: "" }).toEqual({ ...good, status: "", revision: "" });
+    await t.clock.advance(READER.floorMs + 1);
+    expect((await t.view()).status).toBe("ok");
+  });
+
   test("a board moved to another address keeps its minute: at most 10 grant reads in it, at either address", async () => {
     const t = setup();
     const facts = t.stub.facts();
@@ -595,6 +833,46 @@ describe("stopping", () => {
   test("forward is true only with visible", async () => {
     const t = setup();
     expect(await t.call("reader.visible", { visible: false, forward: true })).toMatchObject({ error: { code: "invalid_params" } });
+  });
+});
+
+describe("the clock", () => {
+  test("the Mac's clock set back an hour moves no read: every interval keeps to the monotonic clock", async () => {
+    const t = setup();
+    smallBoard(t);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const start = t.clock.now;
+    const times = (path: string) => t.reads().filter((r) => r.path === `${PREFIX}${path}`).map((r) => (r.at - start) / 1_000);
+    t.clock.wallOffset = -3_600_000;
+    await t.clock.advance(5 * MINUTE);
+    expect(times("tasks")).toEqual([0, 60, 120, 180, 240, 300]);
+    // CC-1's grant, which expires 3 minutes after the first read, is read again then.
+    expect(times("tasks/CC-1/grant")).toEqual([0, 180]);
+    // A refresh 30 seconds after the last read reads the board again.
+    await t.clock.advance(30_000);
+    expect((await t.call("board.refresh", { board: BOARD })).result.outcome).toBe("reading");
+    await t.clock.advance(0);
+    expect(times("tasks")).toEqual([0, 60, 120, 180, 240, 300, 330]);
+    // The times the view shows follow the Mac's clock.
+    expect((await t.view()).last_ok_at).toBe(new Date(t.clock.now - 3_600_000).toISOString());
+  });
+
+  test("a pause lasts its minute, whatever the Mac's clock does meanwhile", async () => {
+    const t = setup();
+    smallBoard(t);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    t.stub.next(`${PREFIX}tasks`, { status: 429, body: { ok: false }, headers: { "cc-rate": "limited" } });
+    await t.clock.advance(MINUTE);
+    expect((await t.view()).status).toBe("paused");
+    t.clock.wallOffset = -3_600_000;
+    await t.clock.advance(MINUTE - 1_000);
+    expect((await t.view()).status).toBe("paused");
+    await t.clock.advance(1_000);
+    expect((await t.view()).status).toBe("ok");
   });
 });
 
@@ -773,6 +1051,29 @@ describe("text", () => {
     expect(line("abcdefghij", 5)).toBe("abcd…");
     expect(line(`${"x".repeat(3)}😀😀`, 5)).toBe("xxx…");
     expect(line(42, 5)).toBeUndefined();
+  });
+
+  test("a key is redacted wherever it starts, even glued to a word, and a poll token where a word starts", () => {
+    const key = `ccm_${"0123456789abcdef".repeat(2)}`;
+    for (const before of ["", "token_", "x", "9", "%3D"]) expect(line(`a ${before}${key} b`, 200)).toBe(`a ${before}ccm_[redacted] b`);
+    expect(paragraph(`a\ntoken_${key}`, 200)).toBe("a\ntoken_ccm_[redacted]");
+    expect(line("pair_0123456789abcdef and repair_kit", 100)).toBe("pair_[redacted] and repair_kit");
+  });
+
+  test("a task id shaped like a key is redacted as any other text, the same in a request, and its grant is not read", async () => {
+    const t = setup();
+    const facts = t.stub.facts();
+    const id = `ccm_${"0123456789abcdef".repeat(2)}`;
+    facts.tasks.push(stubTask(BOARD, { id, title: "Odd", state: "In Progress" }));
+    facts.requests.push(stubRequest({ id: "REQ-1", task_id: id, zone_id: "core", reason: "r" }));
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(MINUTE);
+    const view = await t.view();
+    expect(view.in_progress?.rows[0]?.id).toBe("ccm_[redacted]");
+    expect(view.requests?.rows[0]).toMatchObject({ task_id: "ccm_[redacted]", task_title: "Odd" });
+    expect(JSON.stringify(view)).not.toContain(id);
+    expect(t.reads().filter((r) => r.path.endsWith("/grant"))).toEqual([]);
   });
 
   test("several lines keep their breaks", () => {

@@ -20,6 +20,8 @@ function testRuntime() {
   const runtime: Runtime = {
     fetch: (url, init) => fetch(url, init),
     now: () => now,
+    // One clock for both: these tests move it by hand.
+    monotonic: () => now,
     sleep: (ms, signal) => {
       slept.push(ms);
       return sleep(Math.min(ms, 5), signal);
@@ -183,6 +185,20 @@ describe("each answer the board gives maps to a typed result", () => {
     } finally {
       dropping.stop();
     }
+  });
+
+  test("a try with no answer within timeoutMs counts as none: tried again, then unreachable", async () => {
+    // This runtime waits 5 ms at most, so the 10-second deadline passes long before the answers come.
+    for (let i = 0; i < 3; i++) stub.next("/v1/pow/cc-app/mode", { delayMs: 2_000, body: { mode: "memory" } });
+    const before = requestsTo("/v1/pow/cc-app/mode");
+    const started = performance.now();
+    expect(await client.get(board, "mode", signal(), { timeoutMs: 10_000 })).toEqual({
+      kind: "unreachable",
+      message: `${new URL(stub.base).host} did not answer within 10 s.`,
+    });
+    expect(requestsTo("/v1/pow/cc-app/mode") - before).toBe(3);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(clock.slept.filter((ms) => ms === 10_000)).toHaveLength(3);
   });
 
   test("a read waiting to try again sends nothing once another read of the board is paused", async () => {

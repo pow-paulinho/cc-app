@@ -67,6 +67,7 @@ function inProcessCore() {
   const runtime: Runtime = {
     fetch: (url, init) => fetch(url, init),
     now: () => Date.now(),
+    monotonic: () => performance.now(),
     sleep: (ms, signal) => sleep(Math.min(ms, 5), signal),
     log: (message) => logged.push(message),
   };

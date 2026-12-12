@@ -3,11 +3,14 @@
 // for board.view to answer (PROTOCOL.md, "The board reader").
 //
 // One loop per board, each sleeping on the runtime's clock until its next read is due
-// or the app asks for one, so tests drive it with a clock of their own. A full read is
-// GET tasks and GET access-requests?state=pending, with GET zones and GET plans when
-// they are due; between full reads, the grants of the tasks In Progress are read one
-// at a time. Nothing a read brings is written anywhere but into the view: per full read
-// the core logs the board, the number of tasks, the bytes and the milliseconds.
+// or the app asks for one, so tests drive it with a clock of their own. Every interval
+// is timed on the runtime's monotonic clock, so a change to the Mac's clock moves no
+// read; the wall clock gives only the times the view shows. A full read is GET tasks
+// and GET access-requests?state=pending, with GET zones and GET plans when they are
+// due; between full reads, the grants of the tasks In Progress are read one at a time.
+// Each try of a GET has 10 seconds to answer, so no request can hold a board's loop.
+// Nothing a read brings is written anywhere but into the view: per full read the core
+// logs the board, the number of tasks, the bytes and the milliseconds.
 //
 // When the window goes, every loop is aborted, and with it every request in flight and
 // every retry the client was waiting to send: nothing is read while no window shows
@@ -48,6 +51,8 @@ export const READER = {
   grantEveryMs: 10 * 60_000,
   /** Grant reads one board may receive in any 60 seconds. */
   grantsPerMinute: 10,
+  /** How long each try of a GET waits for its answer before it counts as none. */
+  requestTimeoutMs: 10_000,
   /**
    * Requests one board may have had from this Mac in any 60 seconds, retries included:
    * under 20. The reads above need at most 18 (three full reads, zones, plans and ten
@@ -59,8 +64,10 @@ export const READER = {
 export type RefreshOutcome = (typeof REFRESH_OUTCOMES)[number];
 
 type GrantMemo = {
-  /** When the read that brought it was sent. */
+  /** When the read that brought it was sent, on the monotonic clock. */
   readAt: number;
+  /** When the grant expires, on the monotonic clock. */
+  expiresAt?: number;
   /** The task's updated_at when its grant was read: a change calls for another read. */
   updatedRaw: string;
   grant: GrantFacts | null;
@@ -70,8 +77,8 @@ type GrantMemo = {
 type BoardRead = {
   credential: BoardCredential;
   tasks?: TaskFacts[];
-  /** The tasks In Progress the view lists, whose grants are read. */
-  shown: TaskFacts[];
+  /** Every task In Progress, the ones the view lists first: the tasks whose grants are read. */
+  inProgress: TaskFacts[];
   requests?: RequestFacts[];
   zones?: ZoneFacts[];
   plans?: PlanFacts[];
@@ -107,6 +114,8 @@ export class Reader {
   private readonly loops = new Map<string, Loop>();
   /** When each board's last full read started, kept across boards.set so the floor holds. */
   private readonly starts = new Map<string, number>();
+  /** When a board dropped by boards.set had its last grant reads, kept so the cap holds if it comes back. */
+  private readonly droppedGrantTimes = new Map<string, number[]>();
 
   constructor(
     private readonly runtime: Runtime,
@@ -148,7 +157,11 @@ export class Reader {
     for (const [id, state] of this.boards) {
       const credential = this.registry.credential(id);
       if (!credential) {
-        // Unpaired: what was read of it goes with its key.
+        // Unpaired: what was read of it goes with its key, but not its grant reads of
+        // the last minute, which count if it comes back within the minute.
+        const now = this.runtime.monotonic();
+        const recent = state.grantTimes.filter((at) => now - at < 60_000);
+        if (recent.length > 0) this.droppedGrantTimes.set(id, recent);
         this.boards.delete(id);
         continue;
       }
@@ -238,7 +251,7 @@ export class Reader {
   private fresh(credential: BoardCredential): BoardRead {
     return {
       credential,
-      shown: [],
+      inProgress: [],
       grants: new Map(),
       healthy: false,
       soon: false,
@@ -257,6 +270,8 @@ export class Reader {
     let state = this.boards.get(id);
     if (!state) {
       state = this.fresh(credential);
+      state.grantTimes = this.droppedGrantTimes.get(id) ?? [];
+      this.droppedGrantTimes.delete(id);
       this.boards.set(id, state);
     }
     return state;
@@ -265,7 +280,7 @@ export class Reader {
   /** Whether a full read of the board may start now: none started within the floor. */
   private floorPassed(id: string): boolean {
     const last = this.starts.get(id);
-    return last === undefined || this.runtime.now() - last > READER.floorMs;
+    return last === undefined || this.runtime.monotonic() - last > READER.floorMs;
   }
 
   private startLoops(): void {
@@ -288,7 +303,7 @@ export class Reader {
     while (!signal.aborted) {
       const state = this.boards.get(id) ?? this.stateOf(id);
       if (!state || state.credential !== loop.credential) return;
-      const now = this.runtime.now();
+      const now = this.runtime.monotonic();
       const step = this.next(id, state, now);
       if (step.kind === "wait") {
         await this.nap(state, step.at === undefined ? undefined : step.at - now, signal);
@@ -305,7 +320,7 @@ export class Reader {
     const blocked = this.client.blocked(id);
     // Not paired any more: nothing is read until boards.set brings another key.
     if (blocked?.kind === "not_paired") return { kind: "wait" };
-    if (blocked?.kind === "paused") return { kind: "wait", at: blocked.until };
+    if (blocked?.kind === "paused") return { kind: "wait", at: blocked.resumeAt };
     const last = this.starts.get(id);
     const fullAt = last === undefined ? now : last + (state.soon ? READER.floorMs + 1 : READER.everyMs);
     if (fullAt <= now) return { kind: "full" };
@@ -314,7 +329,11 @@ export class Reader {
     return { kind: "wait", at: Math.min(fullAt, grant?.at ?? Number.POSITIVE_INFINITY) };
   }
 
-  /** The grant to read next, and when it may be read: due, and within the grants' own budget. */
+  /**
+   * The grant to read next, and when it may be read: due, and within the grants' own
+   * budget. Of the grants due, the first in the order the view lists its tasks, so the
+   * listed ones come first.
+   */
   private nextGrant(state: BoardRead, now: number): { task: TaskFacts; at: number } | null {
     state.grantTimes = state.grantTimes.filter((at) => now - at < 60_000);
     const room =
@@ -322,9 +341,9 @@ export class Reader {
         ? now
         : (state.grantTimes[state.grantTimes.length - READER.grantsPerMinute] ?? now) + 60_000;
     let best: { task: TaskFacts; at: number } | null = null;
-    for (const task of state.shown) {
+    for (const task of state.inProgress) {
       if (!task.plain) continue;
-      const at = grantDueAt(state.grants.get(task.id), task);
+      const at = Math.max(grantDueAt(state.grants.get(task.id), task), now);
       if (best === null || at < best.at) best = { task, at };
     }
     return best && { task: best.task, at: Math.max(best.at, room) };
@@ -356,14 +375,18 @@ export class Reader {
       const sent = this.client.sentInLastMinute(id);
       if (sent.length < READER.perMinute) return;
       const frees = (sent[sent.length - READER.perMinute] ?? 0) + 60_000;
-      await this.runtime.sleep(Math.max(frees - this.runtime.now(), 1), signal);
+      await this.runtime.sleep(Math.max(frees - this.runtime.monotonic(), 1), signal);
     }
   }
 
   /** One GET of the reader, its retries within the reader's limit; aborts throw. */
   private async get(id: string, credential: BoardCredential, path: string, signal: AbortSignal, meter?: Meter) {
     await this.headroom(id, signal);
-    const result = await this.client.get(credential, path, signal, { meter, limit: READER.perMinute });
+    const result = await this.client.get(credential, path, signal, {
+      meter,
+      limit: READER.perMinute,
+      timeoutMs: READER.requestTimeoutMs,
+    });
     if (signal.aborted) throw abortError();
     return result;
   }
@@ -405,7 +428,7 @@ export class Reader {
     let tasks = 0;
     try {
       await this.headroom(id, signal);
-      const start = this.runtime.now();
+      const start = this.runtime.monotonic();
       started = start;
       this.starts.set(id, start);
 
@@ -423,11 +446,11 @@ export class Reader {
       }
       tasks = taskList.list.length;
       state.tasks = taskList.list;
-      state.shown = shownInProgress(taskList.list);
+      state.inProgress = shownInProgress(taskList.list, Number.POSITIVE_INFINITY);
       state.requests = requestList.list;
-      // Grants are kept only for the tasks whose grants the view shows.
-      const shown = new Set(state.shown.map((task) => task.id));
-      for (const task of state.grants.keys()) if (!shown.has(task)) state.grants.delete(task);
+      // A grant is kept while its task is In Progress, listed or not.
+      const inProgress = new Set(state.inProgress.map((task) => task.id));
+      for (const task of state.grants.keys()) if (!inProgress.has(task)) state.grants.delete(task);
       state.healthy = true;
       state.version += 1;
 
@@ -473,7 +496,7 @@ export class Reader {
         state.version += 1;
       }
       if (started !== undefined && outcome !== "aborted") {
-        const ms = Math.round(this.runtime.now() - started);
+        const ms = Math.round(this.runtime.monotonic() - started);
         // The board, the number of tasks, the bytes and the time: never what was read.
         this.runtime.log(
           outcome === "ok"
@@ -493,14 +516,17 @@ export class Reader {
   ): Promise<void> {
     try {
       await this.headroom(id, signal);
-      const sentAt = this.runtime.now();
+      const sentAt = this.runtime.monotonic();
+      const sentWall = this.runtime.now();
       state.grantTimes.push(sentAt);
       const result = await this.get(id, credential, `tasks/${task.id}/grant`, signal);
       // A task the board does not know holds no grant.
       const grant = result.kind === "not_found" ? null : result.kind === "ok" ? grantFrom(result.body) : undefined;
       if (grant !== undefined) {
         this.registry.record(id, result, credential);
-        state.grants.set(task.id, { readAt: sentAt, updatedRaw: task.updatedRaw, grant });
+        // The board's expiry, a time since the epoch, as a time on the monotonic clock.
+        const expiresAt = grant?.expires === undefined ? undefined : sentAt + (grant.expires - sentWall);
+        state.grants.set(task.id, { readAt: sentAt, expiresAt, updatedRaw: task.updatedRaw, grant });
         state.version += 1;
         return;
       }
@@ -523,7 +549,7 @@ export class Reader {
 function grantDueAt(memo: GrantMemo | undefined, task: TaskFacts): number {
   if (!memo || memo.updatedRaw !== task.updatedRaw) return Number.NEGATIVE_INFINITY;
   let at = memo.readAt + READER.grantEveryMs;
-  const expires = memo.grant?.expires;
+  const expires = memo.expiresAt;
   if (expires !== undefined && memo.readAt < expires) at = Math.min(at, expires);
   return at;
 }

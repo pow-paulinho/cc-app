@@ -153,15 +153,24 @@ of tasks, the bytes and the milliseconds (`read pow/cc-app: 1500 tasks, 812345 b
 - **Zones and plans**: `GET zones` and `GET plans` ride with a full read every 5
   minutes, and with a full read that `board.refresh` asked for, before it or while it
   read the lists, once they are older than 60 seconds.
-- **Grants**: `GET tasks/<id>/grant` for each task In Progress that the view lists:
-  after the first read, then again when the task's `updated_at` changes, when its grant
-  expires, or 10 minutes after the last read of it, whichever comes first. At most 10
-  grant reads in any minute per board, and only while the board's last full read worked.
+- **Grants**: `GET tasks/<id>/grant` for each task In Progress, the ones the view lists
+  first: after the first read, then again when the task's `updated_at` changes, when
+  its grant expires, or 10 minutes after the last read of it, whichever comes first.
+  A task keeps the last read of its grant while it stays In Progress, listed or not. At
+  most 10 grant reads in any minute per board, a board that `boards.set` dropped, paired
+  again or moved within that minute included, and only while the board's last full
+  read worked. A task whose id is not a plain path segment, or is shaped like a key, has
+  its grant shown as `unread`: it is never read.
 - **Under 20 requests a minute.** Those reads need at most 18 requests to one board in
   any minute: three full reads, zones, plans and ten grants. The reader sends a board
   nothing more once the board has had 19 from this Mac in the last minute, retries,
   `board.check` and an earlier key's requests included: the read waits, and a retry
   that would pass 19 is not sent.
+- **Ten seconds a try.** A try of any of these reads with no whole answer within 10
+  seconds counts as no answer: it is tried again, and after the third the read is
+  `unreachable`, as after a 5xx. No request can hold up a board's other reads.
+- **The Mac's clock moves no read.** Every interval here, and a pause's minute, runs on
+  a clock that only moves forward. The times a view shows follow the Mac's clock.
 - **No other reads.** Never `export`, `files`, `audit`, `related`, a task's events or its
   dossier.
 - **When a read fails**, the full read stops there, the board's status is what the
@@ -210,7 +219,9 @@ the current phase 120; non-goals, reasons and alternatives 300; `requested_by` a
 `owner` 100; a zone's name 60; `message` 500. Text that was cut ends with `…`. Every run
 of whitespace and control characters is one space, except in non-goals, reasons and
 alternatives, which keep their line breaks and tabs. A lone surrogate becomes U+FFFD,
-and anything shaped like a key is redacted. Times are ISO 8601 in UTC, and left out when
+and anything shaped like a key is redacted: `ccm_` wherever it starts, even inside a
+word, and `pair_` where a word starts. A task id is redacted the same way, wherever it
+appears. Times are ISO 8601 in UTC, and left out when
 the board's is not a time. A priority, risk or policy the core does not know reads as
 `none`, `high` and `deny`; a request or a grant's zone whose mode is neither `read` nor
 `write`, and a plan of another state, is left out.

@@ -183,7 +183,8 @@ export function tasksFrom(body: unknown): TaskFacts[] | null {
   const tasks: TaskFacts[] = [];
   for (const item of list) {
     if (!isObject(item) || typeof item.id !== "string" || typeof item.state !== "string") continue;
-    const plain = PLAIN_ID.test(item.id);
+    // An id shaped like a key is not plain: it is redacted, as everywhere else.
+    const plain = PLAIN_ID.test(item.id) && redact(item.id) === item.id;
     tasks.push({
       id: plain ? item.id : (line(item.id, TEXT.id) ?? ""),
       plain,
@@ -336,12 +337,12 @@ function capped<Fact, Row>(facts: readonly Fact[], max: number, row: (fact: Fact
   return { rows: facts.slice(0, max).map(row), left_out: Math.max(facts.length - max, 0) };
 }
 
-/** The tasks In Progress a view lists, most recently updated first: the ones whose grants are read. */
-export function shownInProgress(tasks: readonly TaskFacts[]): TaskFacts[] {
+/** The tasks In Progress, most recently updated first: the first `limit`, which a view lists. */
+export function shownInProgress(tasks: readonly TaskFacts[], limit: number = ROWS.in_progress): TaskFacts[] {
   return tasks
     .filter((task) => task.state === "In Progress")
     .sort((a, b) => newestFirst(a.updated, b.updated) || naturalCompare(a.id, b.id))
-    .slice(0, ROWS.in_progress);
+    .slice(0, limit);
 }
 
 // --- The view ---------------------------------------------------------------------------

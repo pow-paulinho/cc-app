@@ -17,6 +17,12 @@ export class TestClock {
   private seq = 0;
   /** Requests answered by the stub that have not settled yet. */
   inFlight = 0;
+  /**
+   * How far the wall clock the runtime reads (`now()`) is from the monotonic one
+   * (`monotonic()`, which is `now` here and which every sleep follows). A test steps the
+   * Mac's clock by changing it.
+   */
+  wallOffset = 0;
 
   constructor(public now = Date.parse("2026-12-11T18:00:00.000Z")) {}
 
@@ -120,7 +126,8 @@ export function testRuntime(clock: TestClock, stub: StubBoard) {
         if (gate === undefined) answer();
         else held.get(gate)?.push(answer);
       }),
-    now: () => clock.now,
+    now: () => clock.now + clock.wallOffset,
+    monotonic: () => clock.now,
     sleep: clock.sleep,
     log: (message) => logged.push(message),
   };

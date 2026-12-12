@@ -9,16 +9,25 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface Runtime {
   fetch: Fetch;
-  /** Milliseconds since the epoch. */
+  /** Milliseconds since the epoch: for the times the app is shown, and the board's expiries. */
   now(): number;
+  /**
+   * Milliseconds on a clock that only moves forward, from any origin: for every interval
+   * the core keeps, so a change to the Mac's clock moves no read.
+   */
+  monotonic(): number;
   /** Resolves after `ms`, or rejects with an AbortError once `signal` aborts. */
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
   /** One line to stderr, with anything shaped like a key or a poll token taken out. */
   log(message: string): void;
 }
 
-/** A machine key or a pairing poll token, as they would appear in text. */
-const SECRET = /\b(ccm|pair)_[A-Za-z0-9_-]+/g;
+/**
+ * A machine key or a pairing poll token, as they would appear in text. A key is found
+ * wherever it starts, even glued to a word; a poll token only at a word's start, so
+ * "repair_kit" stays.
+ */
+const SECRET = /(ccm|\bpair)_[A-Za-z0-9_-]+/g;
 
 /** The text with every key and poll token replaced by a marker. */
 export function redact(text: string): string {
@@ -53,6 +62,7 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 export const systemRuntime: Runtime = {
   fetch: (url, init) => fetch(url, init),
   now: () => Date.now(),
+  monotonic: () => performance.now(),
   sleep,
   log: (message) => {
     process.stderr.write(`cc-core: ${redact(message)}\n`);
