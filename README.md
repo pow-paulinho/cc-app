@@ -208,7 +208,8 @@ the same user, or root, can send them, and they open nothing but what the catalo
 draws, with its fixture data.
 
 The tests in `app/Tests/CCForMacUITests` open windows through the controller and
-check the activation policy, press Tab and Return in the canary's window, through
+check the activation policy and that a window, once laid out, keeps its screen's
+minimum size, press Tab and Return in the canary's window, through
 `NSApp.sendEvent`, with a helper that reports which element has focus, and draw a
 state to check its picture, or, on a 1x display, check that the renderer refuses it.
 A test process whose run loop ends while a window test runs fails, naming the test, and

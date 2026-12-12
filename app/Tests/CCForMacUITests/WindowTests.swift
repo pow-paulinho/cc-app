@@ -27,7 +27,10 @@ import os
         #expect(application.activationPolicy() == .regular)
         #expect(specimen.isVisible)
         #expect(specimen.contentView is NSHostingView<AnyView>)
-        #expect(specimen.contentMinSize == CCSpecimen.screen.minimumSize)
+        // Laid out, as a window is once the run loop turns, it keeps the screen's minimum.
+        await CCScreenRenderer.settle(for: .milliseconds(300))
+        note("the specimen's window, laid out: \(sizes(of: specimen))")
+        #expect(specimen.contentMinSize == CCSpecimen.screen.minimumSize, "\(sizes(of: specimen))")
         #expect(controller.openScreens == ["specimen"])
         // A regular app has an Edit menu, so text fields cut, copy and paste.
         #expect(CCMainMenu.hasEditShortcuts(application.mainMenu), "\(CCMainMenu.describe(application.mainMenu))")
@@ -151,6 +154,16 @@ private func note(_ line: String) {
     FileHandle.standardError.write(Data("WindowTests: \(line)\n".utf8))
 }
 
+/// A window's sizes and minimums, and its display's, in points, for a run that needs reading.
+@MainActor
+private func sizes(of window: NSWindow) -> String {
+    let display = window.screen.map {
+        "\($0.localizedName), visible \($0.visibleFrame.size), at \($0.backingScaleFactor)x"
+    }
+    return "content \(window.contentLayoutRect.size), its minimum \(window.contentMinSize); "
+        + "frame \(window.frame.size), its minimum \(window.minSize); on \(display ?? "no display")"
+}
+
 /// The application, as a test process has it: AppKit's, without a run loop of its own. Its
 /// main loop is the async `main`'s, and the process exits with status 0 if that loop
 /// returns or AppKit terminates it. So the delegate refuses to terminate; every call that
@@ -207,17 +220,19 @@ private func reportExitDuringWindowTest() {
 /// The hold must start in the async `main`'s own activation, between two of the main
 /// queue's blocks. An activation that starts inside one of them, as the tests' own do,
 /// runs no other block of the main queue: held there, the main actor would never run
-/// again, and the process would hang. So a timer starts it, which fires in any activation
-/// and starts the hold only in that one: no activation that began after the hold was asked
-/// for is running, and no block of the main queue is on the stack. A timer, not a block
-/// put on the loop: a block that never returns keeps back the blocks put on with it, and a
-/// timer keeps back no other timer. Where the stack does not show the main queue's blocks,
-/// as main-actor code must find it does, there is no hold, and the log says so.
+/// again, and the process would hang. So a timer starts it, which fires in any activation,
+/// and starts the hold only where no activation that began after the hold was asked for
+/// is running: in the async `main`'s, outside the main queue's blocks, which run in
+/// activations that begin inside them. A timer, not a block put on the loop: a block that
+/// never returns keeps back the blocks put on with it, and a timer keeps back no other
+/// timer. Before it holds, it checks: it puts a block on the main queue and runs the loop
+/// in an activation of its own until the block runs, for half a second at most. If the
+/// block does not run, there is no hold, and the log says so.
 enum MainLoopHold {
     /// How long one activation runs if nothing stops it: as long as `CFRunLoopRun`'s.
     private static let activation: CFTimeInterval = 1.0e10
-    /// libdispatch's entry point for the run loop, which runs the main queue's blocks.
-    private static let mainQueueEntry = "_dispatch_main_queue_callback_4CF"
+    /// How long the check waits for a block on the main queue to run.
+    private static let check: CFTimeInterval = 0.5
     nonisolated(unsafe) private static var isStarted = false
     /// The activations of the main run loop that began since the hold was asked for and have
     /// not ended. Changed on the main thread only, by the loop's observer.
@@ -228,30 +243,43 @@ enum MainLoopHold {
     static func start() {
         guard !isStarted else { return }
         isStarted = true
-        // Main-actor code runs in a block of the main queue: if the stack does not show it
-        // here, it cannot tell the timer where it fires either.
-        guard isInMainQueueBlock() else {
-            note("no hold: \(mainQueueEntry) is not on the main actor's stack")
-            return
-        }
         let main = CFRunLoopGetMain()
         let activities = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.exit.rawValue
         let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { _, activity in
             depth += activity == .entry ? 1 : -1
         }
         CFRunLoopAddObserver(main, observer, .commonModes)
-        let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent(), 0.05, 0, 0) { timer in
-            guard depth == 0, !isInMainQueueBlock() else { return }
+        let asked = CFAbsoluteTimeGetCurrent()
+        var waitIsLogged = false
+        let timer = CFRunLoopTimerCreateWithHandler(nil, asked, 0.05, 0, 0) { timer in
+            guard depth == 0 else {
+                if !waitIsLogged, CFAbsoluteTimeGetCurrent() - asked > 30 {
+                    waitIsLogged = true
+                    note("no hold yet, 30 s after it was asked for: \(depth) activations of the loop begun since then have not ended")
+                }
+                return
+            }
             CFRunLoopTimerInvalidate(timer)
             CFRunLoopRemoveObserver(main, observer, .commonModes)
+            guard mainQueueRunsHere() else {
+                note("no hold: a block put on the main queue did not run within \(check) s in an activation of the loop started here")
+                return
+            }
             hold()
         }
         CFRunLoopAddTimer(main, timer, .defaultMode)
     }
 
-    /// Whether a block of the main queue runs below this frame.
-    private static func isInMainQueueBlock() -> Bool {
-        Thread.callStackSymbols.contains { $0.contains(mainQueueEntry) }
+    /// Whether the main queue's blocks run in an activation of the main run loop that starts
+    /// here, as they do unless one of them is running below this frame.
+    private static func mainQueueRunsHere() -> Bool {
+        let ran = Flag()
+        DispatchQueue.main.async { ran.isSet = true }
+        let end = CFAbsoluteTimeGetCurrent() + check
+        while !ran.isSet, CFAbsoluteTimeGetCurrent() < end {
+            _ = CFRunLoopRunInMode(.defaultMode, 0.05, true)
+        }
+        return ran.isSet
     }
 
     private static func hold() {
@@ -270,6 +298,11 @@ enum MainLoopHold {
             }
         }
     }
+}
+
+/// A flag set and read on the main thread.
+private final class Flag: @unchecked Sendable {
+    var isSet = false
 }
 
 /// Ends a test process whose main thread has not run a block of the main queue for a minute
