@@ -6,7 +6,8 @@
 # SIGUSR1 has the app open the catalog's first screen and SIGUSR2 close every window.
 # The app is regular while the window is open and an accessory after, and the same
 # core still answers. The main menu has Close, Command-W, while the window is open, and
-# the app says whether the Studio opened at launch: only while a board is paired.
+# the app says whether the Studio opened at launch: only while a board is paired. While
+# none is, the onboarding opens instead, titled from the bundle's Onboarding.strings.
 #
 #   app/scripts/smoke.sh "<path to CC for Mac.app>" [directory for a screen capture]
 #
@@ -48,6 +49,12 @@ menu_bar_icon_logged() { this_app_log | grep -q 'menu bar icon: template, 18x18 
 studio_launch_logged() {
   this_app_log | grep -q -e 'studio: no board is paired, so the window stays closed at launch' -e 'studio: opened at launch; boards paired: [1-9]'
 }
+# The onboarding opens at launch while no board is paired, at its first step, with every
+# word its strings file holds: its title is the file's.
+onboarding_launch_logged() {
+  this_app_log | grep -q -e 'onboarding: opened at launch, titled Set up CC for Mac, at step 1 of 4, as no board is paired' -e 'studio: opened at launch; boards paired: [1-9]'
+}
+copy_incomplete_logged() { this_app_log | grep -q 'onboarding: Onboarding.strings lacks'; }
 
 # capture <file>: the whole screen into the capture directory, if macOS allows it.
 capture() {
@@ -149,6 +156,9 @@ for ending in TERM KILL; do
     wait_for 100 menu_bar_icon_logged || fail "The app did not log a template menu bar icon of 18x18 pt."
     wait_for 100 studio_launch_logged || fail "The app did not say whether the Studio opened at launch."
     this_app_log | grep 'studio: ' | tail -1 || true
+    wait_for 100 onboarding_launch_logged || fail "No board is paired, and the onboarding did not open at launch with its title from Onboarding.strings."
+    this_app_log | grep 'onboarding: ' | tail -1 || true
+    copy_incomplete_logged && fail "The bundle's Onboarding.strings lacks words the onboarding shows."
     if [ -n "$capture_dir" ]; then
       mkdir -p "$capture_dir"
       sleep 1

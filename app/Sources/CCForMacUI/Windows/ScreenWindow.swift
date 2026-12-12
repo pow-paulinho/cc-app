@@ -7,9 +7,9 @@ import SwiftUI
 /// draws them in it, so a picture is the window a person sees.
 @MainActor
 public enum CCScreenWindow {
-    /// A window for `screen`, titled, closable, miniaturizable and resizable, on the canvas
-    /// colour, never smaller than the screen's minimum size. Its content is `contentSize`,
-    /// or the minimum size, in points. Not yet on screen.
+    /// A window for `screen`, titled, closable, miniaturizable and, unless the screen says
+    /// otherwise, resizable, on the canvas colour, never smaller than the screen's minimum
+    /// size. Its content is `contentSize`, or the minimum size, in points. Not yet on screen.
     ///
     /// With `keepsFrame`, the window keeps its size and place even where they run past the
     /// screen, which AppKit would otherwise shrink it to fit: RenderScreens draws 1440×960
@@ -21,7 +21,8 @@ public enum CCScreenWindow {
         _ = NSApplication.shared
         let size = contentSize ?? screen.minimumSize
         let frame = CGRect(origin: .zero, size: size)
-        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
+        if screen.isResizable { style.insert(.resizable) }
         let window: NSWindow =
             keepsFrame
             ? CCFixedFrameWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)

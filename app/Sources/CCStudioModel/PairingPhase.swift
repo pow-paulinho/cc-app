@@ -72,6 +72,16 @@ public enum PairingPhase: Equatable, Sendable {
         default: false
         }
     }
+
+    /// Whether the key the board handed over is in the Keychain: paired, revoking the older
+    /// keys, or keeping an older one the board did not revoke. What enables the onboarding's
+    /// Continue (CC-15).
+    public var keyIsStored: Bool {
+        switch self {
+        case .paired, .revokingOld, .oldKeyLive: true
+        default: false
+        }
+    }
 }
 
 /// How a key the board made can fail to reach the Keychain.

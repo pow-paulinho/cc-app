@@ -1,0 +1,54 @@
+/* The onboarding's copy (CC-15): every word its window shows, and the items of CC's menu
+   that open it again and set the appearance. OnboardingCopy loads this file, and the views
+   ask it for each word by key (OnboardingText); OnboardingCopyTests checks that every key
+   is here and that nothing else is. The product is written CC, and nothing here sounds as
+   if this app governed agents: the tests fail on each word OnboardingCopy.forbidden
+   lists, as a whole word in its own case. */
+
+/* The window, and CC's menu. */
+"window.title" = "Set up CC for Mac";
+"menu.setUp" = "Set up CC for Mac…";
+"menu.appearance" = "Appearance";
+
+/* The footer of every step. The step's number, then how many steps there are. */
+"footer.step" = "Step %1$d of %2$d";
+"footer.back" = "Back";
+"footer.continue" = "Continue";
+"footer.open" = "Open CC";
+"footer.pairFirst" = "Pair a board to continue";
+
+/* Step 1: welcome. The logo stands over it. */
+"welcome.title" = "Your agents work. You hold the keys.";
+"welcome.lede" = "This version shows what each paired board holds. For anything to decide, it opens the console.";
+"welcome.cycle" = "The cycle";
+"welcome.cycle.task" = "Task";
+"welcome.cycle.gate" = "Gate";
+"welcome.cycle.grant" = "Grant";
+"welcome.cycle.handIn" = "Hand-in";
+"welcome.cycle.close" = "Close";
+"welcome.notYet" = "Not in this version yet";
+"welcome.notYet.sessions" = "Agent sessions on this Mac";
+"welcome.notYet.deciding" = "Deciding from the Mac";
+"welcome.notYet.worlds" = "Worlds other than Studio";
+
+/* Step 2: pair. The pairing view, as the menu's Pair a board… shows it, says the rest. */
+"pair.keychain" = "The keys are kept in your Keychain. This app uses them only to read.";
+
+/* Step 3: how decisions work. */
+"decisions.title" = "How decisions work";
+"decisions.grant" = "A grant opens a task's zones and branch for up to 8 hours.";
+"decisions.ask" = "An agent that needs more asks, with a reason and an alternative.";
+"decisions.console" = "You decide in the console.";
+"decisions.never" = "This app never approves, denies, starts or closes anything.";
+
+/* Step 4: appearance. The three choices are the Studio's, and CC's menu offers them too. */
+"appearance.title" = "Appearance";
+"appearance.lede" = "Choose how CC looks. Every window changes at once.";
+"appearance.system" = "System";
+"appearance.system.detail" = "As this Mac is set";
+"appearance.light" = "Light";
+"appearance.light.detail" = "Always light";
+"appearance.dark" = "Dark";
+"appearance.dark.detail" = "Always dark";
+"appearance.later" = "Change it later in CC's menu, under Appearance.";
+"appearance.world" = "Studio is the only world in this version.";

@@ -15,14 +15,16 @@ final class AppStudio {
     let model: StudioModel
     private let window: CCStudioWindow
 
-    /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`.
-    init(core: CoreModel, windows: CCWindowController, showPairing: @escaping @MainActor @Sendable () -> Void) {
+    /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`, and
+    /// whose appearance is the app's one choice.
+    init(
+        core: CoreModel, windows: CCWindowController, appearance: AppAppearance,
+        showPairing: @escaping @MainActor @Sendable () -> Void
+    ) {
         guard let links = StudioLinks(base: CCAddress.base) else {
             preconditionFailure("CC's address is not a web address: \(CCAddress.base)")
         }
         let reader = core.supervisor.map { BoardViewPoller(core: $0) }
-        let appearance = AppearanceStore(defaults: .standard)
-        appearance.appearance.apply(to: NSApplication.shared)
         let actions = StudioActions(
             openPage: { url in _ = NSWorkspace.shared.open(url) },
             readAgain: { board in
@@ -30,8 +32,9 @@ final class AppStudio {
                 Task { _ = try? await reader.refresh(board.description) }
             },
             showPairing: showPairing,
-            setAppearance: { $0.apply(to: NSApplication.shared) })
-        let model = StudioModel(links: links, appearance: appearance, actions: actions)
+            setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) })
+        let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
+        appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
         // The window's events go to the reader one at a time, in the order they came.
         window = CCStudioWindow(

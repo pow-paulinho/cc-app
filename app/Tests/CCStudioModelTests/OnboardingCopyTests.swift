@@ -1,0 +1,99 @@
+import Foundation
+import Testing
+@testable import CCStudioModel
+
+/// The onboarding's copy: one strings file, holding a word for every key the views ask for
+/// and no other, and none of the words that would say this version does what it does not.
+@Suite struct OnboardingCopyTests {
+    /// The file, read as the app reads it.
+    func file() throws -> OnboardingCopy {
+        let url = try #require(OnboardingCopy.file, "Onboarding.strings is not among CCStudioModel's resources")
+        return try OnboardingCopy(contentsOf: url)
+    }
+
+    @Test func theFileHoldsAWordForEveryKeyTheViewsAskForAndNoOther() throws {
+        let copy = try file()
+        let asked = Set(OnboardingText.allCases.map(\.rawValue))
+        let held = Set(copy.words.keys)
+        #expect(asked.subtracting(held).isEmpty, "keys the views ask for that the file lacks: \(asked.subtracting(held).sorted())")
+        #expect(held.subtracting(asked).isEmpty, "keys in the file no view asks for: \(held.subtracting(asked).sorted())")
+        #expect(copy.isComplete)
+        #expect(OnboardingCopy.shared == copy, "the copy the app shows is the file's")
+        for text in OnboardingText.allCases {
+            #expect(!copy[text].trimmingCharacters(in: .whitespaces).isEmpty, "\(text.rawValue) is empty")
+        }
+    }
+
+    @Test func noWordSaysThisVersionDoesWhatItDoesNot() throws {
+        let copy = try file()
+        let found = copy.forbiddenWords.map { "\($0.key): \($0.word)" }
+        #expect(found.isEmpty, "\(found)")
+        #expect(OnboardingCopy.forbidden == ["Connected", "Guarded", "Installed", "Watch", "Approve", "Sign in", "CommitCycle"])
+    }
+
+    /// Each word is found where it stands as a word, in its own case, and only there: this
+    /// app "never approves", and that is said.
+    @Test func theCheckFindsEachWordAsAWholeWordInItsCase() {
+        let planted = OnboardingCopy(words: [
+            "a": "Connected to your board.", "b": "Guarded", "c": "Installed.", "d": "Watch this", "e": "Approve it",
+            "f": "Sign in first", "g": "CommitCycle's console", "h": "(Watch)",
+        ])
+        #expect(planted.forbiddenWords.map(\.key) == ["a", "b", "c", "d", "e", "f", "g", "h"])
+        let allowed = OnboardingCopy(words: [
+            "a": "This app never approves, denies, starts or closes anything.", "b": "connected", "c": "Watches",
+            "d": "Unwatch", "e": "sign in", "f": "Approved", "g": "Reinstalled", "h": "CC for Mac",
+        ])
+        #expect(allowed.forbiddenWords.isEmpty, "\(allowed.forbiddenWords.map(\.key))")
+    }
+
+    @Test func theCopySaysWhatTheTaskAsks() throws {
+        let copy = try file()
+        #expect(copy[.welcomeTitle] == "Your agents work. You hold the keys.")
+        #expect(OnboardingText.cycle.map { copy[$0] } == ["Task", "Gate", "Grant", "Hand-in", "Close"])
+        #expect(
+            OnboardingText.notYet.map { copy[$0] } == [
+                "Agent sessions on this Mac", "Deciding from the Mac", "Worlds other than Studio",
+            ])
+        #expect(copy[.pairKeychain] == "The keys are kept in your Keychain. This app uses them only to read.")
+        #expect(copy[.footerPairFirst] == "Pair a board to continue")
+        #expect(copy[.footerOpen] == "Open CC")
+        #expect(copy[.decisionsGrant].contains("up to 8 hours"))
+        #expect(copy[.decisionsAsk].contains("a reason and an alternative"))
+        #expect(copy[.decisionsConsole] == "You decide in the console.")
+        #expect(copy[.decisionsNever] == "This app never approves, denies, starts or closes anything.")
+        #expect(copy[.appearanceWorld] == "Studio is the only world in this version.")
+        #expect(copy[.menuSetUp] == "Set up CC for Mac…")
+        #expect(copy[.menuAppearance] == "Appearance")
+        // The three choices carry the names the Studio's control gives them.
+        for appearance in Appearance.allCases {
+            #expect(copy[OnboardingText.label(of: appearance)] == appearance.label)
+        }
+        #expect(copy.step(.pair) == "Step 2 of 4")
+    }
+
+    @Test func everyWordIsPlainCopy() throws {
+        let copy = try file()
+        for (key, word) in copy.words {
+            #expect(!word.contains("!"), "\(key): no exclamation marks")
+            #expect(word == word.trimmingCharacters(in: .whitespacesAndNewlines), "\(key)")
+        }
+    }
+
+    @Test func aMissingWordShowsItsKey() {
+        let empty = OnboardingCopy(words: [:])
+        #expect(empty[.welcomeTitle] == "welcome.title")
+        #expect(!empty.isComplete)
+    }
+
+    @Test func aFileOfAnythingButKeysAndWordsIsRefused() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let list = folder.appendingPathComponent("List.strings")
+        try Data("( \"a\", \"b\" )".utf8).write(to: list)
+        #expect(throws: OnboardingCopy.CopyError.self) { try OnboardingCopy(contentsOf: list) }
+        let words = folder.appendingPathComponent("Words.strings")
+        try Data("/* A comment. */\n\"a\" = \"Step %1$d of %2$d\";\n\"b\" = \"Set up CC for Mac…\";\n".utf8).write(to: words)
+        #expect(try OnboardingCopy(contentsOf: words).words == ["a": "Step %1$d of %2$d", "b": "Set up CC for Mac…"])
+    }
+}

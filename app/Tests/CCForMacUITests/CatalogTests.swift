@@ -32,8 +32,16 @@ import Testing
 
     @Test func everyStateIsDrawnInBothThemesAtBothSizes() {
         let pictures = CCCatalog.pictures
-        let states = CCCatalog.entries.reduce(0) { $0 + $1.states.count }
-        #expect(pictures.count == states * 2 * 2)
+        // A window a person can resize is drawn at its minimum size and at 1440x960; the one
+        // that keeps one size, the onboarding's, at that size only.
+        let resizable = CCCatalog.entries.filter(\.screen.isResizable).reduce(0) { $0 + $1.states.count }
+        let fixed = CCCatalog.entries.filter { !$0.screen.isResizable }.reduce(0) { $0 + $1.states.count }
+        #expect(CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == ["onboarding"])
+        #expect(pictures.count == resizable * 2 * 2 + fixed * 2)
+        for entry in CCCatalog.entries {
+            let sizes = CCCatalog.sizes(of: entry.screen).map(\.name)
+            #expect(sizes == (entry.screen.isResizable ? ["minimum", "1440x960"] : ["minimum"]), "\(entry.id): \(sizes)")
+        }
         #expect(Set(pictures.map(\.file)).count == pictures.count)
         let first = pictures.prefix(4).map(\.file)
         #expect(first == [

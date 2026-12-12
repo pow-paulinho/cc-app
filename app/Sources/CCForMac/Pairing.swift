@@ -23,11 +23,13 @@ enum MacModel {
 }
 
 /// The pairing view's window, and the flow behind it: the menu's Pair a board… and
-/// Unpair… open it. The flow stays while the window closes, so a key the board hands over
-/// after that is still stored.
+/// Unpair… open it, and the onboarding's pair step shows the same flow. The flow stays
+/// while the window closes, so a key the board hands over after that is still stored.
 @MainActor
 final class AppPairing {
     let flow: PairingFlow
+    /// The flow's views: the pairing window's, and the onboarding's pair step.
+    let views: PairingViews
     private let windows: CCWindowController
 
     init(core: any PairingCore, keys: any KeyStore, windows: CCWindowController, keysChanged: @escaping @MainActor () -> Void) {
@@ -35,6 +37,7 @@ final class AppPairing {
         flow = PairingFlow(
             core: core, store: keys, base: CCAddress.base,
             label: { MachineLabel.make(model: MacModel.current, date: Date()) })
+        views = PairingViews(flow)
         flow.openURL = { url in _ = NSWorkspace.shared.open(url) }
         flow.close = { [weak windows] in windows?.close(CCPairingPage.screen) }
         flow.keysChanged = keysChanged
@@ -53,8 +56,8 @@ final class AppPairing {
     }
 
     private func show() {
-        let flow = flow
-        windows.show(CCPairingPage.screen) { CCPairingView(model: flow) }
+        let views = views
+        windows.show(CCPairingPage.screen) { CCPairingView(model: views.view()) }
     }
 }
 

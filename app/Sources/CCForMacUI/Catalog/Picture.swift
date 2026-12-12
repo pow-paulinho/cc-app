@@ -79,9 +79,11 @@ public struct CCPictureSpec: Sendable, Equatable {
 }
 
 extension CCCatalog {
-    /// The sizes every state of a screen is drawn at: its minimum size, then ``wideSize``.
+    /// The sizes every state of a screen is drawn at: its minimum size, then ``wideSize``. A
+    /// window a person cannot resize has one size, its minimum, and is drawn at that only.
     public static func sizes(of screen: CCScreen) -> [(name: String, points: CGSize)] {
         let wide = "\(Int(wideSize.width))x\(Int(wideSize.height))"
+        guard screen.isResizable else { return [(CCPictureSpec.minimum, screen.minimumSize)] }
         return [(CCPictureSpec.minimum, screen.minimumSize), (wide, wideSize)]
     }
 

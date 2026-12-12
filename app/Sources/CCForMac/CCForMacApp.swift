@@ -22,7 +22,8 @@ private func catchSignal(_: Int32) {}
 ///
 /// It starts the core, hands it the key of every paired board, asks it who it is, and
 /// shows the answer. The menu opens the Studio, the window with a room for each paired
-/// board, and lists the paired boards, with Pair a board… and each board's Unpair….
+/// board, and lists the paired boards, with Pair a board… and each board's Unpair…; Set up
+/// CC for Mac… opens the onboarding again, and Appearance sets how every window looks.
 /// Quitting closes the core's input and waits for it to exit before the app goes.
 @main
 struct CCForMacApp: App {
@@ -30,7 +31,9 @@ struct CCForMacApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            CoreMenu(core: appDelegate.core, pairing: appDelegate.pairing, studio: appDelegate.studio)
+            CoreMenu(
+                core: appDelegate.core, pairing: appDelegate.pairing, studio: appDelegate.studio,
+                onboarding: appDelegate.onboarding, appearance: appDelegate.appearance)
         } label: {
             MenuBarLabel(icon: MenuBarIcon.image)
         }
@@ -75,8 +78,11 @@ struct CoreMenu: View {
     @ObservedObject var core: CoreModel
     let pairing: AppPairing
     let studio: AppStudio
+    let onboarding: AppOnboarding
+    @ObservedObject var appearance: AppAppearance
 
     var body: some View {
+        let copy = onboarding.model.copy
         Button("Open CC") { studio.show() }
         Divider()
         Text(core.status)
@@ -88,6 +94,15 @@ struct CoreMenu: View {
             }
         }
         Button("Pair a board…") { pairing.showPairing() }
+        Divider()
+        Button(copy[.menuSetUp]) { onboarding.showFromTheStart() }
+        // A submenu of the three appearances, the one chosen checked.
+        Picker(copy[.menuAppearance], selection: $appearance.choice) {
+            ForEach(Appearance.allCases, id: \.self) { choice in
+                Text(copy[OnboardingText.label(of: choice)]).tag(choice)
+            }
+        }
+        .pickerStyle(.menu)
         Divider()
         Button("Quit CC") {
             NSApplication.shared.terminate(nil)
@@ -114,10 +129,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
         return pairing
     }()
+    /// The app's appearance, which the Studio, the onboarding and the menu set.
+    lazy var appearance = AppAppearance(defaults: .standard, windows: windows)
     /// The Studio window, and what feeds it. Its ``AppStudio/show()`` is every way in: Open
     /// CC, a reopen from Finder or the Dock, a launch with a board paired, and the onboarding.
-    lazy var studio = AppStudio(core: core, windows: windows) { [weak self] in
+    lazy var studio = AppStudio(core: core, windows: windows, appearance: appearance) { [weak self] in
         self?.pairing.showPairing()
+    }
+    /// The onboarding's window: at launch while no board is paired, and from the menu's
+    /// Set up CC for Mac…. Its Open CC opens the Studio.
+    lazy var onboarding = AppOnboarding(core: core, pairing: pairing, appearance: appearance, windows: windows) { [weak self] in
+        self?.studio.show()
     }
     private var terminationSignal: DispatchSourceSignal?
     private var windowSignals: [DispatchSourceSignal] = []
@@ -139,16 +161,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         logMenuBarIcon()
         registerFonts()
         core.refreshBoards()
+        _ = appearance
         _ = pairing
         _ = studio
+        _ = onboarding
         core.start()
-        // A launch while a board is paired opens the Studio.
-        if core.boards.isEmpty {
-            log.notice("studio: no board is paired, so the window stays closed at launch")
-        } else {
+        // A launch while a board is paired opens the Studio; one while none is, the
+        // onboarding, whether or not it ran to its end before.
+        switch LaunchWindow(boards: core.boards) {
+        case .studio:
             studio.show()
             log.notice("studio: opened at launch; boards paired: \(self.core.boards.count, privacy: .public)")
+        case .onboarding:
+            log.notice("studio: no board is paired, so the window stays closed at launch")
+            onboarding.showAtLaunch()
         }
+        appearance.logLaunch()
 
         // SIGTERM quits the way the menu does, so the core is stopped before the app goes.
         // The signal is caught by a handler that does nothing, not ignored: exec resets a
