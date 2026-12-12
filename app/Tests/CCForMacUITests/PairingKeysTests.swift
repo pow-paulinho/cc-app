@@ -253,9 +253,10 @@ struct PasteboardContents {
         #expect(CCPairingPage.entry.showsFocus)
         #expect(
             CCPairingPage.entry.states.map(\.name) == [
-                "empty", "not-a-board", "asking", "no-code", "code", "paired", "revoking-the-older-key",
-                "older-key-still-live", "code-gone", "answer-lost", "key-lost-with-the-core", "key-not-stored",
-                "pairing-stopped", "unpair", "unpairing", "unpair-failed", "unpaired", "core-not-running",
+                "empty", "not-a-board", "twenty-boards", "asking", "no-code", "code", "canceling", "storing-the-key",
+                "paired", "paired-core-did-not-take-it", "revoking-the-older-key", "older-key-still-live", "code-gone",
+                "answer-lost", "answer-maybe-lost", "key-lost-with-the-core", "key-not-stored", "pairing-stopped",
+                "unpair", "unpairing", "unpair-failed", "unpaired", "core-not-running",
             ])
     }
 }

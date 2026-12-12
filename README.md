@@ -278,6 +278,12 @@ and offers a new code. When its 410 says the pairing was already collected, the 
 made a key whose answer never reached this Mac: the view says so, names the machine to
 revoke in the console, and offers a new code.
 
+**Cancel** takes the code back. If a poll is on its way, whose answer may carry the key,
+Cancel stays busy until that answer comes: a key it brings is stored and shown, and a key
+it may have lost is reported with the machine to remove. While a pairing or an unpairing
+is under way, **Pair a board…** and **Unpair…** bring the view forward as it stands. The
+core reads at most 20 boards, so a 21st is refused before the board is asked for a code.
+
 **Each new build asks for each key once.** The app is signed ad hoc, so to the
 Keychain each new build is another app: the first time a new build reads a board's
 key, at launch, macOS asks whether CC for Mac may use it. Type your login password and

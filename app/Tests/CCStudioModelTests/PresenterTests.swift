@@ -16,15 +16,20 @@ import Testing
         screen.actions.map(\.operation)
     }
 
+    let maybeLost = "A poll of dash.commitcycle.com got no answer the core could read, so the board may have made a key that never arrived. Then the pairing was canceled."
+
     /// Every phase, as the catalog draws them.
     var everyPhase: [PairingPhase] {
         [
-            .empty, .invalidBoard("pow"), .asking(board), .noCode(board, message: "Too many attempts from here."),
+            .empty, .invalidBoard("pow"), .boardLimit(board), .asking(board), .noCode(board, message: "Too many attempts from here."),
             .waiting(board, code: "KX7P-M3QH", expiresAt: now + 540, pairing: "p", label: label),
-            .paired(board, typed: board, replaced: 0), .revokingOld(board, typed: board),
+            .canceling(board, code: "KX7P-M3QH", expiresAt: now + 540, pairing: "p", label: label), .storing(board, typed: board),
+            .paired(board, typed: board, replaced: 0), .paired(board, typed: board, replaced: 0, unread: "CC's core did not answer in time."),
+            .revokingOld(board, typed: board), .revokingOld(board, typed: board, unread: "CC's core did not answer in time."),
             .oldKeyLive(board, typed: board, message: "dash.commitcycle.com answered 503, and nothing was sent again."),
             .gone(board, message: "That pairing expired — codes last 10 minutes. Run it again."),
             .lost(board, .answerLost("That pairing was already collected."), label: label),
+            .lost(board, .unconfirmed(maybeLost), label: label),
             .lost(board, .coreStopped, label: label), .lost(board, .notStored("errSecInteractionNotAllowed"), label: label),
             .failed(board, message: "The board did not hand over a key."), .confirmUnpair(board), .unpairing(board),
             .unpairFailed(board, message: "dash.commitcycle.com answered 503, and nothing was sent again."),
@@ -91,6 +96,31 @@ import Testing
         #expect(waiting.actions.map(\.role) == [.primary, .cancel])
     }
 
+    @Test func cancelingTakesTheCodeBackAndIsBusyUntilTheCoreSays() {
+        let canceling = screen(.canceling(board, code: "KX7P-M3QH", expiresAt: now + 545, pairing: "p", label: label))
+        #expect(canceling.code == nil)
+        #expect(canceling.field?.isEnabled == false)
+        #expect(canceling.actions == [.init(operation: .cancelPairing, label: "Canceling…", role: .cancel, enabled: true, busy: true)])
+    }
+
+    @Test func storingSaysSoAndOffersOnlyClose() {
+        let storing = screen(.storing(board, typed: board))
+        #expect(storing.progress == "Storing the key from pow/cc-app in this Mac's Keychain…")
+        #expect(storing.announcement == "Storing the key from pow/cc-app in this Mac's Keychain.")
+        #expect(operations(storing) == [.close])
+        #expect(storing.field == nil && storing.code == nil)
+    }
+
+    @Test func aTwentyFirstBoardIsRefusedWithWhatToDo() throws {
+        let limit = screen(.boardLimit(board))
+        let notice = try #require(limit.notices.first)
+        #expect(notice.tone == .warning)
+        #expect(notice.title == "This Mac holds keys for 20 boards.")
+        #expect(notice.detail == "That is the most CC reads: unpair one in CC's menu, then ask for a code for pow/cc-app.")
+        #expect(limit.field?.isEnabled == true)
+        #expect(operations(limit) == [.askForCode])
+    }
+
     @Test(arguments: [
         (601.0, "10 minutes left"), (120, "2 minutes left"), (119, "1 minute left"), (60, "1 minute left"),
         (59, "Less than a minute left"), (0, "The code has expired"), (-30, "The code has expired"),
@@ -111,6 +141,19 @@ import Testing
         #expect(changed?.title == "Paired with pow/commitcycle.")
         #expect(changed?.detail.hasPrefix("The console paired this Mac with pow/commitcycle, the board it had open, rather than pow/cc-app.") == true)
         #expect(changed?.detail.hasSuffix("The board revoked the older key this Mac held.") == true)
+
+        // The core did not take the boards again: its words, and never that CC reads the board.
+        for phase in [
+            PairingPhase.paired(board, typed: board, replaced: 0, unread: "CC's core did not answer in time."),
+            .revokingOld(board, typed: board, unread: "CC's core did not answer in time."),
+        ] {
+            let unread = try #require(screen(phase).notices.first)
+            #expect(unread.tone == .warning)
+            #expect(unread.title == "Paired with pow/cc-app.")
+            #expect(
+                unread.detail
+                    == "Its key is in this Mac's Keychain, and CC's core did not take it: CC's core did not answer in time. Quit CC and open it again to read the board.")
+        }
     }
 
     @Test func anOlderKeyTheBoardDidNotRevokeIsSaidToStillOpenTheBoard() throws {
@@ -144,10 +187,17 @@ import Testing
         #expect(operations(lost) == [.openConsole, .askForCode])
         #expect(lost.actions.map(\.role) == [.primary, .secondary])
 
-        for loss in [KeyLoss.coreStopped, .notStored("The Keychain refused.")] {
+        for loss in [KeyLoss.coreStopped, .notStored("The Keychain refused."), .unconfirmed(maybeLost)] {
             let detail = screen(.lost(board, loss, label: label)).notices.first?.detail ?? ""
             #expect(detail.contains("“\(label)”"), "\(loss)")
         }
+        #expect(
+            screen(.lost(board, .notStored("The Keychain refused."), label: label)).notices.first?.detail.hasPrefix(
+                "This Mac did not keep the key. The Keychain refused. The key still opens pow/cc-app:") == true)
+        // The board never said it made a key: the machine is removed if the console lists it.
+        #expect(
+            screen(.lost(board, .unconfirmed(maybeLost), label: label)).notices.first?.detail
+                == "\(maybeLost) If the console lists “\(label)” for pow/cc-app, revoke it there, then ask for a new code.")
     }
 
     @Test func unpairAsksFirstAndKeepsTheKeyWhenTheBoardDidNotRevokeIt() throws {

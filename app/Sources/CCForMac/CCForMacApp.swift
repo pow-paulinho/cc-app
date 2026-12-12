@@ -262,9 +262,14 @@ final class CoreModel: ObservableObject {
         // the Keychain as it starts: at launch, and again after each restart.
         supervisor = Self.coreExecutable().map { executable in
             CoreSupervisor(executable: executable) {
-                PairedBoards.credentials(in: keys) { entry, error in
-                    keysLog.error(
-                        "the key of \(entry.board.description, privacy: .public) was not read: \(String(describing: error), privacy: .public)")
+                do {
+                    return try PairedBoards.credentials(in: keys) { entry, error in
+                        keysLog.error(
+                            "the key of \(entry.board.description, privacy: .public) was left out: \(String(describing: error), privacy: .public)")
+                    }
+                } catch {
+                    keysLog.error("the Keychain did not list the keys, and the core was not handed them: \(String(describing: error), privacy: .public)")
+                    throw error
                 }
             }
         }

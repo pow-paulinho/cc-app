@@ -30,6 +30,9 @@ public struct KeyEntry: Hashable, Sendable, CustomStringConvertible {
     /// The board's address, where its key is revoked.
     public let base: String
 
+    /// The highest place an older key can have: a name past it is one the app never writes.
+    public static let maxGeneration = 1000
+
     public init(board: BoardName, generation: Int = 0, base: String) {
         self.board = board
         self.generation = max(0, generation)
@@ -37,7 +40,8 @@ public struct KeyEntry: Hashable, Sendable, CustomStringConvertible {
     }
 
     /// The name the Keychain item has: `tenant/repo` for the key in use,
-    /// `tenant/repo#previous` for the older one, then `tenant/repo#previous-2` and on.
+    /// `tenant/repo#previous` for the older one, then `tenant/repo#previous-2` and on, to
+    /// `#previous-1000`.
     public var account: String {
         switch generation {
         case 0: "\(board)"
@@ -55,8 +59,8 @@ public struct KeyEntry: Hashable, Sendable, CustomStringConvertible {
             let suffix = parts[1]
             if suffix == "previous" {
                 generation = 1
-            } else if suffix.hasPrefix("previous-"), let number = Int(suffix.dropFirst("previous-".count)), number >= 2,
-                "previous-\(number)" == suffix
+            } else if suffix.hasPrefix("previous-"), let number = Int(suffix.dropFirst("previous-".count)),
+                (2...Self.maxGeneration).contains(number), "previous-\(number)" == suffix
             {
                 generation = number
             } else {

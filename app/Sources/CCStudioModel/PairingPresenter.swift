@@ -152,6 +152,13 @@ public enum PairingPresenter {
         case .invalidBoard(let text):
             return pairing(field: field(error: invalidBoard(text)), actions: [ask("Ask for a code")])
 
+        case .boardLimit(let board):
+            return pairing(
+                notice: .init(
+                    tone: .warning, title: "This Mac holds keys for \(PairingPhase.maxBoards) boards.",
+                    detail: "That is the most CC reads: unpair one in CC's menu, then ask for a code for \(board)."),
+                field: field(), actions: [ask("Ask for a code")])
+
         case .asking:
             return pairing(field: field(enabled: false), actions: [ask("Asking for a code…", busy: true)])
 
@@ -177,8 +184,21 @@ public enum PairingPresenter {
                 ],
                 announcement: "\(board) gave the code \(spoken(code)). Type it in the console.")
 
-        case .paired(let board, let typed, let replaced):
-            var detail = "Its key is in this Mac's Keychain, and CC reads the board with it."
+        case .canceling:
+            // The code is taken back. A poll on its way may still bring the key, which is
+            // then stored and shown: nothing else can be done until the core says.
+            return pairing(
+                field: field(enabled: false),
+                actions: [.init(operation: .cancelPairing, label: "Canceling…", role: .cancel, enabled: true, busy: true)])
+
+        case .storing(let board, _):
+            return pairing(
+                progress: "Storing the key from \(board) in this Mac's Keychain…",
+                actions: [.init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false)],
+                announcement: "Storing the key from \(board) in this Mac's Keychain.")
+
+        case .paired(let board, let typed, let replaced, let unread):
+            var detail = keyKept(unread)
             if typed != board {
                 detail = "The console paired this Mac with \(board), the board it had open, rather than \(typed). " + detail
             }
@@ -188,17 +208,15 @@ public enum PairingPresenter {
                 detail += " The board revoked the \(replaced) older keys this Mac held."
             }
             return pairing(
-                notice: .init(tone: .success, title: "Paired with \(board).", detail: detail),
+                notice: .init(tone: unread == nil ? .success : .warning, title: "Paired with \(board).", detail: detail),
                 actions: [
                     .init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false),
                     .init(operation: .pairAnother, label: "Pair another board", role: .secondary, enabled: true, busy: false),
                 ])
 
-        case .revokingOld(let board, _):
+        case .revokingOld(let board, _, let unread):
             return pairing(
-                notice: .init(
-                    tone: .success, title: "Paired with \(board).",
-                    detail: "Its key is in this Mac's Keychain, and CC reads the board with it."),
+                notice: .init(tone: unread == nil ? .success : .warning, title: "Paired with \(board).", detail: keyKept(unread)),
                 progress: "Revoking the older key this Mac held for \(board)…",
                 actions: [.init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false)])
 
@@ -231,7 +249,9 @@ public enum PairingPresenter {
                     "CC's core stopped while it waited for the key, and anything the board handed it went with it. "
                         + "If the console lists “\(label)” for \(board), revoke it there, then ask for a new code."
                 case .notStored(let message):
-                    "The Keychain did not take the key. \(sentence(message)) The key still opens \(board): \(revoke)"
+                    "This Mac did not keep the key. \(sentence(message)) The key still opens \(board): \(revoke)"
+                case .unconfirmed(let message):
+                    "\(sentence(message)) If the console lists “\(label)” for \(board), revoke it there, then ask for a new code."
                 }
             return pairing(
                 notice: .init(tone: .danger, title: "The key never reached this Mac.", detail: detail),
@@ -261,6 +281,14 @@ public enum PairingPresenter {
         case .unpaired(let board):
             return unpairing(board, done: true)
         }
+    }
+
+    /// Where a paired board's key is: in the Keychain, and with the core, unless the core did
+    /// not take the boards again, in its words.
+    static func keyKept(_ unread: String?) -> String {
+        guard let unread else { return "Its key is in this Mac's Keychain, and CC reads the board with it." }
+        return "Its key is in this Mac's Keychain, and CC's core did not take it: \(sentence(unread)) "
+            + "Quit CC and open it again to read the board."
     }
 
     /// The console's Connect a machine, for a board: `<base>/settings?board=<tenant>/<repo>#connect`.

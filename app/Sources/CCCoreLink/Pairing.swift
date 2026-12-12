@@ -81,7 +81,9 @@ public enum PairWait: CoreMethod {
             case paired
             /// The code expired, or the board does not know it: nothing was made.
             case gone
-            /// The board made the key, and the answer that carried it never arrived.
+            /// The board made the key, and the answer that carried it never arrived. With
+            /// `unconfirmed`, it may have: a poll got no answer the core could read, and the
+            /// pairing then ended before the board said whether it had.
             case lost
             /// Something else ended the pairing: `message` says what.
             case failed
@@ -97,10 +99,12 @@ public enum PairWait: CoreMethod {
         public var key: String?
         /// The board's own words, or the core's, fit to show a person.
         public var message: String?
+        /// True on a `lost` the board never confirmed: it may have made the key.
+        public var unconfirmed: Bool?
 
         public init(
             pairing: String, status: Status, tenant: String? = nil, repo: String? = nil, key: String? = nil,
-            message: String? = nil
+            message: String? = nil, unconfirmed: Bool? = nil
         ) {
             self.pairing = pairing
             self.status = status
@@ -108,6 +112,7 @@ public enum PairWait: CoreMethod {
             self.repo = repo
             self.key = key
             self.message = message
+            self.unconfirmed = unconfirmed
         }
 
         public var description: String {
@@ -122,13 +127,15 @@ public enum PairWait: CoreMethod {
                 self,
                 children: [
                     "pairing": pairing, "status": status.rawValue, "board": "\(tenant ?? "")/\(repo ?? "")",
-                    "key": key == nil ? "none" : "redacted", "message": message ?? "",
+                    "key": key == nil ? "none" : "redacted", "message": message ?? "", "unconfirmed": unconfirmed == true,
                 ])
         }
     }
 }
 
-/// Stop waiting on a pairing still under way. One that ended is left for pair.wait.
+/// Stop a pairing still under way. When a poll is on its way, its answer, which may carry
+/// the key, decides how the pairing ends: the core answers once it has. One that ended any
+/// way but canceled is left for pair.wait.
 public enum PairCancel: CoreMethod {
     public static let name = "pair.cancel"
 
@@ -142,7 +149,8 @@ public enum PairCancel: CoreMethod {
 
     public struct Result: Codable, Sendable, Equatable {
         public var pairing: String
-        /// True when it stopped a pairing still under way.
+        /// True when the pairing ended canceled; false when it ended another way, which
+        /// pair.wait gives.
         public var canceled: Bool
 
         public init(pairing: String, canceled: Bool) {
@@ -216,8 +224,8 @@ extension CoreCalling {
         try await call(PairWait.self, PairWait.Params(pairing: pairing), timeout: timeout)
     }
 
-    /// Stops waiting on a pairing still under way.
-    public func pairCancel(_ pairing: String, timeout: Duration = .seconds(5)) async throws -> PairCancel.Result {
+    /// Stops a pairing still under way. The core waits up to 10 s for a poll on its way.
+    public func pairCancel(_ pairing: String, timeout: Duration = .seconds(15)) async throws -> PairCancel.Result {
         try await call(PairCancel.self, PairCancel.Params(pairing: pairing), timeout: timeout)
     }
 
