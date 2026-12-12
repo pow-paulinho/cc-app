@@ -4,7 +4,8 @@
 # a key the Keychain holds for the app, in each place the check searches: Application
 # Support, Caches, Preferences, the diagnostic reports and the unified log. The check must
 # name each one, in each place, and nothing outside CC for Mac's names, and print no secret.
-# First, with nothing planted, it must print nothing.
+# First, with nothing planted, it must print nothing; then, with folders it cannot read,
+# name each of them and answer 2.
 #
 #   tools/check-no-keys.test.sh
 #
@@ -19,6 +20,7 @@ work="$(mktemp -d)"
 keychain="$work/check-no-keys.keychain-db"
 cleanup() {
   security delete-keychain "$keychain" >/dev/null 2>&1 || true
+  chmod -R u+rwx "$work" 2>/dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -55,9 +57,10 @@ security unlock-keychain -p check-no-keys "$keychain"
 security add-generic-password -s com.commitcycle.mac.machine-key -a planted/board -w "$stored" \
   -T /usr/bin/security "$keychain"
 
+# run_check [library] [system library]: the test's own, unless others are named.
 run_check() {
   set +e
-  CC_CHECK_LIBRARY="$lib" CC_CHECK_SYSTEM_LIBRARY="$sys" CC_CHECK_KEYCHAIN="$keychain" "$check" 15m \
+  CC_CHECK_LIBRARY="${1:-$lib}" CC_CHECK_SYSTEM_LIBRARY="${2:-$sys}" CC_CHECK_KEYCHAIN="$keychain" "$check" 15m \
     >"$work/output" 2>&1
   answer=$?
   set -e
@@ -68,6 +71,32 @@ run_check
 [ "$answer" = 0 ] || fail "with nothing planted, it answered $answer, not 0"
 [ ! -s "$work/output" ] || fail "with nothing planted, it printed something"
 echo "With nothing planted, check-no-keys.sh printed nothing and answered 0."
+
+# Folders it cannot read, each holding a secret it cannot see: a folder inside the app's
+# own, and the Caches and Preferences roots. Each is named, and the answer is 2, never 0.
+# Only a user who is not root is kept out by chmod 000, as on the macOS runner.
+if [ "$(id -u)" = 0 ]; then
+  echo "Run as root, which reads every folder: the check of folders it cannot read was skipped."
+else
+  closed="$work/Closed/Library"
+  mkdir -p "$closed/Application Support/com.commitcycle.mac/Sessions" "$closed/Caches/com.commitcycle.mac" \
+    "$closed/Preferences" "$work/Closed/SystemLibrary"
+  echo '{"window":"pairing"}' >"$closed/Application Support/com.commitcycle.mac/state.json"
+  echo "$key" >"$closed/Application Support/com.commitcycle.mac/Sessions/machine-key.log"
+  echo "$stored" >"$closed/Caches/com.commitcycle.mac/stored-key.db"
+  echo "$token" >"$closed/Preferences/com.commitcycle.mac.plist"
+  chmod 000 "$closed/Application Support/com.commitcycle.mac/Sessions" "$closed/Caches" "$closed/Preferences"
+  run_check "$closed" "$work/Closed/SystemLibrary"
+  chmod -R u+rwx "$work/Closed"
+  [ "$answer" = 2 ] || fail "with three folders it cannot read, it answered $answer, not 2"
+  for secret in "$key" "$token" "$stored"; do
+    if grep -qF -- "$secret" "$work/output"; then fail "it printed a secret"; fi
+  done
+  printf 'check-no-keys: %s\n' "$closed/Application Support/com.commitcycle.mac: could not be read in full" \
+    "$closed/Caches: could not be read" "$closed/Preferences: could not be read" >"$work/expected"
+  cmp -s "$work/expected" "$work/output" || fail "it did not name exactly the three folders it cannot read"
+  echo "With three folders it cannot read, check-no-keys.sh named each and answered 2."
+fi
 
 # Each kind in each place.
 plant() {
