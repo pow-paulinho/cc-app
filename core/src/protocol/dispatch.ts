@@ -77,7 +77,7 @@ export class Core {
       "board.refresh": (params) => this.refreshBoard(params),
       "pair.start": (params, signal) => this.startPairing(params, signal),
       "pair.wait": (params, signal) => this.waitForPairing(params, signal),
-      "pair.cancel": (params) => this.cancelPairing(params),
+      "pair.cancel": (params, signal) => this.cancelPairing(params, signal),
       "pair.revoke": (params, signal) => this.revokeKey(params, signal),
     };
   }
@@ -263,9 +263,9 @@ export class Core {
     return outcome;
   }
 
-  private cancelPairing(params: Record<string, unknown>) {
+  private async cancelPairing(params: Record<string, unknown>, signal: AbortSignal) {
     const id = params.pairing as string;
-    const canceled = this.pairings.cancel(id);
+    const canceled = await this.pairings.cancel(id, signal);
     if (!canceled) throw new Refusal("unknown_pairing", `This core holds no pairing ${id}.`);
     return canceled;
   }
