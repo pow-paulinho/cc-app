@@ -123,7 +123,8 @@ jobs:
     needs: core
     runs-on: macos-26
     # After the first test step, each step runs even when one before it failed, unless the
-    # run was cancelled: one failure does not hide another, and the job still fails.
+    # run was cancelled: one failure does not hide another, and the job still fails. The zip
+    # and its upload come last and run only when every step before them passed.
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -243,18 +244,9 @@ jobs:
           path: capture/
           if-no-files-found: warn
           retention-days: 7
-      - name: Zip the app
-        run: ditto -c -k --keepParent "build/CC for Mac.app" CC-for-Mac.zip
-      - uses: actions/upload-artifact@v7
-        with:
-          path: CC-for-Mac.zip
-          archive: false
-          if-no-files-found: error
-          # The build a person installs comes from main and stays two weeks; a branch's
-          # build is only its check, kept three days.
-          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
-      # Last, in a test process of their own: these tests open windows and bring the app
-      # forward, which nothing else in the job should wait on or share a process with.
+      # In a test process of their own: these tests open windows and bring the app forward,
+      # which nothing else in the job should wait on or share a process with. They come
+      # before the zip, so a build that fails them is never uploaded.
       - name: Test CCForMacUI's windows, keys and pictures
         if: ${{ !cancelled() }}
         shell: bash
@@ -267,6 +259,16 @@ jobs:
           ended=$(grep -cE "Test run with [0-9]+ tests? .*passed" ui-tests.log || true)
           echo "Swift Testing runs started: $started; ended and passed: $ended"
           test "$started" -ge 1 && test "$started" -eq "$ended"
+      - name: Zip the app
+        run: ditto -c -k --keepParent "build/CC for Mac.app" CC-for-Mac.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: CC-for-Mac.zip
+          archive: false
+          if-no-files-found: error
+          # The build a person installs comes from main and stays two weeks; a branch's
+          # build is only its check, kept three days.
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
 
   guards:
     name: The app reaches the network only through its core

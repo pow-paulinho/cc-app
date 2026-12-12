@@ -10,8 +10,8 @@ import os
 /// One at a time: they share the application, its activation policy and its key window. A
 /// class, so that each test's end is marked as its start is.
 @MainActor @Suite(.serialized) final class WindowTests {
-    init() {
-        TestApplication.prepare()
+    init() async {
+        await TestApplication.prepare()
     }
 
     deinit {
@@ -169,11 +169,11 @@ private func sizes(of window: NSWindow) -> String {
 /// main loop is the async `main`'s, and the process exits with status 0 if that loop
 /// returns or AppKit terminates it. So the delegate refuses to terminate; every call that
 /// can stop the loop runs in an activation of its own (``CCScreenRenderer/nested(_:)``);
-/// ``MainLoopHold`` keeps the async `main`'s loop under activations of its own from the
-/// first window test on, for a stop that comes later, from a block on the main queue or
-/// an event; an exit during a window test fails the process; ``MainThreadWatchdog`` ends a
-/// process whose main thread stops answering, with its stack; and CI requires the run's
-/// summary line.
+/// ``MainLoopHold`` keeps the async `main`'s loop under activations of its own from before
+/// the shared application exists, so that no stop, from a block on the main queue or an
+/// event, can end it; an exit during a window test fails the process;
+/// ``MainThreadWatchdog`` ends a process whose main thread stops answering, with its stack;
+/// and CI requires the run's summary line.
 @MainActor
 enum TestApplication {
     private static var prepared = false
@@ -182,18 +182,25 @@ enum TestApplication {
     /// The window test that is running, if one is: named if the process exits during it.
     nonisolated(unsafe) static var running: String?
 
-    /// Makes the shared application and finishes launching it, once, and marks the test
-    /// that runs from now on.
-    static func prepare() {
+    /// Marks the test that runs from now on, and once for the process: makes an exit during
+    /// a window test a failure, starts the watchdog, waits for ``MainLoopHold``, and only then
+    /// makes the shared application and finishes launching it.
+    ///
+    /// The hold comes first because AppKit can stop the main run loop as soon as the
+    /// application exists, and a stop that comes before the hold ends the async `main`'s own
+    /// activation, and the process with it. So it did in one CI run, where the first window
+    /// test brought the app forward before the hold had started.
+    static func prepare() async {
         running = Test.current?.name
         guard !prepared else { return }
         prepared = true
         atexit(reportExitDuringWindowTest)
+        MainThreadWatchdog.start()
+        let isHeld = await MainLoopHold.started()
         let application = NSApplication.shared
         application.delegate = delegate
         application.finishLaunching()
-        MainLoopHold.start()
-        MainThreadWatchdog.start()
+        note("the shared application is made and finishes launching \(isHeld ? "inside the hold" : "without a hold")")
     }
 }
 
@@ -213,10 +220,13 @@ private func reportExitDuringWindowTest() {
 /// A stop of the main run loop ends its innermost activation. In a test process, while the
 /// main actor waits, that is the async `main`'s own, whose end is the process's, with status
 /// 0, and a stop can come then: from a block AppKit puts on the main queue, or from an event
-/// macOS hands on, which that loop runs. From the first window test on, the hold runs the
-/// loop in activations of its own, one after another, until the process exits: the main
-/// queue's blocks run in them, a stop ends one of them, and the next starts. Each stop
-/// taken up this way is logged, with the window test that was running.
+/// macOS hands on, which that loop runs. From before the first window test makes the
+/// shared application, the hold runs the loop in activations of its own, one after another,
+/// until the process exits: the main queue's blocks run in them, a stop ends one of them,
+/// and the next starts. Each stop taken up this way is logged, with the window test that
+/// was running. The first window test waits for the hold in ``started()``: a test that went
+/// on while the hold was only asked for could bring the app forward, and the stop that
+/// follows could end the async `main`'s own activation before the hold began.
 ///
 /// The hold must start in the async `main`'s own activation, between two of the main
 /// queue's blocks. An activation that starts inside one of them, as the tests' own do,
@@ -234,14 +244,46 @@ enum MainLoopHold {
     private static let activation: CFTimeInterval = 1.0e10
     /// How long the check waits for a block on the main queue to run.
     private static let check: CFTimeInterval = 0.5
+    /// How long the window tests wait for the hold before they go on without it.
+    private static let patience: CFTimeInterval = 30
     nonisolated(unsafe) private static var isStarted = false
     /// The activations of the main run loop that began since the hold was asked for and have
     /// not ended. Changed on the main thread only, by the loop's observer.
     nonisolated(unsafe) private static var depth = 0
+    /// Whether the window tests no longer wait: the hold holds the loop, or will not.
+    /// Changed on the main thread only.
+    nonisolated(unsafe) private static var isSettled = false
+    /// Whether the hold holds the loop. Changed on the main thread only.
+    nonisolated(unsafe) private static var isHeld = false
+    /// The window tests that wait for the hold. Changed on the main thread only.
+    nonisolated(unsafe) private static var waiting: [CheckedContinuation<Bool, Never>] = []
+
+    /// Asks for the hold, and returns once it holds the async `main`'s loop, with true, or
+    /// once it is clear that it does not, with false, which the log explains. A test that
+    /// waits here goes on in the hold's first activation, as soon as the hold begins.
+    @MainActor static func started() async -> Bool {
+        if isSettled { return isHeld }
+        return await withCheckedContinuation { continuation in
+            waiting.append(continuation)
+            start()
+        }
+    }
+
+    /// Lets the window tests that wait for the hold go on. Each goes on when the main queue
+    /// next runs its blocks: in the hold's first activation, when the hold is about to begin.
+    private static func settle(held: Bool) {
+        isSettled = true
+        isHeld = held
+        let resumed = waiting
+        waiting = []
+        for continuation in resumed {
+            continuation.resume(returning: held)
+        }
+    }
 
     /// Called by main-actor code, on the main thread. Not isolated to the main actor itself,
     /// so that its closures, which the run loop calls, are not either.
-    static func start() {
+    private static func start() {
         guard !isStarted else { return }
         isStarted = true
         let main = CFRunLoopGetMain()
@@ -254,9 +296,12 @@ enum MainLoopHold {
         var waitIsLogged = false
         let timer = CFRunLoopTimerCreateWithHandler(nil, asked, 0.05, 0, 0) { timer in
             guard depth == 0 else {
-                if !waitIsLogged, CFAbsoluteTimeGetCurrent() - asked > 30 {
+                if !waitIsLogged, CFAbsoluteTimeGetCurrent() - asked > patience {
                     waitIsLogged = true
-                    note("no hold yet, 30 s after it was asked for: \(depth) activations of the loop begun since then have not ended")
+                    note(
+                        "no hold yet, \(Int(patience)) s after it was asked for: \(depth) activations of the loop "
+                            + "begun since then have not ended, and the window tests go on without it")
+                    settle(held: false)
                 }
                 return
             }
@@ -264,8 +309,10 @@ enum MainLoopHold {
             CFRunLoopRemoveObserver(main, observer, .commonModes)
             guard mainQueueRunsHere() else {
                 note("no hold: a block put on the main queue did not run within \(check) s in an activation of the loop started here")
+                settle(held: false)
                 return
             }
+            settle(held: true)
             hold()
         }
         CFRunLoopAddTimer(main, timer, .defaultMode)
