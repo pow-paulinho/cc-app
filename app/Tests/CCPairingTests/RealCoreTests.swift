@@ -201,7 +201,7 @@ import Testing
         try await waitUntil(rig.flow, within: .seconds(20)) { if case .lost = $0 { true } else { false } }
         #expect(
             rig.flow.phase
-                == .lost(website, .notStored("It holds keys for 20 boards, the most CC reads: unpair one in CC's menu first."), label: Self.label))
+                == .lost(website, .notStored("This Mac holds keys for 20 boards, the most CC reads: unpair one in CC's menu first."), label: Self.label))
         #expect(rig.store.values.count == 20 && rig.store.values["pow/website"] == nil)
         // The core reads the 20, and takes them again, as the next launch hands them over.
         #expect(try await rig.supervisor.call(BoardsStatus.self, nil).boards.count == 20)

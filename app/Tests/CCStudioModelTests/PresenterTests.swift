@@ -152,7 +152,7 @@ import Testing
             #expect(unread.title == "Paired with pow/cc-app.")
             #expect(
                 unread.detail
-                    == "Its key is in this Mac's Keychain, and CC's core did not take it: CC's core did not answer in time. Quit CC and open it again to read the board.")
+                    == "Its key is in this Mac's Keychain, but CC does not read the board with it yet: CC's core did not answer in time. Quit CC and open it again.")
         }
     }
 
@@ -191,13 +191,14 @@ import Testing
             let detail = screen(.lost(board, loss, label: label)).notices.first?.detail ?? ""
             #expect(detail.contains("“\(label)”"), "\(loss)")
         }
-        #expect(
-            screen(.lost(board, .notStored("The Keychain refused."), label: label)).notices.first?.detail.hasPrefix(
-                "This Mac did not keep the key. The Keychain refused. The key still opens pow/cc-app:") == true)
+        let notKept = try #require(screen(.lost(board, .notStored("The Keychain refused."), label: label)).notices.first)
+        #expect(notKept.title == "This Mac did not keep the key.")
+        #expect(notKept.detail.hasPrefix("The Keychain refused. The key still opens pow/cc-app:"))
         // The board never said it made a key: the machine is removed if the console lists it.
-        #expect(
-            screen(.lost(board, .unconfirmed(maybeLost), label: label)).notices.first?.detail
-                == "\(maybeLost) If the console lists “\(label)” for pow/cc-app, revoke it there, then ask for a new code.")
+        let maybe = try #require(screen(.lost(board, .unconfirmed(maybeLost), label: label)).notices.first)
+        #expect(maybe.title == "The key may never have reached this Mac.")
+        #expect(maybe.detail == "\(maybeLost) If the console lists “\(label)” for pow/cc-app, revoke it there, then ask for a new code.")
+        #expect(screen(.lost(board, .coreStopped, label: label)).notices.first?.title == "The key never reached this Mac.")
     }
 
     @Test func unpairAsksFirstAndKeepsTheKeyWhenTheBoardDidNotRevokeIt() throws {

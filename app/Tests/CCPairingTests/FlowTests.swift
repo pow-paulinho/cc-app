@@ -502,7 +502,8 @@ import Testing
         try await waitUntil(flow) { if case .lost = $0 { true } else { false } }
         let reason = "The Keychain did not list the keys it holds: The Keychain answered -25308: User interaction is not allowed."
         #expect(flow.phase == .lost(board, .notStored(reason), label: Self.label))
-        #expect(flow.screen.notices.first?.detail.hasPrefix("This Mac did not keep the key. \(reason) The key still opens pow/cc-app:") == true)
+        #expect(flow.screen.notices.first?.title == "This Mac did not keep the key.")
+        #expect(flow.screen.notices.first?.detail.hasPrefix("\(reason) The key still opens pow/cc-app:") == true)
         #expect(store.values == ["pow/cc-app": "ccm_old"])
         #expect(!core.calls.contains("boards.set") && !core.calls.contains { $0.hasPrefix("pair.revoke") })
     }
@@ -602,7 +603,7 @@ import Testing
         core.endWait(paired(key: "ccm_new", board: "pow/website"))
         try await waitUntil(flow) { if case .lost = $0 { true } else { false } }
         let website = BoardName(tenant: "pow", repo: "website")!
-        let reason = "It holds keys for 20 boards, the most CC reads: unpair one in CC's menu first."
+        let reason = "This Mac holds keys for 20 boards, the most CC reads: unpair one in CC's menu first."
         #expect(flow.phase == .lost(website, .notStored(reason), label: Self.label))
         #expect(flow.screen.notices.first?.detail.contains("revoke “\(Self.label)”") == true)
         #expect(store.values.count == 20 && store.values["pow/website"] == nil)
@@ -639,7 +640,9 @@ import Testing
         try await askForCode(flow)
         core.endWait(paired(key: "ccm_new"))
         try await waitUntil(flow) { if case .lost = $0 { true } else { false } }
-        #expect(flow.phase == .lost(board, .notStored("It holds too many older keys for pow/cc-app: unpair the board in CC's menu first."), label: Self.label))
+        #expect(
+            flow.phase
+                == .lost(board, .notStored("This Mac holds too many older keys for pow/cc-app: unpair the board in CC's menu first."), label: Self.label))
         #expect(store.values == ["pow/cc-app": "ccm_current", "pow/cc-app#previous-1000": "ccm_odd"])
     }
 }

@@ -248,7 +248,7 @@ public final class PairingFlow: PairingViewModel {
         }
         // The console may have chosen a board this Mac holds no key for, past the most CC reads.
         if Self.isPastTheLimit(board, entries) {
-            let reason = "It holds keys for \(PairingPhase.maxBoards) boards, the most CC reads: unpair one in CC's menu first."
+            let reason = "This Mac holds keys for \(PairingPhase.maxBoards) boards, the most CC reads: unpair one in CC's menu first."
             phase = .lost(board, .notStored(reason), label: label)
             return
         }
@@ -256,7 +256,7 @@ public final class PairingFlow: PairingViewModel {
         let current = held.first { $0.generation == 0 }
         let place = (held.map(\.generation).max() ?? 0) + 1
         if current != nil, place > KeyEntry.maxGeneration {
-            let reason = "It holds too many older keys for \(board): unpair the board in CC's menu first."
+            let reason = "This Mac holds too many older keys for \(board): unpair the board in CC's menu first."
             phase = .lost(board, .notStored(reason), label: label)
             return
         }

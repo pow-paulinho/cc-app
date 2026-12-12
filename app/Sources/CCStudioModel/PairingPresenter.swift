@@ -249,12 +249,18 @@ public enum PairingPresenter {
                     "CC's core stopped while it waited for the key, and anything the board handed it went with it. "
                         + "If the console lists “\(label)” for \(board), revoke it there, then ask for a new code."
                 case .notStored(let message):
-                    "This Mac did not keep the key. \(sentence(message)) The key still opens \(board): \(revoke)"
+                    "\(sentence(message)) The key still opens \(board): \(revoke)"
                 case .unconfirmed(let message):
                     "\(sentence(message)) If the console lists “\(label)” for \(board), revoke it there, then ask for a new code."
                 }
+            let title =
+                switch loss {
+                case .answerLost, .coreStopped: "The key never reached this Mac."
+                case .notStored: "This Mac did not keep the key."
+                case .unconfirmed: "The key may never have reached this Mac."
+                }
             return pairing(
-                notice: .init(tone: .danger, title: "The key never reached this Mac.", detail: detail),
+                notice: .init(tone: .danger, title: title, detail: detail),
                 actions: [
                     .init(operation: .openConsole, label: "Open Connect a machine", role: .primary, enabled: true, busy: false),
                     ask("Ask for a new code", role: .secondary),
@@ -284,11 +290,11 @@ public enum PairingPresenter {
     }
 
     /// Where a paired board's key is: in the Keychain, and with the core, unless the core did
-    /// not take the boards again, in its words.
+    /// not take the boards again, as its words say.
     static func keyKept(_ unread: String?) -> String {
         guard let unread else { return "Its key is in this Mac's Keychain, and CC reads the board with it." }
-        return "Its key is in this Mac's Keychain, and CC's core did not take it: \(sentence(unread)) "
-            + "Quit CC and open it again to read the board."
+        return "Its key is in this Mac's Keychain, but CC does not read the board with it yet: \(sentence(unread)) "
+            + "Quit CC and open it again."
     }
 
     /// The console's Connect a machine, for a board: `<base>/settings?board=<tenant>/<repo>#connect`.

@@ -80,7 +80,7 @@ public enum KeyLoss: Equatable, Sendable {
     case answerLost(String)
     /// The core stopped while it waited, and whatever it held went with it.
     case coreStopped
-    /// This Mac did not keep the key: why, as a sentence.
+    /// This Mac did not keep the key: why, as a sentence that names this Mac or the Keychain.
     case notStored(String)
     /// The core could not say: a poll went unanswered, and the pairing then ended before the
     /// board said whether it made the key. The core's words.
