@@ -79,7 +79,8 @@ import os
 
         #expect(model.saves == 0)
         await keys.press(.return)
-        #expect(model.saves == 1, "Return did not press Save: \(keys.diagnosis)")
+        _ = await poll(within: .seconds(2)) { model.saves > 0 }
+        #expect(model.saves == 1, "Return did not press Save once: \(model.saves) saves; \(keys.diagnosis)")
     }
 
     @Test func aStateIsDrawnAt2xInSRGBOrRefusedOffA2xDisplay() async throws {

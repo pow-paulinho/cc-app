@@ -183,9 +183,9 @@ virtual display at 2x, with CoreGraphics' `CGVirtualDisplay`, which macOS has bu
 not publish (`app/Sources/VirtualDisplay`). It shows as a second display while
 RenderScreens runs, and goes when it ends. The pictures are live captures because
 `cacheDisplay`, which drew them at first, leaves out what AppKit draws in layers of its
-own and SwiftUI's blur: scroll bars that are always shown were missing from its
-pictures, and shadows were drawn without their blur. macOS asks the first time whether
-the terminal may record the screen.
+own and SwiftUI's blur: the focus ring of the focused field and scroll bars that are
+always shown were missing from its pictures, and shadows were drawn without their
+blur. macOS asks the first time whether the terminal may record the screen.
 
 With `--live <screen> [--state <name>] [--theme light|dark]` it opens one state in its
 window instead and prints the window's number. `tools/render/compare.sh` uses it to put

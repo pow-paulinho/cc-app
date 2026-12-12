@@ -10,8 +10,8 @@ import VirtualDisplay
 // RenderScreens draws every entry of the catalog, in each of its states, in light and in
 // dark, at the screen's minimum size and at 1440x960 points, into 2x sRGB PNGs, and writes
 // index.json beside them. Each picture is the live window, captured with screencapture -l
-// and cut to its content: cacheDisplay, which drew them first, leaves out scroll bars that
-// are always shown and SwiftUI's blur. The windows open on a virtual display of
+// and cut to its content: cacheDisplay, which drew them first, leaves out the focus ring,
+// scroll bars that are always shown and SwiftUI's blur. The windows open on a virtual display of
 // RenderScreens' own at 2x, so that they draw at 2x on any Mac: a window draws at its
 // display's scale, and a CI runner's display is 1x.
 //

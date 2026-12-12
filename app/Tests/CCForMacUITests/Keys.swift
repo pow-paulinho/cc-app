@@ -2,9 +2,11 @@ import AppKit
 import CCForMacUI
 
 /// Presses keys in a window of this process, as AppKit delivers a key a person presses:
-/// each key down and up goes through `NSApp.sendEvent`, to the key window. It reports which
-/// element has focus. It reaches only this process's own windows: nothing here posts an
-/// event to the system, and nothing can reach another app.
+/// each key down and up goes on this app's own event queue, comes off it, and goes through
+/// `NSApp.sendEvent` to the key window, so that it is AppKit's current event while it is
+/// handed on, as a key a person presses is. It reports which element has focus. It reaches
+/// only this process's own windows: nothing here posts an event to the system, and nothing
+/// can reach another app.
 ///
 /// Every call that may stop the main run loop, activating the app, making the window key
 /// and sending an event, runs in an activation of the loop of its own
@@ -32,17 +34,33 @@ struct WindowKeys {
 
     let window: NSWindow
 
-    /// Presses a key, then lets AppKit and SwiftUI answer it.
+    /// Presses a key, then lets AppKit and SwiftUI answer it. Each event goes on the front of
+    /// this app's queue and is taken off it again before `NSApp.sendEvent` hands it on: AppKit
+    /// reads its current event, the one last taken off the queue, as it handles some keys.
     func press(_ key: Key, modifiers: NSEvent.ModifierFlags = []) async {
+        let application = NSApplication.shared
         for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let name = type == .keyDown ? "key down" : "key up"
             guard
                 let event = NSEvent.keyEvent(
                     with: type, location: .zero, modifierFlags: modifiers,
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                     characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false,
                     keyCode: key.code)
-            else { continue }
-            CCScreenRenderer.nested { NSApplication.shared.sendEvent(event) }
+            else {
+                report("AppKit made no \(name) event for \(key)")
+                continue
+            }
+            application.postEvent(event, atStart: true)
+            let mask: NSEvent.EventTypeMask = type == .keyDown ? .keyDown : .keyUp
+            guard
+                let taken = application.nextEvent(
+                    matching: mask, until: Date(timeIntervalSinceNow: 1), inMode: .default, dequeue: true)
+            else {
+                report("the \(name) event for \(key) did not come off the queue")
+                continue
+            }
+            CCScreenRenderer.nested { application.sendEvent(taken) }
         }
         await CCScreenRenderer.settle(for: .milliseconds(300))
     }
@@ -109,7 +127,8 @@ struct WindowKeys {
         let application = NSApplication.shared
         return "active: \(application.isActive), policy: \(application.activationPolicy().name), "
             + "key window: \(application.keyWindow?.title ?? "none"), this window key: \(window.isKeyWindow), "
-            + "visible: \(window.isVisible), focus: \(focus)"
+            + "visible: \(window.isVisible), focus: \(focus), "
+            + "default button: \(window.defaultButtonCell.map { "\"\($0.title)\"" } ?? "none")"
     }
 }
 

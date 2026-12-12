@@ -7,7 +7,7 @@ import SwiftUI
 /// and draws it into pixels with cacheDisplay. Never ImageRenderer, which lays a view out on
 /// its own and draws no AppKit control the way a window does. RenderScreens takes its
 /// pictures from the live windows instead, on a display of its own at 2x: cacheDisplay
-/// leaves out scroll bars that are always shown and SwiftUI's blur.
+/// leaves out the focus ring, scroll bars that are always shown and SwiftUI's blur.
 @MainActor
 public enum CCScreenRenderer {
     /// Opens a screen's window for a picture: its content `size` points, in `theme`, with no
