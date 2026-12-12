@@ -81,8 +81,10 @@ public struct PairingScreen: Equatable, Sendable {
 /// only, so that the words of every state are tested on Linux.
 public enum PairingPresenter {
     public static let pairTitle = "Pair a board"
-    static let pairLede =
-        "This Mac reads a board with a key of its own, which CC keeps in the Keychain. Name the board, and it gives a code to type in the console."
+    /// A page's lede is one sentence of at most 78 characters, the design system's measure:
+    /// the page gives it the window's width, so a longer one would run past the measure in a
+    /// wide window. Every state's lede is held to it.
+    static let pairLede = "This Mac reads a board with a key of its own, which CC keeps in the Keychain."
 
     /// The screen for a phase, with what the person typed, whether a core runs, and the time
     /// now, for the minutes the code has left.
@@ -136,8 +138,8 @@ public enum PairingPresenter {
             return PairingScreen(
                 title: done ? "\(board) is unpaired" : "Unpair \(board)?",
                 lede: done
-                    ? "The board revoked this Mac's key, and the Keychain no longer holds it. Pair the board again to read it here."
-                    : "The board revokes this Mac's key, and CC deletes it from the Keychain. This Mac stops reading \(board) until it is paired again.",
+                    ? "The board revoked this Mac's key, and the Keychain no longer holds it."
+                    : "The board revokes this Mac's key, and CC deletes it from the Keychain.",
                 notices: all, field: nil, code: nil, progress: nil, actions: actions,
                 announcement: all.last.map { "\($0.title) \($0.detail)" }
                     ?? (done ? "\(board) is unpaired. The board revoked this Mac's key." : nil))
@@ -160,11 +162,11 @@ public enum PairingPresenter {
 
         case .waiting(let board, let code, let expiresAt, _, _):
             return pairing(
-                lede: "\(board) gave this code. Type it in the console, and the board hands this Mac a key of its own.",
+                lede: "Type this code in the console, and \(board) hands this Mac a key.",
                 code: .init(
                     code: code, spoken: spoken(code), timeLeft: timeLeft(until: expiresAt, now: now),
                     steps: [
-                        "In the console, open Settings › Connect a machine for \(board).",
+                        "For \(board), open Settings › Connect a machine in the console.",
                         "Choose From an editor, type the code, and press Connect.",
                         "This Mac says Paired as soon as the key is in its Keychain.",
                     ]),

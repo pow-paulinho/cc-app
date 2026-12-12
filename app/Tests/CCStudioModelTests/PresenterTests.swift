@@ -36,6 +36,8 @@ import Testing
         for phase in everyPhase {
             let screen = screen(phase)
             #expect(!screen.title.isEmpty && !screen.lede.isEmpty, "\(phase)")
+            // The lede keeps to the design system's measure, however wide the window.
+            #expect(screen.lede.count <= 78, "\(screen.lede.count) characters: \(screen.lede)")
             #expect(!screen.actions.isEmpty, "\(phase)")
             #expect(screen.actions.filter { $0.role == .primary }.count <= 1, "\(phase)")
             #expect(Set(screen.actions.map(\.operation)).count == screen.actions.count, "\(phase)")

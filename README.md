@@ -219,11 +219,14 @@ minimum size, press Tab and Return in the canary's window, through
 `NSApp.sendEvent`, with a helper that reports which element has focus, and draw a
 state to check its picture, or, on a 1x display, check that the renderer refuses it.
 In the pairing view, with the app's own flow and a core that records what it is
-asked, ⌘V pastes a board's name, Return asks for a code, and Tab moves through the
-view in order. Tab reaches buttons only with keyboard navigation on (System Settings ›
-Keyboard), which CI turns on, with `defaults write -g AppleKeyboardUIMode -int 2`, and
-requires, with `CC_FULL_KEYBOARD_ACCESS=1`; without it, the test says the Tab order
-was not checked.
+asked, ⌘V pastes a board's name, Return asks for a code, Escape takes the code back,
+and Tab moves through the view in order. SwiftUI keeps a proxy view of its own over
+each button it draws, which AppKit cannot name, so the test tells each stop by where
+it lies and names it by what Space does there: asks for a code, opens the console's
+page, or takes the code back. Tab reaches buttons only with keyboard navigation on
+(System Settings › Keyboard), which CI turns on, with
+`defaults write -g AppleKeyboardUIMode -int 2`, and requires, with
+`CC_FULL_KEYBOARD_ACCESS=1`; without it, the test says the Tab order was not checked.
 The first window test waits until the test process's main run loop is held before it
 makes the shared application, so that no stop AppKit makes can end that loop. A test
 process whose run loop ends while a window test runs fails, naming the test, and one

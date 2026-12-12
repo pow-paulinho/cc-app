@@ -10,10 +10,18 @@ import os
 /// The pairing view's keys, pressed with the key helper in a window the controller opens,
 /// with the app's own flow and a core that records what it is asked. In ``WindowTests``,
 /// whose tests run one at a time: each brings the app forward and takes the key window.
+///
+/// SwiftUI draws its buttons itself, and for each puts a proxy view of its own, over the
+/// button, in AppKit's key view loop. AppKit cannot name a proxy, and this process's
+/// accessibility tree holds none of SwiftUI's elements, so a stop Tab reaches is told by
+/// where it lies, and named by what Space does there, as a person using the keyboard
+/// presses it: asks for a code, opens the console's page, or takes the code back.
 extension WindowTests {
     @Test func commandVPastesABoardReturnAsksForACodeAndTabMovesInOrder() async throws {
         let core = RecordingCore()
         let flow = PairingFlow(core: core, store: NoKeys(), base: "https://dash.commitcycle.com", label: { RecordingCore.label })
+        let opened = OpenedPages()
+        flow.openURL = { opened.urls.append($0) }
         let controller = CCWindowController()
         let window = CCScreenRenderer.nested { controller.show(CCPairingPage.screen) { CCPairingView(model: flow) } }
         let pasteboard = PasteboardContents(of: .general)
@@ -39,41 +47,93 @@ extension WindowTests {
         #expect(flow.boardText == "pow/cc-app", "⌘V did not paste the board's name: \(keys.diagnosis)")
         #expect(keys.focus.text == "pow/cc-app", "\(keys.diagnosis)")
 
-        // Tab moves through the view in order: from the field to Ask for a code, and back.
         let everyControl = try fullKeyboardAccess()
         if everyControl {
-            _ = accessibleControls(in: window)
-            await CCScreenRenderer.settle(for: .milliseconds(300))
+            // Tab moves from the field to the one button under it, and back to the field.
             await keys.press(.tab)
-            #expect(control(keys.focus, in: window) == "button: Ask for a code", "\(keys.diagnosis)")
+            let button = stop(keys.focus)
+            #expect(keys.focus.element != "text field" && button != nil, "Tab did not leave the field: \(keys.diagnosis)")
             await keys.press(.tab)
-            #expect(control(keys.focus, in: window) == "text field: pow/cc-app", "\(keys.diagnosis)")
+            #expect(keys.focus.element == "text field" && keys.focus.text == "pow/cc-app", "\(keys.diagnosis)")
+            // That button is Ask for a code: Space there asks the core for one.
+            await keys.press(.tab)
+            #expect(stop(keys.focus) == button, "Tab went elsewhere: \(keys.diagnosis)")
+            await keys.press(.space)
+            _ = await poll(within: .seconds(3)) { flow.screen.code != nil }
+            #expect(core.labels == [RecordingCore.label], "Space on the button did not ask for a code: \(keys.diagnosis)")
+            if core.labels == [RecordingCore.label] { report("Space on the button at \(describe(button)) asked for a code") }
+            // Escape takes the code back, and the field is there to type in again.
+            await keys.press(.escape)
+            _ = await poll(within: .seconds(3)) { flow.screen.field?.isEnabled == true && !core.canceled.isEmpty }
+            #expect(core.canceled == ["pairing-1"], "Escape did not take the code back: \(flow.phase)")
+            #expect(flow.boardText == "pow/cc-app")
         }
 
-        // Return asks for a code: the core is asked once, with this Mac's label, and the
-        // view shows the code the board gave.
-        #expect(core.labels.isEmpty)
+        // Return asks for a code: the core is asked once more, with this Mac's label, and
+        // the view shows the code the board gave.
+        let asked = core.labels.count
         await keys.press(.return)
         _ = await poll(within: .seconds(3)) { flow.screen.code != nil }
-        #expect(core.labels == [RecordingCore.label], "Return did not ask for a code once: \(keys.diagnosis)")
+        #expect(core.labels.count == asked + 1, "Return did not ask for a code once: \(keys.diagnosis)")
+        #expect(core.labels.last == RecordingCore.label)
         #expect(flow.screen.code?.code == RecordingCore.code, "\(flow.phase)")
 
-        // With the code shown, Tab moves between its two buttons, in the order they are
-        // drawn, and reaches each.
+        // With the code shown, Tab moves between its two buttons, and only those, round and
+        // round: Open Connect a machine, drawn first, and Cancel.
         if everyControl {
-            var reached: [String] = []
+            var reached: [CGRect?] = []
             for _ in 0..<4 {
                 await keys.press(.tab)
-                reached.append(control(keys.focus, in: window))
+                reached.append(stop(keys.focus))
             }
-            let buttons = reached.filter { $0.hasPrefix("button: ") }
-            let order = ["button: Open Connect a machine", "button: Cancel"]
-            #expect(Set(buttons) == Set(order), "Tab reached \(reached)")
-            for (from, to) in zip(buttons, buttons.dropFirst()) {
-                #expect(order.firstIndex(of: to) == order.firstIndex(of: from).map { ($0 + 1) % order.count }, "Tab reached \(reached)")
+            report("Tab reached \(reached.map(describe))")
+            let places = Set(reached.compactMap { $0?.minX }).sorted()
+            try #require(places.count == 2 && !reached.contains(nil), "Tab reached \(reached.map(describe)): \(keys.diagnosis)")
+            #expect(zip(reached, reached.dropFirst()).allSatisfy { pair in pair.0 != pair.1 }, "Tab stayed on a button: \(reached.map(describe))")
+
+            // The first, on the left, is Open Connect a machine: Space there asks for the
+            // console's page for the board.
+            await tab(to: places[0], with: keys)
+            await keys.press(.space)
+            _ = await poll(within: .seconds(2)) { !opened.urls.isEmpty }
+            #expect(opened.urls == [flow.consoleURL].compactMap { $0 }, "Space on the left button: \(opened.urls)")
+            #expect(flow.screen.code != nil, "\(flow.phase)")
+            // The second, on the right, is Cancel: Space there takes the code back.
+            await tab(to: places[1], with: keys)
+            await keys.press(.space)
+            _ = await poll(within: .seconds(2)) { core.canceled.count == 2 }
+            #expect(core.canceled == ["pairing-1", "pairing-2"], "Space on the right button: \(flow.phase)")
+            #expect(flow.screen.code == nil, "\(flow.phase)")
+            if core.canceled.count == 2 && opened.urls.count == 1 {
+                report("Space on the left button opened \(opened.urls[0].absoluteString), and on the right one canceled")
             }
         }
     }
+}
+
+/// Where the control that has focus lies in the window. A proxy view of SwiftUI's lies
+/// over the button it stands for.
+@MainActor
+private func stop(_ focus: Focus) -> CGRect? {
+    guard let view = focus.view, view.window != nil else { return nil }
+    return view.convert(view.bounds, to: nil)
+}
+
+private func describe(_ frame: CGRect?) -> String {
+    frame.map { "(\(Int($0.minX)), \(Int($0.minY))) \(Int($0.width))x\(Int($0.height))" } ?? "nothing"
+}
+
+/// Presses Tab until the control that starts at `left` has focus, at most three times.
+@MainActor
+private func tab(to left: CGFloat, with keys: WindowKeys) async {
+    for _ in 0..<3 where stop(keys.focus)?.minX != left {
+        await keys.press(.tab)
+    }
+}
+
+/// A line in the test log, for the run's record of what each key did.
+private func report(_ line: String) {
+    FileHandle.standardError.write(Data("PairingKeys: \(line)\n".utf8))
 }
 
 /// Whether Tab reaches every control, as Full Keyboard Access (Keyboard navigation in
@@ -87,193 +147,58 @@ private func fullKeyboardAccess() throws -> Bool {
         try #require(isOn, "CC_FULL_KEYBOARD_ACCESS is set, and AppKit says Full Keyboard Access is off")
     }
     if !isOn {
-        FileHandle.standardError.write(
-            Data("PairingKeys: Full Keyboard Access is off, so Tab reaches only text: the Tab order was not checked\n".utf8))
+        report("Full Keyboard Access is off, so Tab reaches only text: the Tab order and Space were not checked")
     }
     return isOn
 }
 
-/// What has focus, as "element: words": a text field and its text, or a button and its
-/// words. AppKit names its own controls. SwiftUI draws its buttons itself and puts a proxy
-/// view of its own in AppKit's key view loop for each, which AppKit cannot name: which
-/// button a proxy stands for, accessibility says, as VoiceOver hears it. Each Tab's answer
-/// goes in the log, with the way it was found, or with what each way saw.
+/// The console pages the view asked to open, in order: this test opens none.
 @MainActor
-private func control(_ focus: Focus, in window: NSWindow) -> String {
-    if focus.element == "text field" { return "text field: \(focus.text ?? "")" }
-    if let button = focus.view as? NSButton {
-        let words = [button.title, button.attributedTitle.string, button.accessibilityLabel() ?? ""]
-            .first { !$0.isEmpty } ?? ""
-        return "button: \(words)"
-    }
-    guard let (element, way) = focusedElement(in: window, proxy: focus.view) else {
-        let report = accessibilityReport(window: window, proxy: focus.view)
-        FileHandle.standardError.write(Data("PairingKeys: no way named \(focus); \(report)\n".utf8))
-        return focus.description
-    }
-    let named = "\(element.kind): \(element.words ?? "")"
-    FileHandle.standardError.write(Data("PairingKeys: Tab reached \(named), by \(way)\n".utf8))
-    return named
+final class OpenedPages {
+    var urls: [URL] = []
 }
 
-/// The control with keyboard focus, as accessibility gives it, and the way it was found:
-/// the app's focused element, which VoiceOver asks for; the proxy's; the one control that
-/// says it has focus; or the one control the proxy lies within, ring and all.
-@MainActor
-private func focusedElement(in window: NSWindow, proxy: NSView?) -> (AccessibleElement, String)? {
-    func named(_ element: AccessibleElement?) -> AccessibleElement? {
-        guard let element, element.isControl, element.words != nil else { return nil }
-        return element
-    }
-    if let element = named(AccessibleElement(NSApplication.shared)?.focusedElement) {
-        return (element, "the app's focused element")
-    }
-    if let element = named(proxy.flatMap { AccessibleElement($0) }?.focusedElement) {
-        return (element, "the proxy's focused element")
-    }
-    let controls = accessibleControls(in: window)
-    let focused = controls.filter { $0.isFocused }
-    if focused.count == 1, let element = named(focused[0]) {
-        return (element, "the one control that says it has focus")
-    }
-    if let frame = proxy?.frameOnScreen {
-        let around = controls.filter { $0.frame.insetBy(dx: -8, dy: -8).contains(frame) }
-        if around.count == 1, let element = named(around[0]) {
-            return (element, "the control the proxy lies within")
-        }
-    }
-    return nil
-}
-
-/// What each way saw, for a Tab none of them named.
-@MainActor
-private func accessibilityReport(window: NSWindow, proxy: NSView?) -> String {
-    let controls = accessibleControls(in: window)
-    let proxyLine = proxy.map { view in
-        let ivars = ivarNames(of: type(of: view))
-        return "proxy \(type(of: view)) at \(view.frameOnScreen.map { "\($0)" } ?? "no frame"), "
-            + "an element: \(view.isAccessibilityElement()), its focused element: "
-            + "\(AccessibleElement(view)?.focusedElement?.summary ?? "none"), its ivars: \(ivars)"
-    }
-    return [
-        proxyLine ?? "no proxy",
-        "the app's focused element: \(AccessibleElement(NSApplication.shared)?.focusedElement?.summary ?? "none")",
-        "controls: \(controls.isEmpty ? "none" : controls.map { $0.summary }.joined(separator: "; "))",
-    ].joined(separator: "; ")
-}
-
-/// The buttons and text fields in a window's accessibility tree. Asking for them the first
-/// time is what has SwiftUI build its elements.
-@MainActor
-private func accessibleControls(in window: NSWindow) -> [AccessibleElement] {
-    AccessibleElement(window.contentView)?.descendants.filter { $0.isControl } ?? []
-}
-
-/// The names of a class's instance variables, Swift's stored properties among them.
-private func ivarNames(of type: AnyClass) -> [String] {
-    var count: UInt32 = 0
-    guard let list = class_copyIvarList(type, &count) else { return [] }
-    defer { free(list) }
-    return (0..<Int(count)).compactMap { ivar_getName(list[$0]).map { String(cString: $0) } }
-}
-
-extension NSView {
-    /// The view's frame in screen coordinates, as accessibility gives frames.
-    @MainActor fileprivate var frameOnScreen: NSRect? {
-        guard let window, !bounds.isEmpty else { return nil }
-        return window.convertToScreen(convert(bounds, to: nil))
-    }
-}
-
-/// An element of the accessibility tree, AppKit's or SwiftUI's, read through the getters
-/// every element answers, whichever protocol it declares. Only the main actor reads one.
-private struct AccessibleElement {
-    let object: NSObject
-
-    init?(_ element: Any?) {
-        guard let object = element as? NSObject else { return nil }
-        self.object = object
-    }
-
-    private func value(_ getter: String, key: String? = nil) -> Any? {
-        guard object.responds(to: NSSelectorFromString(getter)) else { return nil }
-        return object.value(forKey: key ?? getter)
-    }
-
-    var role: String? { value("accessibilityRole") as? String }
-    var isControl: Bool { role == NSAccessibility.Role.button.rawValue || role == NSAccessibility.Role.textField.rawValue }
-    var kind: String {
-        switch role ?? "" {
-        case NSAccessibility.Role.button.rawValue: "button"
-        case NSAccessibility.Role.textField.rawValue: "text field"
-        case "": "element"
-        case let other: other
-        }
-    }
-
-    /// What VoiceOver reads of it: its label, its title, or its value.
-    var words: String? {
-        ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"]
-            .compactMap { value($0) as? String }
-            .first { !$0.isEmpty }
-    }
-
-    var isFocused: Bool { value("isAccessibilityFocused", key: "accessibilityFocused") as? Bool ?? false }
-    var frame: NSRect { (value("accessibilityFrame") as? NSValue)?.rectValue ?? .zero }
-    var focusedElement: AccessibleElement? { AccessibleElement(value("accessibilityFocusedUIElement")) }
-
-    /// Every element under it, depth first, as far as a window's tree goes.
-    var descendants: [AccessibleElement] {
-        var found: [AccessibleElement] = []
-        var stack: [(AccessibleElement, Int)] = [(self, 0)]
-        while let (element, depth) = stack.popLast(), found.count < 2000 {
-            let children = (element.value("accessibilityChildren") as? [Any] ?? []).compactMap { AccessibleElement($0) }
-            found += children
-            if depth < 40 { stack += children.reversed().map { ($0, depth + 1) } }
-        }
-        return found
-    }
-
-    var summary: String {
-        "\(type(of: object)) \(kind) \"\(words ?? "")\" at \(frame), focused: \(isFocused)"
-    }
-}
-
-/// A core that gives one code and waits until the test ends, recording the label of each
-/// code it was asked for.
+/// A core that gives a code for each pairing asked for and waits until it is canceled or
+/// the test ends, recording the label each code was asked for with, and each cancel.
 final class RecordingCore: PairingCore {
     static let label = "CC for Mac · Mac15,6 · 2026-12-12"
     static let code = "KX7P-M3QH"
 
     private struct State {
         var labels: [String] = []
+        var canceled: [String] = []
         var ended = false
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     var labels: [String] { state.withLock { $0.labels } }
+    /// The pairings canceled, in order.
+    var canceled: [String] { state.withLock { $0.canceled } }
 
-    /// Ends every wait, as a cancel does, so that no pairing outlives the test.
+    /// Ends every wait, so that no pairing outlives the test.
     func endWaits() {
         state.withLock { $0.ended = true }
     }
 
     func pairStart(base: String, label: String, timeout: Duration) async throws -> PairStart.Result {
-        state.withLock { $0.labels.append(label) }
+        let pairing = state.withLock { state in
+            state.labels.append(label)
+            return "pairing-\(state.labels.count)"
+        }
         let expiry = ISO8601DateFormatter().string(from: Date().addingTimeInterval(600))
-        return PairStart.Result(status: .waiting, pairing: "pairing-1", code: Self.code, expiresAt: expiry)
+        return PairStart.Result(status: .waiting, pairing: pairing, code: Self.code, expiresAt: expiry)
     }
 
     func pairWait(_ pairing: String, timeout: Duration) async throws -> PairWait.Result {
-        while !state.withLock({ $0.ended }) {
+        while !state.withLock({ $0.ended || $0.canceled.contains(pairing) }) {
             try await Task.sleep(for: .milliseconds(50))
         }
         return PairWait.Result(pairing: pairing, status: .canceled)
     }
 
     func pairCancel(_ pairing: String, timeout: Duration) async throws -> PairCancel.Result {
-        endWaits()
+        state.withLock { $0.canceled.append(pairing) }
         return PairCancel.Result(pairing: pairing, canceled: true)
     }
 
