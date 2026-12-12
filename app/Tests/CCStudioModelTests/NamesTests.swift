@@ -38,13 +38,18 @@ import Testing
         #expect(KeyEntry(board: board, base: "https://dash.commitcycle.com").account == "pow/cc-app")
         #expect(KeyEntry(board: board, generation: 1, base: "x").account == "pow/cc-app#previous")
         #expect(KeyEntry(board: board, generation: 2, base: "x").account == "pow/cc-app#previous-2")
-        for generation in 0...4 {
+        for generation in [0, 1, 2, 3, 4, 999, KeyEntry.maxGeneration] {
             let entry = KeyEntry(board: board, generation: generation, base: "https://dash.commitcycle.com")
             #expect(KeyEntry(account: entry.account, base: entry.base) == entry)
         }
     }
 
-    @Test(arguments: ["pow", "pow/cc-app#", "pow/cc-app#previous-1", "pow/cc-app#previous-02", "pow/cc-app#old", "POW/cc-app"])
+    // Past #previous-1000 is a name the app never writes: a place that high would overflow
+    // the next one, after the board handed over a key.
+    @Test(arguments: [
+        "pow", "pow/cc-app#", "pow/cc-app#previous-1", "pow/cc-app#previous-02", "pow/cc-app#old", "POW/cc-app",
+        "pow/cc-app#previous-1001", "pow/cc-app#previous-9223372036854775807", "pow/cc-app#previous-99999999999999999999",
+    ])
     func aNameTheAppNeverWritesIsNoKeyOfItsOwn(_ account: String) {
         #expect(KeyEntry(account: account, base: "https://dash.commitcycle.com") == nil)
     }

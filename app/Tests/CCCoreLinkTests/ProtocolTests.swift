@@ -103,6 +103,18 @@ enum ProtocolFiles {
         #expect("\(paired)".contains("pow/cc-app"))
     }
 
+    /// pair.wait's lost that the board never confirmed carries `unconfirmed`, and decodes.
+    @Test func aLostTheBoardNeverConfirmedDecodesAndSaysSo() throws {
+        let line = Data(
+            #"{"id":21,"result":{"pairing":"p-1","status":"lost","message":"A poll of dash.commitcycle.com got no answer the core could read, so the board may have made a key that never arrived. Then the pairing was canceled.","unconfirmed":true}}"#
+                .utf8)
+        let decode = try #require(CoreMessages.types["pair.wait.result"])
+        let again = try decode(line)
+        #expect(try ProtocolFiles.canonical(again) == ProtocolFiles.canonical(line))
+        let result = try JSONDecoder().decode(CoreResult<PairWait>.self, from: line).result
+        #expect(result.status == .lost && result.unconfirmed == true)
+    }
+
     @Test func aMisshapenAnswerIsReportedWithoutTheKeyItCarries() async throws {
         // An answer with a field this app does not know fails its request, quoting the line, redacted.
         let core = CoreProcess(executable: try Fixtures.fakeCore(#"""

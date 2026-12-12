@@ -7,6 +7,9 @@ public enum PairingPhase: Equatable, Sendable {
     case empty
     /// What the person typed is not a board's name.
     case invalidBoard(String)
+    /// This Mac holds keys in use for as many other boards as CC reads, ``maxBoards``: one
+    /// is to be unpaired before this one is paired.
+    case boardLimit(BoardName)
     /// POST /v1/pair is on its way.
     case asking(BoardName)
     /// The board gave no code: its words, or the core's.
@@ -14,13 +17,22 @@ public enum PairingPhase: Equatable, Sendable {
     /// The code, shown while the core asks the board every 2 seconds whether it was typed.
     /// `label` is what the console will call this Mac.
     case waiting(BoardName, code: String, expiresAt: Date, pairing: String, label: String)
+    /// Cancel was pressed: the core stops asking, and waits for a poll on its way, whose
+    /// answer may carry the key.
+    case canceling(BoardName, code: String, expiresAt: Date, pairing: String, label: String)
+    /// The board handed over the key, for the board the console chose: it goes into the
+    /// Keychain, and the core is handed the boards again.
+    case storing(BoardName, typed: BoardName)
     /// The key is in the Keychain. `typed` is the board the person named, which the
-    /// console may have changed; `replaced`, how many older keys the board revoked.
-    case paired(BoardName, typed: BoardName, replaced: Int)
-    /// The key is in the Keychain, and the older ones are being revoked.
-    case revokingOld(BoardName, typed: BoardName)
+    /// console may have changed; `replaced`, how many older keys the board revoked;
+    /// `unread`, why the core did not take the boards again, when it did not.
+    case paired(BoardName, typed: BoardName, replaced: Int, unread: String? = nil)
+    /// The key is in the Keychain, and the older ones are being revoked. `unread`, as for
+    /// ``paired(_:typed:replaced:unread:)``.
+    case revokingOld(BoardName, typed: BoardName, unread: String? = nil)
     /// The key is in the Keychain, and the board did not revoke the older one: both are kept.
-    case oldKeyLive(BoardName, typed: BoardName, message: String)
+    /// `unread`, as for ``paired(_:typed:replaced:unread:)``.
+    case oldKeyLive(BoardName, typed: BoardName, message: String, unread: String? = nil)
     /// 410: the code expired, or the board does not know it.
     case gone(BoardName, message: String)
     /// The board may have made a key that never reached the Keychain: the machine named
@@ -36,15 +48,29 @@ public enum PairingPhase: Equatable, Sendable {
     /// The board revoked every key, or held none of them open, and the Keychain holds none.
     case unpaired(BoardName)
 
+    /// The most boards CC reads: the core takes at most 20 in boards.set
+    /// (core/src/protocol/messages.ts, MAX_BOARDS).
+    public static let maxBoards = 20
+
     /// The board the phase is about, if it is about one.
     public var board: BoardName? {
         switch self {
         case .empty, .invalidBoard: nil
-        case .asking(let board), .noCode(let board, _), .waiting(let board, _, _, _, _), .paired(let board, _, _),
-            .revokingOld(let board, _), .oldKeyLive(let board, _, _), .gone(let board, _), .lost(let board, _, _),
+        case .boardLimit(let board), .asking(let board), .noCode(let board, _), .waiting(let board, _, _, _, _),
+            .canceling(let board, _, _, _, _), .storing(let board, _), .paired(let board, _, _, _),
+            .revokingOld(let board, _, _), .oldKeyLive(let board, _, _, _), .gone(let board, _), .lost(let board, _, _),
             .failed(let board, _), .confirmUnpair(let board), .unpairing(let board), .unpairFailed(let board, _),
             .unpaired(let board):
             board
+        }
+    }
+
+    /// Whether work is under way that only its own end may leave: asking for a code, waiting
+    /// for it to be typed, canceling, storing the key, revoking keys.
+    public var isUnderWay: Bool {
+        switch self {
+        case .asking, .waiting, .canceling, .storing, .revokingOld, .unpairing: true
+        default: false
         }
     }
 }
@@ -55,8 +81,11 @@ public enum KeyLoss: Equatable, Sendable {
     case answerLost(String)
     /// The core stopped while it waited, and whatever it held went with it.
     case coreStopped
-    /// The Keychain did not take the key.
+    /// This Mac did not keep the key: why, as a sentence that names this Mac or the Keychain.
     case notStored(String)
+    /// The core could not say: a poll went unanswered, and the pairing then ended before the
+    /// board said whether it made the key. The core's words.
+    case unconfirmed(String)
 }
 
 /// Whether the core can be asked anything.

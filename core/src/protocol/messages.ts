@@ -310,7 +310,8 @@ export const results = {
   ),
   "pair.wait": anyOf(
     object({ pairing: pairingId, status: literal("paired"), tenant: boardName, repo: boardName, key: machineKey }),
-    object({ pairing: pairingId, status: str({ values: ["gone", "lost", "failed"] }), message }),
+    object({ pairing: pairingId, status: str({ values: ["gone", "failed"] }), message }),
+    object({ pairing: pairingId, status: literal("lost"), message, unconfirmed: literal(true) }, ["unconfirmed"]),
     object({ pairing: pairingId, status: literal("canceled") }),
   ),
   "pair.cancel": object({ pairing: pairingId, canceled: bool() }),

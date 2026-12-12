@@ -9,7 +9,10 @@ import Foundation
 /// It asks the core for a code, waits for the key, stores it, hands the core the boards
 /// again, and only then says Paired. A board that already had a key keeps the older one
 /// until the board revokes it. Unpair deletes a key only once the board answered 200 or
-/// 401 to its revoke. Foundation only: the app wraps it for SwiftUI.
+/// 401 to its revoke. One piece of work at a time touches the store: while one is under
+/// way (``PairingPhase/isUnderWay``), or while the view shows a key the person still has to
+/// act on, the menu's Pair a board… and Unpair… bring the view forward as it stands.
+/// Foundation only: the app wraps it for SwiftUI.
 @MainActor
 public final class PairingFlow: PairingViewModel {
     public private(set) var phase: PairingPhase = .empty {
@@ -85,7 +88,7 @@ public final class PairingFlow: PairingViewModel {
             boardText = ""
             phase = .empty
         case .revokeOldKeys:
-            if case .oldKeyLive(let board, let typed, _) = phase { revokeOldKeys(of: board, typed: typed) }
+            if case .oldKeyLive(let board, let typed, _, let unread) = phase { revokeOldKeys(of: board, typed: typed, unread: unread) }
         case .unpair:
             switch phase {
             case .confirmUnpair(let board), .unpairFailed(let board, _): unpair(board)
@@ -103,23 +106,25 @@ public final class PairingFlow: PairingViewModel {
         perform(.askForCode)
     }
 
-    /// The menu's Pair a board…: the view as it stands while work is under way, or ready
-    /// for a board's name.
+    /// The menu's Pair a board…: ready for a board's name, unless the view stays as it stands.
     public func showPairing() {
-        switch phase {
-        case .asking, .waiting, .revokingOld, .unpairing: return
-        default: phase = .empty
-        }
+        if !staysAsItStands { phase = .empty }
     }
 
-    /// The menu's Unpair for a board: asks to confirm. A pairing under way is canceled.
+    /// The menu's Unpair for a board: asks to confirm, unless the view stays as it stands.
+    /// The menu brings the view forward either way.
     public func showUnpair(_ board: BoardName) {
+        if !staysAsItStands { phase = .confirmUnpair(board) }
+    }
+
+    /// Whether the menu leaves the view as it stands: while work is under way, a pairing
+    /// included, and while it shows a key the person still has to act on, live in the board
+    /// or lost, which only the view's own buttons take away.
+    private var staysAsItStands: Bool {
         switch phase {
-        case .asking, .revokingOld, .unpairing: return
-        case .waiting(_, _, _, let id, _): cancel(id)
-        default: break
+        case .oldKeyLive, .lost: true
+        default: phase.isUnderWay
         }
-        phase = .confirmUnpair(board)
     }
 
     // MARK: - Pairing
@@ -127,6 +132,18 @@ public final class PairingFlow: PairingViewModel {
     private func askForCode() {
         guard let board = BoardName(boardText) else {
             phase = .invalidBoard(boardText)
+            return
+        }
+        let held: [KeyEntry]
+        do {
+            held = try store.entries()
+        } catch {
+            phase = .noCode(board, message: "The Keychain did not list this Mac's keys: \(CoreMessages.redacted("\(error)"))")
+            return
+        }
+        // A board past the most the core reads would stop it reading any: none is asked for.
+        if Self.isPastTheLimit(board, held) {
+            phase = .boardLimit(board)
             return
         }
         phase = .asking(board)
@@ -178,7 +195,20 @@ public final class PairingFlow: PairingViewModel {
 
     /// Shows how a pairing ended, unless the view moved on to something else meanwhile.
     private func show(_ next: PairingPhase, whileWaitingOn id: String) {
-        if case .waiting(_, _, _, let shown, _) = phase, shown == id { phase = next }
+        switch phase {
+        case .waiting(_, _, _, let shown, _), .canceling(_, _, _, let shown, _):
+            if shown == id { phase = next }
+        default:
+            break
+        }
+    }
+
+    /// Shows that the board may hold a key nobody has, whatever the view moved on to: the
+    /// person has a machine to remove. A pairing's view stays until its end, so this only
+    /// matters if that ever changes; work under way keeps its own view meanwhile.
+    private func showLoss(_ loss: PairingPhase, of id: String) {
+        show(loss, whileWaitingOn: id)
+        if phase != loss, !phase.isUnderWay { phase = loss }
     }
 
     private func ended(_ outcome: PairWait.Result, typed: BoardName, label: String) async {
@@ -195,7 +225,9 @@ public final class PairingFlow: PairingViewModel {
         case .gone:
             show(.gone(typed, message: outcome.message ?? "The board no longer knows this code."), whileWaitingOn: outcome.pairing)
         case .lost:
-            show(.lost(typed, .answerLost(outcome.message ?? ""), label: label), whileWaitingOn: outcome.pairing)
+            let message = outcome.message ?? ""
+            let loss: KeyLoss = outcome.unconfirmed == true ? .unconfirmed(message) : .answerLost(message)
+            showLoss(.lost(typed, loss, label: label), of: outcome.pairing)
         case .failed:
             show(.failed(typed, message: outcome.message ?? "The pairing stopped."), whileWaitingOn: outcome.pairing)
         case .canceled:
@@ -205,14 +237,37 @@ public final class PairingFlow: PairingViewModel {
 
     /// Stores the new key as the one in use, after moving the key it replaces aside as an
     /// older one; hands the core the boards; and only then says Paired, once the older keys
-    /// are revoked or kept.
+    /// are revoked or kept. Nothing else touches the store meanwhile: the view says Storing.
     private func keep(_ key: String, for board: BoardName, typed: BoardName, label: String) async {
-        let held = (try? store.entries())?.filter { $0.board == board } ?? []
+        phase = .storing(board, typed: typed)
+        // A store that cannot say what it holds is not written to: a key in use it did not
+        // list would be overwritten, and never revoked.
+        let entries: [KeyEntry]
+        do {
+            entries = try store.entries()
+        } catch {
+            let reason = "The Keychain did not list the keys it holds: \(CoreMessages.redacted("\(error)"))"
+            phase = .lost(board, .notStored(reason), label: label)
+            return
+        }
+        // The console may have chosen a board this Mac holds no key for, past the most CC reads.
+        if Self.isPastTheLimit(board, entries) {
+            let reason = "This Mac holds keys for \(PairingPhase.maxBoards) boards, the most CC reads: unpair one in CC's menu first."
+            phase = .lost(board, .notStored(reason), label: label)
+            return
+        }
+        let held = entries.filter { $0.board == board }
         let current = held.first { $0.generation == 0 }
+        let place = (held.map(\.generation).max() ?? 0) + 1
+        if current != nil, place > KeyEntry.maxGeneration {
+            let reason = "This Mac holds too many older keys for \(board): unpair the board in CC's menu first."
+            phase = .lost(board, .notStored(reason), label: label)
+            return
+        }
         var moved: KeyEntry?
         do {
             if let current {
-                let older = KeyEntry(board: board, generation: (held.map(\.generation).max() ?? 0) + 1, base: current.base)
+                let older = KeyEntry(board: board, generation: place, base: current.base)
                 try store.rename(current, to: older)
                 moved = older
             }
@@ -225,49 +280,96 @@ public final class PairingFlow: PairingViewModel {
             return
         }
         keysChanged?()
-        _ = try? await pairing.boardsChanged(timeout: .seconds(10))
-        let older = (try? store.entries())?.filter { $0.board == board && $0.generation > 0 } ?? []
+        // The core's refusal, or the store's failure to list, is shown with Paired.
+        var unread: String?
+        do {
+            _ = try await pairing.boardsChanged(timeout: .seconds(10))
+        } catch {
+            unread = CoreTrouble.describe(error)
+        }
+        // The older keys: those the store held, and the one moved aside, as listed above.
+        let older = (held.filter { $0.generation > 0 } + (moved.map { [$0] } ?? [])).sorted { $0.generation < $1.generation }
         if older.isEmpty {
-            phase = .paired(board, typed: typed, replaced: 0)
+            phase = .paired(board, typed: typed, replaced: 0, unread: unread)
         } else {
-            await revoke(older, of: board, typed: typed)
+            await revoke(older, of: board, typed: typed, unread: unread)
         }
     }
 
-    private func revokeOldKeys(of board: BoardName, typed: BoardName) {
-        let older = (try? store.entries())?.filter { $0.board == board && $0.generation > 0 } ?? []
-        Task { await revoke(older, of: board, typed: typed) }
+    /// Whether a key for `board` would be one more board than the core reads: the store
+    /// holds keys in use for that many others.
+    static func isPastTheLimit(_ board: BoardName, _ entries: [KeyEntry]) -> Bool {
+        let inUse = Set(entries.filter { $0.generation == 0 }.map(\.board))
+        return !inUse.contains(board) && inUse.count >= PairingPhase.maxBoards
     }
 
-    private func revoke(_ older: [KeyEntry], of board: BoardName, typed: BoardName) async {
-        phase = .revokingOld(board, typed: typed)
+    /// Revoke the older key, again. `unread` is why the core did not take the boards, when it
+    /// did not: they are handed to it again first, so that it never holds a key the board
+    /// has just revoked.
+    private func revokeOldKeys(of board: BoardName, typed: BoardName, unread: String?) {
+        let entries: [KeyEntry]
+        do {
+            entries = try store.entries()
+        } catch {
+            let message = "The Keychain did not list this Mac's keys, so nothing was revoked: \(CoreMessages.redacted("\(error)"))"
+            phase = .oldKeyLive(board, typed: typed, message: message, unread: unread)
+            return
+        }
+        let older = entries.filter { $0.board == board && $0.generation > 0 }.sorted { $0.generation < $1.generation }
+        phase = .revokingOld(board, typed: typed, unread: unread)
+        Task {
+            var unread = unread
+            if unread != nil {
+                do {
+                    _ = try await pairing.boardsChanged(timeout: .seconds(10))
+                    unread = nil
+                } catch {
+                    unread = CoreTrouble.describe(error)
+                }
+            }
+            await revoke(older, of: board, typed: typed, unread: unread)
+        }
+    }
+
+    private func revoke(_ older: [KeyEntry], of board: BoardName, typed: BoardName, unread: String?) async {
+        phase = .revokingOld(board, typed: typed, unread: unread)
         let failures = await revokeAndDelete(older)
         if let message = failures.first {
-            phase = .oldKeyLive(board, typed: typed, message: message)
+            phase = .oldKeyLive(board, typed: typed, message: message, unread: unread)
         } else {
-            phase = .paired(board, typed: typed, replaced: older.count)
+            phase = .paired(board, typed: typed, replaced: older.count, unread: unread)
         }
     }
 
+    /// Takes the code back. A poll on its way may still bring the key: the core answers once
+    /// its answer has come, and until then Cancel is busy. canceled true ends the pairing
+    /// here; anything else, a key included, comes through the pairing's own wait, and shows.
     private func cancelPairing() {
-        guard case .waiting(_, _, _, let id, _) = phase else { return }
-        cancel(id)
-        phase = .empty
-    }
-
-    /// Stops the core's wait. A key the board already handed over still comes, through
-    /// the pairing's own wait, and is stored.
-    private func cancel(_ id: String) {
+        guard case .waiting(let board, let code, let expiresAt, let id, let label) = phase else { return }
+        phase = .canceling(board, code: code, expiresAt: expiresAt, pairing: id, label: label)
         let core = pairing
-        Task { _ = try? await core.pairCancel(id, timeout: .seconds(5)) }
+        Task {
+            let answer = try? await core.pairCancel(id, timeout: .seconds(15))
+            guard answer?.canceled == true, case .canceling(_, _, _, let shown, _) = phase, shown == id else { return }
+            phase = .empty
+        }
     }
 
     // MARK: - Unpairing
 
     private func unpair(_ board: BoardName) {
+        // A store that cannot say what it holds has nothing revoked: a key it did not list
+        // would stay live, and the view would say unpaired.
+        let held: [KeyEntry]
+        do {
+            held = try store.entries().filter { $0.board == board }.sorted { $0.generation < $1.generation }
+        } catch {
+            let message = "The Keychain did not list this Mac's keys, so nothing was revoked: \(CoreMessages.redacted("\(error)"))"
+            phase = .unpairFailed(board, message: message)
+            return
+        }
         phase = .unpairing(board)
         Task {
-            let held = ((try? store.entries()) ?? []).filter { $0.board == board }.sorted { $0.generation < $1.generation }
             let failures = await revokeAndDelete(held)
             _ = try? await pairing.boardsChanged(timeout: .seconds(10))
             if let message = failures.first {

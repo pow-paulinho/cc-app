@@ -37,7 +37,7 @@ function pairingCore(options: { boards?: Record<string, string>; frozenBoardCloc
   const clock = new TestClock(START);
   const stub = startStubBoard(options.boards ?? {}, { now: options.frozenBoardClock ? () => START : () => clock.now });
   stubs.push(stub);
-  const { runtime, sent, logged, hold } = testRuntime(clock, stub);
+  const { runtime, sent, logged, hold, holdAnswers, reset } = testRuntime(clock, stub);
   const client = new BoardClient(runtime);
   const core = new Core(runtime, client, new Registry(client, runtime), undefined, new Pairings(runtime));
   let id = 0;
@@ -66,6 +66,8 @@ function pairingCore(options: { boards?: Record<string, string>; frozenBoardCloc
     gets,
     logged,
     hold,
+    holdAnswers,
+    reset,
     answers,
     /** Checked by each test at its end: no answer and no log line holds a poll token. */
     done() {
@@ -161,6 +163,19 @@ describe("asking for a code", () => {
     await t.clock.advance(120_000);
     expect(t.sent.map((r) => r.method)).toEqual(["POST"]);
     expect(t.stub.pairings).toHaveLength(0);
+    t.done();
+  });
+
+  test("a POST whose connection is closed under it is reported, and not sent again", async () => {
+    const t = pairingCore();
+    t.reset("/v1/pair", "POST");
+    const host = new URL(t.stub.base).host;
+    expect((await t.call("pair.start", { base: t.stub.base, label: LABEL })).result).toEqual({
+      status: "failed",
+      message: `Could not reach ${host} (TypeError), and nothing was sent again.`,
+    });
+    await t.clock.advance(120_000);
+    expect(t.sent.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /v1/pair"]);
     t.done();
   });
 
@@ -355,6 +370,210 @@ describe("waiting for the key", () => {
     t.done();
   });
 
+  test("a poll that gets no answer within 10 seconds counts as none: the next goes out 2 seconds later, never two at once", async () => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    const release = t.hold("/v1/pair/");
+    const waiting = t.call("pair.wait", { pairing }, 60_000);
+    await t.clock.advance(11_900);
+    // The first poll, at 2 s, is still on its way: no other goes out meanwhile.
+    expect(at(t.gets())).toEqual([2_000]);
+    // At 12 s its 10 seconds are up, and it counts as no answer; the next goes 2 seconds on.
+    await t.clock.advance(2_100);
+    expect(at(t.gets())).toEqual([2_000, 14_000]);
+    // The person types the code, and the board answers that poll within its 10 seconds.
+    t.stub.approve(code, "pow/cc-app");
+    await t.clock.advance(5_000);
+    expect(at(t.gets())).toEqual([2_000, 14_000]);
+    await release();
+    expect((await waiting).result).toEqual({
+      pairing,
+      status: "paired",
+      tenant: "pow",
+      repo: "cc-app",
+      key: t.stub.machines[0]!.key,
+    });
+    // The first poll never reached the board, and the second made the one key.
+    expect(t.stub.machines).toHaveLength(1);
+    await t.clock.advance(60_000);
+    expect(at(t.gets())).toEqual([2_000, 14_000]);
+    t.done();
+  });
+
+  test("pair.cancel while the poll that collects the key is on its way waits for its answer: the key reaches pair.wait", async () => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    t.stub.approve(code, "pow/cc-app");
+    const release = t.holdAnswers("/v1/pair/");
+    const waiting = t.call("pair.wait", { pairing });
+    // The poll at 2 s reaches the board, which makes the key; its answer is on its way.
+    await t.clock.advance(2_000);
+    expect(t.stub.machines).toHaveLength(1);
+    let answered = false;
+    const canceling = t.call("pair.cancel", { pairing }).then((answer) => {
+      answered = true;
+      return answer;
+    });
+    await t.clock.advance(5_000);
+    // pair.cancel waits for that answer, and no other poll goes out.
+    expect(answered).toBe(false);
+    expect(t.gets()).toHaveLength(1);
+    await release();
+    expect((await canceling).result).toEqual({ pairing, canceled: false });
+    expect((await waiting).result).toEqual({
+      pairing,
+      status: "paired",
+      tenant: "pow",
+      repo: "cc-app",
+      key: t.stub.machines[0]!.key,
+    });
+    await t.clock.advance(60_000);
+    expect(t.gets()).toHaveLength(1);
+    expect(t.logged).toContain("pairing: ended paired with pow/cc-app");
+    t.done();
+  });
+
+  test("pair.cancel while that poll is on its way, and its answer is lost: pair.wait answers lost, unconfirmed", async () => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    t.stub.approve(code, "pow/cc-app");
+    t.stub.dropCollect(code);
+    const release = t.holdAnswers("/v1/pair/");
+    const waiting = t.call("pair.wait", { pairing });
+    await t.clock.advance(2_000);
+    const canceling = t.call("pair.cancel", { pairing });
+    await t.clock.advance(1_000);
+    await release();
+    const host = new URL(t.stub.base).host;
+    expect((await canceling).result).toEqual({ pairing, canceled: false });
+    expect((await waiting).result).toEqual({
+      pairing,
+      status: "lost",
+      unconfirmed: true,
+      message: `A poll of ${host} got no answer the core could read, so the board may have made a key that never arrived. Then the pairing was canceled.`,
+    });
+    // The board made the key, and holds it open: the person revokes it in the console.
+    expect(t.stub.opens(t.stub.machines[0]!.key)).toBe("pow/cc-app");
+    await t.clock.advance(60_000);
+    expect(t.gets()).toHaveLength(1);
+    t.done();
+  });
+
+  test("a newer pair.start while an older pairing's poll is on its way: that poll's answer still ends the older one", async () => {
+    const t = pairingCore();
+    const first = await t.start();
+    t.stub.approve(first.code, "pow/cc-app");
+    const release = t.holdAnswers("/v1/pair/");
+    const waiting = t.call("pair.wait", { pairing: first.pairing });
+    await t.clock.advance(2_000);
+    expect(t.stub.machines).toHaveLength(1);
+    const second = await t.start();
+    await release();
+    expect((await waiting).result).toEqual({
+      pairing: first.pairing,
+      status: "paired",
+      tenant: "pow",
+      repo: "cc-app",
+      key: t.stub.machines[0]!.key,
+    });
+    // The newer one is the only one asked about from then on.
+    await t.clock.advance(2_000);
+    const tokens = t.gets().map((r) => r.path);
+    expect(tokens).toEqual([`/v1/pair/${t.stub.pairings[0]!.pollToken}`, `/v1/pair/${t.stub.pairings[1]!.pollToken}`]);
+    expect((await t.call("pair.cancel", { pairing: second.pairing })).result).toEqual({ pairing: second.pairing, canceled: true });
+    t.done();
+  });
+
+  test("an older pairing's outcome waits for its own pair.wait, whatever pair.start comes after", async () => {
+    const t = pairingCore();
+    const host = new URL(t.stub.base).host;
+    const first = await t.start();
+    t.stub.approve(first.code, "pow/cc-app");
+    t.stub.dropCollect(first.code);
+    const release = t.holdAnswers("/v1/pair/");
+    await t.clock.advance(2_000);
+    expect(t.stub.machines).toHaveLength(1);
+    // A second pair.start stops the first while its poll is on its way, and that poll's
+    // answer is lost; a third stops the second, before anyone asked how either ended.
+    const second = await t.start();
+    await release();
+    const third = await t.start();
+    expect((await t.call("pair.wait", { pairing: first.pairing })).result).toEqual({
+      pairing: first.pairing,
+      status: "lost",
+      unconfirmed: true,
+      message: `A poll of ${host} got no answer the core could read, so the board may have made a key that never arrived. Then the pairing was canceled.`,
+    });
+    expect((await t.call("pair.wait", { pairing: second.pairing })).result).toEqual({ pairing: second.pairing, status: "canceled" });
+    // The board made the first one's key, and holds it open: the person revokes it in the console.
+    expect(t.stub.opens(t.stub.machines[0]!.key)).toBe("pow/cc-app");
+    expect(await t.call("pair.wait", { pairing: first.pairing }, 1_000)).toMatchObject({ error: { code: "unknown_pairing" } });
+    expect((await t.call("pair.cancel", { pairing: third.pairing })).result).toEqual({ pairing: third.pairing, canceled: true });
+    t.done();
+  });
+
+  test("pair.cancel after a poll that went unanswered, before the next: lost, unconfirmed; once the board says the code waits, canceled", async () => {
+    const t = pairingCore();
+    const host = new URL(t.stub.base).host;
+    const first = await t.start();
+    t.stub.next("/v1/pair/", { status: 503, body: { error: "down" } }, undefined, "GET");
+    await t.clock.advance(3_000);
+    expect((await t.call("pair.cancel", { pairing: first.pairing })).result).toEqual({ pairing: first.pairing, canceled: false });
+    expect((await t.call("pair.wait", { pairing: first.pairing })).result).toEqual({
+      pairing: first.pairing,
+      status: "lost",
+      unconfirmed: true,
+      message: `A poll of ${host} got no answer the core could read, so the board may have made a key that never arrived. Then the pairing was canceled.`,
+    });
+
+    const second = await t.start();
+    t.stub.next("/v1/pair/", { status: 503, body: { error: "down" } }, undefined, "GET");
+    await t.clock.advance(5_000);
+    // The poll at 4 s found the code still waiting: no key was made.
+    expect((await t.call("pair.cancel", { pairing: second.pairing })).result).toEqual({ pairing: second.pairing, canceled: true });
+    expect((await t.call("pair.wait", { pairing: second.pairing })).result).toEqual({ pairing: second.pairing, status: "canceled" });
+    t.done();
+  });
+
+  test.each([
+    {
+      name: "11 minutes pass",
+      end: async (t: ReturnType<typeof pairingCore>) => {
+        for (let i = 0; i < 400; i++) t.stub.next("/v1/pair/", { status: 503, body: { error: "down" } }, undefined, "GET");
+        await t.clock.advance(PAIRING.pollLimitMs);
+      },
+      then: () => "Then the code expired before the board said whether it had.",
+    },
+    {
+      name: "a sign-in answers the next poll",
+      end: async (t: ReturnType<typeof pairingCore>) => {
+        t.stub.next("/v1/pair/", { status: 200, text: "<!doctype html><title>Sign in</title>", noProtocolHeader: true }, undefined, "GET");
+        await t.clock.advance(2_000);
+      },
+      then: (host: string) => `Then the pairing stopped: ${host} answered with a web page, not the board's API.`,
+    },
+  ])("a lost answer, then $name: lost, unconfirmed, and the key the board made stays live", async ({ end, then }) => {
+    const t = pairingCore();
+    const { pairing, code } = await t.start();
+    t.stub.approve(code, "pow/cc-app");
+    t.stub.dropCollect(code);
+    // The poll at 2 s makes the key, and a proxy's 502 replaces its answer.
+    await t.clock.advance(2_000);
+    expect(t.stub.machines).toHaveLength(1);
+    const waiting = t.call("pair.wait", { pairing }, 60_000);
+    await end(t);
+    const host = new URL(t.stub.base).host;
+    expect((await waiting).result).toEqual({
+      pairing,
+      status: "lost",
+      unconfirmed: true,
+      message: `A poll of ${host} got no answer the core could read, so the board may have made a key that never arrived. ${then(host)}`,
+    });
+    expect(t.stub.opens(t.stub.machines[0]!.key)).toBe("pow/cc-app");
+    expect(t.logged).toContain("pairing: ended lost, unconfirmed");
+    t.done();
+  });
+
   test("pair.cancel stops the poll, and a pair.wait waiting on it answers canceled", async () => {
     const t = pairingCore();
     const { pairing } = await t.start();
@@ -465,6 +684,19 @@ describe("revoking a key", () => {
     t.done();
   });
 
+  test("a DELETE whose connection is closed under it is reported, not sent again, and the key stays live", async () => {
+    const t = pairingCore({ boards: { "pow/cc-app": KEY } });
+    t.reset("/v1/pair", "DELETE");
+    expect((await t.call("pair.revoke", { base: t.stub.base, key: KEY })).result).toEqual({
+      status: "failed",
+      message: `Could not reach ${new URL(t.stub.base).host} (TypeError), and nothing was sent again.`,
+    });
+    await t.clock.advance(120_000);
+    expect(t.sent.map((r) => `${r.method} ${r.path}`)).toEqual(["DELETE /v1/pair"]);
+    expect(t.stub.opens(KEY)).toBe("pow/cc-app");
+    t.done();
+  });
+
   test("a DELETE that gets no answer within 10 seconds is reported, and not sent again", async () => {
     const t = pairingCore({ boards: { "pow/cc-app": KEY } });
     const release = t.hold("/v1/pair");
@@ -487,51 +719,76 @@ const CORE_DIR = join(import.meta.dir, "..", "..");
 const COMPILED = process.env.CC_CORE_BIN;
 const CORE_COMMAND = COMPILED ? [COMPILED] : [process.execPath, "run", join(CORE_DIR, "src/main.ts")];
 
-test(`${COMPILED ? "the compiled core" : "the core run from source"} pairs, hands the key over once, and writes no poll token`, async () => {
-  const stub = startStubBoard({});
-  stubs.push(stub);
+/**
+ * The real core in a process of its own, with HOME, TMPDIR and its working directory new
+ * and empty: `call` sends one request and waits for its answer, and `close` ends its input
+ * and gives back what it wrote, however often it is called.
+ */
+function realCore() {
   const dirs = ["home", "tmp", "work"].map((name) => mkdtempSync(join(tmpdir(), `cc-pairing-${name}-`)));
-  try {
-    const [home, tmp, work] = dirs as [string, string, string];
-    const proc = Bun.spawn(CORE_COMMAND, {
-      cwd: work,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: {
-        PATH: process.env.PATH ?? "/usr/bin:/bin",
-        HOME: home,
-        TMPDIR: tmp,
-        ...(COMPILED ? {} : { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }),
-      },
-    });
-    const stderr = new Response(proc.stderr).text();
-    let stdout = "";
-    const waiting = new Map<number, (answer: Answer) => void>();
-    const reading = (async () => {
-      const decoder = new TextDecoder();
-      let buffer = "";
-      for await (const chunk of proc.stdout) {
-        const text = decoder.decode(chunk, { stream: true });
-        stdout += text;
-        buffer += text;
-        for (let end = buffer.indexOf("\n"); end !== -1; end = buffer.indexOf("\n")) {
-          const answer = JSON.parse(buffer.slice(0, end)) as Answer;
-          buffer = buffer.slice(end + 1);
-          waiting.get(answer.id)?.(answer);
-          waiting.delete(answer.id);
-        }
+  const [home, tmp, work] = dirs as [string, string, string];
+  const proc = Bun.spawn(CORE_COMMAND, {
+    cwd: work,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: home,
+      TMPDIR: tmp,
+      ...(COMPILED ? {} : { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }),
+    },
+  });
+  const stderr = new Response(proc.stderr).text();
+  let stdout = "";
+  const waiting = new Map<number, (answer: Answer) => void>();
+  const reading = (async () => {
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for await (const chunk of proc.stdout) {
+      const text = decoder.decode(chunk, { stream: true });
+      stdout += text;
+      buffer += text;
+      for (let end = buffer.indexOf("\n"); end !== -1; end = buffer.indexOf("\n")) {
+        const answer = JSON.parse(buffer.slice(0, end)) as Answer;
+        buffer = buffer.slice(end + 1);
+        waiting.get(answer.id)?.(answer);
+        waiting.delete(answer.id);
       }
-    })();
-    let next = 0;
-    const call = (method: string, params: unknown, timeout_ms = 15_000) =>
+    }
+  })();
+  let next = 0;
+  let closed: Promise<{ stdout: string; log: string; exitCode: number | null }> | undefined;
+  return {
+    call: (method: string, params: unknown, timeout_ms = 15_000) =>
       new Promise<Answer>((resolve) => {
         const id = ++next;
         waiting.set(id, resolve);
         proc.stdin.write(`${JSON.stringify({ id, method, params, timeout_ms })}\n`);
         void proc.stdin.flush();
-      });
+      }),
+    close() {
+      closed ??= (async () => {
+        try {
+          await proc.stdin.end();
+          await proc.exited;
+          await reading;
+          return { stdout, log: await stderr, exitCode: proc.exitCode };
+        } finally {
+          for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+        }
+      })();
+      return closed;
+    },
+  };
+}
 
+test(`${COMPILED ? "the compiled core" : "the core run from source"} pairs, hands the key over once, and writes no poll token`, async () => {
+  const stub = startStubBoard({});
+  stubs.push(stub);
+  const core = realCore();
+  const call = core.call;
+  try {
     expect((await call("boards.set", { boards: [] })).result).toEqual({ boards: [] });
     const started = (await call("pair.start", { base: stub.base, label: LABEL })).result;
     expect(started.status).toBe("waiting");
@@ -541,10 +798,7 @@ test(`${COMPILED ? "the compiled core" : "the core run from source"} pairs, hand
     expect(paired).toEqual({ pairing: started.pairing, status: "paired", tenant: "pow", repo: "cc-app", key });
     expect((await call("pair.revoke", { base: stub.base, key })).result.status).toBe("revoked");
 
-    await proc.stdin.end();
-    await proc.exited;
-    await reading;
-    const log = await stderr;
+    const { stdout, log, exitCode } = await core.close();
     const token = stub.pairings[0]?.pollToken ?? "";
     // The key is on stdout once, in the answer that hands it over; the poll token never.
     expect(stdout.split(key)).toHaveLength(2);
@@ -554,10 +808,86 @@ test(`${COMPILED ? "the compiled core" : "the core run from source"} pairs, hand
     expect(log).not.toContain(token);
     expect(log).not.toMatch(/(ccm|pair)_[0-9a-f]{8,}/);
     expect(log).toContain("pairing: ended paired with pow/cc-app");
-    expect(proc.exitCode).toBe(0);
+    expect(exitCode).toBe(0);
     everySent.push(...stub.requests);
   } finally {
-    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    await core.close();
+  }
+}, 20_000);
+
+/**
+ * A board on this machine's loopback that answers one request on each connection, and
+ * reads the next one that comes on that connection and then closes it without an answer,
+ * as a board's edge closes a connection it holds idle just as a request is written. Bun
+ * sends a GET, a PUT or a DELETE again on its own when that happens to a pooled connection.
+ */
+async function closingBoard() {
+  const { createServer } = await import("node:net");
+  const seen: string[] = [];
+  const sockets = new Set<import("node:net").Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    let answered = 0;
+    let buffer = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("latin1");
+      for (let end = buffer.indexOf("\r\n\r\n"); end !== -1; end = buffer.indexOf("\r\n\r\n")) {
+        const head = buffer.slice(0, end);
+        const length = Number(/content-length:\s*(\d+)/i.exec(head)?.[1] ?? 0);
+        if (buffer.length < end + 4 + length) return;
+        buffer = buffer.slice(end + 4 + length);
+        const line = head.split("\r\n")[0] ?? "";
+        seen.push(line.replace(/ HTTP\/1\.1$/, ""));
+        if (answered++ > 0) {
+          socket.destroy();
+          return;
+        }
+        const [status, body] = line.startsWith("DELETE ")
+          ? ["200 OK", '{"ok":true,"tenant":"pow","repo":"cc-app","label":"CC for Mac"}']
+          : line.startsWith("POST ")
+            ? ["503 Service Unavailable", '{"error":"down"}']
+            : ["200 OK", '{"ok":true,"protocol":1,"min_protocol":1}'];
+        socket.write(
+          `HTTP/1.1 ${status}\r\ncontent-type: application/json\r\ncc-protocol: 1\r\ncontent-length: ${body.length}\r\nconnection: keep-alive\r\n\r\n${body}`,
+        );
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const port = (server.address() as import("node:net").AddressInfo).port;
+  return {
+    base: `http://127.0.0.1:${port}`,
+    seen,
+    stop() {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    },
+  };
+}
+
+test(`${COMPILED ? "the compiled core" : "the core run from source"} sends pair.revoke's DELETE and pair.start's POST once, on a board that closes a connection it held`, async () => {
+  const board = await closingBoard();
+  const core = realCore();
+  try {
+    expect((await core.call("boards.set", { boards: [] })).result).toEqual({ boards: [] });
+    // A GET leaves a connection to the board in the pool.
+    expect((await core.call("service.health", { base: board.base })).result?.status).toBe("ok");
+    expect((await core.call("pair.revoke", { base: board.base, key: KEY })).result).toEqual({
+      status: "revoked",
+      tenant: "pow",
+      repo: "cc-app",
+    });
+    expect((await core.call("pair.start", { base: board.base, label: LABEL })).result).toEqual({
+      status: "failed",
+      message: `${new URL(board.base).host} answered 503, and nothing was sent again.`,
+    });
+    expect(board.seen.filter((line) => line !== "GET /health")).toEqual(["DELETE /v1/pair", "POST /v1/pair"]);
+    expect((await core.close()).exitCode).toBe(0);
+  } finally {
+    await core.close();
+    board.stop();
   }
 }, 20_000);
 

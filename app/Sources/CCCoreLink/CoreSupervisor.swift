@@ -55,7 +55,7 @@ public actor CoreSupervisor {
     public private(set) var state: State = .notStarted
 
     private let policy: Policy
-    private let boards: @Sendable () async -> [BoardCredential]
+    private let boards: @Sendable () async throws -> [BoardCredential]
     private let now: @Sendable () -> ContinuousClock.Instant
     private let makeCore: @Sendable () -> CoreProcess
     private let publish: AsyncStream<State>.Continuation
@@ -69,10 +69,12 @@ public actor CoreSupervisor {
 
     /// A supervisor for the core at `executable`, which starts with the app's environment
     /// filtered by ``CoreEnvironment``. `boards` gives every paired board, with its key,
-    /// each time a core starts: the keys stay where they live until then.
+    /// each time a core starts: the keys stay where they live until then. It throws when it
+    /// cannot list them: a core that starts then holds none, and ``boardsChanged(timeout:)``
+    /// hands over nothing.
     public init(
         executable: URL, policy: Policy = Policy(),
-        boards: @escaping @Sendable () async -> [BoardCredential]
+        boards: @escaping @Sendable () async throws -> [BoardCredential]
     ) {
         self.init(policy: policy, boards: boards, now: { ContinuousClock.now }) {
             CoreProcess(executable: executable)
@@ -81,7 +83,7 @@ public actor CoreSupervisor {
 
     /// Tests choose the core to start and the clock that counts restarts.
     init(
-        policy: Policy, boards: @escaping @Sendable () async -> [BoardCredential],
+        policy: Policy, boards: @escaping @Sendable () async throws -> [BoardCredential],
         now: @escaping @Sendable () -> ContinuousClock.Instant,
         makeCore: @escaping @Sendable () -> CoreProcess
     ) {
@@ -121,9 +123,10 @@ public actor CoreSupervisor {
         return try await core.call(method, params, timeout: max(left, .milliseconds(100)))
     }
 
-    /// Hands the core the boards again, after one is paired or removed.
+    /// Hands the core the boards again, after one is paired or removed. When they cannot be
+    /// listed, throws that error and sends nothing: the core keeps the boards it holds.
     public func boardsChanged(timeout: Duration = .seconds(10)) async throws -> [BoardState] {
-        let list = await boards()
+        let list = try await boards()
         return try await call(BoardsSet.self, BoardsSet.Params(boards: list), timeout: timeout).boards
     }
 
@@ -168,8 +171,10 @@ public actor CoreSupervisor {
     /// for its exit to start the next.
     private func handshake(_ core: CoreProcess) async {
         // boards.set first; its answer is read only once hello has shown the core speaks
-        // this app's protocol, so a core from another build fails for that reason.
-        let list = await boards()
+        // this app's protocol, so a core from another build fails for that reason. Boards
+        // that cannot be listed are none: the core must hold boards before anything else,
+        // and `boards` says why it has none.
+        let list = (try? await boards()) ?? []
         let held: Result<BoardsSet.Result, any Error>
         do {
             held = .success(

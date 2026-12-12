@@ -10,8 +10,13 @@
 //
 // POST and DELETE are never sent again on their own: they share the board's door, ten a
 // minute per address, with the console's sign-in (routes.ts:383-401). An answer that does
-// not come is reported, and the person presses again. Only the poll repeats, and an
-// answer it misses is no loss: the next poll asks again.
+// not come is reported, and the person presses again. Each goes out on a connection of its
+// own: Bun sends a request again by itself when the pooled connection it went out on dies
+// once it is written, and it does so for DELETE. Only the poll repeats, and an answer it
+// misses is no loss: the next poll asks again, and the board's 410 says if it made the key.
+//
+// A poll's GET is never cut short but by the core's exit: its answer may carry the key, so
+// a pairing stopped while one is on its way ends with that answer.
 //
 // The poll token never leaves this module: no answer carries it, and no log line. The
 // key leaves it once, in the pair.wait answer that ends the pairing; until that answer
@@ -55,8 +60,12 @@ export type Outcome =
   | { status: "paired"; tenant: string; repo: string; key: string }
   /** 410: the code expired, or the board does not know it. Nothing was made. */
   | { status: "gone"; message: string }
-  /** 410 "already collected": the board made a key for this pairing, and its answer never arrived. */
-  | { status: "lost"; message: string }
+  /**
+   * 410 "already collected": the board made a key for this pairing, and its answer never
+   * arrived. `unconfirmed` when the board never said so: a poll went unanswered, and the
+   * pairing then ended another way before the board said whether it made the key.
+   */
+  | { status: "lost"; message: string; unconfirmed?: true }
   /** The board answered in a way that ends the pairing, or stopped answering. */
   | { status: "failed"; message: string }
   /** pair.cancel, or a newer pair.start, ended it. */
@@ -77,11 +86,23 @@ type Pairing = {
   /** On the monotonic clock: when the core stops asking on its own. */
   deadline: number;
   outcome: Outcome | null;
-  /** Each pair.wait waiting for the outcome. */
+  /** Each pair.wait, and each pair.cancel, waiting for the outcome. */
   waiters: Set<() => void>;
-  /** Stops the poll. */
+  /** Stops the poll between its requests, and the request on its way only when the core exits. */
   controller: AbortController;
+  /** A poll's GET is on its way: its answer may carry the key. */
+  collecting: boolean;
+  /** pair.cancel, or a newer pair.start, stopped it while a GET was on its way: no poll follows. */
+  stopping: boolean;
+  /**
+   * A poll got no answer, a 5xx or an answer the core could not read, and the board has not
+   * said since that the code is waiting: it may have made the key, and its answer been lost.
+   */
+  unanswered: boolean;
 };
+
+/** What one poll learned. */
+type Step = Outcome | "pending" | "unanswered" | "slow_down";
 
 /** An answer read whole, its body parsed when it is JSON. */
 type Answer = { response: Response; body: unknown };
@@ -95,7 +116,7 @@ export class Pairings {
   /**
    * POST /v1/pair: asks the board at `base` for a code, and starts asking every 2 seconds
    * whether the person typed it. The core waits on one code at a time: a pairing still
-   * under way is canceled. Sent once, whatever happens.
+   * under way is stopped, as pair.cancel stops it. Sent once, whatever happens.
    */
   async start(base: string, label: string, signal: AbortSignal): Promise<StartResult> {
     const host = new URL(base).host;
@@ -127,9 +148,10 @@ export class Pairings {
     // nothing is held. The code expires unused, and no key is made for it.
     if (signal.aborted) throw abortError();
 
+    // A pairing still under way is stopped. One that ended, however it ended, waits for its
+    // own pair.wait: a lost one names a machine the person is to remove.
     for (const pairing of this.held.values()) {
-      if (pairing.outcome === null) this.end(pairing, { status: "canceled" });
-      else if (pairing.outcome.status !== "paired") this.held.delete(pairing.id);
+      if (pairing.outcome === null) this.halt(pairing);
     }
     const pairing: Pairing = {
       id: crypto.randomUUID(),
@@ -139,6 +161,9 @@ export class Pairings {
       outcome: null,
       waiters: new Set(),
       controller: new AbortController(),
+      collecting: false,
+      stopping: false,
+      unanswered: false,
     };
     this.held.set(pairing.id, pairing);
     this.runtime.log(`pairing: ${host} gave a code`);
@@ -155,24 +180,7 @@ export class Pairings {
   async wait(id: string, signal: AbortSignal): Promise<({ pairing: string } & Outcome) | null> {
     const pairing = this.held.get(id);
     if (!pairing) return null;
-    if (pairing.outcome === null) {
-      await new Promise<void>((resolve, reject) => {
-        if (signal.aborted) {
-          reject(abortError());
-          return;
-        }
-        const onAbort = () => {
-          pairing.waiters.delete(ended);
-          reject(abortError());
-        };
-        const ended = () => {
-          signal.removeEventListener("abort", onAbort);
-          resolve();
-        };
-        pairing.waiters.add(ended);
-        signal.addEventListener("abort", onAbort, { once: true });
-      });
-    }
+    await this.ended(pairing, signal);
     // The request's time ran out as the pairing ended: its answer is a timeout, so it
     // takes nothing, and the next pair.wait gets the outcome. Nothing runs between this
     // check and the answer: the request's deadline is a timer, which waits its turn.
@@ -183,16 +191,20 @@ export class Pairings {
   }
 
   /**
-   * Stops asking about a pairing that has not ended: its outcome is canceled. One that
-   * ended stays for pair.wait to take, so a key the board already handed over is never
-   * dropped. Null when the core holds no such pairing.
+   * Stops asking about a pairing that has not ended. With no poll on its way, it ends at
+   * once: canceled, or lost when a poll went unanswered since the board last said the code
+   * was waiting. With a poll on its way, whose answer may carry the key, no other follows
+   * it, and that answer decides: pair.cancel answers once it has, within the 10 seconds a
+   * request may take. `canceled` is whether the pairing ended canceled. One that ended any
+   * other way, before or now, stays for pair.wait to take, so a key the board handed over is
+   * never dropped. Null when the core holds no such pairing.
    */
-  cancel(id: string): { pairing: string; canceled: boolean } | null {
+  async cancel(id: string, signal: AbortSignal): Promise<{ pairing: string; canceled: boolean } | null> {
     const pairing = this.held.get(id);
     if (!pairing) return null;
-    if (pairing.outcome !== null) return { pairing: id, canceled: false };
-    this.end(pairing, { status: "canceled" });
-    return { pairing: id, canceled: true };
+    this.halt(pairing);
+    await this.ended(pairing, signal);
+    return { pairing: id, canceled: pairing.outcome?.status === "canceled" };
   }
 
   /** DELETE /v1/pair with the key: the board revokes it. Sent once, whatever happens. */
@@ -233,9 +245,64 @@ export class Pairings {
     pairing.outcome = outcome;
     pairing.controller.abort();
     const board = outcome.status === "paired" ? ` with ${outcome.tenant}/${outcome.repo}` : "";
-    this.runtime.log(`pairing: ended ${outcome.status}${board}`);
+    const unconfirmed = outcome.status === "lost" && outcome.unconfirmed ? ", unconfirmed" : "";
+    this.runtime.log(`pairing: ended ${outcome.status}${board}${unconfirmed}`);
     for (const waiter of pairing.waiters) waiter();
     pairing.waiters.clear();
+  }
+
+  /** Resolves once the pairing has ended; rejects with an AbortError when `signal` aborts first. */
+  private ended(pairing: Pairing, signal: AbortSignal): Promise<void> {
+    if (pairing.outcome !== null) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(abortError());
+        return;
+      }
+      const onAbort = () => {
+        pairing.waiters.delete(ended);
+        reject(abortError());
+      };
+      const ended = () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      pairing.waiters.add(ended);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  /**
+   * Stops a pairing under way, for pair.cancel or a newer pair.start: at once when no GET
+   * is on its way, and otherwise once its answer has come, which decides how it ends.
+   */
+  private halt(pairing: Pairing): void {
+    if (pairing.outcome !== null) return;
+    if (pairing.collecting) {
+      pairing.stopping = true;
+      return;
+    }
+    this.end(pairing, this.stopped(pairing));
+  }
+
+  /** How a pairing stopped by the person ends: canceled, unless the board may have made the key. */
+  private stopped(pairing: Pairing): Outcome {
+    return this.unconfirmed(pairing, "Then the pairing was canceled.") ?? { status: "canceled" };
+  }
+
+  /**
+   * Lost, unconfirmed, for a pairing that ends while the board may have made the key: a
+   * poll went unanswered, and the board has not said since that the code was waiting. Null
+   * when no poll did.
+   */
+  private unconfirmed(pairing: Pairing, then: string): Outcome | null {
+    if (!pairing.unanswered) return null;
+    const host = new URL(pairing.base).host;
+    return {
+      status: "lost",
+      unconfirmed: true,
+      message: cut(`A poll of ${host} got no answer the core could read, so the board may have made a key that never arrived. ${then}`, 500),
+    };
   }
 
   /** Asks the board every 2 seconds until it answers with the key, or with a reason to stop. */
@@ -247,21 +314,36 @@ export class Pairings {
       for (;;) {
         await this.runtime.sleep(wait, signal);
         if (this.runtime.monotonic() >= pairing.deadline) {
-          this.end(pairing, {
-            status: "failed",
-            message: `${host} did not hand over a key before the code expired: ask for a new code.`,
-          });
+          this.end(
+            pairing,
+            this.unconfirmed(pairing, "Then the code expired before the board said whether it had.") ?? {
+              status: "failed",
+              message: `${host} did not hand over a key before the code expired: ask for a new code.`,
+            },
+          );
           return;
         }
-        const step = await this.collect(pairing, host, signal);
-        if (step === "again") {
-          wait = PAIRING.pollMs;
-        } else if (step === "slow_down") {
-          wait = PAIRING.slowDownMs;
-        } else {
-          this.end(pairing, step);
+        // Nothing stops this GET but the core's exit: pair.cancel and a newer pair.start
+        // wait for its answer, which may carry the key.
+        pairing.collecting = true;
+        let step: Step;
+        try {
+          step = await this.collect(pairing, host, signal);
+        } finally {
+          pairing.collecting = false;
+        }
+        if (step === "pending") pairing.unanswered = false;
+        if (step === "unanswered") pairing.unanswered = true;
+        if (typeof step === "object") {
+          const failed = step.status === "failed" ? this.unconfirmed(pairing, `Then the pairing stopped: ${step.message}`) : null;
+          this.end(pairing, failed ?? step);
           return;
         }
+        if (pairing.stopping) {
+          this.end(pairing, this.stopped(pairing));
+          return;
+        }
+        wait = step === "slow_down" ? PAIRING.slowDownMs : PAIRING.pollMs;
       }
     } catch {
       // Aborted: the pairing ended, or the core is exiting.
@@ -269,18 +351,19 @@ export class Pairings {
   }
 
   /** One GET /v1/pair/<poll token>, and what it decides. */
-  private async collect(pairing: Pairing, host: string, signal: AbortSignal): Promise<Outcome | "again" | "slow_down"> {
+  private async collect(pairing: Pairing, host: string, signal: AbortSignal): Promise<Step> {
     const sent = await this.send(`${pairing.base}/v1/pair/${pairing.token}`, signal, { method: "GET" });
     // No answer, or a 5xx: the board may have made the key and the answer been lost on
     // the way. The next poll asks again, and the board's 410 says so if it was.
-    if ("message" in sent) return "again";
+    if ("message" in sent) return "unanswered";
     const { response, body } = sent;
-    if (response.status >= 500) return "again";
+    if (response.status >= 500) return "unanswered";
     const perimeter = outsidePerimeter(response, host);
     if (perimeter) return { status: "failed", message: perimeter.message };
     const answer = body as Record<string, unknown> | null;
     if (response.status >= 200 && response.status < 300) {
-      if (answer?.ok === true && answer.pending === true) return "again";
+      // The code is still waiting: the board has made no key for it yet (pairing.ts:163-167).
+      if (answer?.ok === true && answer.pending === true) return "pending";
       const { token, tenant, repo } = answer ?? {};
       if (
         answer?.ok === true &&
@@ -295,7 +378,7 @@ export class Pairings {
       }
       // An answer this core cannot read may have held the key: the board has then
       // marked the pairing collected, and the next poll's 410 says so.
-      return "again";
+      return "unanswered";
     }
     if (response.status === 410) {
       const message = boardMessage(body) ?? "The board no longer knows this code.";
@@ -343,6 +426,9 @@ export class Pairings {
           body: init.body,
           redirect: "manual",
           signal: controller.signal,
+          // POST and DELETE on a connection of their own, which is not kept: on a pooled
+          // one that dies once the request is written, Bun sends a DELETE again by itself.
+          ...(init.method === "GET" ? {} : { keepalive: false }),
         });
       } catch (error) {
         if (signal.aborted) throw abortError();

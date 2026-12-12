@@ -285,6 +285,14 @@ and offers a new code. When its 410 says the pairing was already collected, the 
 made a key whose answer never reached this Mac: the view says so, names the machine to
 revoke in the console, and offers a new code.
 
+**Cancel** takes the code back. If a poll is on its way, whose answer may carry the key,
+Cancel stays busy until that answer comes: a key it brings is stored and shown, and a key
+it may have lost is reported with the machine to remove. While a pairing or an unpairing
+is under way, and while the view says an older key still opens a board or a key never
+reached this Mac, **Pair a board…** and **Unpair…** bring the view forward as it stands:
+only its own buttons, **Pair another board** among them, take such a notice away. The
+core reads at most 20 boards, so a 21st is refused before the board is asked for a code.
+
 **Each new build asks for each key once.** The app is signed ad hoc, so to the
 Keychain each new build is another app: the first time a new build reads a board's
 key, at launch, macOS asks whether CC for Mac may use it. Type your login password and
@@ -305,8 +313,10 @@ and the last day of the unified log (`log show` over the processes `CCForMac` an
 three days), for `ccm_` or `pair_` and 32 hexadecimal digits, and for the value of
 each key the Keychain holds for the app. It reads each value with
 `security find-generic-password -w` into its own memory and hands it to `grep` through
-a pipe, never printing it: macOS asks once per key whether `security` may read it, and
-**Allow** is enough. It names each place and what it found there, never the secret. On
+a pipe, never printing it: macOS asks once per key whether `security` may read it.
+Choose **Allow**, never **Always Allow**, which puts `security` on the key's access list:
+any program you run could then read the key through it without asking. It names each
+place and what it found there, and each folder it could not read, never the secret. On
 a macOS runner, CI plants each kind in each place and checks that it names each one:
 `tools/check-no-keys.test.sh`.
 

@@ -129,25 +129,42 @@ scan_text() {
   done
 }
 
-# Every file in a folder that is the app's or the core's by its name, at the top of `root`.
+# Every file in a folder that is the app's or the core's by its name, at the top of `root`,
+# each NUL-terminated. A place find could not read in full comes as an empty record, then
+# what to say of it: this runs apart from the script, so the reader reports it.
 own_files() {
   local root="$1"
   [ -d "$root" ] || return 0
+  if ! [ -r "$root" ] || ! [ -x "$root" ]; then
+    printf '\0%s\0' "$root: could not be read"
+    return 0
+  fi
   find "$root" -mindepth 1 -maxdepth 1 \
     \( -name 'com.commitcycle.mac*' -o -name 'CC for Mac*' -o -name 'CCForMac*' -o -name 'cc-core*' \) \
     -print0 2>/dev/null | while IFS= read -r -d '' entry; do
-    find "$entry" -type f -print0 2>/dev/null
+    find "$entry" -type f -print0 2>/dev/null || printf '\0%s\0' "$entry: could not be read in full"
   done
 }
 
 # Application Support and Caches.
 for root in "$library/Application Support" "$library/Caches"; do
-  while IFS= read -r -d '' file; do scan_file "$file"; done < <(own_files "$root")
+  while IFS= read -r -d '' file; do
+    if [ -z "$file" ]; then
+      IFS= read -r -d '' file
+      unread "$file"
+      continue
+    fi
+    scan_file "$file"
+  done < <(own_files "$root")
 done
 
 # Preferences: the app's property lists, byte for byte and in XML.
 for root in "$library/Preferences" "$library/Preferences/ByHost"; do
   [ -d "$root" ] || continue
+  if ! [ -r "$root" ] || ! [ -x "$root" ]; then
+    unread "$root: could not be read"
+    continue
+  fi
   while IFS= read -r -d '' file; do
     scan_file "$file"
     if xml="$(plutil -convert xml1 -o - "$file" 2>/dev/null)"; then
@@ -157,15 +174,25 @@ for root in "$library/Preferences" "$library/Preferences/ByHost"; do
 done
 unset xml
 
-# The app's and the core's crash, hang and spin reports.
+# The app's and the core's crash, hang and spin reports, in Retired and any other folder
+# inside too. A folder find could not read comes as an empty record, then what to say of
+# it, as from own_files.
 for root in "$library/Logs/DiagnosticReports" "$system_library/Logs/DiagnosticReports"; do
   [ -d "$root" ] || continue
   if ! [ -r "$root" ] || ! [ -x "$root" ]; then
     unread "$root: could not be read"
     continue
   fi
-  while IFS= read -r -d '' file; do scan_file "$file"; done < <(
-    find "$root" -maxdepth 2 -type f \( -name 'CCForMac*' -o -name 'cc-core*' -o -name 'CC for Mac*' \) -print0 2>/dev/null)
+  while IFS= read -r -d '' file; do
+    if [ -z "$file" ]; then
+      IFS= read -r -d '' file
+      unread "$file"
+      continue
+    fi
+    scan_file "$file"
+  done < <(
+    find "$root" -maxdepth 2 -type f \( -name 'CCForMac*' -o -name 'cc-core*' -o -name 'CC for Mac*' \) -print0 2>/dev/null ||
+      printf '\0%s\0' "$root: could not be read in full")
 done
 
 # The unified log: whatever the app's and the core's processes, or the app's subsystem, logged.

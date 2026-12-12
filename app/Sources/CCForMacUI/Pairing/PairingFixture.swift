@@ -38,16 +38,29 @@ enum CCPairingStates {
     static let all: [CCCatalogState] = [
         state("empty", .empty, boardText: ""),
         state("not-a-board", .invalidBoard("pow"), boardText: "pow"),
+        state("twenty-boards", .boardLimit(board)),
         state("asking", .asking(board)),
         state("no-code", .noCode(board, message: "Too many attempts from here. Wait a minute and try again.")),
         state(
             "code",
             .waiting(board, code: "KX7P-M3QH", expiresAt: now + 9 * 60 + 30, pairing: "0b7e4c1a-5d2f-4e8b-9a61-3f2c7d9e1b40", label: label)),
+        state(
+            "canceling",
+            .canceling(board, code: "KX7P-M3QH", expiresAt: now + 9 * 60 + 30, pairing: "0b7e4c1a-5d2f-4e8b-9a61-3f2c7d9e1b40", label: label)),
+        state("storing-the-key", .storing(board, typed: board)),
         state("paired", .paired(board, typed: board, replaced: 0)),
+        state("paired-core-did-not-take-it", .paired(board, typed: board, replaced: 0, unread: "CC's core did not answer in time.")),
         state("revoking-the-older-key", .revokingOld(board, typed: board)),
         state("older-key-still-live", .oldKeyLive(board, typed: board, message: noAnswer)),
         state("code-gone", .gone(board, message: "That pairing expired — codes last 10 minutes. Run it again.")),
         state("answer-lost", .lost(board, .answerLost("That pairing was already collected."), label: label)),
+        state(
+            "answer-maybe-lost",
+            .lost(
+                board,
+                .unconfirmed(
+                    "A poll of dash.commitcycle.com got no answer the core could read, so the board may have made a key that never arrived. Then the pairing was canceled."
+                ), label: label)),
         state("key-lost-with-the-core", .lost(board, .coreStopped, label: label)),
         state(
             "key-not-stored",

@@ -99,9 +99,9 @@ The message is plain English, fit to show a person.
 | `pair.start.request` | app → core | no | Ask the board at `base` for a code (`POST /v1/pair`), with this Mac's `label`. |
 | `pair.start.result` | core → app | no | `waiting`, with the core's name for the `pairing`, the `code` as the board wrote it and when it `expires_at`; or `failed`, with the `message`. |
 | `pair.wait.request` | app → core | no | Wait for a pairing to end, within `timeout_ms`. |
-| `pair.wait.result` | core → app | **yes** | How it ended: `paired`, with the board's `tenant` and `repo` and the machine `key`; `gone`, `lost` or `failed`, with the `message`; or `canceled`. |
+| `pair.wait.result` | core → app | **yes** | How it ended: `paired`, with the board's `tenant` and `repo` and the machine `key`; `gone`, `lost` (`unconfirmed` when the board never said so) or `failed`, with the `message`; or `canceled`. |
 | `pair.cancel.request` | app → core | no | Stop waiting on a pairing. |
-| `pair.cancel.result` | core → app | no | `canceled`: whether it stopped one under way. |
+| `pair.cancel.result` | core → app | no | `canceled`: whether it ended canceled, rather than another way that `pair.wait` answers. |
 | `pair.revoke.request` | app → core | **yes** | Revoke a machine `key` at `base` (`DELETE /v1/pair`). |
 | `pair.revoke.result` | core → app | no | `revoked`, with the board's `tenant` and `repo`; or `not_held` (a 401) or `failed`, with the `message`. |
 | `error` | core → app | no | An answer that is an error, for any method. |
@@ -272,12 +272,15 @@ and three requests to the board, the only ones that are not reads (pow/commitcyc
   and answers `{status: "waiting", pairing, code, expires_at}`: `pairing` is the core's
   own name for it. Any other answer, or none, is `{status: "failed", message}`, in the
   board's words where it gave them (a 429 says to wait a minute). The core waits on one
-  code at a time: a `pair.start` that gets a code cancels a pairing still under way.
+  code at a time: a `pair.start` that gets a code stops a pairing still under way, as
+  `pair.cancel` does, and that pairing's outcome waits for its own `pair.wait`.
 - **The poll.** From then on, the core sends `GET <base>/v1/pair/<poll token>`, without
   a key, every 2 seconds on its own, until the board hands over the key or says the code
-  can no longer be used, and for 11 minutes at most. An answer that does not come, a 5xx
-  or an answer it cannot read is asked again at the next poll; after a 429 it waits 15
-  seconds.
+  can no longer be used, and for 11 minutes at most. One poll is out at a time, and the
+  next goes 2 seconds after its answer, or after the 10 seconds it may take. An answer
+  that does not come, a 5xx or an answer it cannot read is asked again at the next poll;
+  after a 429 it waits 15 seconds. Nothing cuts a poll short but the core's exit: its
+  answer may carry the key.
 - **`pair.wait`** `{pairing}` answers when the pairing ends:
   - `paired`, with the `tenant` and `repo` of the board the person chose in the console,
     and the machine `key`;
@@ -287,6 +290,11 @@ and three requests to the board, the only ones that are not reads (pow/commitcyc
     collected.": it made the key and the answer that carried it never arrived, so the
     board lists a machine that nobody holds the key of, which the person removes in the
     console;
+  - `lost` with `unconfirmed: true`, and the core's reason, when a poll went unanswered
+    (no answer, a 5xx, or one it could not read), the board has not said since that the
+    code is still waiting, and the pairing then ends any way but `paired`, `gone` or the
+    board's own `lost`: canceled, 11 minutes, a sign-in, another 4xx. The board may have
+    made the key, and the person removes the machine if Connect a machine lists it;
   - `failed`, with the reason, for anything else that ends it: a 426, a sign-in in front
     of the board, another 4xx, or 11 minutes without an answer;
   - or `canceled`.
@@ -296,10 +304,14 @@ and three requests to the board, the only ones that are not reads (pow/commitcyc
   pairing, its key included, and a later `pair.wait` for it is `unknown_pairing`. A key
   the board handed over is held in memory until that answer; if the core exits first,
   the key is lost with it.
-- **`pair.cancel`** `{pairing}` stops the poll of a pairing still under way and answers
-  `canceled: true`; a `pair.wait` waiting on it answers `canceled`. One that has already
-  ended is left for `pair.wait`, so a key the board handed over is never dropped:
-  `canceled: false`.
+- **`pair.cancel`** `{pairing}` stops the poll of a pairing still under way. With no poll
+  on its way, the pairing ends at once, `canceled` (or `lost`, unconfirmed, after a poll
+  that went unanswered), and a `pair.wait` waiting on it answers so. With a poll on its
+  way, whose answer may carry the key, no other poll follows, and that answer decides how
+  the pairing ends: `pair.cancel` answers once it has, within the 10 seconds a request may
+  take, so its `timeout_ms` is more than that. It answers `canceled: true` when the
+  pairing ended `canceled`, and `canceled: false` when it ended any other way, now or
+  before, which is left for `pair.wait`: a key the board handed over is never dropped.
 - **`pair.revoke`** `{base, key}` sends `DELETE <base>/v1/pair` with
   `authorization: Bearer <key>`, once, and the board revokes the key: `revoked` on a 200,
   with the board's `tenant` and `repo`; `not_held` on a 401, for a key the board does not
@@ -307,7 +319,9 @@ and three requests to the board, the only ones that are not reads (pow/commitcyc
   answer, is `failed`, with the reason: the key may still be live.
 - **Never sent again on their own.** `POST` and `DELETE /v1/pair` share the board's door,
   10 a minute per address, with the console's sign-in: an answer that does not come is
-  reported, and the person presses again. Every request sends `cc-protocol: 1`, follows
-  no redirect, and waits at most 10 seconds for its whole answer.
+  reported, and the person presses again. Each goes out on a connection of its own, which
+  is not kept (`keepalive: false`): on a pooled connection that dies once a request is
+  written, Bun sends a `DELETE` again by itself. Every request sends `cc-protocol: 1`,
+  follows no redirect, and waits at most 10 seconds for its whole answer.
 - **The poll token never leaves the core**: no answer carries it, and no log line. The
   core's log says only that a pairing started and how it ended.

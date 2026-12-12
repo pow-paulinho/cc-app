@@ -30,7 +30,7 @@ import Testing
         let store = MemoryKeyStore(keys.map { (KeyEntry(board: $0.0.board, generation: $0.0.generation, base: stub.base), $0.1) })
         let supervisor = CoreSupervisor(
             executable: try #require(Fixtures.realCore), policy: CoreSupervisor.Policy(startTimeout: .seconds(20)),
-            boards: { PairedBoards.credentials(in: store) })
+            boards: { try PairedBoards.credentials(in: store) })
         await supervisor.start()
         let flow = PairingFlow(core: supervisor, store: store, base: stub.base, label: { Self.label })
         return Rig(stub: stub, store: store, supervisor: supervisor, flow: flow)
@@ -87,7 +87,7 @@ import Testing
         let code = try await askForCode(rig.flow)
         try await rig.stub.approve(code)
         try await waitUntil(rig.flow, within: .seconds(20)) { if case .oldKeyLive = $0 { true } else { false } }
-        guard case .oldKeyLive(_, _, let message) = rig.flow.phase else { return }
+        guard case .oldKeyLive(_, _, let message, nil) = rig.flow.phase else { return }
         #expect(message.contains("answered 503, and nothing was sent again"))
         #expect(rig.flow.screen.notices.first?.title == "The older key still opens pow/cc-app.")
         let second = try #require(rig.store.values["pow/cc-app"])
@@ -99,6 +99,35 @@ import Testing
         try await waitUntil(rig.flow, within: .seconds(20)) { $0 == .paired(board, typed: board, replaced: 1) }
         #expect(rig.store.values == ["pow/cc-app": second])
         #expect(try await !rig.stub.opens(first))
+    }
+
+    /// As above, and the listing boards.set is made from fails as the new key is stored: the
+    /// core still holds the older key. Revoke the older key hands it the new one first, so
+    /// that Paired is true of the core: it reads the board, with the new key.
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func revokingTheOlderKeyAgainHandsTheCoreTheNewKeyFirst() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let first = try await pair(rig)
+        try await rig.stub.next("DELETE", "/v1/pair", status: 503)
+        let code = try await askForCode(rig.flow)
+        // 1: keep() lists the keys; 2: the listing boards.set is made from fails.
+        rig.store.failListings([2])
+        try await rig.stub.approve(code)
+        try await waitUntil(rig.flow, within: .seconds(20)) { if case .oldKeyLive = $0 { true } else { false } }
+        guard case .oldKeyLive(_, _, _, let unread) = rig.flow.phase else { return }
+        #expect(unread == "The Keychain answered -25308: User interaction is not allowed.")
+        #expect(rig.flow.screen.notices.first?.detail.contains("CC does not read the board with it yet") == true)
+
+        rig.flow.perform(.revokeOldKeys)
+        try await waitUntil(rig.flow, within: .seconds(20)) { $0 == .paired(board, typed: board, replaced: 1) }
+        #expect(rig.flow.screen.notices.first?.tone == .success)
+        let second = try #require(rig.store.values["pow/cc-app"])
+        #expect(rig.store.values == ["pow/cc-app": second])
+        #expect(try await !rig.stub.opens(first))
+        #expect(try await rig.stub.opens(second))
+        let check = try await rig.supervisor.call(BoardCheck.self, BoardCheck.Params(board: "pow/cc-app"), timeout: .seconds(15))
+        #expect(check.status == .ok)
     }
 
     @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
@@ -134,7 +163,7 @@ import Testing
         let notice = try #require(rig.flow.screen.notices.first)
         #expect(notice.title == "The key never reached this Mac.")
         #expect(notice.detail.contains("revoke “\(Self.label)”"))
-        #expect(rig.flow.screen.actions.map(\.label) == ["Open Connect a machine", "Ask for a new code"])
+        #expect(rig.flow.screen.actions.map(\.label) == ["Open Connect a machine", "Ask for a new code", "Pair another board"])
         // The board made the key, and the Keychain never got it.
         #expect(try await rig.stub.pairings() == [.init(code: code, label: Self.label, board: "pow/cc-app", collected: true)])
         #expect(rig.store.values.isEmpty)
@@ -175,6 +204,94 @@ import Testing
         #expect(requests.filter { $0.method != "GET" }.allSatisfy { $0.path == "/v1/pair" })
         #expect(!requests.contains { $0.path.hasPrefix("/v1/mcp") })
     }
+
+    /// The core reads at most 20 boards: a 21st is refused before the board is asked for a
+    /// code, and a 21st the console chose is not kept, so the core keeps reading the 20.
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func aTwentyFirstBoardIsNeverStoredAndTheCoreKeepsReadingTheTwenty() async throws {
+        var keys: [(KeyEntry, String)] = [(KeyEntry(board: board, base: ""), "ccm_" + String(format: "%032x", 100))]
+        for index in 1..<PairingPhase.maxBoards {
+            keys.append((KeyEntry(board: BoardName(tenant: "pow", repo: "board-\(index)")!, base: ""), "ccm_" + String(format: "%032x", index)))
+        }
+        let rig = try await rig(keys)
+        defer { rig.stop() }
+        #expect(try await rig.supervisor.call(BoardsStatus.self, nil, timeout: .seconds(20)).boards.count == 20)
+
+        let website = BoardName(tenant: "pow", repo: "website")!
+        rig.flow.showPairing()
+        rig.flow.boardText = "pow/website"
+        rig.flow.perform(.askForCode)
+        #expect(rig.flow.phase == .boardLimit(website))
+        #expect(try await rig.stub.pairings().isEmpty)
+
+        // Asked for pow/cc-app, which this Mac holds, the console pairs pow/website.
+        let code = try await askForCode(rig.flow)
+        try await rig.stub.approve(code, for: "pow/website")
+        try await waitUntil(rig.flow, within: .seconds(20)) { if case .lost = $0 { true } else { false } }
+        #expect(
+            rig.flow.phase
+                == .lost(website, .notStored("This Mac holds keys for 20 boards, the most CC reads: unpair one in CC's menu first."), label: Self.label))
+        #expect(rig.store.values.count == 20 && rig.store.values["pow/website"] == nil)
+        // The core reads the 20, and takes them again, as the next launch hands them over.
+        #expect(try await rig.supervisor.call(BoardsStatus.self, nil).boards.count == 20)
+        #expect(try await rig.supervisor.boardsChanged().count == 20)
+    }
+
+    /// A Keychain item the core would refuse never stops it reading the others: one with no
+    /// address, one whose host its URL parser refuses, one whose value is no machine key, and
+    /// boards past the 20.
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func anEntryTheCoreWouldRefuseIsLeftOutAndTheOthersAreRead() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        var keys: [(KeyEntry, String)] = [
+            (KeyEntry(board: BoardName(tenant: "pow", repo: "a-without-address")!, base: ""), "ccm_" + String(repeating: "a", count: 32)),
+            (
+                KeyEntry(board: BoardName(tenant: "pow", repo: "a-with-an-odd-host")!, base: "https://dash.commitcycle.123"),
+                "ccm_" + String(repeating: "b", count: 32)
+            ),
+            (KeyEntry(board: BoardName(tenant: "pow", repo: "a-without-a-key")!, base: stub.base), "not a machine key"),
+        ]
+        for index in 0...PairingPhase.maxBoards {
+            let name = BoardName(tenant: "pow", repo: String(format: "board-%02d", index))!
+            keys.append((KeyEntry(board: name, base: stub.base), "ccm_" + String(format: "%032x", index)))
+        }
+        let store = MemoryKeyStore(keys)
+        let skipped = Skips()
+        let supervisor = CoreSupervisor(
+            executable: try #require(Fixtures.realCore), policy: CoreSupervisor.Policy(startTimeout: .seconds(20)),
+            boards: { try PairedBoards.credentials(in: store) { entry, _ in skipped.add(entry.board.repo) } })
+        defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
+        await supervisor.start()
+        let held = try await supervisor.call(BoardsStatus.self, nil, timeout: .seconds(20))
+        #expect(held.boards.map(\.board) == (0..<PairingPhase.maxBoards).map { String(format: "pow/board-%02d", $0) })
+        #expect(skipped.all.sorted() == ["a-with-an-odd-host", "a-without-a-key", "a-without-address", "board-20"])
+    }
+
+    /// A board the Keychain lists twice, from two keychains in its search list: the core is
+    /// handed it once, starts, and reads every board.
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func aBoardTheStoreListsTwiceStopsNoBoard() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let store = TwiceListedKeyStore(
+            MemoryKeyStore([
+                (KeyEntry(board: board, base: stub.base), "ccm_" + String(repeating: "a", count: 32)),
+                (KeyEntry(board: BoardName(tenant: "pow", repo: "commitcycle")!, base: stub.base), "ccm_" + String(repeating: "b", count: 32)),
+            ]),
+            twice: board)
+        let supervisor = CoreSupervisor(
+            executable: try #require(Fixtures.realCore), policy: CoreSupervisor.Policy(startTimeout: .seconds(20)),
+            boards: { try PairedBoards.credentials(in: store) })
+        defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
+        await supervisor.start()
+        let held = try await supervisor.call(BoardsStatus.self, nil, timeout: .seconds(20))
+        #expect(held.boards.map(\.board) == ["pow/cc-app", "pow/commitcycle"])
+        guard case .ready = await supervisor.state else {
+            Issue.record("the core is not running: \(await supervisor.state)")
+            return
+        }
+    }
 }
 
 /// The keys the core is handed: every stored key in use, at launch and again after each
@@ -202,12 +319,12 @@ import Testing
             """#)
         let cc = BoardName(tenant: "pow", repo: "cc-app")!
         let store = MemoryKeyStore([
-            (KeyEntry(board: cc, base: "https://dash.commitcycle.com"), "ccm_cc_app"),
+            (KeyEntry(board: cc, base: "https://dash.commitcycle.com"), "ccm_cc_app_key"),
             (KeyEntry(board: cc, generation: 1, base: "https://dash.commitcycle.com"), "ccm_older"),
         ])
         let supervisor = CoreSupervisor(
             executable: core, policy: CoreSupervisor.Policy(startTimeout: .seconds(5)),
-            boards: { PairedBoards.credentials(in: store) })
+            boards: { try PairedBoards.credentials(in: store) })
         defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
         await supervisor.start()
         _ = try await supervisor.call(Hello.self, Hello.Params(), timeout: .seconds(5))
@@ -223,9 +340,53 @@ import Testing
         _ = try await supervisor.call(BoardsStatus.self, nil, timeout: .seconds(5))
         let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
         #expect(lines == [
-            "boards.set ccm_cc_app ",
-            "boards.set ccm_cc_app ccm_commitcycle ",
-            "boards.set ccm_cc_app ccm_commitcycle ",
+            "boards.set ccm_cc_app_key ",
+            "boards.set ccm_cc_app_key ccm_commitcycle ",
+            "boards.set ccm_cc_app_key ccm_commitcycle ",
         ])
+    }
+
+    /// A store that cannot list its keys: a core that starts is handed none, and a core
+    /// that runs is handed nothing, and keeps the boards it holds.
+    @Test func aFailedListingIsNeverHandedToTheCoreAsNoBoards() async throws {
+        let log = try Fixtures.directory().appendingPathComponent("keys.txt")
+        let core = try Fixtures.fakeCore(#"""
+            while IFS= read -r line; do
+              method=$(printf '%s\n' "$line" | sed -n 's/.*"method":"\([a-z.]*\)".*/\1/p')
+              id=$(printf '%s\n' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
+              case "$method" in
+                boards.set)
+                  echo "boards.set $(printf '%s\n' "$line" | grep -o 'ccm_[a-z_]*' | tr '\n' ' ')" >> '\#(log.path)'
+                  printf '{"id":%s,"result":{"boards":[]}}\n' "$id" ;;
+                hello) printf '{"id":%s,"result":{"name":"stand-in","version":"1.0.0","protocol":1}}\n' "$id" ;;
+              esac
+            done
+            """#)
+        let store = MemoryKeyStore([(KeyEntry(board: BoardName(tenant: "pow", repo: "cc-app")!, base: "https://dash.commitcycle.com"), "ccm_cc_app_key")])
+        let failures = Skips()
+        let supervisor = CoreSupervisor(
+            executable: core, policy: CoreSupervisor.Policy(startTimeout: .seconds(5)),
+            boards: {
+                do {
+                    return try PairedBoards.credentials(in: store)
+                } catch {
+                    failures.add("\(error)")
+                    throw error
+                }
+            })
+        defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
+        // At the start, the listing fails: the core holds no boards, and the app is told why.
+        store.failListings([1])
+        await supervisor.start()
+        _ = try await supervisor.call(Hello.self, Hello.Params(), timeout: .seconds(5))
+        #expect(failures.all == ["The Keychain answered -25308: User interaction is not allowed."])
+
+        // Later, it fails again: boards.set is not sent, and the error says why.
+        _ = try await supervisor.boardsChanged()
+        store.failListings([1])
+        await #expect(throws: MemoryKeyStore.ListingFailed.self) { try await supervisor.boardsChanged() }
+        _ = try await supervisor.boardsChanged()
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
+        #expect(lines == ["boards.set ", "boards.set ccm_cc_app_key ", "boards.set ccm_cc_app_key "])
     }
 }
