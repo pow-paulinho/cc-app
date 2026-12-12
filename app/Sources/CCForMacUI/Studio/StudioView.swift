@@ -58,9 +58,11 @@ final class StudioObserver: ObservableObject {
 /// to one of the four actions. Pressing a board in the sidebar shows its room: the window's
 /// own way between its boards, which leaves it for nothing.
 ///
-/// The This Mac card and the appearance control sit at the foot of the sidebar, but come
-/// after the room in the view, so that Tab reaches the sidebar's boards, then the room's
-/// rows, then the card, in reading order.
+/// The sidebar and the room are each a focus section, so Tab reads the window a column at a
+/// time, as the console's sidebar and page do: the sidebar from the top, its boards, then
+/// the This Mac card and the appearance control at its foot, then the room from its top bar
+/// down. Without them SwiftUI orders the window's keys by position across both columns, and
+/// the sidebar's foot fell among the room's rows.
 public struct CCStudioContent: View {
     let screen: StudioScreen
     let actions: StudioActions
@@ -74,11 +76,8 @@ public struct CCStudioContent: View {
 
     public var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            sidebar
-            panel
-        }
-        .overlay(alignment: .bottomLeading) {
-            footer.frame(width: CCStudioPage.sidebarWidth)
+            sidebar.focusSection()
+            panel.focusSection()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(CCColor.textPrimary)
@@ -86,17 +85,20 @@ public struct CCStudioContent: View {
         .background(CCColor.canvas)
     }
 
-    /// The canvas, with no background of its own: the logo, the boards, and room for the
-    /// footer, which is drawn over it.
+    /// The canvas, with no background of its own: the logo, the boards, and at its foot the
+    /// This Mac card and the appearance control.
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             StudioLogo()
                 .padding(CCSpace.space4)
-            Text(StudioScreen.boardsTitle)
-                .ccTextStyle(.small, color: CCColor.textSecondary)
-                .padding(.horizontal, CCSpace.space4)
-                .padding(.bottom, CCSpace.space2)
-                .accessibilityAddTraits(.isHeader)
+            // No title over an empty list: the room says no board is paired.
+            if !screen.boards.isEmpty {
+                Text(StudioScreen.boardsTitle)
+                    .ccTextStyle(.small, color: CCColor.textSecondary)
+                    .padding(.horizontal, CCSpace.space4)
+                    .padding(.bottom, CCSpace.space2)
+                    .accessibilityAddTraits(.isHeader)
+            }
             ScrollView {
                 VStack(spacing: CCSpace.space1) {
                     ForEach(screen.boards) { row in
@@ -105,11 +107,7 @@ public struct CCStudioContent: View {
                 }
                 .padding(.horizontal, CCSpace.space2)
             }
-            // The footer's room, which the footer drawn over the sidebar fills.
             footer
-                .hidden()
-                .disabled(true)
-                .accessibilityHidden(true)
         }
         .frame(width: CCStudioPage.sidebarWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -160,17 +158,18 @@ struct StudioLogo: View {
 
 /// A paired board: pressed, the window shows its room. The board shown is raised onto a
 /// card of its own, in the primary text colour, as the console's sidebar marks its page.
+/// 'N waiting' sits under the name, so that the name keeps the row's whole width: beside
+/// it, a name as short as pow/commitcycle was cut.
 struct StudioBoardButton: View {
     let row: BoardRow
     let press: () -> Void
 
     var body: some View {
         Button(action: press) {
-            HStack(spacing: CCSpace.space2) {
+            VStack(alignment: .leading, spacing: CCSpace.space1) {
                 Text(row.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 if let waiting = row.waiting {
                     Text(waiting)
                         .ccTextStyle(.small, color: CCColor.primaryText)
@@ -180,6 +179,7 @@ struct StudioBoardButton: View {
                         .background(CCColor.primarySoft, in: Capsule())
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, CCSpace.space3)
             .padding(.vertical, CCSpace.space2)
             .contentShape(Rectangle())

@@ -110,11 +110,14 @@ public enum StudioPresenter {
             zones: view.flatMap { zones($0, context: context) })
     }
 
-    /// The room's last read: 'Updating…' while a read is under way, else 'Updated 12 s ago'
-    /// from the last read that worked, or 'Not read yet'.
+    /// The room's last read: 'Updating…' while a read is under way, the first one included,
+    /// else 'Updated 12 s ago' from the last read that worked, or 'Not read yet' when nothing
+    /// reads the board: the core is not running, or the board said why it cannot be read.
     public static func lastRead(_ view: BoardView.Snapshot?, core: StudioCore, context: StudioContext) -> String {
         if view?.status == .updating, core.isRunning { return "Updating…" }
-        guard let read = view?.lastOkAt.flatMap(PairingPresenter.date) else { return "Not read yet" }
+        guard let read = view?.lastOkAt.flatMap(PairingPresenter.date) else {
+            return core.isRunning && [nil, .unchecked, .ok].contains(view?.status) ? "Updating…" : "Not read yet"
+        }
         return "Updated \(ago(read, context: context))"
     }
 
@@ -304,14 +307,18 @@ public enum StudioPresenter {
     }
 
     /// How long ago something happened: '12 s ago' under a minute, '4 min ago' under an
-    /// hour, '3 h ago' from there. Never under a second.
+    /// hour, '3 h ago' from there. Never under a second. A no-break space keeps the number
+    /// on the line of its unit.
     public static func ago(_ date: Date, context: StudioContext) -> String {
         let seconds = max(1, Int(context.now.timeIntervalSince(date)))
-        if seconds < 60 { return "\(seconds) s ago" }
+        if seconds < 60 { return "\(seconds)\(noBreak)s ago" }
         let minutes = seconds / 60
-        if minutes < 60 { return "\(minutes) min ago" }
-        return "\(number(minutes / 60, context)) h ago"
+        if minutes < 60 { return "\(minutes)\(noBreak)min ago" }
+        return "\(number(minutes / 60, context))\(noBreak)h ago"
     }
+
+    /// The space between a number and its unit, which a line never breaks at.
+    public static let noBreak = "\u{00A0}"
 
     /// A time of day in the context's locale and time zone, with the day when it is not
     /// within the next day.

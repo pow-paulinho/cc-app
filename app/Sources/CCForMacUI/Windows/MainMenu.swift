@@ -9,7 +9,8 @@ import AppKit
 /// SwiftUI app, a test or a tool. SwiftUI's main menu has no Close in an app whose only
 /// scene is a menu bar extra, as this app's: SwiftUI puts Close in a File menu it makes for
 /// window scenes. So the controller also adds a File menu with Close, Command-W, to any main
-/// menu without it, and the window closes as every Mac window does.
+/// menu without it, again each time SwiftUI makes its menu anew while a window is open, and
+/// the window closes as every Mac window does.
 @MainActor
 public enum CCMainMenu {
     /// The Edit menu's actions and their shortcuts, as every Mac app has them.

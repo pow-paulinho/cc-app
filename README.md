@@ -335,11 +335,13 @@ app again from Finder or the Dock and a launch while a board is paired: each thr
   zone map at `<base>/zones?board=<t>/<r>`, and **New task in the console** at
   `<base>/board?board=<t>/<r>#new`. The window decides nothing: its controls only open a
   console page, read a board again, open the pairing window or set the appearance.
-- Keys: Tab moves through the boards, the room's rows and the This Mac card (with
-  keyboard navigation on), Return opens the row that has focus, ⌘R reads the board
-  shown again, and ⌘W closes the window, leaving the menu bar item and the core running.
-  SwiftUI gives this app no File menu, so the window controller adds one with
-  **Close ⌘W** to the main menu, which `smoke.sh` checks in the built app.
+- Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
+  its boards, the This Mac card and the appearance control, then through the room's
+  rows from the top. Return opens the row that has focus, ⌘R reads the board shown
+  again, and ⌘W closes the window, leaving the menu bar item and the core running.
+  SwiftUI gives this app no File menu, and makes its main menu again as the app runs, so
+  while a window is open the window controller keeps a File menu with **Close ⌘W** in
+  it, which `smoke.sh` checks in the built app as the window opens and as it closes.
 
 The Studio reads nothing itself. The board reader (`BoardViewPoller`, CC-13) asks the
 core for each board's view while the window is open; `CCStudioWindow` hears the window

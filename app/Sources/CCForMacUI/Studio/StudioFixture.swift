@@ -186,7 +186,7 @@ public enum CCStudioStates {
             "Make the gate's refusal name the field it checked, the value it found there and the rule that refused it, in one sentence",
             "Keep every capture of the board's columns, light and dark, at the narrowest and the widest the console draws them today",
             "Explain, beside each zone of the map, which paths it holds, who owns it, and what a person asks for to write inside of it",
-        ].map { String($0.prefix(120)) }
+        ].map(asRead)
         return BoardView.Snapshot(
             board: long.description, status: .ok, lastOkAt: iso(-47),
             counts: BoardView.Counts(triage: 12, todo: 230, inProgress: 2, inReview: 1, done: 1_204, canceled: 31),
@@ -201,6 +201,17 @@ public enum CCStudioStates {
             inReview: BoardView.Rows(rows: [BoardView.ReviewTask(id: "CC-14077", title: titles[2], updatedAt: iso(-50 * 3600))]),
             requests: BoardView.Rows(rows: [request("REQ-1204", task: "CC-14099", zone: "schema")]),
             zones: BoardView.Rows(rows: [zone("schema", "Database schema")]))
+    }
+
+    /// A title as the reader sends it: cut to 120 characters when longer, the last of them an
+    /// ellipsis (the core's `ellipsize`).
+    static func asRead(_ title: String) -> String {
+        guard title.count > 120 else { return title }
+        var head = String(title.prefix(119))
+        while head.last?.isWhitespace == true {
+            head.removeLast()
+        }
+        return head + "…"
     }
 
     /// pow/commitcycle with 1,500 tasks: every list at the reader's caps, the rest left out.

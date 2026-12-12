@@ -3,6 +3,9 @@ import Foundation
 import Testing
 @testable import CCStudioModel
 
+/// The no-break space between a number and its unit in the Studio's times.
+private let nb = "\u{00A0}"
+
 /// The Studio's words, links and VoiceOver labels, under a pinned clock, locale and time zone.
 @Suite struct StudioPresenterTests {
     static let base = "https://dash.commitcycle.com"
@@ -95,7 +98,7 @@ import Testing
         #expect(unreachable.notice?.button == NoticeButton(label: "Retry", action: .readAgain(board)))
         #expect(
             unreachable.notice?.text
-                == "Could not reach dash.commitcycle.com. Showing the last good read, from 1 min ago.")
+                == "Could not reach dash.commitcycle.com. Showing the last good read, from 1\(nb)min ago.")
         let notPaired = room(view(status: .notPaired, message: "pow/cc-app no longer accepts this Mac's key."))
         #expect(notPaired.notice?.button == NoticeButton(label: "Pair again", action: .showPairing))
         #expect(notPaired.notice?.tone == .danger)
@@ -154,19 +157,19 @@ import Testing
             view.lastOkAt = iso(-seconds)
             return StudioPresenter.lastRead(view, core: .running(version: "0.4.0"), context: context)
         }
-        #expect(lastRead(12) == "Updated 12 s ago")
-        #expect(lastRead(0) == "Updated 1 s ago")
-        #expect(lastRead(59) == "Updated 59 s ago")
-        #expect(lastRead(60) == "Updated 1 min ago")
-        #expect(lastRead(4 * 60 + 30) == "Updated 4 min ago")
-        #expect(lastRead(3599) == "Updated 59 min ago")
-        #expect(lastRead(3600) == "Updated 1 h ago")
-        #expect(lastRead(3 * 3600 + 59 * 60) == "Updated 3 h ago")
+        #expect(lastRead(12) == "Updated 12\(nb)s ago")
+        #expect(lastRead(0) == "Updated 1\(nb)s ago")
+        #expect(lastRead(59) == "Updated 59\(nb)s ago")
+        #expect(lastRead(60) == "Updated 1\(nb)min ago")
+        #expect(lastRead(4 * 60 + 30) == "Updated 4\(nb)min ago")
+        #expect(lastRead(3599) == "Updated 59\(nb)min ago")
+        #expect(lastRead(3600) == "Updated 1\(nb)h ago")
+        #expect(lastRead(3 * 3600 + 59 * 60) == "Updated 3\(nb)h ago")
         #expect(lastRead(12, status: .updating) == "Updating…")
         // A read under way shows only while a core runs.
         var updating = view(status: .updating)
         updating.lastOkAt = iso(-12)
-        #expect(StudioPresenter.lastRead(updating, core: .stopped, context: context) == "Updated 12 s ago")
+        #expect(StudioPresenter.lastRead(updating, core: .stopped, context: context) == "Updated 12\(nb)s ago")
         #expect(StudioPresenter.lastRead(nil, core: .starting, context: context) == "Not read yet")
     }
 
@@ -225,7 +228,7 @@ import Testing
         #expect(shown.waiting?.requests?.text == "2 access requests · Decide in the console")
         #expect(shown.waiting?.count == "3")
         #expect(shown.zones?.text == "4 zones · Zone map")
-        #expect(shown.lastRead == "Updated 1 min ago")
+        #expect(shown.lastRead == "Updated 1\(nb)min ago")
         #expect(shown.title == "pow/cc-app")
 
         // As pow/cc-app is: no zones and no requests.
@@ -246,7 +249,7 @@ import Testing
 
     @Test func eachStatusAddsOneLineAndKeepsTheLastGoodRows() {
         let lines: [(BoardView.Status, String?, String)] = [
-            (.unreachable, nil, "pow/cc-app did not answer. Showing the last good read, from 1 min ago."),
+            (.unreachable, nil, "pow/cc-app did not answer. Showing the last good read, from 1\(nb)min ago."),
             (.notPaired, nil, "This Mac's key no longer works on pow/cc-app: the board stopped accepting it. Pair it again to read it."),
             (.wrongBoard, "pow/cc-app: No such board.", "pow/cc-app: No such board."),
             (.wrongBoard, nil, "pow/cc-app is not a board at this address."),
@@ -266,15 +269,15 @@ import Testing
 
     @Test func theCoreNotRunningAndACoreStartedAgainMarkTheRows() {
         let stopped = room(view(), core: .stopped)
-        #expect(stopped.notice?.text == "Not updating while the core is stopped. These rows are from the last read, 1 min ago.")
+        #expect(stopped.notice?.text == "Not updating while the core is stopped. These rows are from the last read, 1\(nb)min ago.")
         #expect(stopped.notice?.tone == .warning)
         #expect(stopped.inProgress?.rows.count == 2)
         let starting = room(view(), core: .starting)
-        #expect(starting.notice?.text == "Not updating while the core starts again. These rows are from the last read, 1 min ago.")
+        #expect(starting.notice?.text == "Not updating while the core starts again. These rows are from the last read, 1\(nb)min ago.")
         let stale = room(view(), isStale: true)
         #expect(
             stale.notice?.text
-                == "From before the core started again: these rows are from the last read, 1 min ago, and update at the board's next read.")
+                == "From before the core started again: these rows are from the last read, 1\(nb)min ago, and update at the board's next read.")
         #expect(stale.notice?.tone == .info)
         #expect(stale.inProgress?.rows.count == 2)
     }
@@ -282,12 +285,13 @@ import Testing
     @Test func aBoardWithNothingReadYetSaysSo() {
         let unread = StudioPresenter.room(board, held: nil, core: .running(version: "0.4.0"), context: context)
         #expect(unread.loading == RoomLoading(text: "Reading pow/cc-app for the first time…", isBusy: true))
-        #expect(unread.lastRead == "Not read yet")
+        #expect(unread.lastRead == "Updating…")
         #expect(unread.counts == nil && unread.inProgress == nil && unread.waiting == nil && unread.zones == nil)
         let refused = StudioPresenter.room(
             board, held: StudioState.Held(view: BoardView.Snapshot(board: "pow/cc-app", status: .notPaired)),
             core: .running(version: "0.4.0"), context: context)
         #expect(refused.loading == RoomLoading(text: "Nothing has been read from pow/cc-app yet.", isBusy: false))
+        #expect(refused.lastRead == "Not read yet")
         #expect(refused.notice?.button?.label == "Pair again")
     }
 

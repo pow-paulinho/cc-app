@@ -121,6 +121,14 @@ extension WindowTests {
         await studio.eventsHandled()
         #expect(heard.list.filter { $0 == "came forward" }.count == forward + 1, "\(heard.list)")
 
+        // SwiftUI makes its main menu again as the app runs, with no File menu: Close is back
+        // in it once the main run loop has done its work, before any key comes.
+        application.mainMenu = swiftUIMainMenu()
+        #expect(!CCMainMenu.hasClose(application.mainMenu))
+        let isBack = await poll(within: .seconds(2)) { CCMainMenu.hasClose(application.mainMenu) }
+        #expect(isBack, "\(CCMainMenu.describe(application.mainMenu))")
+        report("the main menu made again while the Studio is open: \(CCMainMenu.describe(application.mainMenu))")
+
         // ⌘W, through the key helper, closes the window through the main menu's Close.
         await keys.press(.w, modifiers: .command)
         _ = await poll(within: .seconds(3)) { studio.window == nil }
@@ -283,12 +291,15 @@ final class RecordedStudio: StudioViewModel {
     }
 }
 
-/// Every control of a screen, in reading order, by what pressing it does: the sidebar's
-/// boards, the room's top bar, its line and its rows from the top, then the This Mac card
-/// and the appearance control at the sidebar's foot. The URLs are the presenters'.
+/// Every control of a screen, in reading order, by what pressing it does: a column at a
+/// time, the sidebar's boards, then the This Mac card and the appearance control at its
+/// foot, then the room's top bar, its line and its rows from the top. The URLs are the
+/// presenters'.
 @MainActor
 func readingOrder(of screen: StudioScreen) -> [StudioPress] {
     var stops = screen.boards.map { StudioPress.select($0.board) }
+    stops.append(.action(.showPairing))
+    stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     if let room = screen.room {
         stops.append(.action(.openPage(room.newTask.url)))
         if let button = room.notice?.button {
@@ -318,8 +329,6 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
     } else if screen.empty != nil {
         stops.append(.action(.showPairing))
     }
-    stops.append(.action(.showPairing))
-    stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     return stops
 }
 

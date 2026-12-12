@@ -61,6 +61,9 @@
     {"color": "warning", "on": ["canvas", "bg-elev-1", "warning-soft"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. The line at its top: a board that cannot be reached, a core that is not running."},
     {"color": "danger", "on": ["canvas", "bg-elev-1", "danger-soft"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. The line at its top: a key that no longer works, a wrong board."},
     {"color": "info", "on": ["canvas", "bg-elev-1", "info-soft"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. The line at its top: a paused board, rows from before the core started again."},
-    {"color": "text-tertiary", "on": ["canvas", "bg-elev-1"], "use": "non-essential", "note": "The Studio (CC-14): its room, the inset panel over the canvas. The arrow at the end of a row that opens the console: the row's words say where it goes."}
+    {"color": "text-tertiary", "on": ["canvas", "bg-elev-1"], "use": "non-essential", "note": "The Studio (CC-14): its room, the inset panel over the canvas. The arrow at the end of a row that opens the console: the row's words say where it goes."},
+    {"color": "warning", "on": ["canvas", "bg-elev-1", "bg-hover"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. An expired grant, on a row under the pointer."},
+    {"color": "primary-text", "on": ["canvas", "bg-elev-1", "bg-hover", "primary-soft"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. A task's plan chip, on a row under the pointer."},
+    {"color": "primary-text", "on": ["canvas", "bg-hover", "primary-soft"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. A board's 'N waiting', on a board under the pointer."}
   ]
 }
