@@ -1,7 +1,7 @@
 ---
 id: CC-5
 title: Pair this Mac with a board: a code the person types into the console, one machine key per board in the Keychain
-state: In Progress
+state: In Review
 plan_task: P-1#5
 owner: agent
 mode: standard
@@ -73,5 +73,5 @@ The agent reviews each PNG against ui-craft.md's rows for states, copy, focus an
 
 | When | State | Note |
 |---|---|---|
-| 2026-12-12 | In Progress | Recorded from the board |
+| 2026-12-12 | In Review | Recorded from the board |
 
