@@ -35,9 +35,9 @@ public enum CCScreenWindow {
         window.backgroundColor = CCNSColor.canvas
         // The screen fills whatever size the window has, down to its minimum. The hosting
         // view holds the window to its content's minimum size, which is the screen's, and
-        // to no ideal size: the window's size is the screen's to set. SwiftUI also sets the
-        // window's minimum content size from the hosting view's, once it lays the window
-        // out, to zero where the hosting view has none.
+        // to no ideal size: the window's size is the screen's to set. Once the window is
+        // laid out, its minimum content size is the hosting view's, whatever was set
+        // before: with no minimum in the hosting view, it was zero.
         let minimum = screen.minimumSize
         let host = NSHostingView(
             rootView: AnyView(
