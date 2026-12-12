@@ -159,10 +159,14 @@ Every screen opens in a window one way, and becomes a picture to review one way 
   logo, a page to a state; and the canary of standard controls: a focused text field,
   a default button, progress, a list, a table and a scroll view.
 - `RenderScreens` draws every entry and state, in light and in dark, at the screen's
-  minimum size and at 1440×960 points, into 2x sRGB PNGs, through `NSHostingView` and
-  `cacheDisplay`, with an `index.json` that names each file's screen, state, theme,
-  size and pixel dimensions. It fails when a face of Plus Jakarta Sans does not
-  resolve, and when a picture is missing or one flat colour. It never starts the core,
+  minimum size and at 1440×960 points, into 2x sRGB PNGs, with an `index.json` that
+  names each file's screen, state, theme, size and pixel dimensions, and how it was
+  taken. Each picture is its window, opened through `NSHostingView` on a display of
+  RenderScreens' own at 2x and captured live with `screencapture -l`, its title bar cut
+  off. It fails when a face of Plus Jakarta Sans does not resolve, when macOS will not
+  make that display, and when a picture is missing, one flat colour, not 2x, or not the
+  canvas colour in its margin, or, for a screen that shows focus such as the canary,
+  taken while it was not the active app with the window key. It never starts the core,
   and it is never part of the app.
 
 To draw them on a Mac, into `screens/`:
@@ -173,22 +177,30 @@ swift build --package-path app --product RenderScreens
 ```
 
 It registers the fonts in `vendor/design-system/fonts`; `--fonts <folder>` names
-another folder. With `--live <screen> [--state <name>] [--theme light|dark]` it opens
-one state in its window instead and prints the window's number, which
-`tools/render/compare.sh` uses to capture the canary's live window with
-`screencapture -l` and put the capture beside its picture: a control the capture
-shows and the picture misses is one `cacheDisplay` did not draw. macOS asks the first
-time whether the terminal may record the screen. `cacheDisplay` leaves out what
-AppKit draws in layers of its own and SwiftUI's blur: scroll bars that are always
-shown are missing from a picture, and a shadow is drawn without its blur.
+another folder. A window draws at the scale of the display it is on, so on a 1x
+display, as a CI runner's is, a picture would be 1x text doubled: RenderScreens makes a
+virtual display at 2x, with CoreGraphics' `CGVirtualDisplay`, which macOS has but does
+not publish (`app/Sources/VirtualDisplay`). It shows as a second display while
+RenderScreens runs, and goes when it ends. The pictures are live captures because
+`cacheDisplay`, which drew them at first, leaves out what AppKit draws in layers of its
+own and SwiftUI's blur: scroll bars that are always shown were missing from its
+pictures, and shadows were drawn without their blur. macOS asks the first time whether
+the terminal may record the screen.
+
+With `--live <screen> [--state <name>] [--theme light|dark]` it opens one state in its
+window instead and prints the window's number. `tools/render/compare.sh` uses it to put
+two more pictures beside each of the canary's minimum-size pictures: its live window,
+title bar and all, captured with `screencapture -l`, and the same window drawn with
+`cacheDisplay`, so that what one draws and the other misses shows. The script needs
+`jq`, which macOS includes from 15; on 13 and 14, `brew install jq`.
 
 ```bash
 tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
 ```
 
 In CI, the `App on macOS` job runs both on every push and uploads the folder as the
-artifact `screens`, kept for 14 days: download it from the run's page, under
-Artifacts, or with `gh run download <run id> --name screens`.
+artifact `screens`, kept 14 days from `main` and 3 from a branch: download it from the
+run's page, under Artifacts, or with `gh run download <run id> --name screens`.
 
 `smoke.sh` opens and closes a window in the built app with signals: SIGUSR1 has the
 app open the catalog's first screen and SIGUSR2 close every window. Only a process of
@@ -198,7 +210,9 @@ draws, with its fixture data.
 The tests in `app/Tests/CCForMacUITests` open windows through the controller and
 check the activation policy, press Tab and Return in the canary's window, through
 `NSApp.sendEvent`, with a helper that reports which element has focus, and draw a
-state to check its picture. CI runs them last, in a test process of their own:
+state to check its picture, or, on a 1x display, check that the renderer refuses it.
+A test process whose run loop ends while a window test runs fails, naming the test.
+CI runs them last, in a test process of their own:
 
 ```bash
 swift test --package-path app --filter CCForMacUITests

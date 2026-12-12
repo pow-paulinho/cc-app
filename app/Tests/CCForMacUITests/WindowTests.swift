@@ -22,7 +22,7 @@ import Testing
         application.setActivationPolicy(.accessory)
         let controller = CCWindowController()
 
-        let specimen = try #require(controller.show(CCSpecimen.entry))
+        let specimen = try #require(show(CCSpecimen.entry, with: controller))
         #expect(application.activationPolicy() == .regular)
         #expect(specimen.isVisible)
         #expect(specimen.contentView is NSHostingView<AnyView>)
@@ -32,34 +32,34 @@ import Testing
         #expect(CCMainMenu.hasEditShortcuts(application.mainMenu), "\(CCMainMenu.describe(application.mainMenu))")
 
         // Shown again, the same window comes forward.
-        #expect(controller.show(CCSpecimen.entry) === specimen)
+        #expect(show(CCSpecimen.entry, with: controller) === specimen)
 
         // Regular while any window is open; an accessory once the last one closes.
-        let canary = try #require(controller.show(CCCanary.entry))
+        let canary = try #require(show(CCCanary.entry, with: controller))
         #expect(controller.openScreens == ["canary", "specimen"])
-        specimen.performClose(nil)
+        CCScreenRenderer.nested { specimen.performClose(nil) }
         _ = await poll(within: .seconds(2)) { !specimen.isVisible }
         #expect(!specimen.isVisible)
         #expect(controller.openScreens == ["canary"])
         #expect(application.activationPolicy() == .regular)
-        canary.performClose(nil)
+        CCScreenRenderer.nested { canary.performClose(nil) }
         _ = await poll(within: .seconds(2)) { !canary.isVisible }
         #expect(controller.openScreens.isEmpty)
         #expect(application.activationPolicy() == .accessory)
 
         // Opened again after it closed: a new window, and regular again.
-        let again = try #require(controller.show(CCSpecimen.entry))
+        let again = try #require(show(CCSpecimen.entry, with: controller))
         #expect(again !== specimen)
         #expect(application.activationPolicy() == .regular)
-        controller.closeAll()
+        CCScreenRenderer.nested { controller.closeAll() }
         #expect(application.activationPolicy() == .accessory)
     }
 
     @Test func tabMovesFocusAndReturnPressesTheDefaultButton() async throws {
         let controller = CCWindowController()
         let model = CCCanaryModel()
-        let window = controller.show(CCCanary.screen) { CCCanaryView(model: model) }
-        defer { controller.closeAll() }
+        let window = CCScreenRenderer.nested { controller.show(CCCanary.screen) { CCCanaryView(model: model) } }
+        defer { CCScreenRenderer.nested { controller.closeAll() } }
         let keys = WindowKeys(window: window)
 
         let isKey = await keys.makeKey()
@@ -78,13 +78,30 @@ import Testing
         #expect(model.saves == 1, "Return did not press Save: \(keys.diagnosis)")
     }
 
-    @Test func aStateIsDrawnAt2xInSRGBInEachTheme() async throws {
+    @Test func aStateIsDrawnAt2xInSRGBOrRefusedOffA2xDisplay() async throws {
         let entry = CCSpecimen.entry
         let size = entry.screen.minimumSize
         let folder = try temporaryFolder()
         for theme in CCTheme.allCases {
-            let picture = try await CCScreenRenderer.render(
-                entry, state: entry.states[0], theme: theme, size: size, settle: .milliseconds(400))
+            let window = CCScreenRenderer.window(entry.screen, theme: theme, size: size, content: entry.states[0].view())
+            defer { CCScreenRenderer.nested { window.close() } }
+            await CCScreenRenderer.settle(for: .milliseconds(400))
+            let scale = window.backingScaleFactor
+            guard scale == CGFloat(CCPicture.scale) else {
+                // On a 1x display, as a CI runner's main display is, the renderer refuses the
+                // window rather than put SwiftUI's 1x text into a 2x picture, and says why.
+                note("\(theme): refused at \(scale)x, on \(window.screen?.localizedName ?? "no display")")
+                do {
+                    _ = try CCScreenRenderer.draw(window, size: size)
+                    Issue.record("\(theme): drew a window that draws at \(scale)x")
+                } catch let error as CCPictureError {
+                    #expect(error.description.contains("draws at \(scale)x"), "\(error)")
+                    #expect(error.description.contains("not \(CCPicture.scale)x"), "\(error)")
+                }
+                continue
+            }
+            note("\(theme): drawn at \(scale)x, on \(window.screen?.localizedName ?? "no display")")
+            let picture = try CCScreenRenderer.draw(window, size: size)
             #expect(picture.pixelWidth == Int(size.width) * 2)
             #expect(picture.pixelHeight == Int(size.height) * 2)
             #expect(picture.image.colorSpace?.name == CGColorSpace.sRGB)
@@ -109,16 +126,37 @@ import Testing
     @Test func theRendererRefusesAWindowOfAnotherSize() throws {
         let window = CCScreenRenderer.window(
             CCCanary.screen, theme: .light, size: CCCanary.screen.minimumSize, content: Color.clear)
-        defer { window.close() }
+        defer { CCScreenRenderer.nested { window.close() } }
         let wrong = CGSize(width: CCCanary.screen.minimumSize.width + 1, height: CCCanary.screen.minimumSize.height)
-        #expect(throws: CCPictureError.self) { try CCScreenRenderer.draw(window, size: wrong) }
+        do {
+            _ = try CCScreenRenderer.draw(window, size: wrong)
+            Issue.record("drew a window whose content is not the size asked for")
+        } catch let error as CCPictureError {
+            // The size comes first, on a display of any scale.
+            #expect(error.description.contains("points, not \(wrong.width)x"), "\(error)")
+        }
     }
+}
+
+/// Shows a catalog entry through the controller, which brings the app forward, in an
+/// activation of the run loop of its own.
+@MainActor
+private func show(_ entry: CCCatalogEntry, with controller: CCWindowController) -> NSWindow? {
+    CCScreenRenderer.nested { controller.show(entry) }
+}
+
+/// A line in the test log, for a run that needs reading.
+private func note(_ line: String) {
+    FileHandle.standardError.write(Data("WindowTests: \(line)\n".utf8))
 }
 
 /// The application, as a test process has it: AppKit's, without a run loop of its own. Its
 /// main loop is the async `main`'s, and the process exits with status 0 if that loop
-/// returns or AppKit terminates it: the delegate refuses to terminate, ``CCScreenRenderer``
-/// takes up stray stops of the loop, and CI requires the run's summary line.
+/// returns or AppKit terminates it. So the delegate refuses to terminate; every call that
+/// can stop the loop runs in an activation of its own (``CCScreenRenderer/nested(_:)``);
+/// ``MainLoopHold`` keeps the async `main`'s loop under activations of the tests' own from
+/// the first window test on, for a stop that comes later, from a block on the main queue;
+/// an exit during a window test fails the process; and CI requires the run's summary line.
 @MainActor
 enum TestApplication {
     private static var prepared = false
@@ -137,14 +175,57 @@ enum TestApplication {
         let application = NSApplication.shared
         application.delegate = delegate
         application.finishLaunching()
+        MainLoopHold.start()
     }
 }
 
-/// Names the window test that was running, with the stack, when the process exits during one.
+/// Names the window test that was running, with the stack, when the process exits during
+/// one, and makes the exit a failure: a test that did not finish has not passed, whatever
+/// status the exit was given. `_exit`, because an atexit handler must not call `exit`.
 private func reportExitDuringWindowTest() {
     guard let test = TestApplication.running else { return }
     let stack = Thread.callStackSymbols.joined(separator: "\n")
     FileHandle.standardError.write(Data("CCForMacUITests: the process exits while \(test) runs:\n\(stack)\n".utf8))
+    fflush(nil)
+    _exit(EXIT_FAILURE)
+}
+
+/// Keeps the async `main`'s run loop from ever being the activation a stop ends.
+///
+/// A stop of the main run loop ends its innermost activation. In a test process, while the
+/// main actor waits, that is the async `main`'s own, whose end is the process's, with status
+/// 0, and a stop can come then: from a block AppKit puts on the main queue, which that loop
+/// runs. From the first window test on, a block of the loop's runs the loop in activations
+/// of the tests' own, one after another, until the process exits: the main queue's blocks
+/// run in them, a stop ends one of them, and the next starts. Each stop taken up this way
+/// is logged, with the window test that was running.
+enum MainLoopHold {
+    /// How long one activation runs if nothing stops it: as long as `CFRunLoopRun`'s.
+    private static let activation: CFTimeInterval = 1.0e10
+    nonisolated(unsafe) private static var isStarted = false
+
+    @MainActor static func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            while true {
+                switch CFRunLoopRunInMode(.defaultMode, activation, false) {
+                case .stopped:
+                    let test = TestApplication.running ?? "no window test"
+                    FileHandle.standardError.write(
+                        Data("CCForMacUITests: took up a stop of the main run loop while \(test) ran\n".utf8))
+                case .finished:
+                    // The loop has nothing left to run, which the main loop always has: let
+                    // the async `main`'s loop carry on.
+                    FileHandle.standardError.write(Data("CCForMacUITests: the main run loop has nothing to run\n".utf8))
+                    return
+                default:
+                    continue
+                }
+            }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
 }
 
 /// Keeps a test process alive when AppKit is asked to quit it, and says who asked.

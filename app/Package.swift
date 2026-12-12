@@ -6,7 +6,8 @@
 // bar app and RenderScreens, which draws the catalog to PNGs, need Apple's frameworks, so
 // the manifest declares them on macOS only: `swift test` builds every target it can see,
 // and on Linux it must see none that needs Apple's frameworks. RenderScreens is a tool
-// for CI and the repository; make-app.sh never puts it in the app.
+// for CI and the repository, and so is VirtualDisplay, the display it draws on;
+// make-app.sh builds only CCForMac, and never puts either in the app.
 
 import PackageDescription
 
@@ -32,8 +33,12 @@ targets.append(.testTarget(name: "CCDesignTests", dependencies: ["CCDesign", "CC
 targets.append(.target(name: "CCForMacUI", dependencies: ["CCDesign", "CCTokens"]))
 targets.append(.testTarget(name: "CCForMacUITests", dependencies: ["CCForMacUI", "CCDesign", "CCTokens"]))
 targets.append(.executableTarget(name: "CCForMac", dependencies: ["CCCoreLink", "CCDesign", "CCForMacUI"]))
+// RenderScreens' own display: a virtual one at 2x, made with CoreGraphics' private
+// CGVirtualDisplay, whose interface Objective-C declares. Only RenderScreens links it.
+targets.append(.target(name: "VirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics")]))
 // Never the core: RenderScreens does not link CCCoreLink, so it cannot start one.
-targets.append(.executableTarget(name: "RenderScreens", dependencies: ["CCForMacUI", "CCDesign", "CCTokens"]))
+targets.append(
+    .executableTarget(name: "RenderScreens", dependencies: ["CCForMacUI", "CCDesign", "CCTokens", "VirtualDisplay"]))
 #endif
 
 let package = Package(

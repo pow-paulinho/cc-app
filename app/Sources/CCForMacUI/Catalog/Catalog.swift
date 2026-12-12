@@ -27,12 +27,17 @@ public struct CCCatalogEntry: Sendable, Identifiable {
     /// The states the screen is drawn in, the first the one a window opens in by default.
     /// Their names are unique within the entry.
     public let states: [CCCatalogState]
+    /// The screen's pictures show which control has focus, the default button and the
+    /// selection, which an app draws as a person sees them only in its key window while it
+    /// is the active app: RenderScreens fails a picture of it drawn any other way.
+    public let showsFocus: Bool
 
     public var id: String { screen.id }
 
-    public init(screen: CCScreen, states: [CCCatalogState]) {
+    public init(screen: CCScreen, states: [CCCatalogState], showsFocus: Bool = false) {
         self.screen = screen
         self.states = states
+        self.showsFocus = showsFocus
     }
 
     /// The state of this name.

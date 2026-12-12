@@ -6,7 +6,9 @@ import ImageIO
 /// A screen drawn into pixels, in sRGB, at ``scale`` pixels a point: what RenderScreens
 /// writes as a PNG.
 public struct CCPicture {
-    /// Two pixels a point, as a Retina display draws, whatever display the Mac has.
+    /// Two pixels a point, as a Retina display draws. A window draws at the scale of the
+    /// display it is on, so a picture is 2x only when its window was: RenderScreens opens
+    /// its windows on a display of its own at 2x, and the renderer refuses any other.
     public static let scale = 2
 
     public let image: CGImage

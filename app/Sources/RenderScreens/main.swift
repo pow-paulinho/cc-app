@@ -2,21 +2,35 @@ import AppKit
 import CCDesign
 import CCForMacUI
 import CCTokens
+import CoreGraphics
 import Foundation
+import ImageIO
+import VirtualDisplay
 
 // RenderScreens draws every entry of the catalog, in each of its states, in light and in
-// dark, at the screen's minimum size and at 1440x960 points, into 2x sRGB PNGs, and
-// writes index.json beside them. It fails when the fonts do not resolve, and when a
-// picture is missing or one flat colour. It never starts the core: it does not link
+// dark, at the screen's minimum size and at 1440x960 points, into 2x sRGB PNGs, and writes
+// index.json beside them. Each picture is the live window, captured with screencapture -l
+// and cut to its content: cacheDisplay, which drew them first, leaves out scroll bars that
+// are always shown and SwiftUI's blur. The windows open on a virtual display of
+// RenderScreens' own at 2x, so that they draw at 2x on any Mac: a window draws at its
+// display's scale, and a CI runner's display is 1x.
+//
+// It fails when the fonts do not resolve, when the virtual display cannot be made, and
+// when a picture is missing, one flat colour, not 2x, off the tokens' canvas colour in its
+// margin, or, for a screen whose pictures show focus, taken while RenderScreens was not
+// the active app with the window key. It never starts the core: it does not link
 // CCCoreLink. It is a tool for CI and for the owner's Mac, never part of the app.
 //
 //   RenderScreens [--fonts <folder>] <output folder>
-//   RenderScreens [--fonts <folder>] --live <screen> [--state <name>] [--theme light|dark] [--seconds <n>]
+//   RenderScreens [--fonts <folder>] --live <screen> [--state <name>] [--theme light|dark]
+//                 [--seconds <n>] [--cache-display <folder>]
 //
-// The second form opens one state in its window at the screen's minimum size, as the
-// pictures draw it, prints `window <window number> <picture file>`, and keeps the window
-// open for a while (60 s unless --seconds says). tools/render/compare.sh captures that
-// window with screencapture and puts the capture beside the picture.
+// The second form opens one state in its window at the screen's minimum size, on the
+// virtual display, prints `window <window number> <picture file>`, and keeps the window
+// open for a while (60 s unless --seconds says): tools/render/compare.sh captures that
+// window with screencapture and puts the capture beside the picture. With --cache-display,
+// it first draws the same window with cacheDisplay into that folder, as
+// <picture>-cachedisplay.png, and prints `cachedisplay <file>`.
 
 let application = NSApplication.shared
 // A tool, not an app: no Dock icon, no menu bar, and never the regular policy.
@@ -24,6 +38,10 @@ application.setActivationPolicy(.accessory)
 let renderer = RenderScreensDelegate(arguments: Array(CommandLine.arguments.dropFirst()))
 application.delegate = renderer
 application.run()
+// RenderScreens ends with exit(), with the status its pictures earn. AppKit's loop returns
+// only when something stopped it first, which must not pass for a run that drew them.
+fail("AppKit's run loop returned before RenderScreens had finished")
+exit(1)
 
 @MainActor
 final class RenderScreensDelegate: NSObject, NSApplicationDelegate {
@@ -39,13 +57,20 @@ final class RenderScreensDelegate: NSObject, NSApplicationDelegate {
             exit(await RenderScreens.run(arguments))
         }
     }
+
+    /// RenderScreens ends itself, with the status its pictures earn: AppKit is not to end it
+    /// first, with 0.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        fail("AppKit was asked to quit RenderScreens before it had finished:\n" + Thread.callStackSymbols.joined(separator: "\n"))
+        return .terminateCancel
+    }
 }
 
 /// What the command line asks for.
 struct Options {
     static let usage = """
         usage: RenderScreens [--fonts <folder>] <output folder>
-               RenderScreens [--fonts <folder>] --live <screen> [--state <name>] [--theme light|dark] [--seconds <n>]
+               RenderScreens [--fonts <folder>] --live <screen> [--state <name>] [--theme light|dark] [--seconds <n>] [--cache-display <folder>]
         """
 
     /// The vendored fonts, from this file's place in the repository:
@@ -63,6 +88,7 @@ struct Options {
     var state: String?
     var theme = CCTheme.light
     var seconds = 60
+    var cacheDisplay: URL?
 
     init(_ arguments: [String]) throws {
         var rest = arguments[...]
@@ -83,12 +109,14 @@ struct Options {
                 let text = try value(argument)
                 guard let seconds = Int(text), seconds > 0 else { throw CCPictureError("--seconds needs a whole number") }
                 self.seconds = seconds
+            case "--cache-display": cacheDisplay = try URL(fileURLWithPath: value(argument), isDirectory: true)
             default:
                 guard !argument.hasPrefix("--"), output == nil else { throw CCPictureError("unexpected \(argument)") }
                 output = URL(fileURLWithPath: argument, isDirectory: true)
             }
         }
         guard (live == nil) != (output == nil) else { throw CCPictureError("give an output folder, or --live <screen>") }
+        guard cacheDisplay == nil || live != nil else { throw CCPictureError("--cache-display goes with --live") }
     }
 }
 
@@ -106,6 +134,18 @@ struct IndexFile: Codable {
     let size: String
     let points: Size
     let pixels: Size
+    /// How the picture was taken: from the live window, or with cacheDisplay where that
+    /// failed, which fails the run.
+    let source: String
+    /// The pixels a point the window drew at: its display's.
+    let backingScale: Double
+    /// Whether RenderScreens was the active app, and the window its key window, as the
+    /// picture was taken: what a focused field, a default button and a selection need.
+    let active: Bool
+    let key: Bool
+    /// The page's margin, as the picture has it: the tokens' canvas colour, if the colours
+    /// came through as they are.
+    let margin: String
 }
 
 /// index.json: what each picture is, and how all of them were drawn.
@@ -114,6 +154,10 @@ struct PictureIndex: Codable {
     let scale: Int
     let colorSpace: String
     let macOS: String
+    /// The Mac's main display and the modes it offers, as RenderScreens found them.
+    let mainDisplay: String
+    /// The virtual display the windows opened on.
+    let display: String
     let files: [IndexFile]
 }
 
@@ -140,30 +184,55 @@ enum RenderScreens {
             }
             return 1
         }
-
-        // Active, so the window that is key shows its focus as a person sees it.
-        CCWindowController.bringForward(application)
-        await CCScreenRenderer.settle(for: .milliseconds(300))
-        let screen = NSScreen.main.map { "\(Int($0.frame.width))x\(Int($0.frame.height)) pt at \($0.backingScaleFactor)x" }
-        say("RenderScreens on macOS \(macOSVersion); main display \(screen ?? "none"); active: \(application.isActive)")
+        say("RenderScreens on macOS \(macOSVersion)")
         say("fonts: registered \(fonts.resolved.map(\.postScriptName).joined(separator: ", ")) from \(options.fonts.path)")
+        let mainDisplay = Displays.main
+        say("main display: \(mainDisplay)")
+
+        let stage: Stage
+        do {
+            stage = try await Stage.make()
+        } catch {
+            fail("\(error)")
+            return 1
+        }
+        say("virtual display: \(stage.summary)")
+
+        say(await activate())
 
         if let live = options.live {
-            return await openLive(live, options: options)
+            return await openLive(live, options: options, on: stage)
         }
         guard let output = options.output else { return 2 }
-        return await renderAll(into: output)
+        return await renderAll(into: output, on: stage, mainDisplay: mainDisplay)
+    }
+
+    /// Brings RenderScreens forward as the window controller does, and where the system
+    /// keeps another app in front, as on a CI runner, with the older call that insists, as
+    /// the tests' key helper does. Says how it went.
+    static func activate() async -> String {
+        CCScreenRenderer.nested { CCWindowController.bringForward(application) }
+        await CCScreenRenderer.settle(for: .milliseconds(300))
+        if application.isActive { return "active: true, after activate()" }
+        CCScreenRenderer.nested { application.activate(ignoringOtherApps: true) }
+        await CCScreenRenderer.settle(for: .milliseconds(500))
+        if application.isActive { return "active: true, after activate(ignoringOtherApps:)" }
+        return "active: false: the system kept another app in front"
     }
 
     /// Draws every picture of the catalog into `folder`, then checks every file it should
     /// have written.
-    static func renderAll(into folder: URL) async -> Int32 {
+    static func renderAll(into folder: URL, on stage: Stage, mainDisplay: String) async -> Int32 {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "RenderScreens-\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         } catch {
-            fail("cannot make \(folder.path): \(error)")
+            fail("cannot make \(folder.path) and \(scratch.path): \(error)")
             return 1
         }
+        defer { try? FileManager.default.removeItem(at: scratch) }
         let clock = ContinuousClock()
         let start = clock.now
         var problems: [String] = []
@@ -174,15 +243,21 @@ enum RenderScreens {
                 continue
             }
             do {
-                let picture = try await CCScreenRenderer.render(entry, state: state, theme: spec.theme, size: spec.points)
-                try picture.write(to: folder.appendingPathComponent(spec.file))
+                let taken = try await take(spec, entry: entry, state: state, on: stage, scratch: scratch)
+                try taken.picture.write(to: folder.appendingPathComponent(spec.file))
+                problems += taken.problems
                 files.append(
                     IndexFile(
                         file: spec.file, screen: spec.screen, state: spec.state, theme: spec.theme.rawValue,
                         size: spec.size,
                         points: .init(width: Int(spec.points.width), height: Int(spec.points.height)),
-                        pixels: .init(width: picture.pixelWidth, height: picture.pixelHeight)))
-                say("drew \(spec.file): \(picture.pixelWidth)x\(picture.pixelHeight) px")
+                        pixels: .init(width: taken.picture.pixelWidth, height: taken.picture.pixelHeight),
+                        source: taken.source, backingScale: taken.backingScale, active: taken.active, key: taken.key,
+                        margin: taken.margin.map { "\($0)" } ?? "unread"))
+                say(
+                    "drew \(spec.file): \(taken.picture.pixelWidth)x\(taken.picture.pixelHeight) px at \(taken.backingScale)x, "
+                        + "active: \(taken.active), key: \(taken.key), margin \(taken.margin.map { "\($0)" } ?? "unread")"
+                        + (taken.problems.isEmpty ? "" : "; \(taken.problems.count) problem(s)"))
             } catch {
                 problems.append("\(spec.file): \(error)")
             }
@@ -198,8 +273,8 @@ enum RenderScreens {
         }
 
         let index = PictureIndex(
-            renderer: "NSHostingView in an NSWindow, drawn with cacheDisplay", scale: CCPicture.scale,
-            colorSpace: "sRGB", macOS: macOSVersion, files: files)
+            renderer: "the live window, on a virtual display at 2x: \(LiveCapture.source)", scale: CCPicture.scale,
+            colorSpace: "sRGB", macOS: macOSVersion, mainDisplay: mainDisplay, display: stage.summary, files: files)
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -212,16 +287,83 @@ enum RenderScreens {
             for problem in problems {
                 fail(problem)
             }
-            fail("\(problems.count) of \(CCCatalog.pictures.count) pictures failed")
+            fail("\(problems.count) problems in \(CCCatalog.pictures.count) pictures")
             return 1
         }
-        say("checked \(CCCatalog.pictures.count) pictures: every one is there, 2x sRGB, and none is one flat colour")
+        say(
+            "checked \(CCCatalog.pictures.count) pictures: every one is there, a live capture at 2x in sRGB, not one flat "
+                + "colour, with the canvas in its margin, and every one that shows focus taken in the active app's key window")
         return 0
     }
 
+    /// A picture as RenderScreens took it, and what index.json says of it.
+    struct Taken {
+        let picture: CCPicture
+        let source: String
+        let backingScale: Double
+        let active: Bool
+        let key: Bool
+        let margin: CCRGBA?
+        let problems: [String]
+    }
+
+    /// Opens a state's window on the stage, lets it settle and takes its picture from the
+    /// live window. Where the capture fails, it draws the window with cacheDisplay instead,
+    /// so that the file is there to look at, and says why, which fails the run.
+    static func take(
+        _ spec: CCPictureSpec, entry: CCCatalogEntry, state: CCCatalogState, on stage: Stage, scratch: URL
+    ) async throws -> Taken {
+        let window = CCScreenRenderer.window(
+            entry.screen, theme: spec.theme, size: spec.points, on: stage.screen, content: state.view())
+        defer { CCScreenRenderer.nested { window.close() } }
+        await CCScreenRenderer.settle(for: .milliseconds(600))
+        if !(application.isActive && window.isKeyWindow) {
+            CCScreenRenderer.nested {
+                application.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+            }
+            await CCScreenRenderer.settle(for: .milliseconds(400))
+        }
+        let active = application.isActive
+        let key = window.isKeyWindow
+        let backingScale = Double(window.backingScaleFactor)
+        var problems: [String] = []
+        if entry.showsFocus && !(active && key) {
+            problems.append(
+                "\(spec.file): taken while RenderScreens was the active app: \(active), with the window key: \(key). "
+                    + "\(entry.screen.id) shows focus, which an app draws as a person sees it only in its key window while it is active")
+        }
+
+        let picture: CCPicture
+        let source: String
+        do {
+            picture = try await LiveCapture.take(window, size: spec.points, theme: spec.theme, scratch: scratch)
+            source = LiveCapture.source
+        } catch {
+            problems.append("\(spec.file): \(error)")
+            picture = try CCScreenRenderer.draw(window, size: spec.points)
+            source = "cacheDisplay, because the live capture failed: \(error)"
+        }
+
+        // The page's margin, halfway into it from the left and halfway down, is the canvas: a
+        // picture whose colours did not come through as they are shows another colour there.
+        let inset = Int(CCSpace.space8) * CCPicture.scale / 2
+        let margin = CCPixels(picture.image).map { $0.color(x: inset, y: $0.height / 2) }
+        let canvas = CCColorToken.canvas.value[spec.theme]
+        if let margin, !within(3, margin, canvas) {
+            problems.append("\(spec.file): the page's margin is \(margin), not the canvas \(canvas)")
+        } else if margin == nil {
+            problems.append("\(spec.file): its pixels cannot be read")
+        }
+        return Taken(
+            picture: picture, source: source, backingScale: backingScale, active: active, key: key, margin: margin,
+            problems: problems)
+    }
+
     /// Opens a state in its window at the screen's minimum size, as the pictures draw it,
-    /// says the window's number and the picture it matches, and keeps it open.
-    static func openLive(_ id: String, options: Options) async -> Int32 {
+    /// says the window's number and the picture it matches, and keeps it open. With a
+    /// folder for it, it first draws the window with cacheDisplay there.
+    static func openLive(_ id: String, options: Options, on stage: Stage) async -> Int32 {
         guard let entry = CCCatalog.entry(id) else {
             fail("no screen \(id) in the catalog: \(CCCatalog.entries.map(\.screen.id).joined(separator: ", "))")
             return 2
@@ -232,19 +374,230 @@ enum RenderScreens {
             return 2
         }
         let size = entry.screen.minimumSize
-        let window = CCScreenRenderer.window(entry.screen, theme: options.theme, size: size, content: state.view())
+        let window = CCScreenRenderer.window(
+            entry.screen, theme: options.theme, size: size, on: stage.screen, content: state.view())
         await CCScreenRenderer.settle(for: .seconds(1))
+        if !(application.isActive && window.isKeyWindow) {
+            CCScreenRenderer.nested {
+                application.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+            }
+            await CCScreenRenderer.settle(for: .milliseconds(400))
+        }
         let spec = CCPictureSpec(
             screen: id, state: state.name, theme: options.theme, size: CCPictureSpec.minimum, points: size)
+        // Not "window ...": compare.sh reads the first line that starts so as the window's number.
+        say("live: \(window.backingScaleFactor)x, active: \(application.isActive), key: \(window.isKeyWindow)")
+        if let folder = options.cacheDisplay {
+            let file = spec.file.replacingOccurrences(of: ".png", with: "-cachedisplay.png")
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try CCScreenRenderer.draw(window, size: size).write(to: folder.appendingPathComponent(file))
+                say("cachedisplay \(file)")
+            } catch {
+                fail("cacheDisplay could not draw \(file): \(error)")
+            }
+        }
         say("window \(window.windowNumber) \(spec.file)")
         try? await Task.sleep(for: .seconds(options.seconds))
-        window.close()
+        CCScreenRenderer.nested { window.close() }
         return 0
     }
 
     static var macOSVersion: String {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+    }
+
+    /// Whether two colours are within `steps` of each other, channel by channel.
+    static func within(_ steps: Int, _ a: CCRGBA, _ b: CCRGBA) -> Bool {
+        abs(Int(a.red) - Int(b.red)) <= steps && abs(Int(a.green) - Int(b.green)) <= steps
+            && abs(Int(a.blue) - Int(b.blue)) <= steps
+    }
+}
+
+/// RenderScreens' own display: virtual, at two pixels a point, with room for the widest
+/// picture's window, title bar and all, below the display's menu bar.
+@MainActor
+struct Stage {
+    /// 1920x1200 points: 3840x2400 pixels.
+    static let width = 1920
+    static let height = 1200
+
+    let display: RSVirtualDisplay
+    let screen: NSScreen
+    let modes: String
+
+    /// The display's id, size and scale, and its modes, for the log and index.json.
+    var summary: String {
+        "\(display.displayID), \(Displays.describe(screen)); \(modes)"
+    }
+
+    /// Makes the display, sets its 2x mode, and waits until AppKit has it as a screen at
+    /// 2x. Fails, saying why, where macOS refuses any of it.
+    static func make() async throws -> Stage {
+        let display: RSVirtualDisplay
+        do {
+            display = try RSVirtualDisplay(name: "RenderScreens", width: UInt32(width), height: UInt32(height))
+        } catch {
+            throw CCPictureError("no virtual display: \(error.localizedDescription)")
+        }
+        let id = display.displayID
+        let modes = Displays.modes(of: id)
+        guard
+            let mode = modes.all.first(where: {
+                $0.width == width && $0.height == height && $0.pixelWidth == width * 2 && $0.pixelHeight == height * 2
+            })
+        else {
+            throw CCPictureError("the virtual display \(id) offers no mode of \(width)x\(height) pt at 2x: \(modes)")
+        }
+        let isCurrent = modes.current.map { $0.width == mode.width && $0.pixelWidth == mode.pixelWidth } ?? false
+        if !isCurrent {
+            let result = CGDisplaySetDisplayMode(id, mode, nil)
+            guard result == .success else {
+                throw CCPictureError(
+                    "macOS refused the virtual display \(id) the mode \(Displays.describe(mode)): CGError \(result.rawValue); \(modes)")
+            }
+        }
+        // AppKit learns of the display and of its mode through the run loop.
+        let clock = ContinuousClock()
+        let end = clock.now.advanced(by: .seconds(10))
+        while clock.now < end {
+            if let screen = NSScreen.screens.first(where: { $0.cgDisplayID == id }),
+                screen.backingScaleFactor == CGFloat(CCPicture.scale),
+                Int(screen.frame.width) == width, Int(screen.frame.height) == height
+            {
+                return Stage(display: display, screen: screen, modes: "\(Displays.modes(of: id))")
+            }
+            await CCScreenRenderer.settle(for: .milliseconds(100))
+        }
+        let screens = NSScreen.screens.map { "\($0.cgDisplayID.map { "\($0)" } ?? "?"): \(Displays.describe($0))" }
+        throw CCPictureError(
+            "after 10 s, AppKit has no screen of the virtual display \(id) at \(width)x\(height) pt and 2x: "
+                + "its screens are \(screens.joined(separator: "; ")); \(Displays.modes(of: id))")
+    }
+}
+
+/// What the log says of displays and their modes.
+enum Displays {
+    /// The modes a display offers, HiDPI ones included, and the one it is in.
+    struct Modes: CustomStringConvertible {
+        let all: [CGDisplayMode]
+        let current: CGDisplayMode?
+
+        var description: String {
+            "mode \(current.map { Displays.describe($0) } ?? "none") of \(all.count): "
+                + all.map { Displays.describe($0) }.joined(separator: ", ")
+        }
+    }
+
+    static func modes(of id: CGDirectDisplayID) -> Modes {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+        let all = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
+        return Modes(all: all, current: CGDisplayCopyDisplayMode(id))
+    }
+
+    static func describe(_ mode: CGDisplayMode) -> String {
+        "\(mode.width)x\(mode.height) pt (\(mode.pixelWidth)x\(mode.pixelHeight) px)"
+    }
+
+    @MainActor static func describe(_ screen: NSScreen) -> String {
+        "\(Int(screen.frame.width))x\(Int(screen.frame.height)) pt at \(screen.backingScaleFactor)x"
+    }
+
+    /// The main display: its size and scale, and every mode it offers.
+    @MainActor static var main: String {
+        let id = CGMainDisplayID()
+        let screen = NSScreen.screens.first { $0.cgDisplayID == id }
+        return "\(id), \(screen.map { describe($0) } ?? "no screen"); \(modes(of: id))"
+    }
+}
+
+extension NSScreen {
+    /// The display the screen shows, as CoreGraphics names it.
+    @MainActor var cgDisplayID: CGDirectDisplayID? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+}
+
+/// How RenderScreens takes its pictures: each window as it is on its display, captured with
+/// screencapture -l, cut to its content, in sRGB.
+@MainActor
+enum LiveCapture {
+    static let source =
+        "screencapture -l of the live window, its title bar cut off, over the canvas colour where the window's corners are round"
+
+    /// The window's content as it is on its display: it must draw at ``CCPicture/scale``,
+    /// and its content must be `size` points. Where the window's rounded corners leave the
+    /// capture clear, the picture shows the theme's canvas, the window's own background.
+    static func take(_ window: NSWindow, size: CGSize, theme: CCTheme, scratch: URL) async throws -> CCPicture {
+        let scale = CGFloat(CCPicture.scale)
+        guard window.backingScaleFactor == scale else {
+            throw CCPictureError(
+                "the window draws at \(window.backingScaleFactor)x, on \(window.screen?.localizedName ?? "no display"), not \(CCPicture.scale)x")
+        }
+        guard let content = window.contentView, content.bounds.size == size else {
+            throw CCPictureError("the window's content is not \(size.width)x\(size.height) points")
+        }
+        let file = scratch.appendingPathComponent("window-\(window.windowNumber).png")
+        try? FileManager.default.removeItem(at: file)
+        try await screencapture(window.windowNumber, to: file)
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+            let captured = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { throw CCPictureError("screencapture wrote nothing ImageIO can read") }
+
+        // The capture is the whole window at its display's scale, title bar and all.
+        let frame = window.frame
+        let expected = (width: Int((frame.width * scale).rounded()), height: Int((frame.height * scale).rounded()))
+        guard captured.width == expected.width, captured.height == expected.height else {
+            throw CCPictureError(
+                "the capture is \(captured.width)x\(captured.height) px, not the window's \(frame.width)x\(frame.height) points at \(CCPicture.scale)x")
+        }
+        // The content's place in it, in pixels from its top left corner.
+        let inside = window.contentRect(forFrameRect: frame)
+        let crop = CGRect(
+            x: ((inside.minX - frame.minX) * scale).rounded(), y: ((frame.maxY - inside.maxY) * scale).rounded(),
+            width: size.width * scale, height: size.height * scale)
+        guard let cropped = captured.cropping(to: crop), cropped.width == Int(crop.width), cropped.height == Int(crop.height)
+        else { throw CCPictureError("the capture cannot be cut to the window's content at \(crop)") }
+
+        // In sRGB, eight bits a channel: ColorSync converts from the display's colours.
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(
+                data: nil, width: cropped.width, height: cropped.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw CCPictureError("CoreGraphics cannot make an sRGB bitmap of \(cropped.width)x\(cropped.height)") }
+        let bounds = CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height)
+        context.setFillColor(NSColor.cc(CCColorToken.canvas.value[theme]).cgColor)
+        context.fill(bounds)
+        context.draw(cropped, in: bounds)
+        guard let image = context.makeImage() else { throw CCPictureError("the sRGB bitmap holds no image") }
+        return CCPicture(image: image, points: size)
+    }
+
+    /// Captures one window, without its shadow and without a sound, into `file`.
+    static func screencapture(_ window: Int, to file: URL) async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l", String(window), file.path]
+        let said = Pipe()
+        process.standardOutput = said
+        process.standardError = said
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            process.terminationHandler = { _ in continuation.resume() }
+            do {
+                try process.run()
+            } catch {
+                process.terminationHandler = nil
+                continuation.resume(throwing: error)
+            }
+        }
+        let output = String(decoding: said.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard process.terminationStatus == 0, FileManager.default.fileExists(atPath: file.path) else {
+            throw CCPictureError(
+                "screencapture -l \(window) exited with \(process.terminationStatus)\(output.isEmpty ? " and wrote no file" : ": \(output)")")
+        }
     }
 }
 

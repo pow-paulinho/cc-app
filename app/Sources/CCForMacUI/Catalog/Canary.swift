@@ -10,9 +10,12 @@ public enum CCCanary {
     public static let screen = CCScreen(
         id: "canary", title: "Standard controls", minimumSize: CGSize(width: 900, height: 640))
 
-    public static let entry = CCCatalogEntry(screen: screen, states: [
-        CCCatalogState("default") { CCCanaryView(model: CCCanaryModel()) }
-    ])
+    public static let entry = CCCatalogEntry(
+        screen: screen,
+        states: [
+            CCCatalogState("default") { CCCanaryView(model: CCCanaryModel()) }
+        ],
+        showsFocus: true)
 }
 
 /// The canary's fixture data, and what its controls change.

@@ -5,6 +5,10 @@ import CCForMacUI
 /// each key down and up goes through `NSApp.sendEvent`, to the key window. It reports which
 /// element has focus. It reaches only this process's own windows: nothing here posts an
 /// event to the system, and nothing can reach another app.
+///
+/// Every call that may stop the main run loop, activating the app, making the window key
+/// and sending an event, runs in an activation of the loop of its own
+/// (``CCScreenRenderer/nested(_:)``), so that a stop AppKit makes there ends that one.
 @MainActor
 struct WindowKeys {
     enum Key {
@@ -38,7 +42,7 @@ struct WindowKeys {
                     characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false,
                     keyCode: key.code)
             else { continue }
-            NSApplication.shared.sendEvent(event)
+            CCScreenRenderer.nested { NSApplication.shared.sendEvent(event) }
         }
         await CCScreenRenderer.settle(for: .milliseconds(300))
     }
@@ -46,17 +50,17 @@ struct WindowKeys {
     /// Makes the window the key window, which key events go to, waiting up to `timeout`. The
     /// controller has asked the system to bring the app forward. Where the system keeps
     /// another app in front, as on a CI runner, where Finder stays active, the older call
-    /// that insists does, and the thread stays in this process's own loops for a second
-    /// while AppKit brings the app forward, so that a stop it sends after its own loop has
-    /// returned is taken up there.
+    /// that insists does, and AppKit's events are handed on for a second while it brings
+    /// the app forward.
     func makeKey(within timeout: Duration = .seconds(5)) async -> Bool {
         if await poll(within: timeout / 2, until: { window.isKeyWindow }) {
             report("key after the controller asked the system to bring the app forward")
             return true
         }
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        CCScreenRenderer.takeUpStop()
-        window.makeKeyAndOrderFront(nil)
+        CCScreenRenderer.nested {
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
         pump(for: .seconds(1))
         let isKey = await poll(within: timeout / 2, until: { window.isKeyWindow })
         report(isKey ? "key after activate(ignoringOtherApps:)" : "never key: \(diagnosis)")
@@ -64,7 +68,7 @@ struct WindowKeys {
     }
 
     /// Hands AppKit's events on for a while without letting the main actor go: the run loop
-    /// runs only inside this call.
+    /// runs only inside this call, and each event is handed on in an activation of its own.
     private func pump(for duration: Duration) {
         let application = NSApplication.shared
         let clock = ContinuousClock()
@@ -73,9 +77,8 @@ struct WindowKeys {
             if let event = application.nextEvent(
                 matching: .any, until: Date(timeIntervalSinceNow: 0.01), inMode: .default, dequeue: true)
             {
-                application.sendEvent(event)
+                CCScreenRenderer.nested { application.sendEvent(event) }
             }
-            CCScreenRenderer.takeUpStop()
         }
     }
 

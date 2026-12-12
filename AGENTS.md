@@ -97,6 +97,13 @@ CC_CORE_BIN="$PWD/core/dist/cc-core" CC_STUB_BOARD_BIN="$PWD/core/dist/stub-boar
 
 Without `CC_STUB_BOARD_BIN`, the board reader's Swift tests are skipped.
 
+A task that changes what a screen shows draws the catalog on a Mac, or takes the
+`screens` artifact of its CI run, and looks at every picture it changed:
+
+```bash
+swift build --package-path app --product RenderScreens && "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
+```
+
 On Linux, the Swift tests run in the `swift:6.4-noble` container. The app itself
 builds only on macOS: CI builds, signs and uploads it, and what only a person at a
 Mac can see goes in the hand-in as the owner's check.
