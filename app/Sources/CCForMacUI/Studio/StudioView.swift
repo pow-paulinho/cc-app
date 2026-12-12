@@ -401,7 +401,8 @@ struct StudioRoom: View {
 }
 
 /// The room's one line about its state, toned, behind the alert circle the console's own
-/// alerts carry in every tone, with its button when it has one.
+/// alerts carry in every tone, with its button when it has one. Its words keep to the
+/// measure, so a wide window does not draw them as one long line.
 struct StudioNotice: View {
     let notice: Notice
     let actions: StudioActions
@@ -419,6 +420,7 @@ struct StudioNotice: View {
                     .ccTextStyle(.body, color: tone)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
             .accessibilityElement(children: .combine)
             Spacer(minLength: CCSpace.space3)
             if let button = notice.button {
@@ -658,6 +660,13 @@ struct StudioEmptyRoom: View {
 extension CCStudioPage {
     /// The empty room's measure: a short column, so its lines stay short in a wide window.
     static let emptyMeasure: CGFloat = 480
+
+    /// The design system's measure for prose, `.measure { max-width: 78ch }`: 78 times the
+    /// width of the body face's zero.
+    @MainActor static var measure: CGFloat {
+        let zero = NSAttributedString(string: "0", attributes: [.font: CCTextStyle.body.nsFont])
+        return (zero.size().width * 78).rounded(.up)
+    }
 }
 
 extension StudioTone {
