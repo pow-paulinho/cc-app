@@ -400,7 +400,8 @@ struct StudioRoom: View {
     }
 }
 
-/// The room's one line about its state, toned, with its button when it has one.
+/// The room's one line about its state, toned, behind the alert circle the console's own
+/// alerts carry in every tone, with its button when it has one.
 struct StudioNotice: View {
     let notice: Notice
     let actions: StudioActions
@@ -410,7 +411,7 @@ struct StudioNotice: View {
         let tone = notice.tone.color
         HStack(alignment: .center, spacing: CCSpace.space3) {
             HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
-                CCIconView(notice.tone == .info ? .helpCircle : .alertCircle)
+                CCIconView(.alertCircle)
                     .frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
                     .foregroundStyle(tone)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - CCSpace.space1 }

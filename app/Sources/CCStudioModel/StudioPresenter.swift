@@ -221,7 +221,9 @@ public enum StudioPresenter {
     // MARK: - The line at the top of a room
 
     /// The room's one line, with at most one button: the core not running or started again,
-    /// or the board's status when it is not read as it should be.
+    /// or the board's status when it is not read as it should be. A status says what
+    /// happened (the core's own sentence when it sent one), that the rows are the last good
+    /// read, and what to do now.
     public static func notice(_ board: BoardName, held: StudioState.Held?, core: StudioCore, context: StudioContext) -> Notice? {
         let view = held?.view
         let read = view?.lastOkAt.flatMap(PairingPresenter.date)
@@ -229,7 +231,10 @@ public enum StudioPresenter {
         switch core {
         case .stopped:
             guard let fromLastRead else { return nil }
-            return Notice(tone: .warning, text: "Not updating while the core is stopped. \(fromLastRead)", button: nil)
+            return Notice(
+                tone: .warning,
+                text: "Not updating while the core is stopped. \(fromLastRead) Quit CC and open it again to start the core.",
+                button: nil)
         case .starting:
             guard let fromLastRead else { return nil }
             return Notice(tone: .warning, text: "Not updating while the core starts again. \(fromLastRead)", button: nil)
@@ -244,11 +249,11 @@ public enum StudioPresenter {
         }
         guard let view else { return nil }
         let message = view.message.map(PairingPresenter.sentence).flatMap { $0.isEmpty ? nil : $0 }
+        let last = read.map { "Showing the last good read, from \(ago($0, context: context))." } ?? "Nothing has been read from it yet."
         switch view.status {
         case .unchecked, .ok, .updating:
             return nil
         case .unreachable:
-            let last = read.map { "Showing the last good read, from \(ago($0, context: context))." } ?? "Nothing has been read from it yet."
             return Notice(
                 tone: .warning, text: "\(message ?? "\(board) did not answer.") \(last)",
                 button: NoticeButton(label: "Retry", action: .readAgain(board)))
@@ -263,17 +268,22 @@ public enum StudioPresenter {
             return Notice(
                 tone: .info, text: "\(board) asked this Mac to slow down. CC reads it again \(when ?? "shortly").", button: nil)
         case .wrongBoard:
-            return Notice(tone: .danger, text: message ?? "\(board) is not a board at this address.", button: nil)
+            return Notice(
+                tone: .danger,
+                text: "\(message ?? "\(board) is not a board at this address.") \(last) If the board was renamed, pair it again under its new name.",
+                button: nil)
         case .tooOld:
             return Notice(
-                tone: .warning, text: message ?? "\(board) no longer speaks this app's protocol: update CC for Mac to read it.",
+                tone: .warning,
+                text: "\(message ?? "\(board) no longer speaks this app's protocol.") \(last) Install a newer CC to read it again.",
                 button: nil)
         case .outsidePerimeter:
             return Notice(
-                tone: .warning, text: message ?? "Something stands between this Mac and \(board), such as a sign-in page.",
+                tone: .warning,
+                text: "\(message ?? "Something stands between this Mac and \(board), such as a sign-in page.") \(last) CC keeps trying.",
                 button: nil)
         case .rejected:
-            return Notice(tone: .danger, text: message ?? "\(board) refused this Mac's read.", button: nil)
+            return Notice(tone: .danger, text: "\(message ?? "\(board) refused this Mac's read.") \(last)", button: nil)
         }
     }
 

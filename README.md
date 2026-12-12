@@ -326,9 +326,9 @@ app again from Finder or the Dock and a launch while a board is paired: each thr
   and Done), its tasks In Progress with their plan chip and grant, what waits (its
   access requests and its tasks In Review) and its zones. A list the reader capped ends
   with **N more in the console**. When the board cannot be read, the room keeps the last
-  good rows under one line that says why, with **Retry** or **Pair again** where they
-  help; while the core is stopped, and after it starts again until it reads the board,
-  the rows are marked as not updating, or as stale.
+  good rows under one line that says why and what to do, with **Retry** or **Pair
+  again** where they help; while the core is stopped, and after it starts again until it
+  reads the board, the rows are marked as not updating, or as stale.
 - Every row opens its page in the default browser: a task at
   `<base>/board?board=<t>/<r>#<id>`, the board and its counts at
   `<base>/board?board=<t>/<r>`, the requests at `<base>/requests?board=<t>/<r>`, the

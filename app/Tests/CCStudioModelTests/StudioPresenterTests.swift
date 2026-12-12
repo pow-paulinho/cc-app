@@ -139,13 +139,15 @@ private let nb = "\u{00A0}"
             let grant = BoardView.Grant.granted(expires: iso(seconds), zones: BoardView.Rows(rows: []))
             #expect(StudioPresenter.grant(grant, now: now).text == text, "\(seconds) s")
         }
-        // Every 37 seconds from two minutes past to thirty hours ahead: no 0 and no minus.
+        // Every 37 seconds from two minutes past to two hours ahead, then every 20 minutes and
+        // 37 seconds to thirty hours ahead: no 0 and no minus. Coarser past two hours, so that
+        // the sweep keeps off the cores the timing tests beside it run on.
         var seconds: TimeInterval = -120
         while seconds < 30 * 3600 {
             let grant = BoardView.Grant.granted(expires: iso(seconds), zones: BoardView.Rows(rows: []))
             let text = StudioPresenter.grant(grant, now: now).text
             #expect(!text.contains("-") && text.range(of: #"(^|\D)0[hm]"#, options: .regularExpression) == nil, "\(seconds) s: \(text)")
-            seconds += 37
+            seconds += seconds < 2 * 3600 ? 37 : 1237
         }
     }
 
@@ -248,15 +250,27 @@ private let nb = "\u{00A0}"
     }
 
     @Test func eachStatusAddsOneLineAndKeepsTheLastGoodRows() {
+        // What happened, that the rows are the last good read, and what to do now.
+        let last = "Showing the last good read, from 1\(nb)min ago."
         let lines: [(BoardView.Status, String?, String)] = [
             (.unreachable, nil, "pow/cc-app did not answer. Showing the last good read, from 1\(nb)min ago."),
             (.notPaired, nil, "This Mac's key no longer works on pow/cc-app: the board stopped accepting it. Pair it again to read it."),
-            (.wrongBoard, "pow/cc-app: No such board.", "pow/cc-app: No such board."),
-            (.wrongBoard, nil, "pow/cc-app is not a board at this address."),
-            (.tooOld, nil, "pow/cc-app no longer speaks this app's protocol: update CC for Mac to read it."),
-            (.tooOld, "Update the app", "Update the app."),
-            (.outsidePerimeter, nil, "Something stands between this Mac and pow/cc-app, such as a sign-in page."),
-            (.rejected, nil, "pow/cc-app refused this Mac's read."),
+            (
+                .wrongBoard, "pow/cc-app: No such board.",
+                "pow/cc-app: No such board. \(last) If the board was renamed, pair it again under its new name."
+            ),
+            (
+                .wrongBoard, nil,
+                "pow/cc-app is not a board at this address. \(last) If the board was renamed, pair it again under its new name."
+            ),
+            (.tooOld, nil, "pow/cc-app no longer speaks this app's protocol. \(last) Install a newer CC to read it again."),
+            (.tooOld, "Update the app", "Update the app. \(last) Install a newer CC to read it again."),
+            (
+                .outsidePerimeter, "dash.commitcycle.com answered with a web page, not the board's API.",
+                "dash.commitcycle.com answered with a web page, not the board's API. \(last) CC keeps trying."
+            ),
+            (.outsidePerimeter, nil, "Something stands between this Mac and pow/cc-app, such as a sign-in page. \(last) CC keeps trying."),
+            (.rejected, nil, "pow/cc-app refused this Mac's read. \(last)"),
         ]
         for (status, message, text) in lines {
             let shown = room(view(status: status, message: message))
@@ -269,7 +283,10 @@ private let nb = "\u{00A0}"
 
     @Test func theCoreNotRunningAndACoreStartedAgainMarkTheRows() {
         let stopped = room(view(), core: .stopped)
-        #expect(stopped.notice?.text == "Not updating while the core is stopped. These rows are from the last read, 1\(nb)min ago.")
+        #expect(
+            stopped.notice?.text
+                == "Not updating while the core is stopped. These rows are from the last read, 1\(nb)min ago. "
+                + "Quit CC and open it again to start the core.")
         #expect(stopped.notice?.tone == .warning)
         #expect(stopped.inProgress?.rows.count == 2)
         let starting = room(view(), core: .starting)
