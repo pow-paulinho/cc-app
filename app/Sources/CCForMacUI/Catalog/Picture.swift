@@ -128,13 +128,29 @@ public struct CCPixels: Sendable, Equatable {
         self.bytes = bytes
     }
 
-    /// Every pixel is the same colour: the picture shows nothing.
+    /// How far a pixel can be from the first, in levels of any channel, while the picture still
+    /// counts as one flat colour. A live capture's rounded window corners leave a few pixels a
+    /// level or two off the canvas: a picture with nothing else in it shows nothing.
+    public static let flatTolerance = 3
+
+    /// Every pixel is within ``flatTolerance`` of the first, in each channel: the picture shows
+    /// nothing.
     public var isFlat: Bool {
-        bytes.withUnsafeBytes { raw in
-            // A pixel's four bytes as one word, to compare them at once.
-            let pixels = raw.assumingMemoryBound(to: UInt32.self)
-            guard let first = pixels.first else { return true }
-            return !pixels.contains { $0 != first }
+        bytes.withUnsafeBufferPointer { channels in
+            guard channels.count >= 4 else { return true }
+            let first = (Int(channels[0]), Int(channels[1]), Int(channels[2]), Int(channels[3]))
+            var offset = 0
+            while offset + 3 < channels.count {
+                if abs(Int(channels[offset]) - first.0) > Self.flatTolerance
+                    || abs(Int(channels[offset + 1]) - first.1) > Self.flatTolerance
+                    || abs(Int(channels[offset + 2]) - first.2) > Self.flatTolerance
+                    || abs(Int(channels[offset + 3]) - first.3) > Self.flatTolerance
+                {
+                    return false
+                }
+                offset += 4
+            }
+            return true
         }
     }
 

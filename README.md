@@ -200,7 +200,7 @@ tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/Rende
 
 In CI, the `App on macOS` job runs both on every push and uploads the folder as the
 artifact `screens`, kept 14 days from `main` and 3 from a branch: download it from the
-run's page, under Artifacts, or with `gh run download <run id> --name screens`.
+run's page, under Artifacts, or with `gh run download <run id> --name screens --dir screens`.
 
 `smoke.sh` opens and closes a window in the built app with signals: SIGUSR1 has the
 app open the catalog's first screen and SIGUSR2 close every window. Only a process of

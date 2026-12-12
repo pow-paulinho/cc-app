@@ -45,8 +45,8 @@ import Testing
     }
 }
 
-/// The check fails a file that is missing, one flat colour, of another size or not sRGB,
-/// and passes one that shows something.
+/// The check fails a file that is missing, one flat colour (within a few levels), of another
+/// size or not sRGB, and passes one that shows something.
 @Suite struct PictureCheckTests {
     let spec = CCPictureSpec(
         screen: "planted", state: "case", theme: .light, size: CCPictureSpec.minimum, points: CGSize(width: 8, height: 4))
@@ -64,6 +64,20 @@ import Testing
         #expect(flat?.contains("one flat colour") == true, "\(flat ?? "no problem")")
 
         try CCPicture(image: try image(width: 16, height: 8, marked: true), points: spec.points)
+            .write(to: folder.appendingPathComponent(spec.file))
+        #expect(CCPictureCheck.problem(with: spec, in: folder) == nil)
+    }
+
+    @Test func aPictureALevelOrTwoOffOneColourIsFlatAndOneFourOffIsNot() throws {
+        let folder = try temporaryFolder()
+        // A live capture of a window that draws nothing: the canvas, and the few pixels of its
+        // rounded corners a level or two off it.
+        try CCPicture(image: try nearlyFlat(width: 16, height: 8, off: 6, levels: 2), points: spec.points)
+            .write(to: folder.appendingPathComponent(spec.file))
+        let flat = CCPictureCheck.problem(with: spec, in: folder)
+        #expect(flat?.contains("one flat colour") == true, "\(flat ?? "no problem")")
+
+        try CCPicture(image: try nearlyFlat(width: 16, height: 8, off: 1, levels: 4), points: spec.points)
             .write(to: folder.appendingPathComponent(spec.file))
         #expect(CCPictureCheck.problem(with: spec, in: folder) == nil)
     }
@@ -89,6 +103,25 @@ import Testing
         try Data("not a picture".utf8).write(to: folder.appendingPathComponent(spec.file))
         let problem = CCPictureCheck.problem(with: spec, in: folder)
         #expect(problem == "planted-case-light-minimum.png: not a PNG ImageIO can read")
+    }
+
+    /// An image of sRGB grey 128, its first `off` pixels `levels` redder, written byte by byte so
+    /// that nothing rounds them.
+    private func nearlyFlat(width: Int, height: Int, off: Int, levels: UInt8) throws -> CGImage {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        var bytes = [UInt8](repeating: 128, count: width * height * 4)
+        for pixel in 0..<width * height {
+            bytes[pixel * 4 + 3] = UInt8.max
+        }
+        for pixel in 0..<off {
+            bytes[pixel * 4] = 128 + levels
+        }
+        let provider = try #require(CGDataProvider(data: Data(bytes) as CFData))
+        return try #require(
+            CGImage(
+                width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
     }
 
     /// An image of one grey, with one pixel of another when `marked`.
