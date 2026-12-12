@@ -104,9 +104,10 @@ import Testing
         #expect(onboarding.continueIsPrimary && onboarding.returnPressesContinue, "Continue on the welcome")
         onboarding.next()
 
-        // No board yet: the field is empty, Ask for a code waits for a name, Continue for a key.
-        #expect(onboarding.continueIsPrimary && !onboarding.returnPressesContinue)
-        #expect(onboarding.footer.nextIsPrimary && !onboarding.footer.nextEnabled)
+        // No board yet: the field is empty, Ask for a code waits for a name and Continue for a
+        // key. Ask for a code is the primary button, disabled, and Continue is drawn plain.
+        #expect(!onboarding.continueIsPrimary && !onboarding.returnPressesContinue)
+        #expect(!onboarding.footer.nextIsPrimary && !onboarding.footer.nextEnabled)
         // A name typed: Ask for a code is the window's primary button, and Return asks.
         flow.boardText = "pow/cc-app"
         #expect(!onboarding.continueIsPrimary && !onboarding.returnPressesContinue)
@@ -122,11 +123,16 @@ import Testing
         // An older key the board kept: Revoke the older key is the primary, Continue can be pressed.
         show(.oldKeyLive(ccApp, typed: ccApp, message: "No."))
         #expect(onboarding.canContinue && !onboarding.continueIsPrimary && !onboarding.returnPressesContinue)
-        // A board held from before, and an empty field: Return presses Continue.
+        // The key on its way into the Keychain: the view draws no primary button, and
+        // Continue is the primary, waiting.
+        show(.storing(ccApp, typed: ccApp))
+        #expect(onboarding.continueIsPrimary && !onboarding.canContinue && !onboarding.returnPressesContinue)
+        // A board held from before, and an empty field: Ask for a code cannot be pressed, and
+        // Continue, which can, is the primary, which Return presses.
         show(.empty)
         onboarding.paired([ccApp])
         flow.boardText = ""
-        #expect(onboarding.returnPressesContinue)
+        #expect(onboarding.continueIsPrimary && onboarding.returnPressesContinue)
         flow.boardText = "pow/commitcycle"
         #expect(!onboarding.returnPressesContinue, "a name typed: Return asks for its code")
         // The other steps: Continue, then Open CC.

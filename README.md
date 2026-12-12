@@ -231,17 +231,19 @@ Tab reaches every control in reading order, and Space or Return on each calls on
 its four actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
 window through the main menu's Close, and the menu bar item and the core carry on; and
 a session with its fixtures leaves only the app's own defaults, and no task title in
-the app's Application Support or Caches. In the onboarding, with the app's own flow and
-a core that hands over a key once told the code was typed, the keys alone go from the
-welcome to Open CC: Tab round each step, ⌘V into the board's field, Return there asking
-for a code and, once the key is stored, pressing Continue, and Space picking each
-appearance, which every open window draws at once. SwiftUI keeps a proxy view of its
-own over each button it draws, which AppKit cannot name, so the test tells each stop by where
+the app's Application Support or Caches. SwiftUI keeps a proxy view of its own over
+each button it draws, which AppKit cannot name, so the test tells each stop by where
 it lies and names it by what Space does there: asks for a code, opens the console's
 page, or takes the code back. Tab reaches buttons only with keyboard navigation on
 (System Settings › Keyboard), which CI turns on, with
 `defaults write -g AppleKeyboardUIMode -int 2`, and requires, with
 `CC_FULL_KEYBOARD_ACCESS=1`; without it, the test says the Tab order was not checked.
+In the onboarding, with the app's own flow and a core that hands over a key once told
+the code was typed, the keys alone go from the welcome to Open CC: Tab through each
+step, ⌘V into the board's field, Return there asking for a code and, once the key is
+stored, pressing Continue, and Space picking each appearance, which the window draws at
+once. In its window the proxy does not always lie over the button that has focus, so
+its test tells each stop by what Space does there alone, from no control focused.
 The first window test waits until the test process's main run loop is held before it
 makes the shared application, so that no stop AppKit makes can end that loop. A test
 process whose run loop ends while a window test runs fails, naming the test, and one
@@ -385,9 +387,10 @@ end before.
 
 - Keys, with keyboard navigation on: Tab moves through a step's controls, then Back and
   Continue in the footer. Return presses Continue, or Open CC, wherever the focus is,
-  unless the pairing view shows a primary button of its own: in the board's field,
-  Return asks for a code, as in the pairing window. Space presses the control that has
-  focus, and picks an appearance. ⌘W closes the window.
+  unless the pairing view offers a primary button of its own that can be pressed: with a
+  name in the board's field, Return asks for a code, as in the pairing window. The window
+  draws one primary button at a time. Space presses the control that has focus, and picks
+  an appearance. ⌘W closes the window.
 - **Appearance**, in the menu, changes the choice later, with a check on the one chosen.
   The Studio's control, the onboarding and the menu share one choice.
 - The onboarding keeps two things, in the app's defaults: `onboardingFinished`, once Open

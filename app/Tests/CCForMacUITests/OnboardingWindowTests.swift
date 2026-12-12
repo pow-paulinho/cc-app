@@ -14,8 +14,10 @@ import os
 /// with the key helper, and the appearance it applies. In ``WindowTests``, whose tests run
 /// one at a time: each brings the app forward and takes the key window.
 ///
-/// AppKit cannot name SwiftUI's buttons (see the pairing view's keys tests), so a stop Tab
-/// reaches is told by where it lies: rows from the top of the window, each from the left.
+/// AppKit cannot name SwiftUI's buttons, and the proxy views SwiftUI puts in the key view
+/// loop do not always lie over the button that has focus, so a stop Tab reaches is told by
+/// what Space does there, as the Studio's walk tells its stops. Each walk starts with no
+/// control focused, as the window opens, so that the first Tab goes to the first control.
 extension WindowTests {
     @Test func theKeysAloneFinishEveryStepFromAnEmptyKeychainToOpenCC() async throws {
         let setUp = try OnboardingUnderTest()
@@ -33,12 +35,10 @@ extension WindowTests {
         try #require(isKey, "the onboarding's window never became key: \(keys.diagnosis)")
         await CCScreenRenderer.settle(for: .milliseconds(300))
         let everyControl = try fullKeyboardAccess()
+        let walk = OnboardingWalk(keys: keys, model: model)
 
-        // Step 1: Continue is its one control, and Return presses it.
+        // Step 1: Return presses Continue, its one control.
         #expect(model.step == .welcome)
-        if everyControl {
-            check(await tabRound(with: keys, stops: 1), rows: [1], in: "the welcome", keys: keys)
-        }
         await keys.press(.return)
         #expect(model.step == .pair, "Return on the welcome")
 
@@ -53,28 +53,40 @@ extension WindowTests {
         #expect(setUp.flow.boardText == "pow/cc-app", "⌘V did not paste the board's name: \(keys.diagnosis)")
         #expect(!model.canContinue && model.footer.reason == .footerPairFirst)
         if everyControl {
-            // The field, Ask for a code under it, and Back in the footer: Tab passes
-            // Continue, which cannot be pressed yet.
-            check(await tabRound(with: keys, stops: 3), rows: [1, 1, 1], in: "the pair step, a name typed", keys: keys)
-            for _ in 0..<3 where keys.focus.element != "text field" {
+            // Three stops from the field, Continue passed while it cannot be pressed: Ask
+            // for a code under the field, then Back, then the field again.
+            var left: [String] = []
+            for _ in 0..<3 {
                 await keys.press(.tab)
+                left.append(keys.focus.element)
             }
-            #expect(keys.focus.element == "text field", "Tab did not come back to the field: \(keys.diagnosis)")
+            let roundOfThree = left.last == "text field" && !left.dropLast().contains("text field")
+            #expect(roundOfThree, "Tab from the field went to \(left)")
+            // The second is Back, and the welcome's one stop is Continue: what was typed stays.
+            await walk.space(afterTabs: 2, in: "the pair step, a name typed", goesTo: .welcome)
+            await walk.space(afterTabs: 2, fromNoFocus: true, in: "the welcome", goesTo: .pair)
+            _ = await poll(within: .seconds(3)) { keys.focus.element == "text field" }
+            #expect(keys.focus.element == "text field", "the field had no focus after Back and Continue: \(keys.diagnosis)")
+            #expect(setUp.flow.boardText == "pow/cc-app", "Back and Continue lost the board's name")
         }
         // Return in the field asks for a code, as in the pairing window.
         await keys.press(.return)
         _ = await poll(within: .seconds(3)) { setUp.flow.screen.code != nil }
         #expect(setUp.core.started == 1, "Return in the field did not ask for a code: \(setUp.flow.phase)")
         #expect(model.step == .pair && !model.canContinue)
+        let console = [setUp.flow.consoleURL].compactMap { $0 }
         if everyControl {
-            // The code's two buttons, Open Connect a machine and Cancel, then Back.
-            check(await tabRound(with: keys, stops: 3), rows: [2, 1], in: "the pair step, the code shown", keys: keys)
+            // The code's first button opens the console's Connect a machine.
+            await walk.space(afterTabs: 1, fromNoFocus: true, in: "the pair step, the code shown", pressing: "Open Connect a machine") {
+                setUp.opened.urls == console
+            }
         }
         // Return, while Continue waits for the key, is the pairing view's: it opens the
         // console's Connect a machine.
+        let opened = setUp.opened.urls.count
         await keys.press(.return)
-        _ = await poll(within: .seconds(2)) { !setUp.opened.urls.isEmpty }
-        #expect(setUp.opened.urls == [setUp.flow.consoleURL].compactMap { $0 }, "\(setUp.opened.urls)")
+        _ = await poll(within: .seconds(2)) { setUp.opened.urls.count == opened + 1 }
+        #expect(setUp.opened.urls.count == opened + 1 && setUp.opened.urls.last == console.first, "\(setUp.opened.urls)")
         #expect(model.step == .pair)
 
         // The code is typed in the console, and the board hands over the key: it is stored,
@@ -86,37 +98,46 @@ extension WindowTests {
         #expect(PairedBoards.boards(in: setUp.store) == [board])
         #expect(model.footer.nextEnabled && model.footer.nextIsPrimary && model.footer.reason == nil)
         if everyControl {
-            // Pair another board, then Back and Continue.
-            check(await tabRound(with: keys, stops: 3), rows: [1, 2], in: "the pair step, paired", keys: keys)
+            // Pair another board, then Back, then Continue.
+            await walk.space(afterTabs: 2, fromNoFocus: true, in: "the pair step, paired", goesTo: .welcome)
+            await keys.press(.return)
+            #expect(model.step == .pair, "Return on the welcome, the board paired")
+            await walk.space(afterTabs: 3, fromNoFocus: true, in: "the pair step, paired", goesTo: .decisions)
+            // Step 3's first stop is Back.
+            await walk.space(afterTabs: 1, fromNoFocus: true, in: "how decisions work", goesTo: .pair)
         }
+        // Return, once paired, presses Continue wherever the focus is.
         await keys.press(.return)
         #expect(model.step == .decisions, "Return once paired")
 
-        // Step 3: Back and Continue.
+        // Step 3: Back, then Continue.
         if everyControl {
-            check(await tabRound(with: keys, stops: 2), rows: [2], in: "how decisions work", keys: keys)
+            await walk.space(afterTabs: 2, fromNoFocus: true, in: "how decisions work", goesTo: .appearance)
+        } else {
+            await keys.press(.return)
         }
-        await keys.press(.return)
         #expect(model.step == .appearance)
 
         // Step 4: System, Light and Dark, then Back and Open CC. Space picks the appearance
-        // that has focus, and the window shows it.
+        // that has focus, and the window shows it at once. The sixth Tab passes Back and
+        // Open CC, and comes round to System.
         if everyControl {
-            let round = await tabRound(with: keys, stops: 5)
-            check(round, rows: [3, 2], in: "the appearance", keys: keys)
-            let cards = Array(readingOrder(round.stops.compactMap { $0 }).prefix(3))
-            if cards.count == 3 {
-                for appearance in [Appearance.dark, .light, .system] {
-                    let card = cards[Appearance.allCases.firstIndex(of: appearance) ?? 0]
-                    await tab(to: card, with: keys)
-                    await keys.press(.space)
-                    #expect(model.appearance.appearance == appearance, "Space on the card at \(describe(card))")
-                    #expect(NSApplication.shared.appearance?.name == appearance.nsAppearance?.name)
-                    #expect(CCTheme(window.effectiveAppearance) == theme(of: appearance), "\(appearance)")
+            let picks: [(tabs: Int, appearance: Appearance)] = [(2, .light), (3, .dark), (6, .system)]
+            for (tabs, appearance) in picks {
+                await walk.space(afterTabs: tabs, fromNoFocus: true, in: "the appearance", pressing: "\(appearance.rawValue)") {
+                    model.appearance.appearance == appearance && setUp.applied.list.last == appearance
                 }
+                #expect(NSApplication.shared.appearance?.name == appearance.nsAppearance?.name, "\(appearance)")
+                #expect(CCTheme(window.effectiveAppearance) == theme(of: appearance), "\(appearance)")
             }
+            #expect(setUp.applied.list == [.light, .dark, .system], "\(setUp.applied.list)")
+            // The fourth stop is Back, and Return on step 3 comes back.
+            await walk.space(afterTabs: 4, fromNoFocus: true, in: "the appearance", goesTo: .decisions)
+            await keys.press(.return)
+            #expect(model.step == .appearance, "Return on how decisions work")
         } else {
             model.choose(.dark)
+            #expect(CCTheme(window.effectiveAppearance) == .dark)
         }
         // Return presses Open CC wherever the focus is: the flag is written, and the app
         // closes the onboarding and opens the Studio.
@@ -154,71 +175,42 @@ private func theme(of appearance: Appearance) -> CCTheme {
     }
 }
 
-// MARK: - Tab, round the window
+// MARK: - Tab, then Space
 
-/// Where Tab took the focus, `stops` times, and where the Tab after that took it.
-struct TabRound {
-    var stops: [CGRect?] = []
-    var end: CGRect?
-}
-
-/// Presses Tab `stops` times, and once more.
+/// Presses Tab, then Space, in the onboarding's window, and checks what Space did there:
+/// which control Tab reached. A line in the test log says each stop found.
 @MainActor
-func tabRound(with keys: WindowKeys, stops: Int) async -> TabRound {
-    var round = TabRound()
-    for _ in 0..<stops {
-        await keys.press(.tab)
-        round.stops.append(stop(keys.focus))
-    }
-    await keys.press(.tab)
-    round.end = stop(keys.focus)
-    return round
-}
+struct OnboardingWalk {
+    let keys: WindowKeys
+    let model: OnboardingModel
 
-/// Frames in reading order: rows from the top of the window, each from the left. A row is
-/// the frames whose middles lie within a few points of each other.
-func readingOrder(_ frames: [CGRect]) -> [CGRect] {
-    frames.sorted { a, b in
-        abs(a.midY - b.midY) > 4 ? a.midY > b.midY : a.minX < b.minX
-    }
-}
-
-/// Tab reached as many controls as the rows hold, each once, in rows of these sizes from the
-/// top, and went round them in reading order, from wherever the focus was before the first.
-@MainActor
-func check(_ round: TabRound, rows: [Int], in name: String, keys: WindowKeys) {
-    let shown = round.stops.map(describe).joined(separator: ", ")
-    let frames = round.stops.compactMap { $0 }
-    guard frames.count == round.stops.count, frames.count == rows.reduce(0, +) else {
-        Issue.record("\(name): Tab reached \(shown), not \(rows.reduce(0, +)) controls: \(keys.diagnosis)")
-        return
-    }
-    let order = readingOrder(frames)
-    var sizes: [Int] = []
-    var rowY: CGFloat?
-    for frame in order {
-        if let y = rowY, abs(frame.midY - y) <= 4 {
-            sizes[sizes.count - 1] += 1
-        } else {
-            sizes.append(1)
-            rowY = frame.midY
+    /// Presses Tab `tabs` times, from no control focused if `fromNoFocus`, then Space, and
+    /// expects the button there, Back or Continue, to take the window to `step`.
+    func space(afterTabs tabs: Int, fromNoFocus: Bool = false, in name: String, goesTo step: OnboardingStep) async {
+        await space(afterTabs: tabs, fromNoFocus: fromNoFocus, in: name, pressing: "the button to the step \(step.name)") {
+            model.step == step
         }
     }
-    #expect(sizes == rows, "\(name): Tab reached \(shown), in rows of \(sizes)")
-    #expect(round.end == frames.first, "\(name): the Tab after the last went to \(describe(round.end)), not back to the first")
-    // From wherever the focus started: round the window in reading order.
-    let turn = (0..<frames.count).first { offset in Array(frames[offset...] + frames[..<offset]) == order }
-    #expect(turn != nil, "\(name): Tab reached \(shown), and reading order is \(order.map(describe).joined(separator: ", "))")
-    if turn != nil {
-        FileHandle.standardError.write(Data("OnboardingKeys: \(name): Tab went round \(shown)\n".utf8))
-    }
-}
 
-/// Presses Tab until the control at `frame` has focus, at most six times.
-@MainActor
-func tab(to frame: CGRect, with keys: WindowKeys) async {
-    for _ in 0..<6 where stop(keys.focus) != frame {
-        await keys.press(.tab)
+    /// Presses Tab `tabs` times, from no control focused if `fromNoFocus`, then Space, and
+    /// expects `pressed` to hold once the control there, `what`, is pressed.
+    func space(afterTabs tabs: Int, fromNoFocus: Bool = false, in name: String, pressing what: String, _ pressed: () -> Bool) async {
+        if fromNoFocus {
+            let window = keys.window
+            CCScreenRenderer.nested { _ = window.makeFirstResponder(nil) }
+            await CCScreenRenderer.settle(for: .milliseconds(100))
+        }
+        for _ in 0..<tabs {
+            await keys.press(.tab)
+        }
+        await keys.press(.space)
+        _ = await poll(within: .seconds(2), until: pressed)
+        let held = pressed()
+        let taps = "Space after \(tabs) Tab\(tabs == 1 ? "" : "s")\(fromNoFocus ? " from no focus" : "")"
+        #expect(held, "\(name): \(taps) did not press \(what): \(keys.diagnosis)")
+        if held {
+            FileHandle.standardError.write(Data("OnboardingKeys: \(name): \(taps) pressed \(what)\n".utf8))
+        }
     }
 }
 

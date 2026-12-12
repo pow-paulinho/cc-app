@@ -37,15 +37,18 @@ gone_pid() { ! kill -0 "$1" 2>/dev/null; }
 
 # The lines of the app this script opened last, and of no other.
 app_log() {
-  log show --last 3m --style compact \
-    --predicate "subsystem == \"$domain\" AND processID == $app_pid" 2>/dev/null | tail -40 || true
+  log show --last 5m --style compact \
+    --predicate "subsystem == \"$domain\" AND processID == $app_pid" 2>/dev/null || true
 }
-# logged <extended regular expression>: the app has logged a line that matches it.
-logged() { app_log | grep -q -E "$1"; }
-# expect <extended regular expression> <what failed>: waits up to 10 s for the line.
+# matches <extended regular expression>: how many of the app's lines match it.
+matches() { app_log | grep -c -E "$1" || true; }
+more_than() { [ "$(matches "$2")" -gt "$1" ]; }
+# expect <lines before> <extended regular expression> <what failed>: waits up to 10 s for
+# the app to log one more line that matches than it had before the step, so that a line
+# from an earlier step never stands in for this one's.
 expect() {
-  wait_for 100 logged "$1" || fail "$2"
-  app_log | grep -E "$1" | tail -1
+  wait_for 100 more_than "$1" "$2" || fail "$3"
+  app_log | grep -E "$2" | tail -1
 }
 
 # Every open window, by its screen, draws in this appearance: "windows: onboarding dark".
@@ -94,8 +97,10 @@ fail() {
   if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
     echo "--- CC's menu, as System Events reads it" >&2
     system_events 'tell process "CCForMac" to get name of every menu item of menu 1 of menu bar item 1 of menu bar 2' >&2 2>&1 || true
+  fi
+  if [ -n "$app_pid" ]; then
     echo "--- the app's log" >&2
-    app_log >&2
+    app_log | tail -60 >&2
   fi
   exit 1
 }
@@ -129,7 +134,7 @@ open_app() {
   open -n "$app"
   wait_for 200 running CCForMac || fail "The app did not start within 20 s."
   app_pid="$(pgrep -x CCForMac)"
-  expect "appearance: [a-z]+ at launch; " "The app did not say which appearance it launched with."
+  expect 0 "appearance: [a-z]+ at launch; " "The app did not say which appearance it launched with."
 }
 
 # From System, on a light Mac.
@@ -137,12 +142,14 @@ set_mac_dark false
 defaults delete "$domain" appearance 2>/dev/null || true
 
 open_app
-expect "appearance: system at launch; $(windows_draw light)" "With System chosen on a light Mac, the app's window did not draw light at launch."
+expect 0 "appearance: system at launch; $(windows_draw light)" "With System chosen on a light Mac, the app's window did not draw light at launch."
 
 # A choice applies to the open window at once: the app reads each window's appearance as
 # soon as it has applied the choice, before anything else runs.
+line="appearance: dark, chosen in CC's menu; $(windows_draw dark)"
+before="$(matches "$line")"
 choose Dark
-expect "appearance: dark, chosen in CC's menu; $(windows_draw dark)" "Dark, chosen in CC's menu, did not apply to the open window at once."
+expect "$before" "$line" "Dark, chosen in CC's menu, did not apply to the open window at once."
 [ "$(defaults read "$domain" appearance)" = dark ] || fail "Dark was not kept in the app's defaults."
 
 # It survives a restart: quit, open again, and the window draws dark from the start.
@@ -151,16 +158,22 @@ wait_for 50 gone_pid "$app_pid" || fail "The app was still running 5 s after SIG
 wait_for 10 gone cc-core || fail "The core outlived the app by more than 1 s."
 echo "The app quit."
 open_app
-expect "appearance: dark at launch; $(windows_draw dark)" "Dark did not survive a restart: the window did not draw dark at launch."
+expect 0 "appearance: dark at launch; $(windows_draw dark)" "Dark did not survive a restart: the window did not draw dark at launch."
 
 # System follows the Mac's setting, which System Events switches to dark and back.
+line="appearance: system, chosen in CC's menu; $(windows_draw light)"
+before="$(matches "$line")"
 choose System
 [ "$checked" = Dark ] || fail "After the restart, the Appearance submenu checked ${checked:-nothing}, not Dark."
-expect "appearance: system, chosen in CC's menu; $(windows_draw light)" "System, chosen on a light Mac, did not draw the open window light."
+expect "$before" "$line" "System, chosen on a light Mac, did not draw the open window light."
+line="appearance: system, and the Mac draws dark; $(windows_draw dark)"
+before="$(matches "$line")"
 set_mac_dark true
-expect "appearance: system, and the Mac draws dark; $(windows_draw dark)" "With System chosen, the window did not follow the Mac to dark mode."
+expect "$before" "$line" "With System chosen, the window did not follow the Mac to dark mode."
+line="appearance: system, and the Mac draws light; $(windows_draw light)"
+before="$(matches "$line")"
 set_mac_dark false
-expect "appearance: system, and the Mac draws light; $(windows_draw light)" "With System chosen, the window did not follow the Mac back to light."
+expect "$before" "$line" "With System chosen, the window did not follow the Mac back to light."
 [ "$(defaults read "$domain" appearance)" = system ] || fail "System was not kept in the app's defaults."
 
 echo "The appearance applies to the open window at once, survives a restart, and System follows the Mac."

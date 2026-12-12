@@ -184,13 +184,17 @@ struct OnboardingDecisions: View {
                     ForEach(Array(OnboardingText.decisions.dropLast().enumerated()), id: \.offset) { index, text in
                         HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
                             Text("\(index + 1).").ccTextStyle(.body, color: CCColor.textSecondary).monospacedDigit()
-                            Text(copy[text]).ccTextStyle(.body).fixedSize(horizontal: false, vertical: true)
+                            Text(copy[text])
+                                .ccTextStyle(.body, color: CCColor.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .accessibilityElement(children: .combine)
                     }
                 }
                 if let never = OnboardingText.decisions.last {
-                    Text(copy[never]).ccTextStyle(.body).fixedSize(horizontal: false, vertical: true)
+                    Text(copy[never])
+                        .ccTextStyle(.body, color: CCColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
@@ -241,7 +245,7 @@ struct OnboardingAppearanceCard: View {
         Button(action: choose) {
             VStack(alignment: .leading, spacing: CCSpace.space1) {
                 HStack(spacing: CCSpace.space2) {
-                    Text(label).ccTextStyle(.body)
+                    Text(label).ccTextStyle(.body, color: CCColor.textPrimary)
                     Spacer(minLength: CCSpace.space2)
                     if isSelected {
                         CCIconView(.tick02)
@@ -268,7 +272,8 @@ struct OnboardingAppearanceCard: View {
 
 /// The footer of every step: Step N of 4, then why Continue cannot be pressed while it
 /// cannot, Back, and Continue or Open CC. Continue is drawn as the window's primary button
-/// unless the pairing view's own is on show; Return presses whichever is (CCOnboardingWindow).
+/// unless the pairing view draws its own; Return presses the primary that can be pressed
+/// (CCOnboardingWindow).
 struct OnboardingFooterBar: View {
     let footer: OnboardingFooter
     let copy: OnboardingCopy

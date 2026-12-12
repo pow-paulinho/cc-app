@@ -45,7 +45,7 @@
 "appearance.title" = "Appearance";
 "appearance.lede" = "Choose how CC looks. Every window changes at once.";
 "appearance.system" = "System";
-"appearance.system.detail" = "As this Mac is set";
+"appearance.system.detail" = "Follows this Mac's setting";
 "appearance.light" = "Light";
 "appearance.light.detail" = "Always light";
 "appearance.dark" = "Dark";

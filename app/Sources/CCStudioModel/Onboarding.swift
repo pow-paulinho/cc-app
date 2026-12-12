@@ -66,7 +66,7 @@ public struct OnboardingFooter: Equatable, Sendable {
     public let next: OnboardingText
     public let nextEnabled: Bool
     /// Whether Continue is drawn as the window's one primary button: always, but on the pair
-    /// step while the pairing view offers a primary button of its own.
+    /// step while the pairing view draws a primary button of its own.
     public let nextIsPrimary: Bool
     /// Why Continue cannot be pressed, while it cannot.
     public let reason: OnboardingText?
@@ -140,10 +140,14 @@ public final class OnboardingModel {
     }
 
     /// Whether Continue is the window's one primary button. On the pair step, the pairing
-    /// view's own primary button, Ask for a code or Open Connect a machine, is while the
-    /// view offers it: a window has one primary button, and Return presses it.
+    /// view draws a primary button of its own in most phases, Ask for a code or Open Connect
+    /// a machine, and a window has one: Continue is the primary only where the view draws
+    /// none, as once it is paired, or where the view's is disabled and Continue is not.
     public var continueIsPrimary: Bool {
-        step != .pair || !pairing.screen.actions.contains { $0.role == .primary && $0.enabled }
+        guard step == .pair else { return true }
+        let primary = pairing.screen.actions.filter { $0.role == .primary }
+        if primary.contains(where: \.enabled) { return false }
+        return primary.isEmpty || canContinue
     }
 
     /// Whether Return presses Continue: wherever the focus is, while Continue is the primary
