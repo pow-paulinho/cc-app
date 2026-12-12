@@ -484,6 +484,34 @@ describe("waiting for the key", () => {
     t.done();
   });
 
+  test("an older pairing's outcome waits for its own pair.wait, whatever pair.start comes after", async () => {
+    const t = pairingCore();
+    const host = new URL(t.stub.base).host;
+    const first = await t.start();
+    t.stub.approve(first.code, "pow/cc-app");
+    t.stub.dropCollect(first.code);
+    const release = t.holdAnswers("/v1/pair/");
+    await t.clock.advance(2_000);
+    expect(t.stub.machines).toHaveLength(1);
+    // A second pair.start stops the first while its poll is on its way, and that poll's
+    // answer is lost; a third stops the second, before anyone asked how either ended.
+    const second = await t.start();
+    await release();
+    const third = await t.start();
+    expect((await t.call("pair.wait", { pairing: first.pairing })).result).toEqual({
+      pairing: first.pairing,
+      status: "lost",
+      unconfirmed: true,
+      message: `A poll of ${host} got no answer the core could read, so the board may have made a key that never arrived. Then the pairing was canceled.`,
+    });
+    expect((await t.call("pair.wait", { pairing: second.pairing })).result).toEqual({ pairing: second.pairing, status: "canceled" });
+    // The board made the first one's key, and holds it open: the person revokes it in the console.
+    expect(t.stub.opens(t.stub.machines[0]!.key)).toBe("pow/cc-app");
+    expect(await t.call("pair.wait", { pairing: first.pairing }, 1_000)).toMatchObject({ error: { code: "unknown_pairing" } });
+    expect((await t.call("pair.cancel", { pairing: third.pairing })).result).toEqual({ pairing: third.pairing, canceled: true });
+    t.done();
+  });
+
   test("pair.cancel after a poll that went unanswered, before the next: lost, unconfirmed; once the board says the code waits, canceled", async () => {
     const t = pairingCore();
     const host = new URL(t.stub.base).host;
