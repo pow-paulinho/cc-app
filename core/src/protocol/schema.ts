@@ -6,7 +6,7 @@ export type Schema =
   | { t: "string"; pattern?: RegExp; max?: number; values?: readonly string[] }
   | { t: "int"; min?: number; max?: number }
   | { t: "bool" }
-  | { t: "literal"; value: string | number }
+  | { t: "literal"; value: string | number | boolean }
   | { t: "array"; items: Schema; max?: number }
   | { t: "object"; fields: Record<string, Schema>; optional?: readonly string[] }
   | { t: "any_of"; options: Schema[] };
@@ -17,7 +17,7 @@ export const str = (options: { pattern?: RegExp; max?: number; values?: readonly
 });
 export const int = (options: { min?: number; max?: number } = {}): Schema => ({ t: "int", ...options });
 export const bool = (): Schema => ({ t: "bool" });
-export const literal = (value: string | number): Schema => ({ t: "literal", value });
+export const literal = (value: string | number | boolean): Schema => ({ t: "literal", value });
 export const array = (items: Schema, max?: number): Schema => ({ t: "array", items, max });
 export const object = (fields: Record<string, Schema>, optional: readonly string[] = []): Schema => ({
   t: "object",

@@ -10,7 +10,10 @@
     "typecheck": "tsc --noEmit",
     "build": "bun build src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/cc-core",
     "build:darwin-arm64": "bun build src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-darwin-arm64 --outfile dist/cc-core-darwin-arm64",
-    "build:linux-x64": "bun build src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-linux-x64 --outfile dist/cc-core-linux-x64"
+    "build:linux-x64": "bun build src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-linux-x64 --outfile dist/cc-core-linux-x64",
+    "build:stub": "bun build test/stub-board-main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/stub-board",
+    "build:stub:darwin-arm64": "bun build test/stub-board-main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-darwin-arm64 --outfile dist/stub-board-darwin-arm64",
+    "build:stub:linux-x64": "bun build test/stub-board-main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-linux-x64 --outfile dist/stub-board-linux-x64"
   },
   "devDependencies": {
     "@types/bun": "1.4.4",

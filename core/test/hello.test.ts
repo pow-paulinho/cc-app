@@ -17,6 +17,7 @@ function offlineCore(logged: string[] = []): Core {
   const runtime: Runtime = {
     fetch: () => Promise.reject(new Error("no network in this test")),
     now: () => Date.now(),
+    monotonic: () => performance.now(),
     sleep: (ms) => Bun.sleep(ms),
     log: (message) => logged.push(message),
   };

@@ -34,14 +34,20 @@ jobs:
       - run: bun run build:darwin-arm64
       - name: Test the compiled core
         run: CC_CORE_BIN="$PWD/dist/cc-core-linux-x64" bun test
-      - name: Pack the compiled cores, keeping their exec bits
-        run: tar -cf "$GITHUB_WORKSPACE/cores.tar" -C dist cc-core-linux-x64 cc-core-darwin-arm64
+      - name: Build the stub board the app's tests read through the core
+        run: bun run build:stub:linux-x64 && bun run build:stub:darwin-arm64
+      - name: Pack the compiled cores and stub boards, keeping their exec bits
+        run: >-
+          tar -cf "$GITHUB_WORKSPACE/cores.tar" -C dist
+          cc-core-linux-x64 cc-core-darwin-arm64 stub-board-linux-x64 stub-board-darwin-arm64
       - uses: actions/upload-artifact@v7
         with:
           name: cores
           path: cores.tar
           if-no-files-found: error
-          retention-days: 7
+          # Only the jobs of this run read it, and it is about 200 MB: one day keeps the
+          # repository's artifact storage near the plan's allowance.
+          retention-days: 1
 
   brand:
     name: Icons against the design system
@@ -106,8 +112,11 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version
-      - name: Test CCCoreLink against the real core, and CCTokens against tokens.json and pairs.json
-        run: CC_CORE_BIN="$GITHUB_WORKSPACE/core/dist/cc-core-linux-x64" swift test --package-path app
+      - name: Test CCCoreLink against the real core and its board reader against the stub board, and CCTokens against tokens.json and pairs.json
+        run: >-
+          CC_CORE_BIN="$GITHUB_WORKSPACE/core/dist/cc-core-linux-x64"
+          CC_STUB_BOARD_BIN="$GITHUB_WORKSPACE/core/dist/stub-board-linux-x64"
+          swift test --package-path app
 
   app-macos:
     name: App on macOS
@@ -120,8 +129,11 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version && uname -m && sw_vers
-      - name: Test CCCoreLink against the real core, CCTokens, and CCDesign with the vendored fonts
-        run: CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" swift test --package-path app
+      - name: Test CCCoreLink against the real core and its board reader against the stub board, CCTokens, and CCDesign with the vendored fonts
+        run: >-
+          CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64"
+          CC_STUB_BOARD_BIN="$PWD/core/dist/stub-board-darwin-arm64"
+          swift test --package-path app
       - name: Build and sign the app
         run: app/scripts/make-app.sh core/dist/cc-core-darwin-arm64 build
       - name: The signed app holds the four weights and their licence, and nothing else, in Resources/Fonts
@@ -180,7 +192,9 @@ jobs:
           path: CC-for-Mac.zip
           archive: false
           if-no-files-found: error
-          retention-days: 14
+          # The build a person installs comes from main and stays two weeks; a branch's
+          # build is only its check, kept three days.
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
 
   guards:
     name: The app reaches the network only through its core

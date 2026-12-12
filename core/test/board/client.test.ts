@@ -20,6 +20,8 @@ function testRuntime() {
   const runtime: Runtime = {
     fetch: (url, init) => fetch(url, init),
     now: () => now,
+    // One clock for both: these tests move it by hand.
+    monotonic: () => now,
     sleep: (ms, signal) => {
       slept.push(ms);
       return sleep(Math.min(ms, 5), signal);
@@ -185,6 +187,20 @@ describe("each answer the board gives maps to a typed result", () => {
     }
   });
 
+  test("a try with no answer within timeoutMs counts as none: tried again, then unreachable", async () => {
+    // This runtime waits 5 ms at most, so the 10-second deadline passes long before the answers come.
+    for (let i = 0; i < 3; i++) stub.next("/v1/pow/cc-app/mode", { delayMs: 2_000, body: { mode: "memory" } });
+    const before = requestsTo("/v1/pow/cc-app/mode");
+    const started = performance.now();
+    expect(await client.get(board, "mode", signal(), { timeoutMs: 10_000 })).toEqual({
+      kind: "unreachable",
+      message: `${new URL(stub.base).host} did not answer within 10 s.`,
+    });
+    expect(requestsTo("/v1/pow/cc-app/mode") - before).toBe(3);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(clock.slept.filter((ms) => ms === 10_000)).toHaveLength(3);
+  });
+
   test("a read waiting to try again sends nothing once another read of the board is paused", async () => {
     const gated = gatedRuntime(clock.runtime);
     const paused = new BoardClient(gated.runtime, { retryDelaysMs: [250, 1000] });
@@ -252,6 +268,18 @@ describe("the client keeps far under the key's allowance", () => {
       message: "This Mac already sent pow/cc-app 60 requests in the last minute.",
     });
     expect(requestsTo("/v1/pow/cc-app/mode") - before).toBe(60);
+    clock.advance(60_000);
+    expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+  });
+
+  test("a new key does not start the minute again: what the old key sent still counts", async () => {
+    const wrong = { ...board, key: "ccm_notthekey00000000" };
+    for (let i = 0; i < 59; i++) expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+    expect((await client.get(wrong, "mode", signal())).kind).toBe("not_paired");
+    client.forget("pow/cc-app");
+    const before = requestsTo("/v1/pow/cc-app/mode");
+    expect((await client.get(board, "mode", signal())).kind).toBe("over_budget");
+    expect(requestsTo("/v1/pow/cc-app/mode") - before).toBe(0);
     clock.advance(60_000);
     expect((await client.get(board, "mode", signal())).kind).toBe("ok");
   });
