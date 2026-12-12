@@ -9,6 +9,8 @@ import SwiftUI
 /// Connect a machine, which then takes Return as it does in its own window. SwiftUI's
 /// buttons answer Space, so Space presses the control that has focus, and picks an
 /// appearance. ⌘W closes the window.
+///
+/// As the pair step appears, the board's field has the focus, as in the pairing window.
 @MainActor
 public final class CCOnboardingWindow {
     public let model: OnboardingModel
@@ -17,10 +19,17 @@ public final class CCOnboardingWindow {
     private var monitor: Any?
     /// Return went down while Continue took it: its key up goes no further either.
     private var tookReturn = false
+    /// A key went down since the step last changed.
+    private var keyPressedOnThisStep = false
 
     public init(model: OnboardingModel, windows: CCWindowController) {
         self.model = model
         self.windows = windows
+        model.onStepChange = { [weak self] step in
+            guard let self else { return }
+            self.keyPressedOnThisStep = false
+            if step == .pair { self.focusTheBoardField() }
+        }
     }
 
     /// The window, while it is open.
@@ -74,10 +83,43 @@ public final class CCOnboardingWindow {
         tookReturn = false
     }
 
+    /// Gives the board's field the focus once SwiftUI has drawn the pair step, unless
+    /// something has it or a key was pressed first. The pairing view asks SwiftUI for the
+    /// focus as it appears, as in its own window, but SwiftUI moves it only while the focus
+    /// is already in the window's content. Here the step can come from no focus at all: the
+    /// window has just opened, and Return, or a click, pressed Continue.
+    private func focusTheBoardField() {
+        Task { @MainActor [weak self] in
+            for attempt in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(attempt == 0 ? 0 : 50))
+                guard let self, self.model.step == .pair, !self.keyPressedOnThisStep, let window = self.window else {
+                    return
+                }
+                // A field has the focus already, the board's or one the person clicked.
+                if window.firstResponder is NSText { return }
+                if let field = Self.editableField(in: window.contentView) {
+                    window.makeFirstResponder(field)
+                    return
+                }
+            }
+        }
+    }
+
+    /// The first field in `view` a person can type in: on the pair step, the board's.
+    private static func editableField(in view: NSView?) -> NSTextField? {
+        guard let view else { return nil }
+        if let field = view as? NSTextField, field.isEditable, field.isEnabled, !field.isHidden { return field }
+        for subview in view.subviews {
+            if let field = editableField(in: subview) { return field }
+        }
+        return nil
+    }
+
     /// Return and Enter press Continue while it is the window's primary button and can be
     /// pressed, and go on as they came otherwise. ⌘W finds Close in the main menu, which
     /// closes the window. Every other key goes on as it came.
     private func key(_ event: NSEvent) -> NSEvent? {
+        if event.type == .keyDown { keyPressedOnThisStep = true }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
             CCMainMenu.addCloseIfMissing(in: NSApplication.shared)

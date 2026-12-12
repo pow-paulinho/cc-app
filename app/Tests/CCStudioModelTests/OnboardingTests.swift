@@ -273,6 +273,20 @@ import Testing
 
 /// The pairing views of one flow: each view hears every change, a view can leave a button
 /// out, and what is typed in one is in the other.
+extension OnboardingTests {
+    @Test func theWindowHearsEachNewStepOnceBeforeTheViewDoes() {
+        let onboarding = model()
+        var heard: [String] = []
+        onboarding.onStepChange = { heard.append($0.name) }
+        onboarding.onChange = { heard.append("drawn") }
+        onboarding.next()
+        onboarding.back()
+        onboarding.back()
+        onboarding.restart()
+        #expect(heard == ["pair", "drawn", "welcome", "drawn"])
+    }
+}
+
 @Suite @MainActor struct PairingViewsTests {
     @Test func everyViewOfTheFlowHearsEachChangeThenTheApp() {
         let flow = FixedPairing()

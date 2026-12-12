@@ -85,7 +85,11 @@ public struct OnboardingFooter: Equatable, Sendable {
 public final class OnboardingModel {
     /// The step shown.
     public private(set) var step: OnboardingStep {
-        didSet { if step != oldValue { onChange?() } }
+        didSet {
+            guard step != oldValue else { return }
+            onStepChange?(step)
+            onChange?()
+        }
     }
     /// The pairing view the pair step hosts: CC-5's, of the app's one pairing flow.
     public let pairing: any PairingViewModel
@@ -95,6 +99,9 @@ public final class OnboardingModel {
     public let copy: OnboardingCopy
     /// Called after every change of what the window shows: the view's, to draw it again.
     public var onChange: (@MainActor () -> Void)?
+    /// Called with the new step each time the step changes, before the view hears of it:
+    /// the window's, which gives the pair step's board field the focus.
+    public var onStepChange: (@MainActor (OnboardingStep) -> Void)?
 
     /// Where the pairing stands, as its flow said last.
     public private(set) var pairingPhase: PairingPhase
