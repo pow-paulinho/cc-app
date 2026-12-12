@@ -369,6 +369,7 @@ public enum CoreMessages {
     /// Every method of the protocol.
     static let methods: [any CoreMethod.Type] = [
         Hello.self, BoardsSet.self, BoardsStatus.self, BoardCheck.self, ServiceHealth.self,
+        ReaderVisible.self, BoardView.self, BoardRefresh.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

@@ -88,12 +88,14 @@ cd core && bun install --frozen-lockfile && bun run typecheck && bun test
 ```
 
 ```bash
-cd core && bun run build && CC_CORE_BIN="$PWD/dist/cc-core" bun test
+cd core && bun run build && bun run build:stub && CC_CORE_BIN="$PWD/dist/cc-core" bun test
 ```
 
 ```bash
-CC_CORE_BIN="$PWD/core/dist/cc-core" swift test --package-path app
+CC_CORE_BIN="$PWD/core/dist/cc-core" CC_STUB_BOARD_BIN="$PWD/core/dist/stub-board" swift test --package-path app
 ```
+
+Without `CC_STUB_BOARD_BIN`, the board reader's Swift tests are skipped.
 
 On Linux, the Swift tests run in the `swift:6.4-noble` container. The app itself
 builds only on macOS: CI builds, signs and uploads it, and what only a person at a

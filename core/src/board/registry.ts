@@ -85,6 +85,11 @@ export class Registry {
     this.entries = next;
   }
 
+  /** The boards held, by id, in order. */
+  ids(): string[] {
+    return [...this.entries.keys()].sort();
+  }
+
   /** The origins of the boards held, each once. */
   origins(): string[] {
     return [...new Set([...this.entries.values()].map((entry) => entry.credential.base))].sort();

@@ -67,6 +67,7 @@ function inProcessCore() {
   const runtime: Runtime = {
     fetch: (url, init) => fetch(url, init),
     now: () => Date.now(),
+    monotonic: () => performance.now(),
     sleep: (ms, signal) => sleep(Math.min(ms, 5), signal),
     log: (message) => logged.push(message),
   };
@@ -346,7 +347,8 @@ async function runCore(input: string, closeAfterMs = 0) {
 
 describe(COMPILED ? `the compiled core (${COMPILED})` : "the core run from source", () => {
   test("writes nothing on stdout that answers no request, and never a key, on stdout or stderr", async () => {
-    stub.next("/v1/pow/cc-app/mode", { status: 429, body: { ok: false }, headers: { "cc-rate": "limited" } });
+    // To the first key only: the core reads both checks at once, and either may reach the stub first.
+    stub.next("/v1/pow/cc-app/mode", { status: 429, body: { ok: false }, headers: { "cc-rate": "limited" } }, KEY);
     const requests = [
       line({ id: 1, method: "hello", params: { protocol: 1 } }),
       setBoards(2),

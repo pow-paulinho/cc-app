@@ -15,7 +15,9 @@ P-1 "CC for Mac".
 - `core/` is the core: TypeScript, compiled by [bun](https://bun.sh) into one
   executable, `cc-core`. It is the app's only link to CC. It reads one JSON request
   per line on stdin, writes one answer per line on stdout, and exits when its stdin
-  closes, once its last answers are out, so it cannot outlive the app.
+  closes, once its last answers are out, so it cannot outlive the app. While a window
+  shows boards, it reads each paired board on a budget and keeps one bounded view of
+  each, in memory only, for the app to ask for (`core/PROTOCOL.md`, "The board reader").
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
@@ -40,23 +42,25 @@ P-1 "CC for Mac".
 You need bun 1.4.4 and Xcode 26 (Swift 6). From the repository root:
 
 ```bash
-cd core && bun install --frozen-lockfile && bun run typecheck && bun test && bun run build && cd ..
+cd core && bun install --frozen-lockfile && bun run typecheck && bun test && bun run build && bun run build:stub && cd ..
 ```
 
-That leaves the core for this machine at `core/dist/cc-core`. Test the Swift side
-against it:
+That leaves the core for this machine at `core/dist/cc-core`, and next to it the
+stub board the tests read through it, `core/dist/stub-board`. Test the Swift side
+against them:
 
 ```bash
-CC_CORE_BIN="$PWD/core/dist/cc-core" swift test --package-path app
+CC_CORE_BIN="$PWD/core/dist/cc-core" CC_STUB_BOARD_BIN="$PWD/core/dist/stub-board" swift test --package-path app
 ```
 
 Without `CC_CORE_BIN`, the tests that need the real core are skipped and the rest
-run against stand-in cores.
+run against stand-in cores. The board reader's tests need `CC_STUB_BOARD_BIN` too,
+and are skipped without it.
 
 On Linux, run the same tests in the official Swift container, with the Linux core:
 
 ```bash
-docker run --rm -v "$PWD":/w -w /w -e CC_CORE_BIN=/w/core/dist/cc-core swift:6.4-noble swift test --package-path app
+docker run --rm -v "$PWD":/w -w /w -e CC_CORE_BIN=/w/core/dist/cc-core -e CC_STUB_BOARD_BIN=/w/core/dist/stub-board swift:6.4-noble swift test --package-path app
 ```
 
 ## Design tokens

@@ -41,6 +41,30 @@ export type GetResult =
   /** This core's own budget for the board is spent; nothing was sent. */
   | { kind: "over_budget"; message: string };
 
+/** Counts the bytes of every answer a read receives, for the line the reader logs. */
+export type Meter = { bytes: number };
+
+export type GetOptions = {
+  /** Counts the bytes of every answer received. */
+  meter?: Meter;
+  /**
+   * Requests the board may have had in the last minute once this call is done, retries
+   * included: a try that would pass it is not sent. Never more than the client's budget.
+   */
+  limit?: number;
+  /**
+   * How long each try waits for its whole answer, body included. A try with no answer
+   * by then is no answer: it is tried again, and the read is unreachable after the last.
+   */
+  timeoutMs?: number;
+};
+
+/**
+ * Why the client would send nothing to a board now. A pause ends at `until`, since the
+ * epoch, as the app shows it, and at `resumeAt` on the runtime's monotonic clock.
+ */
+export type Blocked = { kind: "not_paired" } | { kind: "paused"; until: number; resumeAt: number };
+
 export type HealthResult =
   | { kind: "ok"; body: Record<string, unknown> }
   | { kind: "outside_perimeter"; message: string }
@@ -55,7 +79,15 @@ export type ClientOptions = {
   retryDelaysMs?: number[];
 };
 
-type BoardState = { sent: number[]; notPaired: boolean; pausedUntil: number };
+type BoardState = {
+  /** When each request went, on the monotonic clock. */
+  sent: number[];
+  notPaired: boolean;
+  /** When the board may be called again, since the epoch, as the app shows it. */
+  pausedUntil: number;
+  /** The same moment on the monotonic clock, which decides. */
+  resumeAt: number;
+};
 
 /** A tenant or repository name as the board writes them. */
 export const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
@@ -124,74 +156,146 @@ export class BoardClient {
     this.retryDelays = options.retryDelaysMs ?? [250, 1_000];
   }
 
-  /** Forgets what the client knew of a board: its key changed, or it was unpaired. */
+  /**
+   * Forgets what the board said of the key it was read with: its key changed, or it was
+   * unpaired. The requests sent to it in the last minute stay counted: the budget is the
+   * board's, whatever the key.
+   */
   forget(board: string): void {
-    this.boards.delete(board);
+    const now = this.runtime.monotonic();
+    const sent = (this.boards.get(board)?.sent ?? []).filter((at) => now - at < 60_000);
+    if (sent.length === 0) this.boards.delete(board);
+    else this.boards.set(board, { sent, notPaired: false, pausedUntil: 0, resumeAt: 0 });
   }
 
   private state(board: string): BoardState {
     let state = this.boards.get(board);
     if (!state) {
-      state = { sent: [], notPaired: false, pausedUntil: 0 };
+      state = { sent: [], notPaired: false, pausedUntil: 0, resumeAt: 0 };
       this.boards.set(board, state);
     }
     return state;
   }
 
+  /** Why nothing would be sent to the board now: it refused this key, or asked to be left alone. */
+  blocked(board: string): Blocked | null {
+    const state = this.boards.get(board);
+    if (!state) return null;
+    if (state.notPaired) return { kind: "not_paired" };
+    if (this.runtime.monotonic() < state.resumeAt) {
+      return { kind: "paused", until: state.pausedUntil, resumeAt: state.resumeAt };
+    }
+    return null;
+  }
+
+  /**
+   * When each request sent to the board in the last minute went, on the runtime's
+   * monotonic clock, retries included, oldest first.
+   */
+  sentInLastMinute(board: string): number[] {
+    const now = this.runtime.monotonic();
+    return (this.boards.get(board)?.sent ?? []).filter((at) => now - at < 60_000);
+  }
+
   /** Reads one path under a board. Rejects only with an AbortError, when `signal` aborts. */
-  async get(board: BoardCredential, path: string, signal: AbortSignal): Promise<GetResult> {
+  async get(board: BoardCredential, path: string, signal: AbortSignal, options: GetOptions = {}): Promise<GetResult> {
     const url = boardUrl(board, path);
     const id = `${board.tenant}/${board.repo}`;
-    const state = this.state(id);
+    // What the board said of this key. A new key starts with none of it: forget()
+    // replaces the board's entry, and this read keeps the one it started with.
+    const said = this.state(id);
     const host = new URL(url).host;
+    const limit = Math.min(this.budget, options.limit ?? this.budget);
+    const late = `${host} did not answer within ${Math.round((options.timeoutMs ?? 0) / 1000)} s.`;
 
     let last: GetResult | null = null;
     for (let attempt = 0; attempt <= this.retryDelays.length; attempt++) {
       if (attempt > 0) await this.runtime.sleep(this.retryDelays[attempt - 1] ?? 0, signal);
       // Before every try, retries included: another read of this board may have been
       // refused, or told to wait, while this one waited to try again.
-      if (state.notPaired) {
+      if (said.notPaired) {
         return { kind: "not_paired", message: `${id} no longer accepts this Mac's key.` };
       }
-      if (this.runtime.now() < state.pausedUntil) {
-        return { kind: "paused", until: state.pausedUntil, message: `${id} is rate limited; reading it again later.` };
+      if (this.runtime.monotonic() < said.resumeAt) {
+        return { kind: "paused", until: said.pausedUntil, message: `${id} is rate limited; reading it again later.` };
       }
-      const now = this.runtime.now();
-      state.sent = state.sent.filter((at) => now - at < 60_000);
-      if (state.sent.length >= this.budget) {
+      // Every try counts on the board's entry as it is now, so a retry still counts once
+      // a new key replaced the entry this read started with: the budget is the board's.
+      const counted = this.state(id);
+      const now = this.runtime.monotonic();
+      counted.sent = counted.sent.filter((at) => now - at < 60_000);
+      if (counted.sent.length >= limit) {
         // A retry the budget stops ends with what the last try found: that try was sent.
-        return last ?? { kind: "over_budget", message: `This Mac already sent ${id} ${this.budget} requests in the last minute.` };
+        return last ?? { kind: "over_budget", message: `This Mac already sent ${id} ${limit} requests in the last minute.` };
       }
-      state.sent.push(now);
+      counted.sent.push(now);
 
-      let response: Response;
+      const deadline = this.deadline(signal, options.timeoutMs);
       try {
-        response = await this.runtime.fetch(url, {
-          method: "GET",
-          headers: {
-            authorization: `Bearer ${board.key}`,
-            "cc-protocol": String(BOARD_PROTOCOL),
-            accept: "application/json",
-          },
-          redirect: "manual",
-          signal,
-        });
-      } catch (error) {
-        if (signal.aborted) throw abortError();
-        last = { kind: "unreachable", message: `Could not reach ${host} (${errorName(error)}).` };
-        continue;
-      }
+        let response: Response;
+        try {
+          response = await this.runtime.fetch(url, {
+            method: "GET",
+            headers: {
+              authorization: `Bearer ${board.key}`,
+              "cc-protocol": String(BOARD_PROTOCOL),
+              accept: "application/json",
+            },
+            redirect: "manual",
+            signal: deadline.signal,
+          });
+        } catch (error) {
+          if (signal.aborted) throw abortError();
+          last = { kind: "unreachable", message: deadline.passed() ? late : `Could not reach ${host} (${errorName(error)}).` };
+          continue;
+        }
 
-      const result = await this.mapBoardAnswer(response, id, host, signal);
-      if ("retry" in result) {
-        last = { kind: "unreachable", message: result.retry };
-        continue;
+        const result = await this.mapBoardAnswer(response, id, host, signal, options.meter);
+        if ("retry" in result) {
+          last = { kind: "unreachable", message: deadline.passed() ? late : result.retry };
+          continue;
+        }
+        if (result.kind === "not_paired") said.notPaired = true;
+        if (result.kind === "paused") {
+          said.pausedUntil = result.until;
+          said.resumeAt = this.runtime.monotonic() + Math.max(result.until - this.runtime.now(), 0);
+        }
+        return result;
+      } finally {
+        deadline.done();
       }
-      if (result.kind === "not_paired") state.notPaired = true;
-      if (result.kind === "paused") state.pausedUntil = result.until;
-      return result;
     }
     return last ?? { kind: "unreachable", message: `Could not reach ${host}.` };
+  }
+
+  /**
+   * The signal one try runs on: aborted with the caller's, or once `ms` pass on the
+   * runtime's clock. `done` ends the wait when the try is over.
+   */
+  private deadline(signal: AbortSignal, ms: number | undefined) {
+    const controller = new AbortController();
+    const timer = new AbortController();
+    let passed = false;
+    const abort = () => controller.abort();
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    if (ms !== undefined) {
+      this.runtime.sleep(ms, timer.signal).then(
+        () => {
+          passed = true;
+          controller.abort();
+        },
+        () => {},
+      );
+    }
+    return {
+      signal: controller.signal,
+      passed: () => passed,
+      done: () => {
+        signal.removeEventListener("abort", abort);
+        timer.abort();
+      },
+    };
   }
 
   private async mapBoardAnswer(
@@ -199,6 +303,7 @@ export class BoardClient {
     id: string,
     host: string,
     signal: AbortSignal,
+    meter?: Meter,
   ): Promise<GetResult | { retry: string }> {
     // A 5xx is retried first, even as an HTML page: a proxy's error page for a board
     // that is down says the board is unreachable, not that something stands before it.
@@ -207,7 +312,11 @@ export class BoardClient {
     if (perimeter) return perimeter;
     let body: unknown;
     try {
-      body = await response.json();
+      // Read whole, then parsed: the bytes are counted, and JSON.parse throws the same
+      // SyntaxError as response.json() for a body that is not JSON.
+      const bytes = await response.arrayBuffer();
+      if (meter) meter.bytes += bytes.byteLength;
+      body = JSON.parse(new TextDecoder().decode(bytes));
     } catch (error) {
       if (signal.aborted) throw abortError();
       // Only a body that is not JSON is the answer of something else. A connection that

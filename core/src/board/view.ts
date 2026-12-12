@@ -1,0 +1,484 @@
+// A board's view: what the reader holds of one board, bounded, in the shape board.view
+// answers (PROTOCOL.md, "A board's view").
+//
+// The board's answers are cut down to facts as they arrive, so the reader never holds
+// more of a board than the view can show: each text cleaned and cut to its length with
+// an ellipsis, each time in ISO 8601. The view is built from those facts, its lists
+// sorted, capped and saying how many rows they left out, so that one board's view
+// encodes to well under 256 KiB whatever the board holds. Its revision is a hash of
+// its JSON: the same view always has the same revision, and another view another one.
+
+import { createHash } from "node:crypto";
+import {
+  ACCESS_MODES,
+  PLAN_COUNTS,
+  PLAN_STATES,
+  POLICIES,
+  PRIORITIES,
+  RISKS,
+  type STATE_COUNTS,
+  VIEW_ROWS as ROWS,
+  VIEW_TEXT as TEXT,
+  type ViewStatus,
+} from "../protocol/messages.ts";
+import { cut } from "../protocol/schema.ts";
+import { redact } from "../runtime/index.ts";
+
+/** The board's task states (packages/contracts/src/states.ts:14), and each one's count in a view. */
+const COUNTED: Record<string, (typeof STATE_COUNTS)[number]> = {
+  Triage: "triage",
+  Todo: "todo",
+  "In Progress": "in_progress",
+  "In Review": "in_review",
+  Done: "done",
+  Canceled: "canceled",
+};
+
+type Priority = (typeof PRIORITIES)[number];
+type Mode = (typeof ACCESS_MODES)[number];
+type Risk = (typeof RISKS)[number];
+type Policy = (typeof POLICIES)[number];
+type PlanState = (typeof PLAN_STATES)[number];
+
+export type Rows<Row> = { rows: Row[]; left_out: number };
+export type GrantZone = { id: string; mode: Mode; expires?: string };
+export type GrantView =
+  | { state: "unread" }
+  | { state: "none" }
+  | { state: "granted"; expires?: string; zones: Rows<GrantZone> };
+export type InProgressRow = { id: string; title: string; plan_id?: string; plan_item?: string; grant: GrantView };
+export type InReviewRow = { id: string; title: string; updated_at?: string };
+export type TodoRow = { id: string; title: string; priority: Priority; created_at?: string };
+export type RequestRow = {
+  id: string;
+  task_id: string;
+  task_title?: string;
+  task_non_goals?: string;
+  zone_id: string;
+  zone_name?: string;
+  mode: Mode;
+  reason: string;
+  alternative: string;
+  requested_by: string;
+  created_at?: string;
+};
+export type ZoneRow = { id: string; name: string; risk: Risk; owner: string; default_policy: Policy; path_count: number };
+export type PlanRow = {
+  id: string;
+  title: string;
+  state: PlanState;
+  counts: Record<(typeof PLAN_COUNTS)[number], number>;
+  current_phase?: string;
+};
+export type StateCounts = Record<(typeof STATE_COUNTS)[number], number>;
+
+/** One board's view, as board.view answers it. A list is absent until it has been read once. */
+export type BoardView = {
+  board: string;
+  status: ViewStatus;
+  message?: string;
+  until?: string;
+  last_ok_at?: string;
+  counts?: StateCounts;
+  in_progress?: Rows<InProgressRow>;
+  in_review?: Rows<InReviewRow>;
+  todo?: Rows<TodoRow>;
+  requests?: Rows<RequestRow>;
+  zones?: Rows<ZoneRow>;
+  plans?: Rows<PlanRow>;
+};
+
+// --- Facts: the board's answers, cut down as they arrive -------------------------------
+
+export type TaskFacts = {
+  id: string;
+  /** Whether the id can name a path under the board, as tasks/<id>/grant. */
+  plain: boolean;
+  title: string;
+  state: string;
+  nonGoals?: string;
+  priority: Priority;
+  created?: number;
+  updated?: number;
+  /** The board's own updated_at, compared as it is to tell when the task changed. */
+  updatedRaw: string;
+  planId?: string;
+  planItem?: string;
+};
+export type RequestFacts = {
+  id: string;
+  taskId: string;
+  zoneId: string;
+  mode: Mode;
+  reason: string;
+  alternative: string;
+  requestedBy: string;
+  created?: number;
+};
+export type ZoneFacts = { id: string; name: string; risk: Risk; owner: string; policy: Policy; paths: number };
+export type PlanFacts = { id: string; title: string; state: PlanState; counts: PlanRow["counts"]; phase?: string };
+export type GrantFacts = {
+  expires?: number;
+  /** The zones the view can show, soonest to expire first. */
+  zones: { id: string; mode: Mode; expires?: number }[];
+  zonesLeftOut: number;
+};
+
+/** An id that can be a path segment under the board: no dot segment, nothing to escape. */
+const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
+/** Lone halves of a surrogate pair, which JSON would write as six bytes each. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+/** Control characters but the newline and the tab. JSON writes the C0 ones as six bytes each. */
+const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
+const SPACES = /[\s\u0000-\u001F\u007F-\u009F]+/g;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
+  typeof value === "string" && (values as readonly string[]).includes(value);
+
+/** `text` cut to `max` code units, its last one an ellipsis when anything was cut. */
+export function ellipsize(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${cut(text, max - 1).trimEnd()}…`;
+}
+
+/**
+ * One line of the board's text: keys and poll tokens redacted, every run of spaces and
+ * control characters one space, cut to `max` with an ellipsis. Undefined when it is not text.
+ */
+export function line(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return ellipsize(redact(value).replace(LONE_SURROGATE, "\uFFFD").replace(SPACES, " ").trim(), max);
+}
+
+/** Text of several lines, such as a task's non-goals: as `line`, but lines are kept. */
+export function paragraph(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = redact(value).replace(LONE_SURROGATE, "\uFFFD").replace(/\r\n?/g, "\n").replace(CONTROL, " ").trim();
+  return ellipsize(text, max);
+}
+
+/** A time the board wrote, in milliseconds; undefined when it is not one ISO 8601 can hold. */
+export function timeOf(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms) || !ISO.test(new Date(ms).toISOString())) return undefined;
+  return ms;
+}
+
+const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString());
+
+/** The list an answer carries in `field`, or null when the answer has none. */
+function listIn(body: unknown, field: string): unknown[] | null {
+  const list = isObject(body) ? body[field] : undefined;
+  return Array.isArray(list) ? list : null;
+}
+
+/** GET tasks: `{tasks: Task[]}`. Null when the answer is not that. */
+export function tasksFrom(body: unknown): TaskFacts[] | null {
+  const list = listIn(body, "tasks");
+  if (!list) return null;
+  const tasks: TaskFacts[] = [];
+  for (const item of list) {
+    if (!isObject(item) || typeof item.id !== "string" || typeof item.state !== "string") continue;
+    // An id shaped like a key is not plain: it is redacted, as everywhere else.
+    const plain = PLAIN_ID.test(item.id) && redact(item.id) === item.id;
+    tasks.push({
+      id: plain ? item.id : (line(item.id, TEXT.id) ?? ""),
+      plain,
+      title: line(item.title, TEXT.title) ?? "",
+      state: item.state,
+      nonGoals: paragraph(item.non_goals, TEXT.long) || undefined,
+      priority: oneOf(PRIORITIES, item.priority) ? item.priority : "none",
+      created: timeOf(item.created_at),
+      updated: timeOf(item.updated_at),
+      updatedRaw: typeof item.updated_at === "string" ? item.updated_at : "",
+      planId: line(item.plan_id, TEXT.id) || undefined,
+      planItem: line(item.plan_item, TEXT.id) || undefined,
+    });
+  }
+  return tasks;
+}
+
+/** GET access-requests?state=pending: `{requests: AccessRequest[]}`, the pending ones kept. */
+export function requestsFrom(body: unknown): RequestFacts[] | null {
+  const list = listIn(body, "requests");
+  if (!list) return null;
+  const requests: RequestFacts[] = [];
+  for (const item of list) {
+    if (!isObject(item) || item.state !== "pending" || !oneOf(ACCESS_MODES, item.mode)) continue;
+    if (typeof item.id !== "string" || typeof item.task_id !== "string" || typeof item.zone_id !== "string") continue;
+    requests.push({
+      id: line(item.id, TEXT.id) ?? "",
+      taskId: line(item.task_id, TEXT.id) ?? "",
+      zoneId: line(item.zone_id, TEXT.id) ?? "",
+      mode: item.mode,
+      reason: paragraph(item.reason, TEXT.long) ?? "",
+      alternative: paragraph(item.alternative, TEXT.long) ?? "",
+      requestedBy: line(item.requested_by, TEXT.person) ?? "",
+      created: timeOf(item.created_at),
+    });
+  }
+  return requests;
+}
+
+/**
+ * GET zones: `{zones: ZoneRecord[]}`. A risk or a policy this core does not know reads as
+ * the strictest, as the board's own store reads a policy it does not know (d1.ts:651-657).
+ */
+export function zonesFrom(body: unknown): ZoneFacts[] | null {
+  const list = listIn(body, "zones");
+  if (!list) return null;
+  const zones: ZoneFacts[] = [];
+  for (const item of list) {
+    if (!isObject(item) || typeof item.zone_id !== "string") continue;
+    zones.push({
+      id: line(item.zone_id, TEXT.id) ?? "",
+      name: line(item.name, TEXT.name) ?? "",
+      risk: oneOf(RISKS, item.risk) ? item.risk : "high",
+      owner: line(item.owner, TEXT.person) ?? "",
+      policy: oneOf(POLICIES, item.default_policy) ? item.default_policy : "deny",
+      paths: Array.isArray(item.paths) ? item.paths.length : 0,
+    });
+  }
+  return zones;
+}
+
+/** GET plans: `{plans: PlanSummary[]}`. A count the board leaves out reads as 0. */
+export function plansFrom(body: unknown): PlanFacts[] | null {
+  const list = listIn(body, "plans");
+  if (!list) return null;
+  const plans: PlanFacts[] = [];
+  for (const item of list) {
+    if (!isObject(item) || typeof item.id !== "string" || !oneOf(PLAN_STATES, item.state)) continue;
+    const given = isObject(item.counts) ? item.counts : {};
+    const counts = Object.fromEntries(
+      PLAN_COUNTS.map((key) => {
+        const n = given[key];
+        return [key, typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0];
+      }),
+    ) as PlanRow["counts"];
+    plans.push({
+      id: line(item.id, TEXT.id) ?? "",
+      title: line(item.title, TEXT.title) ?? "",
+      state: item.state,
+      counts,
+      phase: line(item.current_phase, TEXT.title) || undefined,
+    });
+  }
+  return plans;
+}
+
+/**
+ * GET tasks/<id>/grant: `{grant}`, or `{grant: null}` when the task holds none.
+ * Undefined when the answer is neither.
+ */
+export function grantFrom(body: unknown): GrantFacts | null | undefined {
+  if (!isObject(body) || !Object.hasOwn(body, "grant")) return undefined;
+  if (body.grant === null) return null;
+  if (!isObject(body.grant)) return undefined;
+  const zones = (Array.isArray(body.grant.zones) ? body.grant.zones : [])
+    .filter((zone): zone is Record<string, unknown> => isObject(zone) && typeof zone.id === "string" && oneOf(ACCESS_MODES, zone.mode))
+    .map((zone) => ({ id: line(zone.id, TEXT.id) ?? "", mode: zone.mode as Mode, expires: timeOf(zone.expires) }))
+    .sort((a, b) => soonestFirst(a.expires, b.expires) || naturalCompare(a.id, b.id));
+  return {
+    expires: timeOf(body.grant.expires),
+    zones: zones.slice(0, ROWS.grant_zones),
+    zonesLeftOut: Math.max(zones.length - ROWS.grant_zones, 0),
+  };
+}
+
+// --- Order ------------------------------------------------------------------------------
+
+/** Ids in their natural order: CC-9 before CC-10. A total order, so a view is built one way only. */
+export function naturalCompare(a: string, b: string): number {
+  if (a === b) return 0;
+  const left = a.match(/\d+|\D+/g) ?? [];
+  const right = b.match(/\d+|\D+/g) ?? [];
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const x = left[i] ?? "";
+    const y = right[i] ?? "";
+    if (x === y) continue;
+    if (/^\d/.test(x) && /^\d/.test(y)) {
+      const xs = x.replace(/^0+/, "");
+      const ys = y.replace(/^0+/, "");
+      if (xs.length !== ys.length) return xs.length < ys.length ? -1 : 1;
+      if (xs !== ys) return xs < ys ? -1 : 1;
+      return x.length < y.length ? -1 : 1;
+    }
+    return x < y ? -1 : 1;
+  }
+  if (left.length !== right.length) return left.length < right.length ? -1 : 1;
+  return a < b ? -1 : 1;
+}
+
+/** Later times first; no time last. */
+function newestFirst(a: number | undefined, b: number | undefined): number {
+  if (a === b) return 0;
+  if (a === undefined) return 1;
+  if (b === undefined) return -1;
+  return a > b ? -1 : 1;
+}
+
+/** Earlier times first; no time last. */
+function soonestFirst(a: number | undefined, b: number | undefined): number {
+  if (a === b) return 0;
+  if (a === undefined) return 1;
+  if (b === undefined) return -1;
+  return a < b ? -1 : 1;
+}
+
+const PRIORITY_RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
+const PLAN_RANK: Record<PlanState, number> = { active: 0, draft: 1, closed: 2 };
+
+function capped<Fact, Row>(facts: readonly Fact[], max: number, row: (fact: Fact) => Row): Rows<Row> {
+  return { rows: facts.slice(0, max).map(row), left_out: Math.max(facts.length - max, 0) };
+}
+
+/** The tasks In Progress, most recently updated first: the first `limit`, which a view lists. */
+export function shownInProgress(tasks: readonly TaskFacts[], limit: number = ROWS.in_progress): TaskFacts[] {
+  return tasks
+    .filter((task) => task.state === "In Progress")
+    .sort((a, b) => newestFirst(a.updated, b.updated) || naturalCompare(a.id, b.id))
+    .slice(0, limit);
+}
+
+// --- The view ---------------------------------------------------------------------------
+
+export type ViewInput = {
+  board: string;
+  status: ViewStatus;
+  message?: string;
+  /** While paused: ISO 8601. */
+  until?: string;
+  /** When the last full read that worked ended. */
+  lastOkAt?: number;
+  tasks?: readonly TaskFacts[];
+  requests?: readonly RequestFacts[];
+  zones?: readonly ZoneFacts[];
+  plans?: readonly PlanFacts[];
+  /** The grant read for each task, by its id: none, or one. A task not here was not read yet. */
+  grants: ReadonlyMap<string, GrantFacts | null>;
+};
+
+function grantView(grant: GrantFacts | null | undefined): GrantView {
+  if (grant === undefined) return { state: "unread" };
+  if (grant === null) return { state: "none" };
+  return {
+    state: "granted",
+    expires: iso(grant.expires),
+    zones: {
+      rows: grant.zones.map((zone) => ({ id: zone.id, mode: zone.mode, expires: iso(zone.expires) })),
+      left_out: grant.zonesLeftOut,
+    },
+  };
+}
+
+/** One board's view, every field in a fixed order and every list in a fixed order. */
+export function buildView(input: ViewInput): BoardView {
+  const view: BoardView = { board: input.board, status: input.status };
+  // A message is the board's error text or the core's: one line, as every other text.
+  if (input.message !== undefined) view.message = line(input.message, 500);
+  if (input.until !== undefined) view.until = input.until;
+  if (input.lastOkAt !== undefined) view.last_ok_at = iso(input.lastOkAt);
+
+  if (input.tasks) {
+    const counts: StateCounts = { triage: 0, todo: 0, in_progress: 0, in_review: 0, done: 0, canceled: 0 };
+    for (const task of input.tasks) {
+      const key = Object.hasOwn(COUNTED, task.state) ? COUNTED[task.state] : undefined;
+      if (key) counts[key] += 1;
+    }
+    view.counts = counts;
+    const inProgress = input.tasks.filter((task) => task.state === "In Progress");
+    const shown = shownInProgress(input.tasks);
+    view.in_progress = {
+      rows: shown.map((task) => ({
+        id: task.id,
+        title: task.title,
+        plan_id: task.planId,
+        plan_item: task.planItem,
+        grant: grantView(input.grants.get(task.id)),
+      })),
+      left_out: inProgress.length - shown.length,
+    };
+    const inReview = input.tasks
+      .filter((task) => task.state === "In Review")
+      .sort((a, b) => newestFirst(a.updated, b.updated) || naturalCompare(a.id, b.id));
+    view.in_review = capped(inReview, ROWS.in_review, (task) => ({ id: task.id, title: task.title, updated_at: iso(task.updated) }));
+    const todo = input.tasks
+      .filter((task) => task.state === "Todo")
+      .sort(
+        (a, b) =>
+          PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || soonestFirst(a.created, b.created) || naturalCompare(a.id, b.id),
+      );
+    view.todo = capped(todo, ROWS.todo, (task) => ({
+      id: task.id,
+      title: task.title,
+      priority: task.priority,
+      created_at: iso(task.created),
+    }));
+  }
+
+  if (input.requests) {
+    const tasks = new Map((input.tasks ?? []).map((task) => [task.id, task]));
+    const zones = new Map((input.zones ?? []).map((zone) => [zone.id, zone]));
+    const requests = [...input.requests].sort((a, b) => newestFirst(a.created, b.created) || naturalCompare(b.id, a.id));
+    view.requests = capped(requests, ROWS.requests, (request) => {
+      const task = tasks.get(request.taskId);
+      return {
+        id: request.id,
+        task_id: request.taskId,
+        task_title: task?.title,
+        task_non_goals: task?.nonGoals,
+        zone_id: request.zoneId,
+        zone_name: zones.get(request.zoneId)?.name,
+        mode: request.mode,
+        reason: request.reason,
+        alternative: request.alternative,
+        requested_by: request.requestedBy,
+        created_at: iso(request.created),
+      };
+    });
+  }
+
+  if (input.zones) {
+    const zones = [...input.zones].sort((a, b) => naturalCompare(a.id, b.id));
+    view.zones = capped(zones, ROWS.zones, (zone) => ({
+      id: zone.id,
+      name: zone.name,
+      risk: zone.risk,
+      owner: zone.owner,
+      default_policy: zone.policy,
+      path_count: zone.paths,
+    }));
+  }
+
+  if (input.plans) {
+    const plans = [...input.plans].sort((a, b) => PLAN_RANK[a.state] - PLAN_RANK[b.state] || naturalCompare(a.id, b.id));
+    view.plans = capped(plans, ROWS.plans, (plan) => ({
+      id: plan.id,
+      title: plan.title,
+      state: plan.state,
+      counts: plan.counts,
+      current_phase: plan.phase,
+    }));
+  }
+  return withoutUndefined(view);
+}
+
+/** The value with every field that holds undefined left out, as JSON leaves it out. */
+function withoutUndefined<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** The view's JSON as board.view writes it. */
+export function encodeView(view: BoardView): string {
+  return JSON.stringify(view);
+}
+
+/** The view's revision: the first 16 hex digits of the SHA-256 of its JSON. */
+export function revisionOf(view: BoardView): string {
+  return createHash("sha256").update(encodeView(view)).digest("hex").slice(0, 16);
+}
