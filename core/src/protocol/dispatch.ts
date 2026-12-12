@@ -10,6 +10,7 @@
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
+import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
 import pkg from "../../package.json" with { type: "json" };
 import {
@@ -63,6 +64,7 @@ export class Core {
     private readonly client: BoardClient,
     private readonly registry: Registry,
     private readonly reader: Reader = new Reader(runtime, client, registry),
+    private readonly pairings: Pairings = new Pairings(runtime),
   ) {
     this.handlers = {
       hello: (params) => this.hello(params),
@@ -73,12 +75,17 @@ export class Core {
       "reader.visible": (params) => this.readerVisible(params),
       "board.view": (params) => this.boardView(params),
       "board.refresh": (params) => this.refreshBoard(params),
+      "pair.start": (params, signal) => this.startPairing(params, signal),
+      "pair.wait": (params, signal) => this.waitForPairing(params, signal),
+      "pair.cancel": (params, signal) => this.cancelPairing(params, signal),
+      "pair.revoke": (params, signal) => this.revokeKey(params, signal),
     };
   }
 
   /** Ends every request still running, and every read: the app has gone, and nobody reads their answers. */
   abortAll(): void {
     this.reader.stop();
+    this.pairings.stop();
     for (const controller of this.inFlight) controller.abort();
   }
 
@@ -241,6 +248,32 @@ export class Core {
     const outcome = this.reader.refresh(id);
     if (!outcome) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     return { board: id, outcome };
+  }
+
+  private async startPairing(params: Record<string, unknown>, signal: AbortSignal) {
+    const base = params.base as string;
+    if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
+    return this.pairings.start(base, params.label as string, signal);
+  }
+
+  private async waitForPairing(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.pairing as string;
+    const outcome = await this.pairings.wait(id, signal);
+    if (!outcome) throw new Refusal("unknown_pairing", `This core holds no pairing ${id}.`);
+    return outcome;
+  }
+
+  private async cancelPairing(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.pairing as string;
+    const canceled = await this.pairings.cancel(id, signal);
+    if (!canceled) throw new Refusal("unknown_pairing", `This core holds no pairing ${id}.`);
+    return canceled;
+  }
+
+  private async revokeKey(params: Record<string, unknown>, signal: AbortSignal) {
+    const base = params.base as string;
+    if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
+    return this.pairings.revoke(base, params.key as string, signal);
   }
 
   private async health(params: Record<string, unknown>, signal: AbortSignal) {

@@ -17,10 +17,13 @@ public protocol CoreMethod: Sendable {
     static var name: String { get }
     /// Whether the request carries a key. A secret request is never logged, by either side.
     static var isSecret: Bool { get }
+    /// Whether the result carries a key. A secret result is never logged, by either side.
+    static var resultIsSecret: Bool { get }
 }
 
 extension CoreMethod {
     public static var isSecret: Bool { false }
+    public static var resultIsSecret: Bool { false }
 }
 
 /// Who are you? The app names its own protocol, and a core that speaks another refuses.
@@ -288,6 +291,7 @@ public struct CoreError: Codable, Sendable, Equatable, Error {
         case invalidParams = "invalid_params"
         case protocolMismatch = "protocol_mismatch"
         case unknownBoard = "unknown_board"
+        case unknownPairing = "unknown_pairing"
         case overBudget = "over_budget"
         case timeout
         case `internal`
@@ -370,6 +374,7 @@ public enum CoreMessages {
     static let methods: [any CoreMethod.Type] = [
         Hello.self, BoardsSet.self, BoardsStatus.self, BoardCheck.self, ServiceHealth.self,
         ReaderVisible.self, BoardView.self, BoardRefresh.self,
+        PairStart.self, PairWait.self, PairCancel.self, PairRevoke.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with
@@ -391,6 +396,7 @@ public enum CoreMessages {
     /// The message types that carry a key, which nothing logs.
     static var secretTypes: Set<String> {
         Set(methods.filter { $0.isSecret }.map { "\($0.name).request" })
+            .union(methods.filter { $0.resultIsSecret }.map { "\($0.name).result" })
     }
 
     /// The text with every machine key and pairing token cut down to its kind, for text

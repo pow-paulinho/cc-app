@@ -112,7 +112,7 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version
-      - name: Test CCCoreLink against the real core and its board reader against the stub board, and CCTokens against tokens.json and pairs.json
+      - name: Test CCCoreLink against the real core and its board reader against the stub board, pairing against both, CCStudioModel, and CCTokens against tokens.json and pairs.json
         run: >-
           CC_CORE_BIN="$GITHUB_WORKSPACE/core/dist/cc-core-linux-x64"
           CC_STUB_BOARD_BIN="$GITHUB_WORKSPACE/core/dist/stub-board-linux-x64"
@@ -132,7 +132,7 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version && uname -m && sw_vers
-      - name: Test CCCoreLink against the real core and its board reader against the stub board, CCTokens, and CCDesign with the vendored fonts
+      - name: Test CCCoreLink against the real core and its board reader against the stub board, pairing against both, CCStudioModel, CCTokens, and CCDesign with the vendored fonts
         shell: bash
         run: |
           CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" \
@@ -229,6 +229,10 @@ jobs:
           log show --last 10m --style compact --predicate 'subsystem == "com.commitcycle.mac"' | grep "fonts:" | tee fonts.log
           grep -q "fonts: registered PlusJakartaSans-Light, PlusJakartaSans-Regular, PlusJakartaSans-Medium, PlusJakartaSans-SemiBold" fonts.log
           if grep -q "fonts: missing" fonts.log; then exit 1; fi
+      - name: tools/check-no-keys.sh names a machine key, a poll token and a stored key's value in each place it searches, and prints nothing when none is there
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: tools/check-no-keys.test.sh
       - name: Show what the bundle holds, and the app's icon in Finder
         if: ${{ !cancelled() }}
         run: |
@@ -244,6 +248,12 @@ jobs:
           path: capture/
           if-no-files-found: warn
           retention-days: 7
+      # Keyboard navigation, as System Settings calls Full Keyboard Access: Tab reaches every
+      # control, not only text, as the pairing view's Tab test needs. After the pictures, so
+      # that they show what a person sees with the settings macOS starts with.
+      - name: Turn on keyboard navigation for the UI tests
+        if: ${{ !cancelled() }}
+        run: defaults write -g AppleKeyboardUIMode -int 2 && defaults read -g AppleKeyboardUIMode
       # In a test process of their own: these tests open windows and bring the app forward,
       # which nothing else in the job should wait on or share a process with. They come
       # before the zip, so a build that fails them is never uploaded.
@@ -252,7 +262,8 @@ jobs:
         shell: bash
         timeout-minutes: 10
         run: |
-          swift test --package-path app --filter CCForMacUITests 2>&1 | tee ui-tests.log
+          # The pairing view's Tab test fails, rather than skips, if keyboard navigation is off.
+          CC_FULL_KEYBOARD_ACCESS=1 swift test --package-path app --filter CCForMacUITests 2>&1 | tee ui-tests.log
           # A test process can exit with status 0 before its run has ended: every run that
           # started must say it ended, and passed.
           started=$(grep -c "Test run started" ui-tests.log || true)

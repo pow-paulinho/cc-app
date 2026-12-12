@@ -2,11 +2,17 @@ import AppKit
 import CCCoreLink
 import CCDesign
 import CCForMacUI
+import CCPairing
+import CCStudioModel
 import os
 import SwiftUI
 
 /// The app's own log, in the unified log under the subsystem com.commitcycle.mac.
 @MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "lifecycle")
+
+/// What the app says of its keys, from any thread: which board's key could not be read,
+/// and why. Never a key.
+private let keysLog = Logger(subsystem: "com.commitcycle.mac", category: "keys")
 
 /// The handler of the signals the app answers, SIGTERM, SIGUSR1 and SIGUSR2, which does
 /// nothing: the app answers each from a dispatch source instead.
@@ -14,15 +20,17 @@ private func catchSignal(_: Int32) {}
 
 /// CC for Mac: a menu bar item backed by the core.
 ///
-/// This skeleton starts the core, asks it who it is, and shows the answer. Quitting
-/// closes the core's input and waits for it to exit before the app goes.
+/// It starts the core, hands it the key of every paired board, asks it who it is, and
+/// shows the answer. The menu lists the paired boards, with Pair a board… and each
+/// board's Unpair…. Quitting closes the core's input and waits for it to exit before the
+/// app goes.
 @main
 struct CCForMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
         MenuBarExtra {
-            CoreMenu(core: appDelegate.core)
+            CoreMenu(core: appDelegate.core, pairing: appDelegate.pairing)
         } label: {
             MenuBarLabel(icon: MenuBarIcon.image)
         }
@@ -65,9 +73,18 @@ struct MenuBarLabel: View {
 
 struct CoreMenu: View {
     @ObservedObject var core: CoreModel
+    let pairing: AppPairing
 
     var body: some View {
         Text(core.status)
+        Divider()
+        // The boards this Mac holds a key for, each with its Unpair….
+        ForEach(core.boards, id: \.self) { board in
+            Menu(board.description) {
+                Button("Unpair…") { pairing.showUnpair(board) }
+            }
+        }
+        Button("Pair a board…") { pairing.showPairing() }
         Divider()
         Button("Quit CC") {
             NSApplication.shared.terminate(nil)
@@ -78,9 +95,22 @@ struct CoreMenu: View {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let core = CoreModel()
+    /// Where the machine keys live: the login keychain, and nowhere else.
+    let keys = KeychainKeyStore()
+    lazy var core = CoreModel(keys: keys)
     /// Every window the app opens, and the activation policy that goes with them.
     let windows = CCWindowController()
+    /// The pairing view's window, and the flow behind it.
+    lazy var pairing: AppPairing = {
+        let model = self.core
+        let link: any PairingCore = if let supervisor = model.supervisor { supervisor } else { NoCore() }
+        let pairing = AppPairing(core: link, keys: self.keys, windows: self.windows) {
+            model.refreshBoards()
+        }
+        pairing.flow.coreChanged(model.availability)
+        model.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
+        return pairing
+    }()
     private var terminationSignal: DispatchSourceSignal?
     private var windowSignals: [DispatchSourceSignal] = []
 
@@ -100,6 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log.notice("launched")
         logMenuBarIcon()
         registerFonts()
+        core.refreshBoards()
+        _ = pairing
         core.start()
 
         // SIGTERM quits the way the menu does, so the core is stopped before the app goes.
@@ -212,22 +244,48 @@ final class CoreModel: ObservableObject {
     @Published private(set) var status = "Starting the core…"
     /// The core's version, from its answer to hello, while a core that has answered runs.
     @Published private(set) var version: String?
+    /// Every board this Mac holds a key for, in order: what the menu lists.
+    @Published private(set) var boards: [BoardName] = []
+    /// Whether the core can be asked anything: what the pairing view offers depends on it.
+    private(set) var availability: CoreAvailability = .running {
+        didSet { if availability != oldValue { availabilityChanged?(availability) } }
+    }
+    var availabilityChanged: (@MainActor (CoreAvailability) -> Void)?
 
-    private var supervisor: CoreSupervisor?
+    /// The supervisor, made with the app; nil when the build has no core.
+    let supervisor: CoreSupervisor?
+    private let keys: any KeyStore
 
-    /// Starts the core through a supervisor, which hands it the boards before anything
+    init(keys: any KeyStore) {
+        self.keys = keys
+        // Each core the supervisor starts gets every paired board's key in use, read from
+        // the Keychain as it starts: at launch, and again after each restart.
+        supervisor = Self.coreExecutable().map { executable in
+            CoreSupervisor(executable: executable) {
+                do {
+                    return try PairedBoards.credentials(in: keys) { entry, error in
+                        keysLog.error(
+                            "the key of \(entry.board.description, privacy: .public) was left out: \(String(describing: error), privacy: .public)")
+                    }
+                } catch {
+                    keysLog.error("the Keychain did not list the keys, and the core was not handed them: \(String(describing: error), privacy: .public)")
+                    throw error
+                }
+            }
+        }
+        if supervisor == nil {
+            availability = .notRunning("The core is missing from this build.")
+        }
+    }
+
+    /// Starts the core through the supervisor, which hands it the boards before anything
     /// else and starts it again if it stops, at most three times a minute.
     func start() {
-        guard supervisor == nil else { return }
-        guard let executable = Self.coreExecutable() else {
+        guard let supervisor else {
             status = "The core is missing from this build"
             log.error("no core to start")
             return
         }
-        // No board is paired yet: pairing is a task of its own, and its keys will come
-        // from the Keychain here, each time a core starts.
-        let supervisor = CoreSupervisor(executable: executable) { [] }
-        self.supervisor = supervisor
         Task {
             for await state in supervisor.states {
                 show(state)
@@ -238,10 +296,19 @@ final class CoreModel: ObservableObject {
         }
     }
 
+    /// Reads again which boards the Keychain holds a key for: their names only, which the
+    /// Keychain gives without asking.
+    func refreshBoards() {
+        boards = PairedBoards.boards(in: keys)
+    }
+
     private func show(_ state: CoreSupervisor.State) {
         switch state {
-        case .notStarted, .stopped:
+        case .notStarted:
             version = nil
+        case .stopped:
+            version = nil
+            availability = .notRunning("CC's core was stopped.")
         case .starting(let restart):
             version = nil
             status = "Starting the core…"
@@ -249,12 +316,14 @@ final class CoreModel: ObservableObject {
                 log.error("the core stopped while the app runs: starting it again, restart \(restart, privacy: .public) in the last minute")
             }
         case .ready(let hello):
+            availability = .running
             version = hello.version
             status = "\(hello.name) \(hello.version)"
             log.notice("core answered: \(hello.name, privacy: .public) \(hello.version, privacy: .public), protocol \(hello.protocol, privacy: .public)")
         case .failed(let reason):
             version = nil
             status = reason
+            availability = .notRunning(reason)
             // The reason is the supervisor's own words, with the core's last stderr line
             // stripped of any key.
             log.error("the core failed: \(reason, privacy: .public)")

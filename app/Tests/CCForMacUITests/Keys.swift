@@ -16,11 +16,19 @@ struct WindowKeys {
     enum Key {
         case tab
         case `return`
+        /// The space bar: it presses the button that has focus.
+        case space
+        case escape
+        /// The V key: with Command, Paste.
+        case v
 
         var code: UInt16 {
             switch self {
             case .tab: 48
             case .return: 36
+            case .space: 49
+            case .escape: 53
+            case .v: 9
             }
         }
 
@@ -28,6 +36,9 @@ struct WindowKeys {
             switch self {
             case .tab: "\t"
             case .return: "\r"
+            case .space: " "
+            case .escape: "\u{1B}"
+            case .v: "v"
             }
         }
     }

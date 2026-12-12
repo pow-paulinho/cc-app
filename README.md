@@ -5,8 +5,9 @@ what they are waiting on, without opening a browser.
 
 This is the first skeleton (CC-1): the app starts its core, asks it who it is, and
 shows the answer as the first line of the menu, "cc-core 0.1.0". The menu bar item
-is the CC mark (CC-10). Everything else is on the board `pow/cc-app`, in the plan
-P-1 "CC for Mac".
+is the CC mark (CC-10). The menu lists the boards this Mac is paired with, each with
+Unpair…, and Pair a board… pairs another (CC-5, [Pair a board](#pair-a-board)).
+Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
 
@@ -36,6 +37,11 @@ P-1 "CC for Mac".
 - `CCForMacUI`, on macOS, opens the app's screens in windows, and keeps the catalog of
   screens that `RenderScreens` draws to PNGs in CI. See
   [Windows and pictures](#windows-and-pictures).
+- `CCStudioModel` holds what the screens show: their states, and the words, notices and
+  buttons of each, which a presenter makes from the state. `CCPairing` pairs this Mac
+  with a board through the core and keeps the keys through a `KeyStore`: the Keychain
+  in the app, a fake in the tests. Both are Foundation only, and their tests run on
+  Linux too; `CCStudioModel` links no core, so `RenderScreens` still cannot start one.
 
 ## Build and test
 
@@ -212,6 +218,15 @@ check the activation policy and that a window, once laid out, keeps its screen's
 minimum size, press Tab and Return in the canary's window, through
 `NSApp.sendEvent`, with a helper that reports which element has focus, and draw a
 state to check its picture, or, on a 1x display, check that the renderer refuses it.
+In the pairing view, with the app's own flow and a core that records what it is
+asked, ⌘V pastes a board's name, Return asks for a code, Escape takes the code back,
+and Tab moves through the view in order. SwiftUI keeps a proxy view of its own over
+each button it draws, which AppKit cannot name, so the test tells each stop by where
+it lies and names it by what Space does there: asks for a code, opens the console's
+page, or takes the code back. Tab reaches buttons only with keyboard navigation on
+(System Settings › Keyboard), which CI turns on, with
+`defaults write -g AppleKeyboardUIMode -int 2`, and requires, with
+`CC_FULL_KEYBOARD_ACCESS=1`; without it, the test says the Tab order was not checked.
 The first window test waits until the test process's main run loop is held before it
 makes the shared application, so that no stop AppKit makes can end that loop. A test
 process whose run loop ends while a window test runs fails, naming the test, and one
@@ -222,6 +237,81 @@ zips the app:
 ```bash
 swift test --package-path app --filter CCForMacUITests
 ```
+
+## Pair a board
+
+The app reads a board with a machine key of its own, which the board makes when a
+person pairs this Mac with it (CC-5). Choose **Pair a board…** in the menu and name
+the board, `tenant/repo`:
+
+1. The core asks the board for a code, with `POST /v1/pair`. The label it sends, which
+   the console's Connect a machine table shows, names this Mac by its model and the
+   day only, as in `CC for Mac · Mac15,6 · 2026-12-12`: never its name or its user's.
+2. The view shows the code, `XXXX-XXXX`, the minutes it has left, and **Open Connect a
+   machine**, which opens the console at
+   `https://dash.commitcycle.com/settings?board=<tenant>/<repo>#connect`.
+3. In the console, under Settings › Connect a machine › From an editor, type the code
+   and press Connect.
+4. The core asks the board every 2 seconds whether the code was typed. Once it was,
+   the core collects the key, once, and hands it to the app in its answer to
+   `pair.wait`, then forgets it. The app stores it in the Keychain, hands the core
+   every board again, and only then says Paired.
+
+The Keychain holds one generic password item per board, in the login keychain:
+service `com.commitcycle.mac.machine-key`, account `tenant/repo`, and the board's
+address as its comment. It is never synchronizable, never in the data protection
+keychain, and keeps the default access list, on which only CC for Mac reads it without
+asking; the core is never on it. The app reads every board's key as each core starts,
+at launch and after each restart, and hands them to the core in `boards.set`.
+
+Pairing a board again keeps the older key, as `tenant/repo#previous`, until the board
+has revoked it. If the board does not, the view says the older key still opens the
+board, keeps both, and offers to revoke it again. **Unpair…**, under each board in the
+menu, has the board revoke the key with `DELETE /v1/pair`, and deletes it from the
+Keychain only once the board answered 200, or 401 for a key it no longer holds; on any
+other answer it keeps the key and says so.
+
+The poll token that collects the key never leaves the core, and the core never sends a
+pairing's POST or DELETE twice: one that gets no answer is reported, not retried. When
+the board answers 410 for a code, expired or unknown, the view shows the board's words
+and offers a new code. When its 410 says the pairing was already collected, the board
+made a key whose answer never reached this Mac: the view says so, names the machine to
+revoke in the console, and offers a new code.
+
+**Cancel** takes the code back. If a poll is on its way, whose answer may carry the key,
+Cancel stays busy until that answer comes: a key it brings is stored and shown, and a key
+it may have lost is reported with the machine to remove. While a pairing or an unpairing
+is under way, and while the view says an older key still opens a board or a key never
+reached this Mac, **Pair a board…** and **Unpair…** bring the view forward as it stands:
+only its own buttons, **Pair another board** among them, take such a notice away. The
+core reads at most 20 boards, so a 21st is refused before the board is asked for a code.
+
+**Each new build asks for each key once.** The app is signed ad hoc, so to the
+Keychain each new build is another app: the first time a new build reads a board's
+key, at launch, macOS asks whether CC for Mac may use it. Type your login password and
+choose **Always Allow**, once per board. This lasts until the app is signed with a
+Developer ID (CC-3).
+
+To check that no key or poll token was left anywhere but the Keychain:
+
+```bash
+tools/check-no-keys.sh
+```
+
+It prints nothing when none was. It searches the app's and the core's own files in
+`~/Library/Application Support`, `Caches` and `Preferences`, their crash, hang and spin
+reports in `~/Library/Logs/DiagnosticReports` and `/Library/Logs/DiagnosticReports`,
+and the last day of the unified log (`log show` over the processes `CCForMac` and
+`cc-core` and the subsystem `com.commitcycle.mac`; `tools/check-no-keys.sh 3d` reads
+three days), for `ccm_` or `pair_` and 32 hexadecimal digits, and for the value of
+each key the Keychain holds for the app. It reads each value with
+`security find-generic-password -w` into its own memory and hands it to `grep` through
+a pipe, never printing it: macOS asks once per key whether `security` may read it.
+Choose **Allow**, never **Always Allow**, which puts `security` on the key's access list:
+any program you run could then read the key through it without asking. It names each
+place and what it found there, and each folder it could not read, never the secret. On
+a macOS runner, CI plants each kind in each place and checks that it names each one:
+`tools/check-no-keys.test.sh`.
 
 ## Icons
 
@@ -284,6 +374,11 @@ decode every fixture, encode it again, and fail on a field they do not know.
   boards before any of them is read.
 - `CoreSupervisor` keeps the core running. A core that dies is started again, at most
   three times a minute; after that the app stops trying and shows why.
+- Pairing is four requests, `pair.start`, `pair.wait`, `pair.cancel` and
+  `pair.revoke`, and the only ones that have the core send a board anything but a
+  read: `POST` and `DELETE /v1/pair`, each sent once, and `GET /v1/pair/<token>`
+  every 2 seconds while a code waits. `pair.wait`'s answer and `pair.revoke`'s
+  request carry a key, and are secret: neither side logs them.
 
 To ask CC's service, through the core, what it says of itself (the core answers once
 the board has, so its input stays open a moment):
@@ -313,7 +408,9 @@ the board has, so its input stays open a moment):
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.
-- Keys live in the Keychain, never in files, logs or the environment.
+- Keys live in the Keychain, never in files, logs or the environment: one item per
+  board, read only by the app, and handed to the core in memory. Nothing else in the
+  app reads or writes a key.
 - Every colour, font, size, spacing, radius, shadow and duration comes from a token
   of the design system, and every animation goes through `CCMotion`, which plays
   none with Reduce Motion on or for a change made from the keyboard. The CC mark and

@@ -8,6 +8,12 @@
 // gets, and lets a test queue the answer to the next request on a path: any status,
 // any body, HTML, a redirect, a missing header or a delay.
 //
+// It also answers pairing's three routes: POST /v1/pair, GET /v1/pair/<poll token> and
+// DELETE /v1/pair, with the door's ten a minute for POST and DELETE. A test does what
+// the person does in the console with `approve`, makes a code expire with `expire` or
+// its own clock, and loses the answer that hands the key over with `dropCollect`. A
+// key the stub hands over reads its board, as a paired Mac's does, until it is revoked.
+//
 // `handle` answers a request in this process, without the network, for tests that
 // move a clock of their own and must know when every answer is in.
 
@@ -131,14 +137,51 @@ export type BoardFacts = {
   plans: StubPlan[];
 };
 
+/** A pairing as the board's store holds it: apps/api/src/pairing.ts:82-91. */
+export type StubPairing = {
+  code: string;
+  pollToken: string;
+  label: string | null;
+  /** Since the epoch, on the stub's clock. */
+  expiresAt: number;
+  /** The board the person chose in the console, once they pressed Connect. */
+  approved: { tenant: string; repo: string } | null;
+  collected: boolean;
+  /** The answer that hands the key over is lost on the way: a proxy's 502 replaces it. */
+  dropCollect: boolean;
+};
+
+/** A paired machine: apps/api/src/pairing.ts:172-181. */
+export type StubMachine = { key: string; tenant: string; repo: string; label: string; revoked: boolean };
+
+export type StubOptions = {
+  /** The stub's clock, since the epoch, for a pairing's 10 minutes and the door's minute. */
+  now?: () => number;
+};
+
 export type StubBoard = {
   base: string;
   requests: Recorded[];
   /**
    * Answers the next request whose path starts with `path` with `answer`; with `key`,
-   * the next such request that carries that key.
+   * the next such request that carries that key; with `method`, the next of that method.
    */
-  next(path: string, answer: Queued, key?: string): void;
+  next(path: string, answer: Queued, key?: string, method?: string): void;
+  /** Every pairing started, oldest first. */
+  pairings: StubPairing[];
+  /** Every machine the board handed a key to, oldest first. */
+  machines: StubMachine[];
+  /**
+   * What Connect does in the console: approves the code into a board
+   * (apps/api/src/pairing.ts:109-148). Null when it did, else the board's message.
+   */
+  approve(code: string, board: string): string | null;
+  /** Ends a code's 10 minutes now. */
+  expire(code: string): void;
+  /** The answer that hands this code's key over is lost on the way, after the key is made. */
+  dropCollect(code: string): void;
+  /** The board a key opens: one the stub was started with, or handed over, until revoked. */
+  opens(key: string): string | null;
   /** What the stub holds for a board it was started with, such as "pow/cc-app". */
   facts(board?: string): BoardFacts;
   /** Answers one request in this process, as the server does over the network. */
@@ -232,9 +275,34 @@ export function stubPlan(fields: Partial<StubPlan> & { id: string; title: string
   };
 }
 
-export function startStubBoard(boards: Record<string, string> = { "pow/cc-app": "ccm_stub0123456789abcdef" }): StubBoard {
+/** The board's 32 characters for a code: apps/api/src/pairing.ts:29. */
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+/** A pairing lasts 10 minutes: apps/api/src/pairing.ts:31. */
+const PAIRING_TTL_MS = 10 * 60_000;
+/** The door's bucket: 10 a minute per address (routes.ts:383-401, wrangler's 10/60). */
+const DOOR_PER_MINUTE = 10;
+
+const hex32 = () => crypto.randomUUID().replace(/-/g, "");
+
+export function startStubBoard(
+  boards: Record<string, string> = { "pow/cc-app": "ccm_stub0123456789abcdef" },
+  options: StubOptions = {},
+): StubBoard {
+  const now = options.now ?? (() => Date.now());
   const requests: Recorded[] = [];
-  const queue: { path: string; answer: Queued; key?: string }[] = [];
+  const queue: { path: string; answer: Queued; key?: string; method?: string }[] = [];
+  const pairings: StubPairing[] = [];
+  const machines: StubMachine[] = [];
+  const revoked = new Set<string>();
+  /** When each request to the door went, on the stub's clock. */
+  const door: number[] = [];
+  /** The board a key opens, or null: a key the stub was started with, or one it handed over. */
+  const holder = (key: string): string | null => {
+    if (revoked.has(key)) return null;
+    for (const [board, held] of Object.entries(boards)) if (held === key) return board;
+    const machine = machines.find((m) => m.key === key && !m.revoked);
+    return machine ? `${machine.tenant}/${machine.repo}` : null;
+  };
   const held = new Map<string, BoardFacts>();
   const facts = (board: string): BoardFacts => {
     let found = held.get(board);
@@ -292,10 +360,112 @@ export function startStubBoard(boards: Record<string, string> = { "pow/cc-app": 
     return { status: 404, body: { error: "not found" } };
   };
 
+  /** Pairing's three routes: apps/api/src/routes/identity.ts:204-248, after routes.ts's door. */
+  const pairingAnswer = async (request: Request, url: URL, key: string | null): Promise<Queued> => {
+    // routes.ts:174-182: a client that says it speaks an older protocol.
+    const claimed = request.headers.get("cc-protocol");
+    if (claimed && Number(claimed) < 1) {
+      return {
+        status: 426,
+        body: { error: `this client speaks cc-protocol ${claimed} and the board requires 1 or newer — upgrade the CLI` },
+      };
+    }
+    const seg = url.pathname.split("/").slice(2);
+    const at = now();
+    const rate = { "cc-rate": "ok" };
+    // routes.ts:122-132 and 383-401: POST and DELETE /v1/pair are the door, ten a minute.
+    if (seg.length === 1 && (request.method === "POST" || request.method === "DELETE")) {
+      while (door.length > 0 && at - (door[0] ?? 0) >= 60_000) door.shift();
+      if (door.length >= DOOR_PER_MINUTE) {
+        return {
+          status: 429,
+          body: { ok: false, failures: [{ field: "rate", message: "Too many attempts from here. Wait a minute and try again." }] },
+          headers: { "cc-rate": "limited" },
+        };
+      }
+      door.push(at);
+    }
+    // identity.ts:204-211 and pairing.ts:65-91: a code, a poll token, and 10 minutes.
+    if (seg.length === 1 && request.method === "POST") {
+      let body: Record<string, unknown> = {};
+      const raw = await request.text();
+      if (raw.trim()) {
+        try {
+          body = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          // routes.ts:358: `bad('body must be JSON')`.
+          return { status: 400, body: { error: "body must be JSON" }, headers: rate };
+        }
+      }
+      let code = "";
+      do {
+        const letters = Array.from({ length: 8 }, () => CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]);
+        code = `${letters.slice(0, 4).join("")}-${letters.slice(4).join("")}`;
+      } while (pairings.some((pairing) => pairing.code === code));
+      const pairing: StubPairing = {
+        code,
+        pollToken: `pair_${hex32()}`,
+        label: typeof body.label === "string" ? body.label.slice(0, 80) : null,
+        expiresAt: at + PAIRING_TTL_MS,
+        approved: null,
+        collected: false,
+        dropCollect: false,
+      };
+      pairings.push(pairing);
+      return {
+        status: 201,
+        body: { code, poll_token: pairing.pollToken, expires_at: new Date(pairing.expiresAt).toISOString() },
+        headers: rate,
+      };
+    }
+    // identity.ts:230-238: a machine revoking itself, with its key as the bearer token.
+    if (seg.length === 1 && request.method === "DELETE") {
+      const board = key === null ? null : holder(key);
+      if (key === null || board === null) {
+        return { status: 401, body: { error: "That is not a machine key this board is holding open." }, headers: rate };
+      }
+      revoked.add(key);
+      const machine = machines.find((m) => m.key === key);
+      if (machine) machine.revoked = true;
+      const [tenant, repo] = board.split("/");
+      return { body: { ok: true, tenant, repo, label: machine?.label ?? "a machine" }, headers: rate };
+    }
+    // identity.ts:240-248 and pairing.ts:153-186: the poll, on the collect bucket.
+    if (seg.length === 2 && request.method === "GET") {
+      const pairing = pairings.find((candidate) => candidate.pollToken === seg[1]);
+      const fail = (message: string): Queued => ({
+        status: 410,
+        body: { ok: false, failures: [{ field: "poll", message }] },
+        headers: rate,
+      });
+      if (!pairing) return fail("That pairing does not exist.");
+      if (pairing.collected) return fail("That pairing was already collected.");
+      if (pairing.expiresAt <= at) return fail("That pairing expired — codes last 10 minutes. Run it again.");
+      if (!pairing.approved) return { body: { ok: true, pending: true }, headers: rate };
+      const machine: StubMachine = {
+        key: `ccm_${hex32()}`,
+        tenant: pairing.approved.tenant,
+        repo: pairing.approved.repo,
+        label: pairing.label ?? "a machine",
+        revoked: false,
+      };
+      machines.push(machine);
+      pairing.collected = true;
+      if (pairing.dropCollect) return { status: 502, text: "<!doctype html><title>502 Bad Gateway</title>", noProtocolHeader: true };
+      return {
+        body: { ok: true, pending: false, token: machine.key, tenant: machine.tenant, repo: machine.repo },
+        headers: rate,
+      };
+    }
+    // identity.ts:250: anything else under /v1/pair needs a person.
+    return { status: 401, body: { error: "Sign in first." }, headers: rate };
+  };
+
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     const authorization = request.headers.get("authorization") ?? "";
-    const key = authorization.startsWith("Bearer ") ? authorization.slice(7) : null;
+    // The board takes the scheme in any case (auth.ts:398).
+    const key = /^bearer\s+/i.test(authorization) ? authorization.replace(/^bearer\s+/i, "") : null;
     requests.push({
       method: request.method,
       path: url.pathname + url.search,
@@ -303,7 +473,10 @@ export function startStubBoard(boards: Record<string, string> = { "pow/cc-app": 
       protocol: request.headers.get("cc-protocol"),
     });
     const queued = queue.findIndex(
-      (entry) => (url.pathname + url.search).startsWith(entry.path) && (entry.key === undefined || entry.key === key),
+      (entry) =>
+        (url.pathname + url.search).startsWith(entry.path) &&
+        (entry.key === undefined || entry.key === key) &&
+        (entry.method === undefined || entry.method === request.method),
     );
     if (queued !== -1) {
       const [entry] = queue.splice(queued, 1);
@@ -322,16 +495,20 @@ export function startStubBoard(boards: Record<string, string> = { "pow/cc-app": 
         },
       });
     }
+    if (url.pathname === "/v1/pair" || url.pathname.startsWith("/v1/pair/")) {
+      return reply(await pairingAnswer(request, url, key));
+    }
     const match = /^\/v1\/([^/]+)\/([^/]+)\/(.+)$/.exec(url.pathname);
     if (!match) return reply({ text: "<!doctype html><title>CC</title>", noProtocolHeader: true });
     const board = `${match[1]}/${match[2]}`;
     // routes/identity.ts:50 without a key, :97 with one the board does not know, and :81
     // with the key of another board.
     if (key === null) return reply({ status: 401, body: { error: "Sign in first — this board is not public." } });
-    if (!Object.values(boards).includes(key)) {
+    const opens = holder(key);
+    if (opens === null) {
       return reply({ status: 401, body: { error: "That session is not valid any more. Sign in again." } });
     }
-    if (boards[board] !== key) return reply({ status: 404, body: { error: "No such board." } });
+    if (opens !== board) return reply({ status: 404, body: { error: "No such board." } });
     // The board answers other methods on these paths; the core sends none.
     if (request.method !== "GET") return reply({ status: 405, body: { error: "method not allowed" } });
     return reply(answerFor(board, (match[3] ?? "").split("/"), url.searchParams));
@@ -340,10 +517,36 @@ export function startStubBoard(boards: Record<string, string> = { "pow/cc-app": 
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handle });
   for (const board of Object.keys(boards)) facts(board);
 
+  const pairingOf = (code: string): StubPairing => {
+    const pairing = pairings.find((candidate) => candidate.code === code);
+    if (!pairing) throw new Error(`the stub made no code ${code}`);
+    return pairing;
+  };
+
   return {
     base: `http://127.0.0.1:${server.port}`,
     requests,
-    next: (path, answer, key) => queue.push({ path, answer, key }),
+    next: (path, answer, key, method) => queue.push({ path, answer, key, method }),
+    pairings,
+    machines,
+    approve: (code, board) => {
+      // pairing.ts:117-123, with the board's own words; the person is a member of every board here.
+      const pairing = pairings.find((candidate) => candidate.code === code.trim().toUpperCase());
+      if (!pairing) return "That code is not one this board is waiting for. Check it, or start again in your editor.";
+      if (pairing.collected) return "That code has already been used. Start a new pairing in your editor.";
+      if (pairing.approved) return "That code was already confirmed.";
+      if (pairing.expiresAt <= now()) return "That code has expired — they last 10 minutes. Start a new one in your editor.";
+      const [tenant, repo] = board.split("/");
+      pairing.approved = { tenant: tenant ?? "", repo: repo ?? "" };
+      return null;
+    },
+    expire: (code) => {
+      pairingOf(code).expiresAt = now();
+    },
+    dropCollect: (code) => {
+      pairingOf(code).dropCollect = true;
+    },
+    opens: holder,
     facts: (board = "pow/cc-app") => facts(board),
     handle,
     stop: () => server.stop(true),
