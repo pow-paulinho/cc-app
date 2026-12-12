@@ -174,15 +174,25 @@ for root in "$library/Preferences" "$library/Preferences/ByHost"; do
 done
 unset xml
 
-# The app's and the core's crash, hang and spin reports.
+# The app's and the core's crash, hang and spin reports, in Retired and any other folder
+# inside too. A folder find could not read comes as an empty record, then what to say of
+# it, as from own_files.
 for root in "$library/Logs/DiagnosticReports" "$system_library/Logs/DiagnosticReports"; do
   [ -d "$root" ] || continue
   if ! [ -r "$root" ] || ! [ -x "$root" ]; then
     unread "$root: could not be read"
     continue
   fi
-  while IFS= read -r -d '' file; do scan_file "$file"; done < <(
-    find "$root" -maxdepth 2 -type f \( -name 'CCForMac*' -o -name 'cc-core*' -o -name 'CC for Mac*' \) -print0 2>/dev/null)
+  while IFS= read -r -d '' file; do
+    if [ -z "$file" ]; then
+      IFS= read -r -d '' file
+      unread "$file"
+      continue
+    fi
+    scan_file "$file"
+  done < <(
+    find "$root" -maxdepth 2 -type f \( -name 'CCForMac*' -o -name 'cc-core*' -o -name 'CC for Mac*' \) -print0 2>/dev/null ||
+      printf '\0%s\0' "$root: could not be read in full")
 done
 
 # The unified log: whatever the app's and the core's processes, or the app's subsystem, logged.
