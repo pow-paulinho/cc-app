@@ -79,6 +79,29 @@ final class MemoryKeyStore: KeyStore, @unchecked Sendable {
     }
 }
 
+/// A Keychain whose search list holds a board's item in two keychains, as when an old login
+/// keychain is added back: its listing names that board twice. Its value, read by account,
+/// is the same for both, as the Keychain's first match is.
+final class TwiceListedKeyStore: KeyStore {
+    let keys: MemoryKeyStore
+    let twice: BoardName
+
+    init(_ keys: MemoryKeyStore, twice: BoardName) {
+        self.keys = keys
+        self.twice = twice
+    }
+
+    func entries() throws -> [KeyEntry] {
+        let entries = try keys.entries()
+        return entries + entries.filter { $0.board == twice && $0.generation == 0 }
+    }
+
+    func value(of entry: KeyEntry) throws -> String { try keys.value(of: entry) }
+    func save(_ entry: KeyEntry, value: String) throws { try keys.save(entry, value: value) }
+    func rename(_ entry: KeyEntry, to place: KeyEntry) throws { try keys.rename(entry, to: place) }
+    func delete(_ entry: KeyEntry) throws { try keys.delete(entry) }
+}
+
 /// A core for the flow, which answers as the test says: pair.start at once, pair.wait
 /// when the test hands it an outcome, pair.revoke by the key it is given. A test can hold
 /// pair.cancel, boards.set and pair.revoke until it lets them go, as a poll on its way, a
@@ -128,8 +151,9 @@ final class ScriptedPairingCore: PairingCore, @unchecked Sendable {
         lock.locked { _ = held.remove(method) }
     }
 
-    /// What boards.set answers: the core's refusal, or another failure.
-    func refuseBoardsSet(_ error: any Error) {
+    /// What boards.set answers from now: the core's refusal, or another failure; with nil,
+    /// the boards.
+    func refuseBoardsSet(_ error: (any Error)?) {
         lock.locked { boardsRefusal = error }
     }
 

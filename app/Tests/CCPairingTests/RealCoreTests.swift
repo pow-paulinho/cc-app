@@ -87,7 +87,7 @@ import Testing
         let code = try await askForCode(rig.flow)
         try await rig.stub.approve(code)
         try await waitUntil(rig.flow, within: .seconds(20)) { if case .oldKeyLive = $0 { true } else { false } }
-        guard case .oldKeyLive(_, _, let message) = rig.flow.phase else { return }
+        guard case .oldKeyLive(_, _, let message, nil) = rig.flow.phase else { return }
         #expect(message.contains("answered 503, and nothing was sent again"))
         #expect(rig.flow.screen.notices.first?.title == "The older key still opens pow/cc-app.")
         let second = try #require(rig.store.values["pow/cc-app"])
@@ -99,6 +99,35 @@ import Testing
         try await waitUntil(rig.flow, within: .seconds(20)) { $0 == .paired(board, typed: board, replaced: 1) }
         #expect(rig.store.values == ["pow/cc-app": second])
         #expect(try await !rig.stub.opens(first))
+    }
+
+    /// As above, and the listing boards.set is made from fails as the new key is stored: the
+    /// core still holds the older key. Revoke the older key hands it the new one first, so
+    /// that Paired is true of the core: it reads the board, with the new key.
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func revokingTheOlderKeyAgainHandsTheCoreTheNewKeyFirst() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let first = try await pair(rig)
+        try await rig.stub.next("DELETE", "/v1/pair", status: 503)
+        let code = try await askForCode(rig.flow)
+        // 1: keep() lists the keys; 2: the listing boards.set is made from fails.
+        rig.store.failListings([2])
+        try await rig.stub.approve(code)
+        try await waitUntil(rig.flow, within: .seconds(20)) { if case .oldKeyLive = $0 { true } else { false } }
+        guard case .oldKeyLive(_, _, _, let unread) = rig.flow.phase else { return }
+        #expect(unread == "The Keychain answered -25308: User interaction is not allowed.")
+        #expect(rig.flow.screen.notices.first?.detail.contains("CC does not read the board with it yet") == true)
+
+        rig.flow.perform(.revokeOldKeys)
+        try await waitUntil(rig.flow, within: .seconds(20)) { $0 == .paired(board, typed: board, replaced: 1) }
+        #expect(rig.flow.screen.notices.first?.tone == .success)
+        let second = try #require(rig.store.values["pow/cc-app"])
+        #expect(rig.store.values == ["pow/cc-app": second])
+        #expect(try await !rig.stub.opens(first))
+        #expect(try await rig.stub.opens(second))
+        let check = try await rig.supervisor.call(BoardCheck.self, BoardCheck.Params(board: "pow/cc-app"), timeout: .seconds(15))
+        #expect(check.status == .ok)
     }
 
     @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
@@ -134,7 +163,7 @@ import Testing
         let notice = try #require(rig.flow.screen.notices.first)
         #expect(notice.title == "The key never reached this Mac.")
         #expect(notice.detail.contains("revoke “\(Self.label)”"))
-        #expect(rig.flow.screen.actions.map(\.label) == ["Open Connect a machine", "Ask for a new code"])
+        #expect(rig.flow.screen.actions.map(\.label) == ["Open Connect a machine", "Ask for a new code", "Pair another board"])
         // The board made the key, and the Keychain never got it.
         #expect(try await rig.stub.pairings() == [.init(code: code, label: Self.label, board: "pow/cc-app", collected: true)])
         #expect(rig.store.values.isEmpty)
@@ -237,6 +266,31 @@ import Testing
         let held = try await supervisor.call(BoardsStatus.self, nil, timeout: .seconds(20))
         #expect(held.boards.map(\.board) == (0..<PairingPhase.maxBoards).map { String(format: "pow/board-%02d", $0) })
         #expect(skipped.all.sorted() == ["a-with-an-odd-host", "a-without-a-key", "a-without-address", "board-20"])
+    }
+
+    /// A board the Keychain lists twice, from two keychains in its search list: the core is
+    /// handed it once, starts, and reads every board.
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func aBoardTheStoreListsTwiceStopsNoBoard() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let store = TwiceListedKeyStore(
+            MemoryKeyStore([
+                (KeyEntry(board: board, base: stub.base), "ccm_" + String(repeating: "a", count: 32)),
+                (KeyEntry(board: BoardName(tenant: "pow", repo: "commitcycle")!, base: stub.base), "ccm_" + String(repeating: "b", count: 32)),
+            ]),
+            twice: board)
+        let supervisor = CoreSupervisor(
+            executable: try #require(Fixtures.realCore), policy: CoreSupervisor.Policy(startTimeout: .seconds(20)),
+            boards: { try PairedBoards.credentials(in: store) })
+        defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
+        await supervisor.start()
+        let held = try await supervisor.call(BoardsStatus.self, nil, timeout: .seconds(20))
+        #expect(held.boards.map(\.board) == ["pow/cc-app", "pow/commitcycle"])
+        guard case .ready = await supervisor.state else {
+            Issue.record("the core is not running: \(await supervisor.state)")
+            return
+        }
     }
 }
 

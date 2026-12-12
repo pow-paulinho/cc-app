@@ -148,9 +148,10 @@ export class Pairings {
     // nothing is held. The code expires unused, and no key is made for it.
     if (signal.aborted) throw abortError();
 
+    // A pairing still under way is stopped. One that ended, however it ended, waits for its
+    // own pair.wait: a lost one names a machine the person is to remove.
     for (const pairing of this.held.values()) {
       if (pairing.outcome === null) this.halt(pairing);
-      else if (pairing.outcome.status !== "paired") this.held.delete(pairing.id);
     }
     const pairing: Pairing = {
       id: crypto.randomUUID(),

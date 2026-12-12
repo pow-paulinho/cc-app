@@ -73,29 +73,33 @@ run_check
 echo "With nothing planted, check-no-keys.sh printed nothing and answered 0."
 
 # Folders it cannot read, each holding a secret it cannot see: a folder inside the app's
-# own, and the Caches and Preferences roots. Each is named, and the answer is 2, never 0.
-# Only a user who is not root is kept out by chmod 000, as on the macOS runner.
+# own, the Caches and Preferences roots, and the diagnostic reports' Retired folder. Each
+# is named, and the answer is 2, never 0. Only a user who is not root is kept out by
+# chmod 000, as on the macOS runner.
 if [ "$(id -u)" = 0 ]; then
   echo "Run as root, which reads every folder: the check of folders it cannot read was skipped."
 else
   closed="$work/Closed/Library"
   mkdir -p "$closed/Application Support/com.commitcycle.mac/Sessions" "$closed/Caches/com.commitcycle.mac" \
-    "$closed/Preferences" "$work/Closed/SystemLibrary"
+    "$closed/Preferences" "$closed/Logs/DiagnosticReports/Retired" "$work/Closed/SystemLibrary"
   echo '{"window":"pairing"}' >"$closed/Application Support/com.commitcycle.mac/state.json"
   echo "$key" >"$closed/Application Support/com.commitcycle.mac/Sessions/machine-key.log"
   echo "$stored" >"$closed/Caches/com.commitcycle.mac/stored-key.db"
   echo "$token" >"$closed/Preferences/com.commitcycle.mac.plist"
-  chmod 000 "$closed/Application Support/com.commitcycle.mac/Sessions" "$closed/Caches" "$closed/Preferences"
+  echo "$key" >"$closed/Logs/DiagnosticReports/Retired/CCForMac-2026-12-11-090909.ips"
+  chmod 000 "$closed/Application Support/com.commitcycle.mac/Sessions" "$closed/Caches" "$closed/Preferences" \
+    "$closed/Logs/DiagnosticReports/Retired"
   run_check "$closed" "$work/Closed/SystemLibrary"
   chmod -R u+rwx "$work/Closed"
-  [ "$answer" = 2 ] || fail "with three folders it cannot read, it answered $answer, not 2"
+  [ "$answer" = 2 ] || fail "with four folders it cannot read, it answered $answer, not 2"
   for secret in "$key" "$token" "$stored"; do
     if grep -qF -- "$secret" "$work/output"; then fail "it printed a secret"; fi
   done
   printf 'check-no-keys: %s\n' "$closed/Application Support/com.commitcycle.mac: could not be read in full" \
-    "$closed/Caches: could not be read" "$closed/Preferences: could not be read" >"$work/expected"
-  cmp -s "$work/expected" "$work/output" || fail "it did not name exactly the three folders it cannot read"
-  echo "With three folders it cannot read, check-no-keys.sh named each and answered 2."
+    "$closed/Caches: could not be read" "$closed/Preferences: could not be read" \
+    "$closed/Logs/DiagnosticReports: could not be read in full" >"$work/expected"
+  cmp -s "$work/expected" "$work/output" || fail "it did not name exactly the four folders it cannot read"
+  echo "With four folders it cannot read, check-no-keys.sh named each and answered 2."
 fi
 
 # Each kind in each place.

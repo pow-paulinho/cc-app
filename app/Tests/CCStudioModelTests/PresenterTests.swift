@@ -27,6 +27,9 @@ import Testing
             .paired(board, typed: board, replaced: 0), .paired(board, typed: board, replaced: 0, unread: "CC's core did not answer in time."),
             .revokingOld(board, typed: board), .revokingOld(board, typed: board, unread: "CC's core did not answer in time."),
             .oldKeyLive(board, typed: board, message: "dash.commitcycle.com answered 503, and nothing was sent again."),
+            .oldKeyLive(
+                board, typed: board, message: "dash.commitcycle.com answered 503, and nothing was sent again.",
+                unread: "CC's core did not answer in time."),
             .gone(board, message: "That pairing expired — codes last 10 minutes. Run it again."),
             .lost(board, .answerLost("That pairing was already collected."), label: label),
             .lost(board, .unconfirmed(maybeLost), label: label),
@@ -157,14 +160,31 @@ import Testing
     }
 
     @Test func anOlderKeyTheBoardDidNotRevokeIsSaidToStillOpenTheBoard() throws {
-        let live = screen(.oldKeyLive(board, typed: board, message: "dash.commitcycle.com answered 503, and nothing was sent again."))
+        let noAnswer = "dash.commitcycle.com answered 503, and nothing was sent again."
+        let live = screen(.oldKeyLive(board, typed: board, message: noAnswer))
         let notice = try #require(live.notices.first)
         #expect(notice.tone == .warning)
         #expect(notice.title == "The older key still opens pow/cc-app.")
-        #expect(notice.detail.contains("dash.commitcycle.com answered 503, and nothing was sent again."))
-        #expect(notice.detail.contains("The Keychain keeps both"))
-        #expect(operations(live) == [.revokeOldKeys, .close])
+        #expect(
+            notice.detail
+                == "This Mac reads the board with its new key, and the board did not revoke the one this Mac held before. \(noAnswer) "
+                + "The Keychain keeps both until the board revokes the older one: revoke it again, or revoke the older machine in the console.")
+        // No field: Pair another board leaves it, as Paired does.
+        #expect(operations(live) == [.revokeOldKeys, .close, .pairAnother])
+        #expect(live.actions.map(\.role) == [.primary, .secondary, .secondary])
+        #expect(live.field == nil)
         #expect(screen(.revokingOld(board, typed: board)).progress == "Revoking the older key this Mac held for pow/cc-app…")
+
+        // The core did not take the boards again: never that this Mac reads the board with its new key.
+        let unread = try #require(screen(.oldKeyLive(board, typed: board, message: noAnswer, unread: "CC's core did not answer in time.")).notices.first)
+        #expect(unread.tone == .warning)
+        #expect(unread.title == "The older key still opens pow/cc-app.")
+        #expect(
+            unread.detail
+                == "The new key is in this Mac's Keychain, but CC does not read the board with it yet: CC's core did not answer in time. "
+                + "The board did not revoke the key this Mac held before. \(noAnswer) "
+                + "The Keychain keeps both until the board revokes the older one: revoke it again, which hands CC the new key first, "
+                + "or revoke the older machine in the console.")
     }
 
     @Test func a410ShowsTheBoardsWordsAndOffersANewCode() throws {
@@ -184,8 +204,11 @@ import Testing
         #expect(notice.title == "The key never reached this Mac.")
         #expect(notice.detail.contains("The board says: “That pairing was already collected.”"))
         #expect(notice.detail.contains("open Settings › Connect a machine for pow/cc-app and revoke “\(label)”"))
-        #expect(operations(lost) == [.openConsole, .askForCode])
-        #expect(lost.actions.map(\.role) == [.primary, .secondary])
+        // No field: Ask for a new code asks again for the board typed, and Pair another board
+        // brings the field back.
+        #expect(operations(lost) == [.openConsole, .askForCode, .pairAnother])
+        #expect(lost.actions.map(\.role) == [.primary, .secondary, .secondary])
+        #expect(lost.field == nil)
 
         for loss in [KeyLoss.coreStopped, .notStored("The Keychain refused."), .unconfirmed(maybeLost)] {
             let detail = screen(.lost(board, loss, label: label)).notices.first?.detail ?? ""

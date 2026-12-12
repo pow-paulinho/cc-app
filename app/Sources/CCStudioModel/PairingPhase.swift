@@ -31,7 +31,8 @@ public enum PairingPhase: Equatable, Sendable {
     /// ``paired(_:typed:replaced:unread:)``.
     case revokingOld(BoardName, typed: BoardName, unread: String? = nil)
     /// The key is in the Keychain, and the board did not revoke the older one: both are kept.
-    case oldKeyLive(BoardName, typed: BoardName, message: String)
+    /// `unread`, as for ``paired(_:typed:replaced:unread:)``.
+    case oldKeyLive(BoardName, typed: BoardName, message: String, unread: String? = nil)
     /// 410: the code expired, or the board does not know it.
     case gone(BoardName, message: String)
     /// The board may have made a key that never reached the Keychain: the machine named
@@ -57,7 +58,7 @@ public enum PairingPhase: Equatable, Sendable {
         case .empty, .invalidBoard: nil
         case .boardLimit(let board), .asking(let board), .noCode(let board, _), .waiting(let board, _, _, _, _),
             .canceling(let board, _, _, _, _), .storing(let board, _), .paired(let board, _, _, _),
-            .revokingOld(let board, _, _), .oldKeyLive(let board, _, _), .gone(let board, _), .lost(let board, _, _),
+            .revokingOld(let board, _, _), .oldKeyLive(let board, _, _, _), .gone(let board, _), .lost(let board, _, _),
             .failed(let board, _), .confirmUnpair(let board), .unpairing(let board), .unpairFailed(let board, _),
             .unpaired(let board):
             board
