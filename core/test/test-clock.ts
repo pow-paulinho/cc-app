@@ -86,13 +86,17 @@ export class TestClock {
 
 /**
  * A runtime on the test clock whose fetch is answered by the stub in this process. A
- * request held with `hold` waits until the test releases it; an abort ends it at once,
- * as a real fetch does.
+ * request held with `hold` waits until the test releases it, before the stub sees it; one
+ * whose answer is held with `holdAnswers` reaches the stub at once, which acts on it, and
+ * its answer waits. An abort ends either at once, as a real fetch does. One that `reset`
+ * names is sent, and fails as a connection the board's side closed.
  */
 export function testRuntime(clock: TestClock, stub: StubBoard) {
   const sent: Sent[] = [];
   const logged: string[] = [];
   const held = new Map<string, Array<() => void>>();
+  const heldAnswers = new Map<string, Array<() => void>>();
+  const resets: Array<{ prefix: string; method: string }> = [];
   const runtime: Runtime = {
     fetch: (url, init) =>
       new Promise<Response>((resolve, reject) => {
@@ -103,7 +107,14 @@ export function testRuntime(clock: TestClock, stub: StubBoard) {
         }
         const target = new URL(url);
         const path = target.pathname + target.search;
-        sent.push({ at: clock.now, method: init.method ?? "GET", path });
+        const method = init.method ?? "GET";
+        sent.push({ at: clock.now, method, path });
+        const reset = resets.findIndex((r) => r.method === method && path.startsWith(r.prefix));
+        if (reset !== -1) {
+          resets.splice(reset, 1);
+          reject(new TypeError("The socket connection was closed unexpectedly."));
+          return;
+        }
         let settled = false;
         let counted = false;
         const finish = (settle: () => void) => {
@@ -113,12 +124,24 @@ export function testRuntime(clock: TestClock, stub: StubBoard) {
           settle();
         };
         signal?.addEventListener("abort", () => finish(() => reject(abortError())), { once: true });
+        const late = [...heldAnswers.keys()].find((prefix) => path.startsWith(prefix));
         const answer = () => {
           if (settled) return;
           counted = true;
           clock.inFlight += 1;
           stub.handle(new Request(url, { method: init.method, headers: init.headers, body: init.body })).then(
-            (response) => finish(() => resolve(response)),
+            (response) => {
+              const deliver = () => finish(() => resolve(response));
+              const waiting = late === undefined ? undefined : heldAnswers.get(late);
+              if (waiting === undefined || settled) {
+                deliver();
+                return;
+              }
+              // The board has answered; the answer is on its way until the test lets it arrive.
+              clock.inFlight -= 1;
+              counted = false;
+              waiting.push(deliver);
+            },
             (error: unknown) => finish(() => reject(error)),
           );
         };
@@ -144,6 +167,23 @@ export function testRuntime(clock: TestClock, stub: StubBoard) {
         for (const go of waiting) go();
         await clock.settle();
       };
+    },
+    /**
+     * The stub acts on every request whose path starts with `prefix` as it comes, and its
+     * answer arrives at the release this returns.
+     */
+    holdAnswers(prefix: string): () => Promise<void> {
+      heldAnswers.set(prefix, []);
+      return async () => {
+        const waiting = heldAnswers.get(prefix) ?? [];
+        heldAnswers.delete(prefix);
+        for (const deliver of waiting) deliver();
+        await clock.settle();
+      };
+    },
+    /** The next `method` request whose path starts with `prefix` fails as a connection reset. */
+    reset(prefix: string, method: string): void {
+      resets.push({ prefix, method });
     },
   };
 }
