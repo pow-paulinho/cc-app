@@ -212,9 +212,12 @@ check the activation policy and that a window, once laid out, keeps its screen's
 minimum size, press Tab and Return in the canary's window, through
 `NSApp.sendEvent`, with a helper that reports which element has focus, and draw a
 state to check its picture, or, on a 1x display, check that the renderer refuses it.
-A test process whose run loop ends while a window test runs fails, naming the test, and
-one whose main thread stops answering for a minute and a half fails with that thread's
-stack. CI runs them last, in a test process of their own:
+The first window test waits until the test process's main run loop is held before it
+makes the shared application, so that no stop AppKit makes can end that loop. A test
+process whose run loop ends while a window test runs fails, naming the test, and one
+whose main thread stops answering for a minute and a half fails with that thread's
+stack. CI runs them in a test process of their own, after the smoke test and before it
+zips the app:
 
 ```bash
 swift test --package-path app --filter CCForMacUITests
