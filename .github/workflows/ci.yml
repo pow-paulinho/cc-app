@@ -45,7 +45,9 @@ jobs:
           name: cores
           path: cores.tar
           if-no-files-found: error
-          retention-days: 7
+          # Only the jobs of this run read it, and it is about 200 MB: one day keeps the
+          # repository's artifact storage near the plan's allowance.
+          retention-days: 1
 
   brand:
     name: Icons against the design system
@@ -190,7 +192,9 @@ jobs:
           path: CC-for-Mac.zip
           archive: false
           if-no-files-found: error
-          retention-days: 14
+          # The build a person installs comes from main and stays two weeks; a branch's
+          # build is only its check, kept three days.
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
 
   guards:
     name: The app reaches the network only through its core
