@@ -31,13 +31,18 @@ wait_for() {
 running() { pgrep -x "$1" >/dev/null; }
 gone() { ! pgrep -x "$1" >/dev/null; }
 
-# The app's own log lines, from the unified log.
+# The app's log lines, from the unified log: with a process id, that process's only.
 app_log() {
-  log show --last 3m --style compact --predicate 'subsystem == "com.commitcycle.mac"' 2>/dev/null | tail -30 || true
+  local predicate='subsystem == "com.commitcycle.mac"'
+  if [ -n "${1:-}" ]; then predicate="$predicate AND processID == $1"; fi
+  log show --last 3m --style compact --predicate "$predicate" 2>/dev/null | tail -30 || true
 }
+# The lines of the app this run opened, and no other's: an app that ran in the last three
+# minutes, the one restart-smoke.sh ran or an earlier run of this script, logs the same.
+this_app_log() { app_log "$app_pid"; }
 
 # The app says how it draws the menu bar item once it has launched.
-menu_bar_icon_logged() { app_log | grep -q 'menu bar icon: template, 18x18 pt'; }
+menu_bar_icon_logged() { this_app_log | grep -q 'menu bar icon: template, 18x18 pt'; }
 
 # capture <file>: the whole screen into the capture directory, if macOS allows it.
 capture() {
@@ -75,9 +80,9 @@ capture_dark_menu_bar() {
 }
 
 # What the app logs as a window opens and closes, and the core's answer after.
-window_opened_logged() { app_log | grep -q 'window: opened specimen, .*; activation policy regular;'; }
-window_closed_logged() { app_log | grep -q 'window: closed every window; open: 0; activation policy accessory'; }
-core_answered_logged() { app_log | grep -q 'core answered after the window closed: cc-core '; }
+window_opened_logged() { this_app_log | grep -q 'window: opened specimen, .*; activation policy regular;'; }
+window_closed_logged() { this_app_log | grep -q 'window: closed every window; open: 0; activation policy accessory'; }
+core_answered_logged() { this_app_log | grep -q 'core answered after the window closed: cc-core '; }
 
 # A window opens and closes in the running app, which stays running with the same core.
 check_window() {
@@ -85,7 +90,7 @@ check_window() {
   core_pid="$(pgrep -x cc-core)"
   kill -USR1 "$app_pid"
   wait_for 100 window_opened_logged || fail "The app did not open a window, with the regular policy, 10 s after SIGUSR1."
-  app_log | grep 'window: opened' | tail -1 || true
+  this_app_log | grep 'window: opened' | tail -1 || true
   if [ -n "$capture_dir" ]; then
     sleep 2
     capture window-open.png
@@ -93,7 +98,7 @@ check_window() {
   kill -USR2 "$app_pid"
   wait_for 100 window_closed_logged || fail "The app did not close its window, back to an accessory, 10 s after SIGUSR2."
   wait_for 100 core_answered_logged || fail "The core did not answer once the window had closed."
-  app_log | grep -e 'window: closed' -e 'core answered after the window closed' | tail -2 || true
+  this_app_log | grep -e 'window: closed' -e 'core answered after the window closed' | tail -2 || true
   running CCForMac || fail "The app stopped once its window closed."
   [ "$(pgrep -x cc-core)" = "$core_pid" ] || fail "The core changed while a window opened and closed."
   echo "A window opened and closed: the app was regular with it open and is an accessory again; core $core_pid still answers."
