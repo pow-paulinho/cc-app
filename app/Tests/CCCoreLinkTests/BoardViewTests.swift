@@ -401,7 +401,13 @@ extension BoardView.Snapshot {
         let log = ChangeLog(poller)
         await poller.windowOpened()
         try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
-        // Rounds go on, each naming the revision held, and publish nothing.
+        // Rounds go on, each naming the revision held, and publish nothing. Three more rounds,
+        // however long a loaded runner takes to run them, then time for a view to arrive.
+        let rounds = ContinuousClock.now + .seconds(5)
+        while core.revisionsAsked.count <= 3 {
+            try #require(ContinuousClock.now < rounds, "the rounds stopped: \(core.revisionsAsked)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
         try await Task.sleep(for: .milliseconds(200))
         #expect(log.views.map(\.revision) == ["0000000000000001"])
         #expect(core.revisionsAsked.dropFirst().allSatisfy { $0 == "0000000000000001" })
