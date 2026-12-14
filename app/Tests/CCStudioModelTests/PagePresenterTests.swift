@@ -88,6 +88,60 @@ import Testing
         model.back()
         #expect(model.screen.page == nil && model.screen.room?.board == other)
     }
+
+    @Test func aBoardUnpairedLetsGoOfItsPagesAndPairedAgainOpensOnItsRoom() throws {
+        var state = room
+        let task = Place.task(app, "CC-14")
+        let address = try #require(task.page)
+        state.open(.plan(app, "P-1"))
+        state.open(task)
+        var read = PageView.Snapshot(page: "page-1", board: address.board, place: address.place, state: .content)
+        read.task = PageFixtures.task()
+        state.receive(read)
+        state.showMore(.inProgress, of: app)
+        try #require(state.pages.count == 1 && state.rows[app] != nil)
+        // Unpaired in the Keychain: nothing of its pages or its rows is held any more.
+        state.pair([other])
+        #expect(state.stack.isEmpty && state.pages.isEmpty && state.rows[app] == nil)
+        // And by the core.
+        var again = room
+        again.open(task)
+        again.receive(read)
+        again.remove(app.description)
+        #expect(again.stack.isEmpty && again.pages.isEmpty && again.page == nil)
+        // Paired again, it opens on its room.
+        state.pair([app, other])
+        #expect(state.shown == app && state.page == nil && state.read(task) == nil)
+        // Another board's pages stay as they were when one is unpaired.
+        var kept = room
+        kept.open(.zones(other))
+        kept.pair([other])
+        kept.remove(app.description)
+        #expect(kept.page == .zones(other))
+    }
+
+    @Test func backToTheRoomGivesFocusBackToTheRowThatOpenedThePage() {
+        let model = StudioFixtures.model(room)
+        model.open(.task(app, "CC-14"))
+        model.open(.plan(app, "P-1"))
+        #expect(model.screen.focusOnReturn == nil)
+        // Back to a page: its title takes focus, as a page opened does.
+        model.back()
+        #expect(model.screen.page != nil && model.screen.focusOnReturn == nil)
+        // Back to the room: the row that opened the task.
+        model.back()
+        #expect(model.screen.page == nil && model.screen.focusOnReturn == .task(app, "CC-14"))
+        // Anything opened or pressed after it ends it.
+        model.open(.zones(app))
+        model.back()
+        #expect(model.screen.focusOnReturn == .zones(app))
+        model.select(other)
+        #expect(model.screen.focusOnReturn == nil)
+        model.open(.requests(other))
+        model.back()
+        model.open(.room(other))
+        #expect(model.screen.focusOnReturn == nil)
+    }
 }
 
 @Suite @MainActor struct PagePresenterTests {
@@ -112,14 +166,114 @@ import Testing
             #expect(empty.loading == nil && empty.notice == nil, "\(kind)")
             let notFound = try screen(kind, "not-found")
             #expect(notFound.empty != nil && notFound.sections.isEmpty && notFound.loading == nil, "\(kind)")
+            // When the read that found nothing was: not 'Not read yet'.
+            #expect(notFound.lastRead == "Read 9\(StudioPresenter.noBreak)s ago", "\(kind)")
             let unreachable = try screen(kind, "unreachable")
             #expect(unreachable.notice?.tone == .warning && unreachable.notice?.button?.label == "Retry", "\(kind)")
             #expect(unreachable.notice?.text.contains("Showing the last good read, from 4\(StudioPresenter.noBreak)min ago.") == true, "\(kind)")
             #expect(unreachable.sections == content.sections, "\(kind): an unreachable page keeps what was read")
+            let refused = try screen(kind, "refused")
+            #expect(refused.notice?.tone == .danger && refused.notice?.button?.label == "Retry", "\(kind)")
+            #expect(refused.notice?.text.hasPrefix("CC cannot read this page with this Mac's key: ") == true, "\(kind)")
+            #expect(refused.notice?.text.contains("answered in a shape this app cannot read.") == true, "\(kind)")
+            #expect(refused.notice?.text.contains("Showing the last good read, from 4\(StudioPresenter.noBreak)min ago.") == true, "\(kind)")
+            #expect(refused.sections == content.sections, "\(kind): a refused page keeps what was read")
             let notPaired = try screen(kind, "not-paired")
             #expect(notPaired.notice?.tone == .danger && notPaired.notice?.button?.label == "Pair again", "\(kind)")
             #expect(notPaired.sections.isEmpty && notPaired.chips.isEmpty && notPaired.console == nil && notPaired.loading == nil, "\(kind)")
+            // It holds nothing: no time says it shows a read.
+            #expect(notPaired.lastRead == nil, "\(kind)")
         }
+    }
+
+    @Test func aNotPairedPagesBoardIsNotPairedInTheSidebarAndItsRoomToo() throws {
+        for kind in PageFixtures.Kind.allCases {
+            let state = PageFixtures.state(kind, "not-paired")
+            let screen = StudioPresenter.screen(state, appearance: .system, context: Self.context)
+            let board = try #require(PageFixtures.place(kind).board)
+            let row = try #require(screen.boards.first { $0.board == board })
+            #expect(row.notPaired == "Not paired any more" && row.waiting == nil, "\(kind): \(row)")
+            #expect(state.isNotPaired(board), "\(kind)")
+        }
+    }
+
+    @Test func aTaskOrAPlanNotReadYetSaysItsIdOnceInItsTitle() throws {
+        for (kind, eyebrow) in [(PageFixtures.Kind.task, "Task"), (.plan, "Plan")] {
+            for name in ["loading", "not-found", "not-paired"] {
+                let page = try screen(kind, name)
+                #expect(page.eyebrow == eyebrow, "\(kind) \(name)")
+                #expect(!page.eyebrow.contains(page.title), "\(kind) \(name): \(page.eyebrow) over \(page.title)")
+                #expect(page.voiceOver == "\(eyebrow). \(page.title)", "\(kind) \(name)")
+            }
+        }
+        #expect(try screen(.task, "content").eyebrow == "CC-14 · Task")
+    }
+
+    @Test func aPageWhoseBoardNothingReadsSaysSoAndShowsNoneOfItsLastRead() throws {
+        let app = StudioFixtures.ccApp
+        var state = PageFixtures.state(.task, "content")
+        // The core started again, and was handed every board but this one.
+        state.coreChanged(.stopped)
+        state.coreChanged(.running(version: StudioFixtures.version))
+        state.handedOver([StudioFixtures.commitcycle.description])
+        state.remove(app.description)
+        // The window shows the board's room, which says nothing reads it: a page opened over it says so too.
+        state.open(.task(app, "CC-14"))
+        if let read = PageFixtures.read(.task(app, "CC-14")) { state.receive(read) }
+        #expect(state.isUnheld(app))
+        let page = try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page)
+        #expect(page.notice?.text == "CC's core has no key it can use for pow/cc-app, so nothing reads it. Pair it again to read it.")
+        #expect(page.notice?.button?.action == .showPairing)
+        #expect(page.sections.isEmpty && page.chips.isEmpty && page.console == nil && page.loading == nil)
+        #expect(page.lastRead == nil)
+        // The core would not open the page, as it holds no key for the board, which the poll
+        // says as not paired: the page still says nothing reads the board.
+        let address = try #require(Place.task(app, "CC-14").page)
+        state.receive(
+            PageView.Snapshot(
+                page: "", board: address.board, place: address.place, state: .notPaired,
+                message: "This core holds no key for pow/cc-app."))
+        let refused = try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page)
+        #expect(refused.notice == page.notice && refused.lastRead == nil && refused.sections.isEmpty)
+    }
+
+    @Test func requestsTheCoreLeftOutAreSaidUnderTheLastPartShownWhicheverItIs() throws {
+        let board = StudioFixtures.commitcycle
+        let address = try #require(Place.requests(board).page)
+        func page(pending: Int, decided: Int, leftOut: Int) throws -> PageScreen {
+            var state = PageFixtures.state(.requests, "content")
+            var rows: [PageView.Request] = []
+            for index in 0..<(pending + decided) {
+                rows.append(
+                    PageView.Request(
+                        id: "REQ-\(index)", taskId: "CC-\(index)", zoneId: "schema", mode: .write, reason: "It needs it.",
+                        requestedBy: "agent", state: index < pending ? .pending : .denied))
+            }
+            var read = PageView.Snapshot(page: "page-1", board: address.board, place: address.place, state: .content, lastOkAt: StudioFixtures.iso(-5))
+            read.requests = PageView.Rows(rows: rows, leftOut: leftOut)
+            state.receive(read)
+            return try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page)
+        }
+        func mores(_ page: PageScreen) -> [String: [String]] {
+            Dictionary(uniqueKeysWithValues: page.sections.map { section in
+                (section.id, section.blocks.compactMap { block -> String? in
+                    if case .more(let text) = block { return text }
+                    return nil
+                })
+            })
+        }
+        // Sixty pending, twelve left out: the line is under the pending.
+        #expect(mores(try page(pending: 60, decided: 0, leftOut: 12)) == ["pending": ["12 more requests not listed here"]])
+        // With decided ones shown, under them, and only there.
+        #expect(mores(try page(pending: 2, decided: 3, leftOut: 7)) == ["pending": [], "decided": ["7 more requests not listed here"]])
+        #expect(mores(try page(pending: 2, decided: 3, leftOut: 0)) == ["pending": [], "decided": []])
+    }
+
+    @Test func aPartThatIsProseAloneIsDrawnWithNoCard() throws {
+        let page = try screen(.task, "content")
+        let prose = page.sections.filter(\.isProse).map(\.id)
+        #expect(prose == ["goal", "non-goals"])
+        #expect(try screen(.plan, "content").sections.filter(\.isProse).map(\.id).allSatisfy { !$0.hasPrefix("phase") })
     }
 
     @Test func aTaskPageShowsTheSpecTheChecksTheGrantTheFilesTheNoteAndTheHistory() throws {

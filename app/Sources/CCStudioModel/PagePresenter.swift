@@ -14,13 +14,17 @@ public enum PagePresenter {
         public var core: StudioCore
         /// The board's key stopped working, as the room and the menu say it.
         public var isNotPaired: Bool
+        /// Nothing reads the board any more: the core holds no key for it
+        /// (``StudioState/isUnheld(_:)``), as the room says it.
+        public var isUnheld: Bool
         /// A person asked to read the board again, and the read is not over.
         public var asked: Bool
 
-        public init(under: Place, core: StudioCore, isNotPaired: Bool = false, asked: Bool = false) {
+        public init(under: Place, core: StudioCore, isNotPaired: Bool = false, isUnheld: Bool = false, asked: Bool = false) {
             self.under = under
             self.core = core
             self.isNotPaired = isNotPaired
+            self.isUnheld = isUnheld
             self.asked = asked
         }
     }
@@ -29,14 +33,17 @@ public enum PagePresenter {
     /// which are not pages.
     public static func screen(_ place: Place, read: PageView.Snapshot?, around: Around, context: StudioContext) -> PageScreen? {
         guard let board = place.board, place.page != nil else { return nil }
-        let notPaired = around.isNotPaired || read?.state == .notPaired
-        // A board that stopped taking the key shows none of what was read with it.
-        let facts = notPaired || read?.state == .notFound ? nil : read
+        // Nothing reads the board: the core holds no key for it, and its page is read no more.
+        // The core says so of a page it would not open as not paired, which this says better.
+        let unheld = !around.isNotPaired && around.isUnheld && around.core.isRunning
+        let notPaired = !unheld && (around.isNotPaired || read?.state == .notPaired)
+        // A board that stopped taking the key, or that nothing reads, shows none of what was read of it.
+        let facts = notPaired || unheld || read?.state == .notFound ? nil : read
         let header = header(place, facts: facts)
         let hasFacts = hasFacts(facts)
-        let notFound = !notPaired && read?.state == .notFound
+        let notFound = !notPaired && !unheld && read?.state == .notFound
         var loading: RoomLoading?
-        if !hasFacts, !notPaired, !notFound {
+        if !hasFacts, !notPaired, !unheld, !notFound {
             let reading = around.core.isRunning && [nil, .loading].contains(read?.state)
             loading = RoomLoading(
                 text: reading ? "Reading \(header.what) from \(board)…" : "Nothing has been read of \(header.what) yet.",
@@ -44,9 +51,10 @@ public enum PagePresenter {
         }
         return PageScreen(
             place: place, back: back(to: around.under), eyebrow: header.eyebrow, title: header.title,
-            voiceOver: "\(header.eyebrow). \(header.title)", lastRead: lastRead(read, notPaired: notPaired, core: around.core, context: context),
+            voiceOver: "\(header.eyebrow). \(header.title)",
+            lastRead: lastRead(read, holdsNothing: notPaired || unheld, core: around.core, context: context),
             chips: hasFacts ? chips(facts, context: context) : [],
-            notice: notice(board, read: read, notPaired: notPaired, around: around, context: context),
+            notice: unheld ? unheldNotice(board) : notice(board, read: read, notPaired: notPaired, around: around, context: context),
             loading: loading, empty: notFound ? self.notFound(place, message: read?.message) : hasFacts ? empty(facts, board: board) : nil,
             console: hasFacts ? console(place, facts: facts, context: context) : nil,
             sections: hasFacts ? sections(board, facts: facts, context: context) : [])
@@ -55,13 +63,16 @@ public enum PagePresenter {
     // MARK: - The head of a page
 
     /// The eyebrow and the title, from the place until the core has read what it is, and
-    /// what the loading line calls it.
+    /// what the loading line calls it. Until then a task's or a plan's title is its id, and
+    /// the eyebrow says only what it is, so that the id is not said twice.
     static func header(_ place: Place, facts: PageView.Snapshot?) -> (eyebrow: String, title: String, what: String) {
         switch place {
         case .task(_, let id):
-            return ("\(id) · Task", facts?.task?.title ?? id, id)
+            guard let title = facts?.task?.title else { return ("Task", id, id) }
+            return ("\(id) · Task", title, id)
         case .plan(_, let id):
-            return ("\(id) · Plan", facts?.plan?.title ?? id, id)
+            guard let title = facts?.plan?.title else { return ("Plan", id, id) }
+            return ("\(id) · Plan", title, id)
         case .requests(let board):
             return (board.description, "Access requests", "the access requests")
         case .zones(let board):
@@ -95,11 +106,22 @@ public enum PagePresenter {
     }
 
     /// 'Updating…' while the core reads the page, 'Updated 12 s ago' from its last read that
-    /// worked, or 'Not read yet'.
-    static func lastRead(_ read: PageView.Snapshot?, notPaired: Bool, core: StudioCore, context: StudioContext) -> String {
-        if core.isRunning, !notPaired, read == nil || read?.state == .loading || read?.updating == true { return "Updating…" }
+    /// worked, 'Read 12 s ago' from the read that found nothing, or 'Not read yet'. Nil on a
+    /// page that holds nothing of what was read, its board's key stopped or nothing reading it:
+    /// a time would say the page shows that read.
+    static func lastRead(_ read: PageView.Snapshot?, holdsNothing: Bool, core: StudioCore, context: StudioContext) -> String? {
+        if holdsNothing { return nil }
+        if core.isRunning, read == nil || read?.state == .loading || read?.updating == true { return "Updating…" }
         guard let at = read?.lastOkAt.flatMap(PairingPresenter.date) else { return "Not read yet" }
-        return "Updated \(StudioPresenter.ago(at, context: context))"
+        let ago = StudioPresenter.ago(at, context: context)
+        return read?.state == .notFound ? "Read \(ago)" : "Updated \(ago)"
+    }
+
+    /// The line of a page whose board nothing reads, as the room says it, with Pair again.
+    static func unheldNotice(_ board: BoardName) -> Notice {
+        Notice(
+            tone: .warning, text: "CC's core has no key it can use for \(board), so nothing reads it. Pair it again to read it.",
+            button: NoticeButton(label: "Pair again", action: .showPairing))
     }
 
     /// The task's state, its priority and its topics; a plan's state, and how it ended.
@@ -450,11 +472,15 @@ public enum PagePresenter {
                     blocks: [pending.isEmpty ? .empty("No request waits on a decision.") : .rows(pending.map { request($0, board: board, context: context) })]))
         }
         if !decided.isEmpty {
-            var blocks: [PageBlock] = [.rows(decided.map { request($0, board: board, context: context) })]
-            if requests.leftOut > 0 {
-                blocks.append(.more("\(StudioPresenter.number(requests.leftOut, context)) older requests not listed here"))
-            }
-            sections.append(PageSection(id: "decided", title: "Decided", count: StudioPresenter.number(decided.count, context), blocks: blocks))
+            sections.append(
+                PageSection(
+                    id: "decided", title: "Decided", count: StudioPresenter.number(decided.count, context),
+                    blocks: [.rows(decided.map { request($0, board: board, context: context) })]))
+        }
+        // What the core left out, pending or decided: under the last part shown.
+        if requests.leftOut > 0, let last = sections.popLast() {
+            let more = PageBlock.more("\(StudioPresenter.number(requests.leftOut, context)) more requests not listed here")
+            sections.append(PageSection(id: last.id, title: last.title, count: last.count, chip: last.chip, blocks: last.blocks + [more]))
         }
         return sections
     }

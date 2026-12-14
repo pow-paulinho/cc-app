@@ -85,9 +85,17 @@ import Testing
         await link.pagesHanded()
         #expect(core.calls.last { $0.hasPrefix(PageClose.name) } == "\(PageClose.name) page-1")
         #expect(model.screen.page == nil)
-        // Show 30 more: the reader asks the core for the rows.
-        model.showMore(of: ccApp)
+        // Show 30 more under In Progress: the reader asks the core for 60 of that list, and
+        // leaves In Review at its 30.
+        #expect(core.viewRows.isEmpty)
+        model.showMore(.inProgress, of: ccApp)
         await link.pagesHanded()
+        try await until { core.viewRows.last == "pow/cc-app 60/-" }
+        // Then under In Review: each list at its own count.
+        model.showMore(.inReview, of: ccApp)
+        await link.pagesHanded()
+        try await until { core.viewRows.last == "pow/cc-app 60/60" }
+        #expect(!core.viewRows.contains { $0.hasSuffix("60/-") && $0 != "pow/cc-app 60/-" })
         await link.events.closed()
     }
 
@@ -216,6 +224,7 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
     private var revisions: [String: Int] = [:]
     private var taken: [String] = []
     private var asked: [String] = []
+    private var rowsAsked: [String] = []
     /// The place of each page opened, page-1 first.
     private var pages: [PageView.Place] = []
 
@@ -255,6 +264,14 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
     /// What each reader.visible said: true, true forward, or false.
     var visibles: [String] {
         calls.compactMap { $0.hasPrefix(ReaderVisible.name + " ") ? String($0.dropFirst(ReaderVisible.name.count + 1)) : nil }
+    }
+
+    /// The rows each board.view asked for, as '<board> <In Progress>/<In Review>', '-' for the
+    /// core's first 30: only the calls that asked for more of a list.
+    var viewRows: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return rowsAsked
     }
 
     /// The board each board.refresh named, in order.
@@ -314,7 +331,11 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
             return #"{"board":"\#(board)","outcome":"\#(next)"}"#
         default:
             taken.append(method)
-            let board = try JSONDecoder().decode(BoardView.Params.self, from: params).board
+            let said = try JSONDecoder().decode(BoardView.Params.self, from: params)
+            let board = said.board
+            if said.inProgressRows != nil || said.inReviewRows != nil {
+                rowsAsked.append("\(board) \(said.inProgressRows.map(String.init) ?? "-")/\(said.inReviewRows.map(String.init) ?? "-")")
+            }
             let message = status == "unreachable" ? #","message":"Could not reach dash.commitcycle.com.""# : ""
             return #"""
                 {"board":"\#(board)","revision":"\#(String(format: "%016d", revision(of: status)))","view":{"board":"\#(board)","status":"\#(status)"\#(message),"last_ok_at":"2026-12-12T09:55:00.000Z"}}

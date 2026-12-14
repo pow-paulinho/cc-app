@@ -34,7 +34,8 @@ extension CoreCalling {
     /// `revision` is the one the app holds. `rows`: how many tasks In Progress and In Review
     /// it lists, when the room asked for more than 30.
     public func boardView(
-        _ board: String, holding revision: String? = nil, rows: Int? = nil, timeout: Duration = .seconds(5)
+        _ board: String, holding revision: String? = nil, rows: BoardView.ListRows = BoardView.ListRows(),
+        timeout: Duration = .seconds(5)
     ) async throws -> BoardView.Result {
         try await call(BoardView.self, BoardView.Params(board: board, revision: revision, rows: rows), timeout: timeout)
     }
@@ -144,13 +145,20 @@ public actor BoardViewPoller {
     private var visibleSent: Task<Bool, Never>?
     /// How many rows of each list each board's view lists, where the room asked for more
     /// than the core's first 30.
-    private var rows: [String: Int] = [:]
+    private var rows: [String: BoardView.ListRows] = [:]
     /// The pages the window shows, the one on top last.
     private var shownPages: [PageAddress] = []
     /// The pages the core holds open for the window.
     private var openPages: [PageAddress: OpenPage] = [:]
     /// The last round of the pages, which the next one waits for: one at a time.
     private var pageWork: Task<Void, Never>?
+    /// The pages the core would not open, by what it answered: an id no board can hold
+    /// (`invalid_params`), or a board it holds no key for (`unknown_board`). Each is published
+    /// once as the page's state, and not asked for again until the boards the core holds
+    /// change, or the window opens again.
+    private var refusedPages: [PageAddress: CoreError.Code] = [:]
+    /// The boards the core held at the last round, in order.
+    private var heldBoards: [String]?
 
     public init(core: any CoreCalling, interval: Duration = .seconds(2), followInterval: Duration = .seconds(5)) {
         self.core = core
@@ -209,9 +217,9 @@ public actor BoardViewPoller {
         _ = await stopped.value
     }
 
-    /// How many rows of each list a board's view lists: nil for the core's first 30.
-    public func rows(_ rows: Int?, of board: String) {
-        self.rows[board] = rows
+    /// How many rows each of a board's two lists that grow lists: nil for the core's first 30.
+    public func rows(_ rows: BoardView.ListRows, of board: String) {
+        self.rows[board] = rows == BoardView.ListRows() ? nil : rows
     }
 
     /// The pages the window shows, the one on top last: the core holds each open, the poll
@@ -264,6 +272,7 @@ public actor BoardViewPoller {
         // The core let go of every page as it heard the window closed: they open again with it.
         await pageWork?.value
         openPages = [:]
+        refusedPages = [:]
         for board in readWaits.keys { endReads(of: board, before: .max) }
         if following, !windowOpen, self.polling == nil { self.polling = Task { await self.run() } }
     }
@@ -320,10 +329,14 @@ public actor BoardViewPoller {
         do {
             let boards = try await core.boardsStatus().map(\.board)
             publishHoldings.yield(boards)
+            // Another board, as a pairing brings: a page the core would not open is asked for again.
+            let held = boards.sorted()
+            if let before = heldBoards, before != held { refusedPages = [:] }
+            heldBoards = held
             for board in boards {
                 guard !Task.isCancelled else { return }
                 let again = republish.contains(board)
-                let answer = try await core.boardView(board, holding: again ? nil : revisions[board], rows: rows[board])
+                let answer = try await core.boardView(board, holding: again ? nil : revisions[board], rows: rows[board] ?? BoardView.ListRows())
                 if let view = answer.view, again || answer.revision != revisions[board] {
                     revisions[board] = answer.revision
                     republish.remove(board)
@@ -372,9 +385,19 @@ public actor BoardViewPoller {
         }
         guard windowOpen, let top = shownPages.last else { return }
         for _ in 0..<2 {
-            guard windowOpen, shownPages.last == top else { return }
+            guard windowOpen, shownPages.last == top, refusedPages[top] == nil else { return }
+            let open: OpenPage
             do {
-                let open = try await opened(top)
+                open = try await opened(top)
+            } catch CoreProcess.Failure.refused(let error) where Self.refusesForGood(error.code) {
+                refusedPages[top] = error.code
+                publish.yield(.page(Self.refusal(of: top, error), revision: Self.refusedRevision))
+                return
+            } catch {
+                // The next round asks again.
+                return
+            }
+            do {
                 let answer = try await core.pageView(open.page, holding: open.revision)
                 guard let view = answer.view else { return }
                 guard view.board == top.board, view.place == top.place else {
@@ -392,6 +415,26 @@ public actor BoardViewPoller {
                 return
             }
         }
+    }
+
+    /// Whether the core's refusal to open a page holds until the boards it holds change:
+    /// an id no board can hold, or a board it holds no key for. A refusal of the moment, a
+    /// timeout or a spent budget, is asked again at the next round.
+    static func refusesForGood(_ code: CoreError.Code) -> Bool {
+        code == .invalidParams || code == .unknownBoard
+    }
+
+    /// The revision of a page the core would not open: no core's revision looks like it.
+    static let refusedRevision = "refused"
+
+    /// What the window shows of a page the core would not open, as the core says a page's
+    /// state: a board it holds no key for is `not_paired`, in its words; an id no board can
+    /// hold, a task or a plan the board does not have, `not_found`.
+    static func refusal(of address: PageAddress, _ error: CoreError) -> PageView.Snapshot {
+        let state: PageView.State = error.code == .unknownBoard ? .notPaired : .notFound
+        return PageView.Snapshot(
+            page: "", board: address.board, place: address.place, state: state,
+            message: error.code == .unknownBoard ? error.message : nil)
     }
 
     /// The core's page for an address, opened if it holds none for the window yet.

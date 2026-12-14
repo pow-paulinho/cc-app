@@ -21,7 +21,7 @@ public final class StudioLink {
     /// The pages last handed to the reader.
     private var shownPages: [PageAddress] = []
     /// The rows of each board last handed to the reader.
-    private var askedRows: [BoardName: Int] = [:]
+    private var askedRows: [BoardName: BoardView.ListRows] = [:]
     /// The last hand-over to the reader, which the next waits for: they arrive in order.
     private var handing: Task<Void, Never>?
 
@@ -115,7 +115,7 @@ public final class StudioLink {
             let previous = handing
             handing = Task {
                 await previous?.value
-                await reader.rows(rows, of: board.description)
+                await reader.rows(rows ?? BoardView.ListRows(), of: board.description)
             }
         }
     }

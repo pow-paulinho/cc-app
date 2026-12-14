@@ -152,6 +152,8 @@ final class PagedCore: CoreCalling, @unchecked Sendable {
     private var revision = "00000000000000a1"
     private var taken: [String] = []
     private var crossed = false
+    private var refusals: [PageView.Place: CoreError] = [:]
+    private var others: [String] = []
 
     /// Every call taken, in order, with what it named.
     var calls: [String] {
@@ -174,6 +176,16 @@ final class PagedCore: CoreCalling, @unchecked Sendable {
             held = [:]
             next = 0
         }
+    }
+
+    /// page.open refuses the place with `error` from now on; nil opens it again.
+    func refuseOpen(_ place: PageView.Place, with error: CoreError?) {
+        lock.withLock { refusals[place] = error }
+    }
+
+    /// The boards the core holds besides the one it reads.
+    func hold(also boards: [String]) {
+        lock.withLock { others = boards }
     }
 
     /// The next page.view answers with the zones, whatever its page is of.
@@ -200,13 +212,18 @@ final class PagedCore: CoreCalling, @unchecked Sendable {
             if !said.visible { held = [:] }
             return #"{"visible":\#(said.visible)}"#
         case BoardsStatus.name:
-            return #"{"boards":[{"board":"\#(board)","base":"https://dash.commitcycle.com","status":"ok"}]}"#
+            let boards = ([board] + others).map { #"{"board":"\#($0)","base":"https://dash.commitcycle.com","status":"ok"}"# }
+            return #"{"boards":[\#(boards.joined(separator: ","))]}"#
         case BoardView.name:
             let said = try decoder.decode(BoardView.Params.self, from: params)
-            taken.append("\(method) \(said.rows.map(String.init) ?? "30")")
+            taken.append("\(method) \(said.inProgressRows.map(String.init) ?? "30")/\(said.inReviewRows.map(String.init) ?? "30")")
             return #"{"board":"\#(board)","revision":"0000000000000001","unchanged":true}"#
         case PageOpen.name:
             let said = try decoder.decode(PageOpen.Params.self, from: params)
+            if let refusal = refusals[said.place] {
+                taken.append("\(method) \(said.place) refused")
+                throw CoreProcess.Failure.refused(refusal)
+            }
             next += 1
             let page = "page-\(next)"
             held[page] = said.place
@@ -321,23 +338,71 @@ extension ChangeLog {
         await poller.windowClosed()
     }
 
-    @Test func aRoomThatAskedForMoreRowsGetsThemAtEachRound() async throws {
+    @Test func aPageTheCoreWouldNotOpenSaysWhyAndIsNotAskedForAgainUntilTheBoardsItHoldsChange() async throws {
+        let core = PagedCore()
+        core.refuseOpen(.task("CC-14"), with: CoreError(code: .invalidParams, message: "params.place.id is not a plain path segment."))
+        core.refuseOpen(.plan("P-1"), with: CoreError(code: .unknownBoard, message: "This core holds no key for pow/cc-app."))
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
+        let log = ChangeLog(poller)
+        func states() -> [String] {
+            log.all.compactMap { change in
+                if case .page(let view, _) = change { return "\(view.place) \(view.state.rawValue) \(view.message ?? "-")" }
+                return nil
+            }
+        }
+        func opens(_ place: String) -> Int {
+            core.calls.filter { $0.hasPrefix("\(PageOpen.name) \(place)") }.count
+        }
+        func rounds(_ more: Int) async throws {
+            let start = core.calls.filter { $0.hasPrefix(BoardView.name) }.count
+            try await log.waitForChanges(within: .seconds(5)) { _ in
+                core.calls.filter { $0.hasPrefix(BoardView.name) }.count >= start + more
+            }
+        }
+        await poller.windowOpened()
+        // An id no board can hold: the task the board does not have, said once.
+        await poller.show(pages: [task])
+        try await waitFor(log, pages: 1)
+        #expect(states() == [#"task("CC-14") not_found -"#])
+        try await rounds(4)
+        #expect(opens(#"task("CC-14")"#) == 1 && log.pages.count == 1, "\(core.calls)")
+        // A board the core holds no key for: not paired, in the core's words, said once.
+        await poller.show(pages: [task, plan])
+        try await waitFor(log, pages: 2)
+        #expect(states().last == #"plan("P-1") not_paired This core holds no key for pow/cc-app."#)
+        try await rounds(4)
+        #expect(opens(#"plan("P-1")"#) == 1 && log.pages.count == 2, "\(core.calls)")
+        // The core holds other boards now, as after a pairing: the page is asked for again.
+        core.refuseOpen(.plan("P-1"), with: nil)
+        core.hold(also: ["pow/commitcycle"])
+        try await waitFor(log, pages: 3)
+        #expect(states().last == #"plan("P-1") loading -"#)
+        #expect(opens(#"plan("P-1")"#) == 2)
+        await poller.windowClosed()
+    }
+
+    @Test func aRoomThatAskedForMoreRowsOfOneListGetsThemAtEachRoundAndTheOtherListAsItWas() async throws {
         let core = PagedCore()
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
         await poller.windowOpened()
-        await poller.rows(60, of: "pow/cc-app")
+        await poller.rows(BoardView.ListRows(inProgress: 60), of: "pow/cc-app")
         let deadline = ContinuousClock.now + .seconds(5)
-        while !core.calls.contains("\(BoardView.name) 60") {
+        while !core.calls.contains("\(BoardView.name) 60/30") {
             try #require(ContinuousClock.now < deadline, "\(core.calls)")
             try await Task.sleep(for: .milliseconds(20))
         }
-        await poller.rows(nil, of: "pow/cc-app")
+        await poller.rows(BoardView.ListRows(inProgress: 60, inReview: 90), of: "pow/cc-app")
+        while !core.calls.contains("\(BoardView.name) 60/90") {
+            try #require(ContinuousClock.now < deadline, "\(core.calls)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await poller.rows(BoardView.ListRows(), of: "pow/cc-app")
         let asked = core.calls.count
         while core.calls.count < asked + 4 {
             try #require(ContinuousClock.now < deadline, "\(core.calls)")
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(core.calls.last { $0.hasPrefix(BoardView.name) } == "\(BoardView.name) 30")
+        #expect(core.calls.last { $0.hasPrefix(BoardView.name) } == "\(BoardView.name) 30/30")
         await poller.windowClosed()
     }
 

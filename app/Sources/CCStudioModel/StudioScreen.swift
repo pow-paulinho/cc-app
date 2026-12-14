@@ -1,3 +1,4 @@
+import CCBoardView
 import Foundation
 
 /// The Studio's content at one moment: every word it shows, every row and the place each opens.
@@ -16,6 +17,9 @@ public struct StudioScreen: Equatable, Sendable {
     public let thisMac: ThisMacCard
     /// The appearance the control shows chosen.
     public let appearance: Appearance
+    /// While the room shows after Back closed a page over it: the place of the room's row
+    /// that opened that page, which takes focus again.
+    public var focusOnReturn: Place? = nil
 
     /// The sidebar's heading over the boards.
     public static let boardsTitle = "Boards"
@@ -50,6 +54,8 @@ public struct MoreRow: Equatable, Sendable {
     public let text: String
     public let voiceOver: String
     public let board: BoardName
+    /// The list it lists more of: the tasks In Progress or the tasks In Review.
+    public let list: BoardView.GrowingList
     /// False once the room lists as many rows as it can: the row then only says how many
     /// it leaves out.
     public let canShowMore: Bool

@@ -20,6 +20,38 @@ import Testing
         #expect(ConsoleLink.Kind.allCases == Self.consoleKinds)
     }
 
+    /// The console's page each link opens, case by case: its path and its fragment. A new
+    /// case of ``ConsoleLink`` does not compile here until it is named, and a link's URL that
+    /// moves fails the walk below.
+    static func consolePage(_ link: ConsoleLink) -> (path: String, fragment: String?) {
+        switch link {
+        case .decide(_, .request): ("/requests", nil)
+        case .decide(_, .task(let id)): ("/board", id)
+        case .connectMachine: ("/settings", "connect")
+        case .newTask: ("/board", "new")
+        }
+    }
+
+    @Test func eachConsoleLinkOpensTheConsolesPageForItAndNoOther() throws {
+        let links = try #require(PairingFixtures.console)
+        let board = StudioFixtures.ccApp
+        let pinned: [(ConsoleLink, String, String)] = [
+            (.decide(board, .request("REQ-7")), "https://dash.commitcycle.com/requests?board=pow/cc-app", "Decide in the console"),
+            (.decide(board, .task("CC-14")), "https://dash.commitcycle.com/board?board=pow/cc-app#CC-14", "Decide in the console"),
+            (.connectMachine(board), "https://dash.commitcycle.com/settings?board=pow/cc-app#connect", "Open Connect a machine"),
+            (.connectMachine(nil), "https://dash.commitcycle.com/settings#connect", "Open Connect a machine"),
+            (.newTask(board), "https://dash.commitcycle.com/board?board=pow/cc-app#new", "New task in the console"),
+        ]
+        for (link, url, label) in pinned {
+            #expect(links.url(link).absoluteString == url, "\(link)")
+            #expect(link.label == label, "\(link)")
+        }
+        #expect(Set(pinned.map(\.0.kind.rawValue)) == Set(Self.consoleKinds.map(\.rawValue)))
+        // Pairing's Connect a machine is the console link's URL, for a board and for none.
+        #expect(PairingPresenter.consoleURL(base: links.base, board: board) == links.url(.connectMachine(board)))
+        #expect(PairingPresenter.consoleURL(base: links.base, board: nil) == links.url(.connectMachine(nil)))
+    }
+
     @Test func everyLinkOpensAPageInTheAppOrIsANamedConsoleLink() {
         var found = Found()
 
@@ -83,6 +115,13 @@ import Testing
             case .console(let link):
                 kinds.insert("console \(link.kind)")
                 #expect(Self.consoleKinds.contains(link.kind), "\(source): \(link) is not a named console link")
+                // It opens the console's page for it, on the board it is of.
+                if let links = PairingFixtures.console {
+                    let url = URLComponents(url: links.url(link), resolvingAgainstBaseURL: false)
+                    let page = Self.consolePage(link)
+                    #expect(url?.host == links.host && url?.path == page.path && url?.fragment == page.fragment, "\(source): \(link)")
+                    #expect(url?.queryItems?.first { $0.name == "board" }?.value == link.board?.description, "\(source): \(link)")
+                }
             }
             #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
         }

@@ -4,7 +4,7 @@ import Foundation
 
 /// The Studio's pages in each state the task names, with fixture data: a task, a board's
 /// access requests, its zones, its plans and a plan, each loading, read, read with long
-/// content, empty, not found, unreachable and not paired any more. Each state is the
+/// content, empty, not found, unreachable, refused and not paired any more. Each state is the
 /// Studio's, with the page open over its board's room, at the fixtures' clock. Foundation
 /// only, so that the tests on Linux read the same pages as the pictures.
 public enum PageFixtures {
@@ -14,7 +14,7 @@ public enum PageFixtures {
     }
 
     /// The states every page is drawn in, in order.
-    public static let stateNames = ["loading", "content", "long", "empty", "not-found", "unreachable", "not-paired"]
+    public static let stateNames = ["loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired"]
 
     /// Every state of a kind of page, by name, in the order the catalog draws them.
     public static func named(_ kind: Kind) -> [(name: String, state: StudioState)] {
@@ -56,19 +56,34 @@ public enum PageFixtures {
         case "empty":
             state.receive(snapshot(address, kind: kind, facts: .empty))
         case "not-found":
+            // The core says when the read that found nothing ended.
             let message = kind == .task || kind == .plan ? nil : "\(lists): No such board."
             state.receive(
-                PageView.Snapshot(page: "page-1", board: address.board, place: address.place, state: .notFound, message: message))
+                PageView.Snapshot(
+                    page: "page-1", board: address.board, place: address.place, state: .notFound, message: message, lastOkAt: iso(-9)))
         case "unreachable":
             var read = snapshot(address, kind: kind, facts: .content, read: -4 * 60)
             read.state = .unreachable
             read.message = "Could not reach dash.commitcycle.com: this Mac could not look up its address."
             state.receive(read)
+        case "refused":
+            // An answer the app cannot read: the page keeps its last good read under the line.
+            var read = snapshot(address, kind: kind, facts: .content, read: -4 * 60)
+            read.state = .refused
+            read.message = "\(address.board) answered in a shape this app cannot read."
+            state.receive(read)
         case "not-paired":
+            // The board refused the key: its room, its row in the sidebar and the page all say so.
+            let message = "\(address.board) no longer accepts this Mac's key."
+            var view = address.board == lists.description ? StudioFixtures.commitcycleView() : StudioFixtures.ccAppView()
+            view.status = .notPaired
+            view.message = message
+            view.lastOkAt = iso(-12 * 60)
+            state.receive(view)
             state.receive(
                 PageView.Snapshot(
-                    page: "page-1", board: address.board, place: address.place, state: .notPaired,
-                    message: "\(address.board) no longer accepts this Mac's key.", lastOkAt: iso(-12 * 60)))
+                    page: "page-1", board: address.board, place: address.place, state: .notPaired, message: message,
+                    lastOkAt: iso(-12 * 60)))
         default:
             preconditionFailure("no page state \(name)")
         }

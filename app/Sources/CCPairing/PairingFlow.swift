@@ -33,8 +33,9 @@ public final class PairingFlow: PairingViewModel {
     }
     /// Called on the main actor after every change.
     public var onChange: (@MainActor () -> Void)?
-    /// Opens a console page in the browser: the app's NSWorkspace.
-    public var openURL: (@MainActor (URL) -> Void)?
+    /// Opens a console link in the browser, as every console button of the app does: the
+    /// app's ``ConsoleLink`` route. Connect a machine is the only one pairing has.
+    public var openConsole: (@MainActor (ConsoleLink) -> Void)?
     /// Closes the view's window.
     public var close: (@MainActor () -> Void)?
     /// Called after every key the store gained or lost: the app's menu.
@@ -69,7 +70,13 @@ public final class PairingFlow: PairingViewModel {
         PairingPresenter.screen(phase: phase, boardText: boardText, core: core, now: now(), console: StudioLinks(base: base))
     }
 
-    /// The page of the console where the person types the code, or removes a machine.
+    /// The console's Connect a machine, where the person types the code, or removes a
+    /// machine: for the board being paired, or the one typed.
+    public var consoleLink: ConsoleLink {
+        .connectMachine(phase.board ?? BoardName(boardText))
+    }
+
+    /// The URL of ``consoleLink`` on CC's address.
     public var consoleURL: URL? {
         PairingPresenter.consoleURL(base: base, board: phase.board ?? BoardName(boardText))
     }
@@ -85,7 +92,7 @@ public final class PairingFlow: PairingViewModel {
         guard screen.actions.contains(where: { $0.operation == operation && $0.enabled && !$0.busy }) else { return }
         switch operation {
         case .askForCode: askForCode()
-        case .openConsole: if let url = consoleURL { openURL?(url) }
+        case .openConsole: openConsole?(consoleLink)
         case .cancelPairing: cancelPairing()
         case .pairAnother:
             boardText = ""

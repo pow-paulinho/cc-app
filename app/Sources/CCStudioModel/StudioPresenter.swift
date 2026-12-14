@@ -35,19 +35,19 @@ public enum StudioPresenter {
         let shownRoom = shown.map { board in
             Self.room(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
-                rows: state.rows(of: board), context: context)
+                rows: state.rows[board] ?? BoardView.ListRows(), context: context)
         }
         // The page over the room, if one is open: Back shows the page under it, or the room.
         let page = state.page.flatMap { place -> PageScreen? in
             guard let board = place.board else { return nil }
             let around = PagePresenter.Around(
                 under: state.stack.dropLast().last ?? .room(board), core: state.core, isNotPaired: state.isNotPaired(board),
-                asked: state.asked.contains(board))
+                isUnheld: state.isUnheld(board), asked: state.asked.contains(board))
             return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
         }
         return StudioScreen(
             boards: boards, room: shownRoom, page: page, empty: shown == nil ? emptyRoom : nil, thisMac: thisMac(state.core),
-            appearance: appearance)
+            appearance: appearance, focusOnReturn: page == nil ? state.closedToRoom : nil)
     }
 
     /// The window while no board is paired.
@@ -120,11 +120,11 @@ public enum StudioPresenter {
     /// nothing reads it. `asked`: a person asked to read it again, and the core has not
     /// answered with a read yet. A board whose key stopped working shows that line and none
     /// of its rows, whatever the core is doing, until a read with a key works, as the menu
-    /// does: nothing read before counts. `rows`: how many rows of each list the room asked
-    /// the core for.
+    /// does: nothing read before counts. `rows`: how many rows of each list that grows the
+    /// room asked the core for.
     public static func room(
         _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
-        rows: Int = StudioState.rowsAtFirst, context: StudioContext
+        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext
     ) -> Room {
         let notPaired = held?.isNotPaired == true && !unheld
         let view = notPaired ? held.map(rowless) : held?.view
@@ -140,8 +140,8 @@ public enum StudioPresenter {
             newTask: newTask(board, context: context),
             notice: notice(board, held: held, core: core, unheld: unheld, asked: asked, context: context), loading: loading,
             counts: view.flatMap { counts($0, context: context) },
-            inProgress: view.flatMap { inProgress($0, rows: rows, context: context) },
-            waiting: view.flatMap { waiting($0, rows: rows, context: context) },
+            inProgress: view.flatMap { inProgress($0, rows: rows.inProgress ?? StudioState.rowsAtFirst, context: context) },
+            waiting: view.flatMap { waiting($0, rows: rows.inReview ?? StudioState.rowsAtFirst, context: context) },
             zones: view.flatMap { zones($0, context: context) },
             plans: view.flatMap { plans($0, context: context) })
     }
@@ -190,7 +190,7 @@ public enum StudioPresenter {
         return TaskList(
             title: "In Progress", count: number(count, context),
             rows: list.rows.map { taskRow($0, board: board, context: context) },
-            more: more(list.leftOut, of: "In Progress", board: board, rows: rows, context: context),
+            more: more(list.leftOut, of: .inProgress, board: board, rows: rows, context: context),
             empty: list.rows.isEmpty ? "No task is In Progress." : nil)
     }
 
@@ -220,7 +220,7 @@ public enum StudioPresenter {
         let shown = (review?.rows ?? []).map { reviewRow($0, board: board, context: context) }
         return WaitingList(
             title: "Waiting", count: number(total, context), requests: requests, review: shown,
-            more: more(review?.leftOut ?? 0, of: "In Review", board: board, rows: rows, context: context),
+            more: more(review?.leftOut ?? 0, of: .inReview, board: board, rows: rows, context: context),
             empty: requests == nil && shown.isEmpty ? "Nothing waits on the board: no access requests, and no task In Review." : nil)
     }
 
@@ -268,19 +268,21 @@ public enum StudioPresenter {
     /// The row a capped list ends with: 'Show 30 more', which lists more of it in place, up
     /// to ``StudioState/rowsAtMost``; from there, how many it leaves out.
     public static func more(
-        _ leftOut: Int, of state: String, board: BoardName, rows: Int = StudioState.rowsAtFirst, context: StudioContext
+        _ leftOut: Int, of list: BoardView.GrowingList, board: BoardName, rows: Int = StudioState.rowsAtFirst,
+        context: StudioContext
     ) -> MoreRow? {
         guard leftOut > 0 else { return nil }
         let count = number(leftOut, context)
+        let state = list == .inProgress ? "In Progress" : "In Review"
         guard rows < StudioState.rowsAtMost else {
             return MoreRow(
                 text: "\(count) more not listed here", voiceOver: "\(count) more \(state), not listed here", board: board,
-                canShowMore: false)
+                list: list, canShowMore: false)
         }
         let next = number(min(StudioState.rowsAtFirst, leftOut), context)
         return MoreRow(
             text: "Show \(next) more", voiceOver: "Show \(next) more \(state), of \(count) not shown", board: board,
-            canShowMore: true)
+            list: list, canShowMore: true)
     }
 
     // MARK: - The line at the top of a room

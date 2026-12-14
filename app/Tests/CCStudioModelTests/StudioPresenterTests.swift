@@ -79,7 +79,8 @@ private let nb = "\u{00A0}"
         capped.inReview?.leftOut = 34
         let more = self.room(capped)
         #expect(more.inProgress?.more == MoreRow(
-            text: "Show 30 more", voiceOver: "Show 30 more In Progress, of 1,470 not shown", board: board, canShowMore: true))
+            text: "Show 30 more", voiceOver: "Show 30 more In Progress, of 1,470 not shown", board: board,
+            list: .inProgress, canShowMore: true))
         #expect(more.waiting?.more?.text == "Show 30 more")
         var few = view()
         few.inReview?.leftOut = 4
@@ -87,20 +88,30 @@ private let nb = "\u{00A0}"
         #expect(self.room(view()).inProgress?.more == nil)
         // At the most a room lists, the row only says how many it leaves out.
         let most = StudioPresenter.room(
-            board, held: StudioState.Held(view: capped), core: .running(version: "0.4.0"), rows: StudioState.rowsAtMost,
-            context: context)
+            board, held: StudioState.Held(view: capped), core: .running(version: "0.4.0"),
+            rows: BoardView.ListRows(inProgress: StudioState.rowsAtMost), context: context)
         #expect(most.inProgress?.more == MoreRow(
             text: "1,470 more not listed here", voiceOver: "1,470 more In Progress, not listed here", board: board,
-            canShowMore: false))
+            list: .inProgress, canShowMore: false))
+        // Each list on its own: In Review, asked for nothing more, still offers more.
+        #expect(most.waiting?.more?.canShowMore == true)
+        #expect(most.waiting?.more?.list == .inReview)
     }
 
-    @Test func showMoreAsksForThirtyRowsMoreUpToTheMost() {
+    @Test func showMoreAsksForThirtyRowsMoreOfItsOwnListOnlyUpToTheMost() {
         var state = StudioState(paired: [board])
-        #expect(state.rows(of: board) == 30)
-        state.showMore(of: board)
-        #expect(state.rows(of: board) == 60)
-        for _ in 0..<10 { state.showMore(of: board) }
-        #expect(state.rows(of: board) == StudioState.rowsAtMost)
+        #expect(state.rows(of: board, .inProgress) == 30)
+        #expect(state.rows(of: board, .inReview) == 30)
+        state.showMore(.inProgress, of: board)
+        #expect(state.rows(of: board, .inProgress) == 60)
+        // The other list stays at its 30.
+        #expect(state.rows(of: board, .inReview) == 30)
+        #expect(state.rows[board] == BoardView.ListRows(inProgress: 60))
+        state.showMore(.inReview, of: board)
+        #expect(state.rows[board] == BoardView.ListRows(inProgress: 60, inReview: 60))
+        for _ in 0..<10 { state.showMore(.inProgress, of: board) }
+        #expect(state.rows(of: board, .inProgress) == StudioState.rowsAtMost)
+        #expect(state.rows(of: board, .inReview) == 60)
     }
 
     @Test func aConsoleLinksURLKeepsTheBoardsSlashAndATasksIdIsTheFragment() {

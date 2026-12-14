@@ -13,7 +13,7 @@ public protocol StudioViewModel: AnyObject {
     /// nothing.
     func select(_ board: BoardName)
     /// Lists more of a board's room's lists, in place: 'Show 30 more'.
-    func showMore(of board: BoardName)
+    func showMore(_ list: BoardView.GrowingList, of board: BoardName)
     /// Goes back from the page shown, to the page under it or the room: Back, ⌘[ and Escape.
     func back()
     /// Called after every change of the screen: the view's, to draw it again.
@@ -102,8 +102,8 @@ public final class StudioModel: StudioViewModel {
         state.select(board)
     }
 
-    public func showMore(of board: BoardName) {
-        state.showMore(of: board)
+    public func showMore(_ list: BoardView.GrowingList, of board: BoardName) {
+        state.showMore(list, of: board)
     }
 
     /// Shows a place inside the app: a room, or a page over the room of its board. The app's

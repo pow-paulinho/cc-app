@@ -16,8 +16,9 @@ public struct PageScreen: Equatable, Sendable {
     public let title: String
     /// What VoiceOver reads for the title: the eyebrow and the title, as one heading.
     public let voiceOver: String
-    /// 'Updated 12 s ago', 'Updating…' or 'Not read yet'.
-    public let lastRead: String
+    /// 'Updated 12 s ago', 'Updating…', 'Read 12 s ago' or 'Not read yet'; nil on a page
+    /// that holds nothing of what was read: its board's key stopped working, or nothing reads it.
+    public let lastRead: String?
     /// The task's state, its priority, its topics; a plan's state.
     public let chips: [Chip]
     /// One line under the title when the page is not as it should be, with at most one
@@ -97,6 +98,17 @@ public struct PageSection: Equatable, Sendable, Identifiable {
         self.count = count
         self.chip = chip
         self.blocks = blocks
+    }
+
+    /// The part is prose alone, a goal or the non-goals, or the line of a part with nothing
+    /// in it: drawn on the page's ground, grouped by space, with no card round it.
+    public var isProse: Bool {
+        blocks.allSatisfy { block in
+            switch block {
+            case .text, .empty: true
+            default: false
+            }
+        }
     }
 }
 
