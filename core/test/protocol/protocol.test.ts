@@ -327,7 +327,9 @@ describe("the core's answers", () => {
 const COMPILED = process.env.CC_CORE_BIN;
 const CORE_COMMAND = COMPILED ? [COMPILED] : [process.execPath, "run", join(CORE_DIR, "src/main.ts")];
 
-async function runCore(input: string, closeAfterMs = 0) {
+// Its stdin is closed after `closeAfter`: a number of milliseconds, or once what the core has
+// written on stdout so far passes the check, waited for under a deadline.
+async function runCore(input: string, closeAfter: number | ((stdout: string) => boolean) = 0) {
   const proc = Bun.spawn(CORE_COMMAND, {
     cwd: CORE_DIR,
     stdin: "pipe",
@@ -335,14 +337,29 @@ async function runCore(input: string, closeAfterMs = 0) {
     stderr: "pipe",
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
   });
+  let stdout = "";
+  const decoder = new TextDecoder();
+  const read = (async () => {
+    for await (const chunk of proc.stdout) stdout += decoder.decode(chunk, { stream: true });
+    stdout += decoder.decode();
+  })();
+  const stderr = new Response(proc.stderr).text();
   proc.stdin.write(input);
   await proc.stdin.flush();
-  if (closeAfterMs > 0) await Bun.sleep(closeAfterMs);
+  if (typeof closeAfter === "number") {
+    if (closeAfter > 0) await Bun.sleep(closeAfter);
+  } else {
+    const deadline = performance.now() + 20_000;
+    while (!closeAfter(stdout)) {
+      if (performance.now() > deadline) throw new Error(`the core never wrote what was waited for: ${stdout}`);
+      await Bun.sleep(10);
+    }
+  }
   const closedAt = performance.now();
   await proc.stdin.end();
-  const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  await read;
   await proc.exited;
-  return { stdout, stderr, status: proc.exitCode, msToExit: performance.now() - closedAt };
+  return { stdout, stderr: await stderr, status: proc.exitCode, msToExit: performance.now() - closedAt };
 }
 
 describe(COMPILED ? `the compiled core (${COMPILED})` : "the core run from source", () => {
@@ -361,8 +378,12 @@ describe(COMPILED ? `the compiled core (${COMPILED})` : "the core run from sourc
       setBoards(7, "ccm_ffffffffffffffffffffffffffffffff"),
       line({ id: 8, method: "board.check", params: { board: "pow/cc-app" } }),
     ];
-    // Closed once the board has had time to answer every check.
-    const { stdout, stderr, status } = await runCore(`${requests.join("\n")}\n`, 1_500);
+    // Closed once every request with an id is answered: one still under way as stdin
+    // closes is never answered.
+    const { stdout, stderr, status } = await runCore(
+      `${requests.join("\n")}\n`,
+      (written) => written.split("\n").filter((l) => l.trim() !== "").length >= 8,
+    );
     const answers = stdout.trim().split("\n").map((l) => JSON.parse(l));
     expect(answers.map((a) => a.id).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(answers.find((a) => a.id === 3)?.result.status).toBe("paused");
@@ -372,7 +393,7 @@ describe(COMPILED ? `the compiled core (${COMPILED})` : "the core run from sourc
       expect(output).not.toContain(KEY);
     }
     expect(stderr).toContain("a line that is not JSON went unanswered");
-  });
+  }, 30_000);
 
   test("exits within a second after stdin closes while a request still reads the board", async () => {
     stub.next("/v1/pow/cc-app/mode", { delayMs: 10_000, body: { mode: "memory" } });

@@ -441,6 +441,7 @@ extension BoardView.Snapshot {
             try #require(ContinuousClock.now < rounds, "the rounds stopped: \(core.revisionsAsked)")
             try await Task.sleep(for: .milliseconds(20))
         }
+        // A fixed wait, for nothing to happen in it: no view arrives.
         try await Task.sleep(for: .milliseconds(200))
         #expect(log.views.map(\.revision) == ["0000000000000001"])
         #expect(core.revisionsAsked.dropFirst().allSatisfy { $0 == "0000000000000001" })
@@ -448,6 +449,7 @@ extension BoardView.Snapshot {
 
         core.set(revision: "0000000000000002", status: "ok")
         try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
+        // A fixed wait, for nothing to happen in it: no third view arrives.
         try await Task.sleep(for: .milliseconds(200))
         #expect(log.views.map(\.revision) == ["0000000000000001", "0000000000000002"])
         #expect(log.views.last?.view.status == .ok)
@@ -460,6 +462,7 @@ extension BoardView.Snapshot {
         }
         await poller.windowClosed()
         let asked = core.revisionsAsked.count
+        // A fixed wait, for nothing to happen in it: no round asks once the window has closed.
         try await Task.sleep(for: .milliseconds(200))
         #expect(core.revisionsAsked.count == asked)
         #expect(log.all.count == 3)
@@ -518,6 +521,7 @@ extension BoardView.Snapshot {
         // Off: the poll stops, and the core is told last.
         await poller.follow(false)
         let stopped = core.calls.count
+        // A fixed wait, for nothing to happen in it: no round asks once following is off.
         try await Task.sleep(for: .milliseconds(200))
         #expect(core.calls.count == stopped)
         #expect(core.calls.last { $0.hasPrefix("reader.") } == "\(ReaderFollow.name) false")
@@ -534,6 +538,7 @@ extension BoardView.Snapshot {
         #expect(core.calls.contains("\(ReaderFollow.name) false"))
         await poller.windowClosed()
         let closed = core.calls.count
+        // A fixed wait, for nothing to happen in it: no round asks once the window has closed.
         try await Task.sleep(for: .milliseconds(200))
         #expect(core.calls.count == closed, "\(core.calls)")
         #expect(core.calls.last { $0.hasPrefix("reader.") } == "\(ReaderVisible.name) false")
@@ -563,7 +568,7 @@ extension BoardView.Snapshot {
         core.removeBoard("pow/other")
         await poller.windowOpened()
         try await log.waitForChanges(within: .seconds(5)) { $0.count == 4 }
-        // Rounds go on, and report nothing more.
+        // Rounds go on, and report nothing more: a fixed wait, for nothing to happen in it.
         try await Task.sleep(for: .milliseconds(200))
         await poller.windowClosed()
         #expect(log.views.map(\.view.board) == ["pow/cc-app", "pow/other", "pow/cc-app"])
@@ -596,11 +601,15 @@ extension BoardView.Snapshot {
         try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
         let ended = Ended()
         let wait = Task { await poller.readEnded("pow/cc-app"); ended.mark() }
+        // A fixed wait, for nothing to happen in it: the wait does not end while the read runs.
         try await Task.sleep(for: .milliseconds(200))
         #expect(!ended.isMarked)
         // It ends as the last one did: the view, and its revision, are those before it.
         core.set(revision: "0000000000000001", status: "ok")
         await wait.value
+        // The round published the view before it ended the wait; the log reads what is
+        // published on a task of its own.
+        try await log.waitUntil(within: .seconds(5)) { $0.count == 3 }
         #expect(log.views.map(\.revision) == ["0000000000000001", "0000000000000002", "0000000000000001"])
 
         // A read over before any round saw it under way: nothing is published, and the next
@@ -737,6 +746,7 @@ extension BoardView.Snapshot {
         let (gone, _) = try await waitForView(supervisor, stub.board, within: .seconds(45)) { $0.status == .notPaired }
         #expect(gone.counts == moved.counts)
         let sent = try await stub.requests().count
+        // A fixed wait, for nothing to happen in it: the core sends the board nothing more.
         try await Task.sleep(for: .seconds(2))
         #expect(try await stub.requests().count == sent)
         #expect(try await stub.requests().allSatisfy { $0.method == "GET" })
@@ -788,7 +798,13 @@ extension BoardView.Snapshot {
         let read = log.views.count
 
         // Nothing changes on the board: the rounds go on, every 2 seconds, and publish nothing.
-        try await Task.sleep(for: .seconds(6.5))
+        // Three more rounds, however long a loaded runner takes to run them.
+        let before = core.times(of: BoardView.name).count
+        let more = ContinuousClock.now + .seconds(30)
+        while core.times(of: BoardView.name).count < before + 3 {
+            try #require(ContinuousClock.now < more, "the rounds stopped: \(core.methods)")
+            try await Task.sleep(for: .milliseconds(100))
+        }
         #expect(log.views.count == read)
         let rounds = core.times(of: BoardView.name)
         #expect(rounds.count >= 4)
@@ -802,6 +818,8 @@ extension BoardView.Snapshot {
 
         // A title changed on the board shows once a refresh reads it, 20 seconds after the first read.
         try await stub.patchTitle(task: "CC-3", title: "The reader, renamed")
+        // A wait for a time, not for something to happen: the core refuses a refresh within
+        // 20 seconds of the start of its last read, and that read started before firstRead.
         try await Task.sleep(until: firstRead + .seconds(21), clock: .continuous)
         #expect(try await poller.refresh(stub.board) == .reading)
         try await log.waitUntil(within: .seconds(15)) { views in
@@ -814,6 +832,7 @@ extension BoardView.Snapshot {
         #expect(try await supervisor.refreshBoard(stub.board) == .hidden)
         let asked = core.methods.count
         let sent = try await stub.requests().count
+        // A fixed wait, for nothing to happen in it: no round asks, and the core reads nothing.
         try await Task.sleep(for: .seconds(3))
         #expect(core.methods.count == asked)
         #expect(try await stub.requests().count == sent)
