@@ -142,12 +142,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = pairing
         _ = studio
         core.start()
-        // A launch while a board is paired opens the Studio.
-        if core.boards.isEmpty {
+        // A launch while a board is paired opens the Studio: one with a key in use, as the
+        // Studio lists them, so it never opens on "No board is paired".
+        if core.boardsInUse.isEmpty {
             log.notice("studio: no board is paired, so the window stays closed at launch")
         } else {
             studio.show()
-            log.notice("studio: opened at launch; boards paired: \(self.core.boards.count, privacy: .public)")
+            log.notice("studio: opened at launch; boards paired: \(self.core.boardsInUse.count, privacy: .public)")
         }
 
         // SIGTERM quits the way the menu does, so the core is stopped before the app goes.
