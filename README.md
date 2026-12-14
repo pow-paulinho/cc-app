@@ -319,8 +319,10 @@ Keychain only once the board answered 200, or 401 for a key it no longer holds; 
 other answer it keeps the key and says so.
 
 The poll token that collects the key never leaves the core, and the core never sends a
-pairing's POST or DELETE twice: one that gets no answer is reported, not retried. When
-the board answers 410 for a code, expired or unknown, the view shows the board's words
+pairing's POST or DELETE twice: one that gets no answer is reported, not retried. A board
+that cannot be reached is said in plain words, as the Studio says it: the address not
+found, the connection refused, reset or timed out, or the secure connection failed (CC-17).
+When the board answers 410 for a code, expired or unknown, the view shows the board's words
 and offers a new code. When its 410 says the pairing was already collected, the board
 made a key whose answer never reached this Mac: the view says so, names the machine to
 revoke in the console, and offers a new code.
