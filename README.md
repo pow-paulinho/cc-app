@@ -229,9 +229,10 @@ round the window's controls once, until focus is back on the first, or, for the 
 warning line, as far as its Retry. Each picture is `<screen>-<state>-<theme>-focus-<n>.png`,
 n the Tabs pressed, and the log says where focus is in each. Every stop shows the design
 system's focus outline ([Keyboard focus](#keyboard-focus)). It fails unless the window is
-key, each Tab moves focus, focus lies inside the window, and each round comes back to its
-first stop, and it needs keyboard navigation on (System Settings › Keyboard › Keyboard
-navigation), so CI runs it after it turns that on, into `screens/focus/`.
+key, each Tab moves focus, focus lies inside the window, the scroll view it lies in shows
+its outline whole, and each round comes back to its first stop, and it needs keyboard
+navigation on (System Settings › Keyboard › Keyboard navigation), so CI runs it after it
+turns that on, into `screens/focus/`.
 
 ```bash
 tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
@@ -314,8 +315,9 @@ an outline, never `shadow-glow`.
   Studio's cards keep their rows `space-2` inside their edge, the sidebar's list of boards
   `space-1` from the top and bottom of its scroll view, and the appearance control its
   options `space-2` apart. A focused control draws over its neighbours. A scroll view that
-  takes `.ccScrollsToFocus()`, as the Studio's do, scrolls the control that takes focus
-  into sight, outline and all, so that Tab never takes focus below the fold unseen.
+  takes `.ccScrollsToFocus()`, as the Studio's do, scrolls as little as brings the control
+  that takes focus into sight with the outline's reach clear of its edge, so that Tab never
+  takes focus below the fold unseen, nor cuts its outline there.
 - `tools/tokens/pairs.json` measures the outline on every ground it is drawn on, at 3:1 in
   both themes. On the Studio's warning and danger lines `primary` measures 2.29:1 and 2.58:1
   in dark, so their button draws it in `primary-hover` (`.ccFocusRingColor`), the purple

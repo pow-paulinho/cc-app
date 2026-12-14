@@ -44,8 +44,9 @@ import VirtualDisplay
 // on the first, or for as many Tabs as the walk gives: <screen>-<state>-<theme>-focus-<n>.png,
 // where n is the Tabs pressed. Each stop shows the design system's focus outline (CC-20). It
 // says where focus was in each, and fails when the window was not key in the active app,
-// when a Tab left focus where it was or on nothing, when focus lay outside the window, or
-// when a round did not come back to its first stop.
+// when a Tab left focus where it was or on nothing, when focus lay outside the window, when
+// the scroll view the control lies in cuts its outline, or when a round did not come back to
+// its first stop.
 
 @MainActor
 final class RenderScreensDelegate: NSObject, NSApplicationDelegate {
@@ -542,7 +543,11 @@ enum RenderScreens {
             do {
                 let picture = try await LiveCapture.take(window, size: size, theme: theme, scratch: scratch)
                 try picture.write(to: folder.appendingPathComponent(file))
-                say("drew \(file): focus at \(describe(focus)), from the window's top left")
+                let sight = focus.flatMap { scrollSight(in: window, around: $0) }
+                say("drew \(file): focus at \(describe(focus))\(sight.map { ", in a scroll view showing \(describe($0))" } ?? ""), from the window's top left")
+                if let focus, let problem = outlineCut(focus, by: sight) {
+                    return "\(file): \(problem)"
+                }
                 return nil
             } catch {
                 return "\(file): \(error)"
@@ -611,13 +616,55 @@ enum RenderScreens {
     }
 
     /// Where the control that has focus lies, from the window's top left: the first
-    /// responder's frame, a proxy view of SwiftUI's over the control it stands for.
+    /// responder's frame, a proxy view of SwiftUI's over the control it stands for, or, in a
+    /// field being typed in, the field round the field editor that has focus.
     static func focusFrame(in window: NSWindow) -> CGRect? {
-        guard let view = window.firstResponder as? NSView, view !== window.contentView, let content = window.contentView else {
+        guard var view = window.firstResponder as? NSView, view !== window.contentView, let content = window.contentView else {
             return nil
         }
+        if let editor = view as? NSText, let field = editor.delegate as? NSTextField { view = field }
         let frame = view.convert(view.bounds, to: nil)
         return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// Where the scroll view round the control that has focus shows its content, from the
+    /// window's top left: the clip view of the AppKit scroll view a SwiftUI one stands on,
+    /// the responder's own or else the one it lies over. Nil when it lies in none.
+    static func scrollSight(in window: NSWindow, around focus: CGRect) -> CGRect? {
+        guard let content = window.contentView else { return nil }
+        func sight(_ scrollView: NSScrollView) -> CGRect {
+            let clip = scrollView.contentView
+            let frame = clip.convert(clip.bounds, to: nil)
+            return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+        }
+        if let view = window.firstResponder as? NSView, let scrollView = view.enclosingScrollView {
+            return sight(scrollView)
+        }
+        var found: CGRect?
+        func search(_ view: NSView) {
+            for child in view.subviews where found == nil {
+                if let scrollView = child as? NSScrollView, sight(scrollView).contains(CGPoint(x: focus.midX, y: focus.midY)) {
+                    found = sight(scrollView)
+                } else {
+                    search(child)
+                }
+            }
+        }
+        search(content)
+        return found
+    }
+
+    /// The focus outline cut by the scroll view the control lies in: its top or its bottom,
+    /// `reach` beyond the control's, outside what the scroll view shows. Nil when whole, or
+    /// when the control lies in no scroll view. Across, the responder's frame can run under
+    /// a scroll bar, so only up and down are measured, where a scroll view cuts.
+    static func outlineCut(_ focus: CGRect, by sight: CGRect?) -> String? {
+        guard let sight else { return nil }
+        // A pixel either way, for frames that land between two.
+        let slack = 1 / CGFloat(CCPicture.scale)
+        let top = focus.minY - CCFocusRing.reach, bottom = focus.maxY + CCFocusRing.reach
+        guard top < sight.minY - slack || bottom > sight.maxY + slack else { return nil }
+        return "the outline round \(describe(focus)) runs from \(Int(top)) to \(Int(bottom)) pt, and its scroll view shows \(Int(sight.minY)) to \(Int(sight.maxY)): the outline is cut"
     }
 
     static func describe(_ frame: CGRect?) -> String {

@@ -65,6 +65,34 @@ extension EnvironmentValues {
     }
 }
 
+extension CCFocusRing {
+    /// The coordinate space of the scroll view that `ccScrollsToFocus()` is on: what a control
+    /// in it measures itself against, as it takes focus.
+    @available(macOS 14, *)
+    static var scrollView: NamedCoordinateSpace { .named("CCFocusRing.scrollView") }
+
+    /// Scrolls as little as brings a control that took focus, and its outline, whole into
+    /// sight: the control `reach` inside the top or the bottom of the scroll view, or nothing
+    /// when it lies inside both. The anchor sets where the control's top comes to: the
+    /// scroll view aligns the anchor's point of the control with the same point of itself.
+    @available(macOS 14, *)
+    @MainActor static func reveal(_ id: UUID, measured geometry: GeometryProxy, in scroller: ScrollViewProxy) {
+        guard let sight = geometry.bounds(of: scrollView) else { return }
+        let control = geometry.frame(in: scrollView)
+        // The room above and below the control when it lies in the middle.
+        let free = sight.height - control.height
+        guard free > reach else {
+            scroller.scrollTo(id, anchor: .top)
+            return
+        }
+        if control.minY - reach < 0 {
+            scroller.scrollTo(id, anchor: UnitPoint(x: UnitPoint.top.x, y: reach / free))
+        } else if control.maxY + reach > sight.height {
+            scroller.scrollTo(id, anchor: UnitPoint(x: UnitPoint.bottom.x, y: (free - reach) / free))
+        }
+    }
+}
+
 /// The scroll view round a control, which `ccScrollsToFocus()` sets. Its default is
 /// computed, so that it asks nothing of the proxy's type.
 private struct CCFocusScrollerKey: EnvironmentKey {
@@ -81,9 +109,10 @@ extension EnvironmentValues {
 
 extension View {
     /// On a scroll view: when a control inside it takes focus, from macOS 14, it scrolls as
-    /// little as brings the control and its outline whole into sight, as AppKit does for the
-    /// key view. Without it, Tab takes focus to a row below the fold and nothing shows where
-    /// it went. At once, with no animation: it follows the keyboard.
+    /// little as brings the control and its outline whole into sight, the outline's reach
+    /// clear of the scroll view's edge, as AppKit does for the key view. Without it, Tab takes
+    /// focus to a row below the fold and nothing shows where it went. At once, with no
+    /// animation: it follows the keyboard.
     public func ccScrollsToFocus() -> some View {
         modifier(CCScrollsToFocus())
     }
@@ -116,9 +145,15 @@ extension View {
 }
 
 private struct CCScrollsToFocus: ViewModifier {
-    func body(content: Content) -> some View {
-        ScrollViewReader { proxy in
-            content.environment(\.ccFocusScroller, proxy)
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            ScrollViewReader { proxy in
+                content
+                    .coordinateSpace(CCFocusRing.scrollView)
+                    .environment(\.ccFocusScroller, proxy)
+            }
+        } else {
+            content
         }
     }
 }
@@ -145,7 +180,7 @@ private struct CCFocusRingDrawing: ViewModifier {
     let isFocused: Bool
     @Environment(\.ccFocusRingColor) private var color
     @Environment(\.ccFocusScroller) private var scroller
-    /// The control and its outline, as the scroll view round it finds them.
+    /// The control, as the scroll view round it finds it.
     @State private var place = UUID()
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -161,14 +196,18 @@ private struct CCFocusRingDrawing: ViewModifier {
                             .accessibilityHidden(true)
                     }
                 }
-                // The place the scroll view brings into sight: the control and its outline,
-                // which the two paddings, out and back, give without moving anything.
-                .padding(CCFocusRing.reach)
+                .background {
+                    // Where the control lies in the scroll view round it as it takes focus,
+                    // and the scroll that brings it into sight, outline and all.
+                    if isFocused, let scroller {
+                        GeometryReader { geometry in
+                            Color.clear.onAppear { CCFocusRing.reveal(place, measured: geometry, in: scroller) }
+                        }
+                    }
+                }
                 .id(place)
-                .padding(-CCFocusRing.reach)
                 .onChange(of: isFocused, initial: true) { _, hasFocus in
                     guard hasFocus else { return }
-                    scroller?.scrollTo(place)
                     // Now, and once the field the focus went to is the window's first
                     // responder, which may come after this.
                     CCFocusRing.turnOffTheRingOfTheFocusedTextField()
