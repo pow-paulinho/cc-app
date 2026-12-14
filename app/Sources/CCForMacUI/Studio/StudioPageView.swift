@@ -27,6 +27,8 @@ struct StudioPage: View {
     @FocusState.Binding var focus: StudioFocus?
     /// Raised as a board of the sidebar takes focus: the page goes back to its top.
     var toTop = 0
+    /// Where the title lies, to give it focus where SwiftUI does not (``StudioFocusAnchor``).
+    @State private var titleAnchor = StudioFocusAnchor()
 
     private var titleFocused: Bool { focus == .title(page.place) }
 
@@ -54,6 +56,7 @@ struct StudioPage: View {
                 if attempt > 0 { try? await Task.sleep(for: CCStudioPage.focusRetry) }
                 guard !Task.isCancelled else { return }
                 if !titleFocused { focus = .title(page.place) }
+                titleAnchor.takeFocus()
             }
         }
     }
@@ -140,6 +143,7 @@ struct StudioPage: View {
                 .ccTextStyle(.h3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
+                .background(StudioFocusAnchorView(anchor: titleAnchor))
                 .focusable(NSApplication.shared.isFullKeyboardAccessEnabled)
                 .focused($focus, equals: .title(page.place))
                 .ccFocusRing(cornerRadius: CCRadius.radiusSm, isFocused: titleFocused)

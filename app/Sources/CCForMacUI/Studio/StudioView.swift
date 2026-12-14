@@ -40,6 +40,76 @@ enum StudioFocus: Hashable {
     case row(Place)
 }
 
+/// Where a focusable control lies in its window, to give it keyboard focus as Tab does.
+/// SwiftUI moves focus it is asked for only while focus is already in the window's content
+/// (``CCOnboardingWindow`` meets the same): as a page opens from the row pressed, or the room
+/// shows again as Back closes the page, the control that had focus leaves the window, AppKit
+/// gives focus to the first board, and the page's title, or the row, is asked for in vain.
+/// The anchor is an AppKit view under the control; ``takeFocus()`` makes the view SwiftUI
+/// keeps in the window's key view loop for the control, the one that lies over it, the
+/// window's first responder, as Tab would.
+@MainActor
+final class StudioFocusAnchor {
+    fileprivate weak var view: NSView?
+
+    nonisolated init() {}
+
+    /// How much of the control a view in the key view loop covers to stand for it.
+    private static let cover: CGFloat = 0.5
+
+    /// Gives the control keyboard focus, unless it has it. False while it is not in a window
+    /// yet, or no view in the key view loop lies over it.
+    @discardableResult
+    func takeFocus() -> Bool {
+        guard let view, let window = view.window, let content = window.contentView else { return false }
+        let control = view.convert(view.bounds, to: nil)
+        if let responder = window.firstResponder as? NSView, responder !== content,
+            Self.share(of: responder.convert(responder.bounds, to: nil), and: control) > Self.cover
+        {
+            return true
+        }
+        var best: (view: NSView, share: CGFloat)?
+        func visit(_ candidate: NSView) {
+            // Not the anchor, nor what holds it: AppKit's views round the anchor lie where it does.
+            if !view.isDescendant(of: candidate), !candidate.isHiddenOrHasHiddenAncestor,
+                candidate.acceptsFirstResponder, candidate.canBecomeKeyView
+            {
+                let share = Self.share(of: candidate.convert(candidate.bounds, to: nil), and: control)
+                if share > (best?.share ?? Self.cover) { best = (candidate, share) }
+            }
+            candidate.subviews.forEach(visit)
+        }
+        visit(content)
+        guard let target = best?.view else { return false }
+        return window.makeFirstResponder(target)
+    }
+
+    /// How much two frames lie over each other, from 0 to 1: their common area over the
+    /// larger one's.
+    static func share(of one: CGRect, and other: CGRect) -> CGFloat {
+        let common = one.intersection(other)
+        let larger = max(one.width * one.height, other.width * other.height)
+        guard !common.isNull, larger > 0 else { return 0 }
+        return common.width * common.height / larger
+    }
+}
+
+/// The AppKit view under a control that its ``StudioFocusAnchor`` finds it by: empty, and
+/// never a responder itself.
+struct StudioFocusAnchorView: NSViewRepresentable {
+    let anchor: StudioFocusAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        anchor.view = view
+    }
+}
+
 /// The Studio of a model: the app's, or a fixture of the catalog. It draws the model's
 /// screen again each time the model says it changed, and each second, so that the times it
 /// shows count on while the window is open.
@@ -405,6 +475,13 @@ struct StudioRoom: View {
     /// The place of the row that opened the page Back closed: it takes focus as the room
     /// shows again, so that the keyboard goes on from where it was.
     var returnTo: Place? = nil
+    /// Where that row lies.
+    @State private var returnAnchor = StudioFocusAnchor()
+
+    /// The anchor of the row that opens `place`: the room's, for the row Back returns to.
+    private func anchor(for place: Place) -> StudioFocusAnchor? {
+        place == returnTo ? returnAnchor : nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -430,7 +507,10 @@ struct StudioRoom: View {
                     if let list = room.inProgress {
                         StudioSection(title: list.title, count: list.count) {
                             ForEach(list.rows.keyed) { keyed in
-                                StudioTaskButton(row: keyed.row, isFirst: keyed.offset == 0, isFocused: focus == .row(keyed.row.place)) {
+                                StudioTaskButton(
+                                    row: keyed.row, isFirst: keyed.offset == 0, isFocused: focus == .row(keyed.row.place),
+                                    anchor: anchor(for: keyed.row.place)
+                                ) {
                                     actions.open(keyed.row.place)
                                 }
                                 .focused($focus, equals: .row(keyed.row.place))
@@ -446,7 +526,10 @@ struct StudioRoom: View {
                     if let waiting = room.waiting {
                         StudioSection(title: waiting.title, count: waiting.count) {
                             if let requests = waiting.requests {
-                                StudioLinkButton(row: requests, icon: .key01, isFirst: true, isFocused: focus == .row(requests.place)) {
+                                StudioLinkButton(
+                                    row: requests, icon: .key01, isFirst: true, isFocused: focus == .row(requests.place),
+                                    anchor: anchor(for: requests.place)
+                                ) {
                                     actions.open(requests.place)
                                 }
                                 .focused($focus, equals: .row(requests.place))
@@ -454,7 +537,7 @@ struct StudioRoom: View {
                             ForEach(waiting.review.keyed) { keyed in
                                 StudioTaskButton(
                                     row: keyed.row, isFirst: keyed.offset == 0 && waiting.requests == nil,
-                                    isFocused: focus == .row(keyed.row.place)
+                                    isFocused: focus == .row(keyed.row.place), anchor: anchor(for: keyed.row.place)
                                 ) {
                                     actions.open(keyed.row.place)
                                 }
@@ -471,14 +554,18 @@ struct StudioRoom: View {
                     if room.zones != nil || room.plans != nil {
                         StudioCard {
                             if let zones = room.zones {
-                                StudioLinkButton(row: zones, icon: .shield01, isFirst: true, isFocused: focus == .row(zones.place)) {
+                                StudioLinkButton(
+                                    row: zones, icon: .shield01, isFirst: true, isFocused: focus == .row(zones.place),
+                                    anchor: anchor(for: zones.place)
+                                ) {
                                     actions.open(zones.place)
                                 }
                                 .focused($focus, equals: .row(zones.place))
                             }
                             if let plans = room.plans {
                                 StudioLinkButton(
-                                    row: plans, icon: .queue01, isFirst: room.zones == nil, isFocused: focus == .row(plans.place)
+                                    row: plans, icon: .queue01, isFirst: room.zones == nil, isFocused: focus == .row(plans.place),
+                                    anchor: anchor(for: plans.place)
                                 ) {
                                     actions.open(plans.place)
                                 }
@@ -494,11 +581,12 @@ struct StudioRoom: View {
             .ccScrollsToFocus()
         }
         .task(id: returnTo) {
-            guard let returnTo else { return }
+            guard let returnTo, NSApplication.shared.isFullKeyboardAccessEnabled else { return }
             for attempt in 0..<CCStudioPage.focusAttempts {
                 if attempt > 0 { try? await Task.sleep(for: CCStudioPage.focusRetry) }
                 guard !Task.isCancelled else { return }
                 if focus != .row(returnTo) { focus = .row(returnTo) }
+                returnAnchor.takeFocus()
             }
         }
     }
@@ -688,6 +776,8 @@ struct StudioTaskButton: View {
     let isFirst: Bool
     /// The row has keyboard focus: the room binds it, to give it back after Back.
     let isFocused: Bool
+    /// Where the row lies, for the room to give it focus as Back closes the page it opened.
+    var anchor: StudioFocusAnchor? = nil
     let open: () -> Void
 
     var body: some View {
@@ -720,6 +810,7 @@ struct StudioTaskButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StudioRowStyle())
+        .background { if let anchor { StudioFocusAnchorView(anchor: anchor) } }
         .accessibilityLabel(row.voiceOver)
         .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
         .ccFocusRing(cornerRadius: CCRadius.radiusMd, isFocused: isFocused)
@@ -733,6 +824,8 @@ struct StudioLinkButton: View {
     let isFirst: Bool
     /// The row has keyboard focus: the room binds it, to give it back after Back.
     let isFocused: Bool
+    /// Where the row lies, for the room to give it focus as Back closes the page it opened.
+    var anchor: StudioFocusAnchor? = nil
     let open: () -> Void
 
     var body: some View {
@@ -755,6 +848,7 @@ struct StudioLinkButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StudioRowStyle())
+        .background { if let anchor { StudioFocusAnchorView(anchor: anchor) } }
         .accessibilityLabel(row.voiceOver)
         .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
         .ccFocusRing(cornerRadius: CCRadius.radiusMd, isFocused: isFocused)
