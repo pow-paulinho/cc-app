@@ -44,8 +44,8 @@ import VirtualDisplay
 // on the first, or for as many Tabs as the walk gives: <screen>-<state>-<theme>-focus-<n>.png,
 // where n is the Tabs pressed. Each stop shows the design system's focus outline (CC-20). It
 // says where focus was in each, and fails when the window was not key in the active app,
-// when a Tab left focus where it was or on nothing, or when a round did not come back to its
-// first stop.
+// when a Tab left focus where it was or on nothing, when focus lay outside the window, or
+// when a round did not come back to its first stop.
 
 @MainActor
 final class RenderScreensDelegate: NSObject, NSApplicationDelegate {
@@ -548,9 +548,15 @@ enum RenderScreens {
                 return "\(file): \(error)"
             }
         }
+        /// A stop the window shows whole: its outline is drawn where the picture can show it.
+        func inSight(_ focus: CGRect?, _ tabs: Int) -> String? {
+            guard let focus, let content = window.contentView, !content.bounds.contains(focus) else { return nil }
+            return "\(name)-focus-\(tabs).png: focus at \(describe(focus)) lies outside the window, which shows \(describe(content.bounds))"
+        }
         var first = focusFrame(in: window)
         let openedWithFocus = first != nil
-        var before = first
+        var before = (frame: first, responder: window.firstResponder.map { ObjectIdentifier($0) })
+        if let problem = inSight(first, 0) { problems.append(problem) }
         if let problem = await take(0, focus: first) { problems.append(problem) } else { pictures += 1 }
         var tabs = 0
         while true {
@@ -562,6 +568,7 @@ enum RenderScreens {
             await pressTab(in: window)
             tabs += 1
             let focus = focusFrame(in: window)
+            let responder = window.firstResponder.map { ObjectIdentifier($0) }
             guard focus != nil else {
                 problems.append("\(name)-focus-\(tabs).png: Tab left nothing with focus")
                 break
@@ -572,10 +579,13 @@ enum RenderScreens {
                 say("\(name): Tab \(tabs) brought focus back to its first stop, a round of \(openedWithFocus ? tabs : tabs - 1)")
                 break
             }
-            if focus == before {
+            // The same responder in the same place: a scroll view that brought the next stop
+            // into sight may show it where the last one was.
+            if focus == before.frame, responder == before.responder {
                 problems.append("\(name)-focus-\(tabs).png: Tab left focus where it was, at \(describe(focus))")
             }
-            before = focus
+            before = (focus, responder)
+            if let problem = inSight(focus, tabs) { problems.append(problem) }
             if let problem = await take(tabs, focus: focus) { problems.append(problem) } else { pictures += 1 }
         }
         return (pictures, problems)

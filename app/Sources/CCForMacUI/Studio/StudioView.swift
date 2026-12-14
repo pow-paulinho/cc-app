@@ -69,7 +69,8 @@ final class StudioObserver: ObservableObject {
 ///
 /// Each control that has focus draws the design system's outline round it (`ccFocusRing`),
 /// which lies outside the control: every column, card and scroll view leaves its controls
-/// that much room, so that the outline is never cut.
+/// that much room, so that the outline is never cut, and each scroll view scrolls the
+/// control that takes focus into sight (`ccScrollsToFocus`).
 public struct CCStudioContent: View {
     let screen: StudioScreen
     let actions: StudioActions
@@ -121,6 +122,7 @@ public struct CCStudioContent: View {
                 // scroll view would cut: as much as the outline reaches out.
                 .padding(.vertical, CCSpace.space1)
             }
+            .ccScrollsToFocus()
             footer
         }
         .frame(width: CCStudioPage.sidebarWidth)
@@ -399,6 +401,8 @@ struct StudioRoom: View {
                 .padding(CCSpace.space6)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // Tab takes focus to rows below the fold: the room scrolls to show where it went.
+            .ccScrollsToFocus()
         }
     }
 
@@ -480,10 +484,11 @@ struct StudioNotice: View {
         .background(notice.tone.soft, in: shape)
         .overlay { shape.strokeBorder(tone) }
         // On the tone's soft ground over the dark panel, primary measures under 3:1 (2.3 on
-        // warning-soft, 2.6 on danger-soft): its button's focus outline is in primary-text,
-        // the purple the design system gives a dark surface, which measures 3:1 or more on
-        // both grounds in both themes (pairs.json).
-        .ccFocusRingColor(.primaryText)
+        // warning-soft, 2.6 on danger-soft): its button's focus outline is in primary-hover,
+        // the purple fill the design system lifts for a dark surface, which measures 3:1 or
+        // more on both grounds in both themes (pairs.json). Not primary-text, which is for
+        // text: the purple is a fill.
+        .ccFocusRingColor(.primaryHover)
     }
 }
 

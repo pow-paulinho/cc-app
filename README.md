@@ -229,9 +229,9 @@ round the window's controls once, until focus is back on the first, or, for the 
 warning line, as far as its Retry. Each picture is `<screen>-<state>-<theme>-focus-<n>.png`,
 n the Tabs pressed, and the log says where focus is in each. Every stop shows the design
 system's focus outline ([Keyboard focus](#keyboard-focus)). It fails unless the window is
-key, each Tab moves focus, and each round comes back to its first stop, and it needs
-keyboard navigation on (System Settings › Keyboard › Keyboard navigation), so CI runs it
-after it turns that on, into `screens/focus/`.
+key, each Tab moves focus, focus lies inside the window, and each round comes back to its
+first stop, and it needs keyboard navigation on (System Settings › Keyboard › Keyboard
+navigation), so CI runs it after it turns that on, into `screens/focus/`.
 
 ```bash
 tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
@@ -302,8 +302,10 @@ an outline, never `shadow-glow`.
   which follows its focus, or `.ccFocusRing(cornerRadius:isFocused:)` where the view already
   binds it, as the pairing view's field and the Studio's boards do. It turns the system's
   ring off on that control only, with `.focusEffectDisabled()`, which macOS 13 does not
-  have: **on macOS 13 the modifier draws nothing, and the system's ring stays.** It changes
-  neither which controls take focus nor their order.
+  have: **on macOS 13 the modifier draws nothing, and the system's ring stays.** A text
+  field's ring is AppKit's, which `.focusEffectDisabled()` does not reach, so the modifier
+  turns it off on the field that has focus (`focusRingType`). It changes neither which
+  controls take focus nor their order.
 - The design system's buttons draw it themselves: `.cc(...)` is a primitive style, which
   draws the button it is given as a button of its own, so it can turn that button's ring
   off. The Studio's boards, rows and appearance options, the onboarding's appearance cards
@@ -311,11 +313,14 @@ an outline, never `shadow-glow`.
 - The outline lies outside the control, so whatever holds a control gives it room: the
   Studio's cards keep their rows `space-2` inside their edge, the sidebar's list of boards
   `space-1` from the top and bottom of its scroll view, and the appearance control its
-  options `space-2` apart. A focused control draws over its neighbours.
+  options `space-2` apart. A focused control draws over its neighbours. A scroll view that
+  takes `.ccScrollsToFocus()`, as the Studio's do, scrolls the control that takes focus
+  into sight, outline and all, so that Tab never takes focus below the fold unseen.
 - `tools/tokens/pairs.json` measures the outline on every ground it is drawn on, at 3:1 in
   both themes. On the Studio's warning and danger lines `primary` measures 2.29:1 and 2.58:1
-  in dark, so their button draws it in `primary-text` (`.ccFocusRingColor`), 4.03:1 and
-  4.54:1 there.
+  in dark, so their button draws it in `primary-hover` (`.ccFocusRingColor`), the purple
+  fill the design system lifts for a dark surface, 3.01:1 and 3.39:1 there; not
+  `primary-text`, which is for text.
 
 ## Pair a board
 
