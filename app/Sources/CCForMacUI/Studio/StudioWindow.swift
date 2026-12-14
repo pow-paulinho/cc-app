@@ -15,24 +15,7 @@ import SwiftUI
 public final class CCStudioWindow {
     /// What the app does as the window opens, comes forward and closes. Each runs once the
     /// one before it has finished.
-    public struct Events: Sendable {
-        public var opened: @MainActor @Sendable () async -> Void
-        public var cameForward: @MainActor @Sendable () async -> Void
-        public var closed: @MainActor @Sendable () async -> Void
-
-        public init(
-            opened: @escaping @MainActor @Sendable () async -> Void,
-            cameForward: @escaping @MainActor @Sendable () async -> Void,
-            closed: @escaping @MainActor @Sendable () async -> Void
-        ) {
-            self.opened = opened
-            self.cameForward = cameForward
-            self.closed = closed
-        }
-
-        /// Events that do nothing.
-        public static let none = Events(opened: {}, cameForward: {}, closed: {})
-    }
+    public typealias Events = StudioWindowEvents
 
     public let model: any StudioViewModel
     private let windows: CCWindowController

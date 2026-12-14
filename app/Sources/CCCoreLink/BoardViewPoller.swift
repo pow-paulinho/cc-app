@@ -69,8 +69,13 @@ public actor BoardViewPoller {
 
     /// Every change, in order. One reader: the app's model.
     public nonisolated let changes: AsyncStream<Change>
+    /// The boards the core holds, as each round's `boards.status` names them: every round
+    /// publishes them, and a reader that falls behind gets the newest only. One reader: the
+    /// app's model, which tells a board it lists that nothing reads from one still to be read.
+    public nonisolated let holdings: AsyncStream<[String]>
 
     private let publish: AsyncStream<Change>.Continuation
+    private let publishHoldings: AsyncStream<[String]>.Continuation
     private let core: any CoreCalling
     private let interval: Duration
     /// The revision of each board's last published view, kept while no window is open, so
@@ -88,10 +93,14 @@ public actor BoardViewPoller {
         let (changes, publish) = AsyncStream.makeStream(of: Change.self)
         self.changes = changes
         self.publish = publish
+        let (holdings, publishHoldings) = AsyncStream.makeStream(of: [String].self, bufferingPolicy: .bufferingNewest(1))
+        self.holdings = holdings
+        self.publishHoldings = publishHoldings
     }
 
     deinit {
         publish.finish()
+        publishHoldings.finish()
     }
 
     /// A window that shows boards opened: the poll runs until ``windowClosed()``. Its first
@@ -156,6 +165,7 @@ public actor BoardViewPoller {
         guard await sendVisible(true).value, !Task.isCancelled else { return }
         do {
             let boards = try await core.boardsStatus().map(\.board)
+            publishHoldings.yield(boards)
             for board in boards {
                 guard !Task.isCancelled else { return }
                 let again = republish.contains(board)

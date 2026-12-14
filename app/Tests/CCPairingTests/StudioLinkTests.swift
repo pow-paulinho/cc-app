@@ -1,0 +1,216 @@
+import CCBoardView
+import CCCoreLink
+import CCPairing
+import CCStudioModel
+import Foundation
+import Testing
+
+/// The Studio's link to the core, as the app makes it: the window's events reach the board
+/// reader, the reader's views and the boards the core holds reach the model, and ⌘R and
+/// Retry use the core's answer.
+@Suite @MainActor struct StudioLinkTests {
+    let ccApp = BoardName(tenant: "pow", repo: "cc-app")!
+    let other = BoardName(tenant: "pow", repo: "other")!
+
+    /// A link on a reader that polls `core` every 20 ms, asking again after a too_soon every
+    /// 30 ms, and a model it feeds, holding `state`: a core that runs, unless given.
+    func linked(_ core: ReaderCore, state: StudioState = StudioState(core: .running(version: "0.1.0"))) -> (StudioLink, StudioModel) {
+        let link = StudioLink(reader: BoardViewPoller(core: core, interval: .milliseconds(20)), askAgainAfter: .milliseconds(30))
+        let model = StudioModel(
+            links: StudioLinks(base: "https://dash.commitcycle.com")!, appearance: AppearanceStore(holding: .system),
+            actions: link.actions(openPage: { _ in }, showPairing: {}, setAppearance: { _ in }), state: state)
+        link.feed(model)
+        return (link, model)
+    }
+
+    @Test func theWindowsEventsReachTheReaderAndClosingStopsItsReads() async throws {
+        let core = ReaderCore()
+        let (link, _) = linked(core)
+        await link.events.opened()
+        try await until { core.calls.contains(BoardsStatus.name) }
+        await link.events.cameForward()
+        await link.events.closed()
+        let visibles = core.visibles
+        #expect(visibles.first == "true")
+        #expect(visibles.contains("true forward"))
+        // The core reads nothing more once the window has closed.
+        #expect(visibles.last == "false", "\(visibles)")
+        let calls = core.calls.count
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(core.calls.count == calls)
+    }
+
+    @Test func theReadersViewsAndTheBoardsTheCoreHoldsReachTheModel() async throws {
+        // pow/other is listed, with a key in use the core was never handed.
+        let core = ReaderCore(boards: ["pow/cc-app"])
+        let (link, model) = linked(core)
+        model.paired([ccApp, other])
+        await link.events.opened()
+        try await until { model.state.views[ccApp] != nil && model.state.isUnheld(other) }
+        model.select(other)
+        let room = try #require(model.screen.room)
+        #expect(room.lastRead == "Not read yet")
+        #expect(room.loading?.isBusy == false)
+        #expect(room.notice?.text == "CC's core has no key it can use for pow/other, so nothing reads it. Pair it again to read it.")
+        #expect(room.notice?.button?.action == .showPairing)
+        model.select(ccApp)
+        #expect(model.screen.room?.notice?.text.hasPrefix("Could not reach dash.commitcycle.com.") == true)
+        await link.events.closed()
+    }
+
+    @Test func retryAsksAgainOnceTheFloorHasPassedAndShowsItIsWorking() async throws {
+        // Within 20 seconds of the last read's start, the core reads nothing: too_soon.
+        let core = ReaderCore(refreshes: [.tooSoon, .tooSoon, .reading])
+        let (link, model) = linked(core)
+        model.paired([ccApp])
+        await link.events.opened()
+        try await until { model.screen.room?.notice?.button?.label == "Retry" }
+        #expect(model.screen.room?.notice?.button?.isBusy == false)
+
+        model.actions.readAgain(ccApp)
+        #expect(model.screen.room?.notice?.button?.isBusy == true)
+        // A second press while the core is asked asks nothing more.
+        model.actions.readAgain(ccApp)
+        await link.asksAnswered()
+        #expect(core.refreshed == ["pow/cc-app", "pow/cc-app", "pow/cc-app"])
+        // The core reads it: Retry stays busy until its view comes.
+        #expect(model.screen.room?.notice?.button?.isBusy == true)
+        core.read(status: "updating")
+        try await until { model.state.asked.isEmpty }
+        #expect(model.screen.room?.notice?.button?.isBusy == true)
+        core.read(status: "unreachable")
+        try await until { model.screen.room?.notice?.button?.isBusy == false }
+        await link.events.closed()
+    }
+
+    @Test func anAskTheCoreDoesNotTakeLeavesRetryAsItWas() async throws {
+        for answer in [ReaderCore.Refresh.hidden, .paused, .notPaired, .unknownBoard] {
+            let core = ReaderCore(refreshes: [answer])
+            let (link, model) = linked(core)
+            model.paired([ccApp])
+            await link.events.opened()
+            try await until { model.screen.room?.notice?.button?.label == "Retry" }
+            model.actions.readAgain(ccApp)
+            await link.asksAnswered()
+            #expect(core.refreshed == ["pow/cc-app"], "\(answer)")
+            #expect(model.state.asked.isEmpty, "\(answer)")
+            #expect(model.screen.room?.notice?.button?.isBusy == false, "\(answer)")
+            await link.events.closed()
+        }
+    }
+
+    @Test func theCoreIsAskedAtMostSoManyTimes() async throws {
+        let core = ReaderCore(refreshes: [.tooSoon])
+        let link = StudioLink(
+            reader: BoardViewPoller(core: core, interval: .milliseconds(20)), askAgainAfter: .milliseconds(5), tries: 4)
+        link.readAgain(ccApp)
+        await link.asksAnswered()
+        #expect(core.refreshed.count == 4)
+    }
+
+    /// Waits up to 5 seconds for `condition`.
+    func until(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() {
+            try #require(ContinuousClock.now < deadline, "never got there")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}
+
+/// A core with a board reader, from a script: pow/cc-app, which could not be reached in
+/// its last read, its answers to board.refresh in order, the last one again and again, and
+/// a note of every call.
+final class ReaderCore: CoreCalling, @unchecked Sendable {
+    enum Refresh: Sendable, CustomStringConvertible {
+        case reading, tooSoon, paused, notPaired, hidden, unknownBoard
+
+        var description: String {
+            switch self {
+            case .reading: "reading"
+            case .tooSoon: "too_soon"
+            case .paused: "paused"
+            case .notPaired: "not_paired"
+            case .hidden: "hidden"
+            case .unknownBoard: "unknown_board"
+            }
+        }
+    }
+
+    private let lock = NSLock()
+    private let boards: [String]
+    private var refreshes: [Refresh]
+    private var revision = 1
+    private var status = "unreachable"
+    private var taken: [String] = []
+    private var asked: [String] = []
+
+    init(boards: [String] = ["pow/cc-app"], refreshes: [Refresh] = [.reading]) {
+        self.boards = boards
+        self.refreshes = refreshes
+    }
+
+    /// The core's view of pow/cc-app from now on: a new revision in `status`.
+    func read(status: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.status = status
+        revision += 1
+    }
+
+    /// Every call, in order: its method, and for reader.visible what it said.
+    var calls: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return taken
+    }
+
+    /// What each reader.visible said: true, true forward, or false.
+    var visibles: [String] {
+        calls.compactMap { $0.hasPrefix(ReaderVisible.name + " ") ? String($0.dropFirst(ReaderVisible.name.count + 1)) : nil }
+    }
+
+    /// The board each board.refresh named, in order.
+    var refreshed: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return asked
+    }
+
+    func call<Method: CoreMethod>(_ method: Method.Type, _ params: Method.Params?, timeout: Duration) async throws -> Method.Result {
+        let encoded = try JSONEncoder().encode(params)
+        let json = try answer(Method.name, encoded)
+        return try JSONDecoder().decode(Method.Result.self, from: Data(json.utf8))
+    }
+
+    private func answer(_ method: String, _ params: Data) throws -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        switch method {
+        case ReaderVisible.name:
+            let said = try JSONDecoder().decode(ReaderVisible.Params.self, from: params)
+            taken.append("\(method) \(said.visible)" + (said.forward == true ? " forward" : ""))
+            return #"{"visible":\#(said.visible)}"#
+        case BoardsStatus.name:
+            taken.append(method)
+            let rows = boards.map { #"{"board":"\#($0)","base":"https://dash.commitcycle.com","status":"unreachable"}"# }
+            return #"{"boards":[\#(rows.joined(separator: ","))]}"#
+        case BoardRefresh.name:
+            taken.append(method)
+            let board = try JSONDecoder().decode(BoardRefresh.Params.self, from: params).board
+            asked.append(board)
+            let next = refreshes.count > 1 ? refreshes.removeFirst() : refreshes[0]
+            if case .unknownBoard = next {
+                throw CoreError(code: .unknownBoard, message: "The core holds no key for \(board).")
+            }
+            return #"{"board":"\#(board)","outcome":"\#(next)"}"#
+        default:
+            taken.append(method)
+            let board = try JSONDecoder().decode(BoardView.Params.self, from: params).board
+            let message = status == "unreachable" ? #","message":"Could not reach dash.commitcycle.com.""# : ""
+            return #"""
+                {"board":"\#(board)","revision":"\#(String(format: "%016d", revision))","view":{"board":"\#(board)","status":"\#(status)"\#(message),"last_ok_at":"2026-12-12T09:55:00.000Z"}}
+                """#
+        }
+    }
+}

@@ -773,6 +773,23 @@ import Testing
         #expect(PairedBoards.boards(in: store) == [cc, commitcycle])
     }
 
+    /// The Studio lists the boards the core is handed a key for: never one with only an
+    /// older key, and each once, as a store that lists a board twice would have it twice.
+    @Test func theStudioListsEachBoardWithAKeyInUseOnce() {
+        let cc = BoardName(tenant: "pow", repo: "cc-app")!
+        let commitcycle = BoardName(tenant: "pow", repo: "commitcycle")!
+        let older = BoardName(tenant: "pow", repo: "older")!
+        let keys = MemoryKeyStore([
+            (KeyEntry(board: commitcycle, base: base), "ccm_bbbbbbbb"),
+            (KeyEntry(board: cc, base: base), "ccm_aaaaaaaa"),
+            (KeyEntry(board: cc, generation: 1, base: base), "ccm_old"),
+            (KeyEntry(board: older, generation: 1, base: base), "ccm_older"),
+        ])
+        #expect(PairedBoards.inUse(in: keys) == [cc, commitcycle])
+        #expect(PairedBoards.inUse(in: TwiceListedKeyStore(keys, twice: cc)) == [cc, commitcycle])
+        #expect(PairedBoards.boards(in: keys) == [cc, commitcycle, older])
+    }
+
     /// The core refuses all of boards.set for one entry it cannot take: such an entry is
     /// left out, and named, and the others are handed over.
     @Test func anEntryTheCoreWouldRefuseIsLeftOutAndNamed() throws {

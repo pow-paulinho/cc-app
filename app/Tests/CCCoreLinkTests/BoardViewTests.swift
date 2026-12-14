@@ -319,6 +319,41 @@ final class ChangeLog: @unchecked Sendable {
     }
 }
 
+/// Every list of the boards the core holds that a poller published, in order.
+final class HoldingsLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lists: [[String]] = []
+
+    init(_ poller: BoardViewPoller) {
+        Task {
+            for await boards in poller.holdings {
+                append(boards)
+            }
+        }
+    }
+
+    private func append(_ boards: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        lists.append(boards)
+    }
+
+    var all: [[String]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return lists
+    }
+
+    /// Waits until the lists published so far satisfy `done`.
+    func waitUntil(within limit: Duration, _ done: ([[String]]) -> Bool) async throws {
+        let deadline = ContinuousClock.now + limit
+        while !done(all) {
+            try #require(ContinuousClock.now < deadline, "never got there: \(all)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+}
+
 extension BoardView.Snapshot {
     /// Read, with the grant of every task In Progress read too.
     var isRead: Bool {
@@ -434,6 +469,19 @@ extension BoardView.Snapshot {
         #expect(log.views.map(\.view.board) == ["pow/cc-app", "pow/other", "pow/cc-app"])
         #expect(log.all.count == 4)
         #expect(log.all.last == .removed(board: "pow/other"))
+    }
+
+    @Test func eachRoundPublishesTheBoardsTheCoreHolds() async throws {
+        let core = ScriptedCore(boards: ["pow/cc-app", "pow/other"])
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
+        let holdings = HoldingsLog(poller)
+        await poller.windowOpened()
+        try await holdings.waitUntil(within: .seconds(5)) { $0.count >= 2 }
+        #expect(holdings.all.allSatisfy { $0 == ["pow/cc-app", "pow/other"] })
+        // The core holds one board no more: the next round says so, and the rounds after it too.
+        core.removeBoard("pow/other")
+        try await holdings.waitUntil(within: .seconds(5)) { $0.suffix(2) == [["pow/cc-app"], ["pow/cc-app"]] }
+        await poller.windowClosed()
     }
 
     @Test func theCoreTakesTheWindowsEventsInTheOrderTheyCame() async throws {

@@ -274,6 +274,11 @@ final class CoreModel: ObservableObject {
         didSet { if boards != oldValue { boardsChanged?(boards) } }
     }
     var boardsChanged: (@MainActor ([BoardName]) -> Void)?
+    /// Every board with a key in use, in order: what the core is handed, and the Studio lists.
+    private(set) var boardsInUse: [BoardName] = [] {
+        didSet { if boardsInUse != oldValue { boardsInUseChanged?(boardsInUse) } }
+    }
+    var boardsInUseChanged: (@MainActor ([BoardName]) -> Void)?
     /// The core as the Studio shows it: starting, running with its version, or stopped.
     private(set) var studioCore: StudioCore = .starting {
         didSet { if studioCore != oldValue { studioCoreChanged?(studioCore) } }
@@ -330,10 +335,11 @@ final class CoreModel: ObservableObject {
         }
     }
 
-    /// Reads again which boards the Keychain holds a key for: their names only, which the
-    /// Keychain gives without asking.
+    /// Reads again which boards the Keychain holds a key for, and which of them a key in
+    /// use: their names only, which the Keychain gives without asking.
     func refreshBoards() {
         boards = PairedBoards.boards(in: keys)
+        boardsInUse = PairedBoards.inUse(in: keys)
     }
 
     private func show(_ state: CoreSupervisor.State) {

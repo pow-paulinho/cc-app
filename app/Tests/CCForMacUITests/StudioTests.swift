@@ -1,6 +1,7 @@
 import AppKit
 import CCCoreLink
 import CCForMacUI
+import CCPairing
 import CCStudioModel
 import Foundation
 import Testing
@@ -83,27 +84,28 @@ extension WindowTests {
         defer { application.mainMenu = menu }
         #expect(!CCMainMenu.hasClose(application.mainMenu))
 
-        // The menu bar item, which stays, and the core with the board reader on it, as the
-        // app has them, when this run has a core.
+        // The menu bar item, which stays, and the core with the board reader on it through
+        // the app's own link, when this run has a core. What the reader tells the core is noted.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.title = "CC"
         defer { NSStatusBar.system.removeStatusItem(item) }
         let core = try await startCore()
         defer { core?.stopAndWait(timeout: .seconds(2)) }
-        let reader = core.map { BoardViewPoller(core: $0) }
+        let told = core.map { ToldCore(core: $0) }
+        let link = StudioLink(reader: told.map { BoardViewPoller(core: $0) })
         let heard = HeardEvents()
         let events = CCStudioWindow.Events(
             opened: {
                 heard.list.append("opened")
-                await reader?.windowOpened()
+                await link.events.opened()
             },
             cameForward: {
                 heard.list.append("came forward")
-                await reader?.windowCameForward()
+                await link.events.cameForward()
             },
             closed: {
                 heard.list.append("closed")
-                await reader?.windowClosed()
+                await link.events.closed()
             })
 
         let controller = CCWindowController()
@@ -154,6 +156,10 @@ extension WindowTests {
         // Each event once, in order: opened first, closed last.
         #expect(heard.list.first == "opened" && heard.list.last == "closed", "\(heard.list)")
         #expect(heard.list.filter { $0 != "came forward" } == ["opened", "closed"], "\(heard.list)")
+        // The core was told the window is open, and last that it closed: it reads no more.
+        if let told {
+            #expect(told.visibles.first == true && told.visibles.last == false, "reader.visible: \(told.visibles)")
+        }
         // The menu bar item stays, and the core still answers.
         #expect(item.isVisible)
         if let core {
@@ -475,6 +481,29 @@ func startCore() async throws -> CoreSupervisor? {
 @MainActor
 final class HeardEvents {
     var list: [String] = []
+}
+
+/// A core whose every call goes through, with a note of what each `reader.visible` said.
+final class ToldCore: CoreCalling, @unchecked Sendable {
+    private let core: any CoreCalling
+    private let lock = NSLock()
+    private var said: [Bool] = []
+
+    init(core: any CoreCalling) {
+        self.core = core
+    }
+
+    /// Each `reader.visible`'s `visible`, in the order it was sent.
+    var visibles: [Bool] {
+        lock.withLock { said }
+    }
+
+    func call<Method: CoreMethod>(_ method: Method.Type, _ params: Method.Params?, timeout: Duration) async throws -> Method.Result {
+        if let visible = params as? ReaderVisible.Params {
+            lock.withLock { said.append(visible.visible) }
+        }
+        return try await core.call(method, params, timeout: timeout)
+    }
 }
 
 /// Every task title a fixture state holds.

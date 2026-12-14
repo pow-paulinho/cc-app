@@ -4,7 +4,8 @@
 // are Foundation only, so their tests run on macOS and on Linux: CCBoardView holds a
 // board's view as the core gives it, data only; CCStudioModel holds the screens' states
 // and the words they show, and links no core; CCPairing pairs this Mac with a board
-// through the core. CCDesign, which turns the tokens into AppKit and SwiftUI,
+// through the core, and links the Studio to the core's board reader. CCDesign, which
+// turns the tokens into AppKit and SwiftUI,
 // CCForMacUI, which opens screens in windows and keeps the catalog of screens, the menu
 // bar app and RenderScreens, which draws the catalog to PNGs, need Apple's frameworks, so
 // the manifest declares them on macOS only: `swift test` builds every target it can see,
