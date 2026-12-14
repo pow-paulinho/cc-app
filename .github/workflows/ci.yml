@@ -222,7 +222,7 @@ jobs:
           count=$(for i in $(seq 1 5000); do echo "{\"id\":$i,\"method\":\"hello\"}"; done | "$core" | { sleep 1; wc -l | tr -d ' '; })
           echo "$count of 5000 answers"
           test "$count" -eq 5000
-      - name: The core starts with the app and ends with it, the menu bar shows the mark, the onboarding opens while no board is paired, and a window opens and closes
+      - name: The core starts with the app and ends with it, the menu bar shows the mark, the onboarding opens while no board is paired, a window opens and closes, and a reopen with no board opens the onboarding at step 1, and at step 2 once it was finished
         if: ${{ !cancelled() }}
         run: app/scripts/smoke.sh "build/CC for Mac.app" capture
       - name: The signed app registered its bundled fonts at launch
