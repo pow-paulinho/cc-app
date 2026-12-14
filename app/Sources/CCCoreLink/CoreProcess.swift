@@ -82,11 +82,6 @@ public final class CoreProcess: @unchecked Sendable {
         self.workingDirectory = workingDirectory
     }
 
-    deinit {
-        stdoutPipe.fileHandleForReading.readabilityHandler = nil
-        stderrPipe.fileHandleForReading.readabilityHandler = nil
-    }
-
     public var processIdentifier: Int32 { process.processIdentifier }
 
     public var isRunning: Bool { process.isRunning }
@@ -120,30 +115,62 @@ public final class CoreProcess: @unchecked Sendable {
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
-
-        stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let bytes = handle.availableData
-            if bytes.isEmpty {
-                handle.readabilityHandler = nil
-                self?.outputDidClose()
-            } else {
-                self?.received(bytes)
-            }
-        }
-        stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let bytes = handle.availableData
-            if bytes.isEmpty {
-                handle.readabilityHandler = nil
-                self?.errorOutputDidClose()
-            } else {
-                self?.keepStandardError(bytes)
-            }
-        }
         process.terminationHandler = { [weak self] process in
             self?.processDidExit(status: process.terminationStatus)
         }
         try process.run()
         started = true
+
+        Self.readToEnd(stdoutPipe.fileHandleForReading, named: "cc-core stdout") { [weak self] bytes in
+            self?.received(bytes)
+        } atEnd: { [weak self] in
+            self?.outputDidClose()
+        }
+        Self.readToEnd(stderrPipe.fileHandleForReading, named: "cc-core stderr") { [weak self] bytes in
+            self?.keepStandardError(bytes)
+        } atEnd: { [weak self] in
+            self?.errorOutputDidClose()
+        }
+    }
+
+    /// Reads one of the core's outputs to its end, on a thread of its own: each read is
+    /// handed on in order, then the end once.
+    ///
+    /// Not with a readability handler, which reads through a dispatch read source. On
+    /// Linux, libdispatch's epoll backend can free such a source's registration on the
+    /// source's own queue, as it acknowledges the hang-up of a pipe whose writer exited,
+    /// while its manager thread is still handling that hang-up: the manager thread then
+    /// reads freed memory, and the process crashes in `_dispatch_event_loop_drain`, or
+    /// deletes the registration of whatever descriptor now has the old number. Every core
+    /// that exits hangs up both its pipes, and the tests start hundreds.
+    ///
+    /// The thread holds the handle until the read ends, so its descriptor is never closed
+    /// while a read may still use it, and holds nothing else: a core that outlives its
+    /// ``CoreProcess`` is read to its end and its output dropped.
+    private static func readToEnd(
+        _ handle: FileHandle, named name: String,
+        each: @escaping @Sendable (Data) -> Void, atEnd: @escaping @Sendable () -> Void
+    ) {
+        let thread = Thread {
+            withExtendedLifetime(handle) {
+                let descriptor = handle.fileDescriptor
+                var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+                while true {
+                    let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+                    if count > 0 {
+                        each(Data(buffer[..<count]))
+                    } else if count < 0, errno == EINTR {
+                        continue
+                    } else {
+                        // The end of the output, or a read that failed: nothing more comes either way.
+                        break
+                    }
+                }
+            }
+            atEnd()
+        }
+        thread.name = name
+        thread.start()
     }
 
     /// Asks the core who it is, naming this app's protocol, which the core refuses if it
