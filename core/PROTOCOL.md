@@ -451,7 +451,7 @@ a read of it is under way; `last_ok_at` is when the last read that worked ended.
 | --- | --- |
 | `loading` | Not read yet. |
 | `content` | The last read worked. |
-| `not_found` | The board has no such task or plan: a 404 for it. The page holds nothing. |
+| `not_found` | The board has no such task or plan: a 404 for it; or, for any page, the board itself is not at its address (`wrong_board`), with `message` saying so. The page holds nothing. |
 | `unreachable` | The last read met no answer, a 5xx after the retries, or something in front of the board; `message` says which. The page keeps what the last good read found. |
 | `not_paired` | The board no longer accepts this Mac's key, or the core holds none for the board any more. The page holds nothing. |
 | `refused` | The board refused the read (a 4xx, a 426), or answered in a shape this app cannot read; `message` says which. The page keeps what the last good read found. |

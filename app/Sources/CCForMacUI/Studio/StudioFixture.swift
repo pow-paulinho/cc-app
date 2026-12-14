@@ -37,3 +37,25 @@ public enum CCStudioStates {
         StudioFixtures.state(named: name)
     }
 }
+
+/// The Studio's pages in each state the task names, a catalog entry for each kind of page:
+/// a task, the board's access requests, its zones, its plans and a plan, each loading, read,
+/// read with long content, empty, not found, unreachable and not paired any more. Each is the
+/// Studio's window with the page open over its board's room, through the app's own model and
+/// presenters. The data is ``PageFixtures``', which the tests on Linux read too.
+public enum CCStudioPages {
+    /// The screen of each kind of page: the Studio's window, named for the page.
+    public static func screen(_ kind: PageFixtures.Kind) -> CCScreen {
+        CCScreen(id: "studio-\(kind.rawValue)", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
+    }
+
+    /// Every kind of page's entry, in the order the catalog draws them.
+    public static let entries: [CCCatalogEntry] = PageFixtures.Kind.allCases.map { kind in
+        CCCatalogEntry(
+            screen: screen(kind),
+            states: PageFixtures.named(kind).map { entry in
+                CCCatalogState(entry.name) { CCStudioView(model: CCStudioStates.model(entry.state)) }
+            },
+            showsFocus: true)
+    }
+}

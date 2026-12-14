@@ -88,14 +88,28 @@ extension CoreCalling {
 /// reading for a window that closed, or not reading for one that is open. While following,
 /// each round says `reader.follow` first, so that a core started again learns it too.
 ///
+/// While the window shows pages, the poll holds them open in the core, the window's stack of
+/// them, and each round asks for the page shown with the revision it holds, as it does for
+/// a board's view; a page the stack lets go of is closed. The core forgets every page as the
+/// window closes, and the poll opens again what the window shows when it opens.
+///
 /// The core is never asked to do anything else: the poll reads what the core holds,
 /// and only the core reads the board.
 public actor BoardViewPoller {
     public enum Change: Sendable, Equatable {
         /// A board's view, new or changed, with its revision.
         case view(BoardView.Snapshot, revision: String)
+        /// A page, new or changed, with its revision.
+        case page(PageView.Snapshot, revision: String)
         /// The core holds the board no more: it was unpaired.
         case removed(board: String)
+    }
+
+    /// A page the core holds open for the window: its name, and the revision of what the poll
+    /// last published of it.
+    private struct OpenPage {
+        let page: String
+        var revision: String?
     }
 
     /// Every change, in order. One reader: the app's model.
@@ -128,6 +142,15 @@ public actor BoardViewPoller {
     private var polling: Task<Void, Never>?
     /// The last `reader.visible` or `reader.follow` sent, which the next one waits for.
     private var visibleSent: Task<Bool, Never>?
+    /// How many rows of each list each board's view lists, where the room asked for more
+    /// than the core's first 30.
+    private var rows: [String: Int] = [:]
+    /// The pages the window shows, the one on top last.
+    private var shownPages: [PageAddress] = []
+    /// The pages the core holds open for the window.
+    private var openPages: [PageAddress: OpenPage] = [:]
+    /// The last round of the pages, which the next one waits for: one at a time.
+    private var pageWork: Task<Void, Never>?
 
     public init(core: any CoreCalling, interval: Duration = .seconds(2), followInterval: Duration = .seconds(5)) {
         self.core = core
@@ -186,6 +209,21 @@ public actor BoardViewPoller {
         _ = await stopped.value
     }
 
+    /// How many rows of each list a board's view lists: nil for the core's first 30.
+    public func rows(_ rows: Int?, of board: String) {
+        self.rows[board] = rows
+    }
+
+    /// The pages the window shows, the one on top last: the core holds each open, the poll
+    /// reads the one on top at once and at each round after, and a page no longer shown is
+    /// closed. Returns once the core has answered for the one on top.
+    public func show(pages: [PageAddress]) async {
+        guard pages != shownPages else { return }
+        shownPages = pages
+        guard windowOpen else { return }
+        await pagesRound().value
+    }
+
     /// The window came forward: the core reads each board it has not read in the last 20 seconds.
     public func windowCameForward() async {
         guard windowOpen else { return }
@@ -223,6 +261,9 @@ public actor BoardViewPoller {
         let closed = sendVisible(false)
         await polling?.value
         _ = await closed.value
+        // The core let go of every page as it heard the window closed: they open again with it.
+        await pageWork?.value
+        openPages = [:]
         for board in readWaits.keys { endReads(of: board, before: .max) }
         if following, !windowOpen, self.polling == nil { self.polling = Task { await self.run() } }
     }
@@ -282,7 +323,7 @@ public actor BoardViewPoller {
             for board in boards {
                 guard !Task.isCancelled else { return }
                 let again = republish.contains(board)
-                let answer = try await core.boardView(board, holding: again ? nil : revisions[board])
+                let answer = try await core.boardView(board, holding: again ? nil : revisions[board], rows: rows[board])
                 if let view = answer.view, again || answer.revision != revisions[board] {
                     revisions[board] = answer.revision
                     republish.remove(board)
@@ -303,5 +344,66 @@ public actor BoardViewPoller {
         } catch {
             // The next round asks again.
         }
+        if windowOpen, !Task.isCancelled { await pagesRound().value }
+    }
+
+    // MARK: - Pages
+
+    /// A round of the pages, after the one before it: one at a time, so that a page is
+    /// opened once.
+    private func pagesRound() -> Task<Void, Never> {
+        let previous = pageWork
+        let work = Task {
+            await previous?.value
+            await self.readPages()
+        }
+        pageWork = work
+        return work
+    }
+
+    /// Closes the pages the window let go of, opens the one on top if the core does not hold
+    /// it, and publishes it when its revision changed. A page the core no longer holds, as a
+    /// core started again does not, is opened again; one the core answers for with another
+    /// place, a new core's page of the same name, too.
+    private func readPages() async {
+        for (address, open) in openPages where !shownPages.contains(address) {
+            openPages[address] = nil
+            _ = try? await core.closePage(open.page)
+        }
+        guard windowOpen, let top = shownPages.last else { return }
+        for _ in 0..<2 {
+            guard windowOpen, shownPages.last == top else { return }
+            do {
+                let open = try await opened(top)
+                let answer = try await core.pageView(open.page, holding: open.revision)
+                guard let view = answer.view else { return }
+                guard view.board == top.board, view.place == top.place else {
+                    openPages[top] = nil
+                    continue
+                }
+                guard openPages[top]?.page == open.page else { return }
+                openPages[top]?.revision = answer.revision
+                publish.yield(.page(view, revision: answer.revision))
+                return
+            } catch CoreProcess.Failure.refused(let error) where error.code == .unknownPage {
+                openPages[top] = nil
+            } catch {
+                // The next round asks again.
+                return
+            }
+        }
+    }
+
+    /// The core's page for an address, opened if it holds none for the window yet.
+    private func opened(_ address: PageAddress) async throws -> OpenPage {
+        if let open = openPages[address] { return open }
+        let page = try await core.openPage(address.place, on: address.board)
+        let open = OpenPage(page: page, revision: nil)
+        if windowOpen, shownPages.contains(address) {
+            openPages[address] = open
+        } else {
+            _ = try? await core.closePage(page)
+        }
+        return open
     }
 }

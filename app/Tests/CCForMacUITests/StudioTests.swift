@@ -273,12 +273,14 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its four actions, a board's room asked for, or
-/// more of a room's lists.
+/// What one press in the Studio did: one of its four actions, a board's room asked for,
+/// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
     case select(BoardName)
     case showMore(BoardName)
+    /// Back, from a page.
+    case back
 
     var description: String {
         switch self {
@@ -288,6 +290,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board): "show more of \(board)'s room"
+        case .back: "go back"
         }
     }
 }
@@ -332,6 +335,10 @@ final class RecordedStudio: StudioViewModel {
 
     func showMore(of board: BoardName) {
         recorded.presses.append(.showMore(board))
+    }
+
+    func back() {
+        recorded.presses.append(.back)
     }
 }
 

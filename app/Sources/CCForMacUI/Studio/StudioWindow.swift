@@ -6,8 +6,8 @@ import SwiftUI
 /// heard here and only here, once each: it opened, it came forward after being behind,
 /// and it closed. The app hands them on to the board reader, which reads boards only while
 /// the window shows them, one at a time and in the order they came. The window's keys are
-/// here too: ⌘R reads the board shown again, and Return presses the control that has focus,
-/// as Space does, so that a row opens its page.
+/// here too: ⌘R reads the board shown again, ⌘[ and Escape go back from a page, and Return
+/// presses the control that has focus, as Space does, so that a row opens its page.
 ///
 /// ``show()`` is every way in: Open CC, a reopen from Finder or the Dock, a launch with a
 /// board paired, and the end of the onboarding.
@@ -112,13 +112,21 @@ public final class CCStudioWindow {
         deliver(events.closed)
     }
 
-    /// ⌘R reads the board shown again. Return and Enter press the control that has focus, as
+    /// ⌘R reads the board shown again. ⌘[ and Escape go back from a page, to the page under
+    /// it or the room, as Back does. Return and Enter press the control that has focus, as
     /// Space does. ⌘W finds Close in the main menu, which closes the window. Every other key
     /// goes on as it came.
     private func key(_ event: NSEvent) -> NSEvent? {
-        // Caps Lock changes no shortcut: ⌘R and Return work with it on.
+        // Caps Lock changes no shortcut: ⌘R, ⌘[ and Return work with it on.
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
         let letter = event.charactersIgnoringModifiers?.lowercased()
+        let isBack =
+            (modifiers == .command && (letter == "[" || event.keyCode == Self.leftBracketKey))
+            || (modifiers.subtracting([.function]).isEmpty && event.keyCode == Self.escapeKey)
+        if isBack, model.screen.page != nil {
+            if event.type == .keyDown { model.back() }
+            return nil
+        }
         if modifiers == .command, letter == "r" {
             if event.type == .keyDown, let board = model.screen.room?.board {
                 model.actions.readAgain(board)
@@ -137,6 +145,8 @@ public final class CCStudioWindow {
             isARepeat: event.isARepeat, keyCode: Self.spaceKey) ?? event
     }
 
+    static let escapeKey: UInt16 = 53
+    static let leftBracketKey: UInt16 = 33
     static let returnKey: UInt16 = 36
     static let enterKey: UInt16 = 76
     static let spaceKey: UInt16 = 49

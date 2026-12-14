@@ -37,7 +37,7 @@ var targets: [Target] = [
     // link test runs every presenter over it on Linux.
     .target(name: "CCFixtures", dependencies: ["CCStudioModel", "CCBoardView"]),
     .testTarget(name: "CCStudioModelTests", dependencies: ["CCStudioModel", "CCBoardView", "CCFixtures"]),
-    .target(name: "CCPairing", dependencies: ["CCCoreLink", "CCStudioModel"]),
+    .target(name: "CCPairing", dependencies: ["CCCoreLink", "CCStudioModel", "CCBoardView"]),
     .testTarget(name: "CCPairingTests", dependencies: ["CCPairing", "CCStudioModel", "CCCoreLink"]),
 ]
 
@@ -52,7 +52,9 @@ targets.append(.target(name: "CCForMacUI", dependencies: ["CCDesign", "CCTokens"
 targets.append(
     .testTarget(
         name: "CCForMacUITests",
-        dependencies: ["CCForMacUI", "CCDesign", "CCTokens", "CCStudioModel", "CCPairing", "CCCoreLink"]))
+        dependencies: [
+            "CCForMacUI", "CCDesign", "CCTokens", "CCStudioModel", "CCPairing", "CCCoreLink", "CCBoardView", "CCFixtures",
+        ]))
 targets.append(
     .executableTarget(
         name: "CCForMac", dependencies: ["CCCoreLink", "CCDesign", "CCForMacUI", "CCStudioModel", "CCPairing"]))

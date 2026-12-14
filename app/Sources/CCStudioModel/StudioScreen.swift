@@ -8,6 +8,9 @@ public struct StudioScreen: Equatable, Sendable {
     public let boards: [BoardRow]
     /// The room of the board shown, while a board is paired.
     public let room: Room?
+    /// The page open over the room, which the window shows in its place: a task, the
+    /// board's access requests, its zones, its plans or a plan.
+    public let page: PageScreen?
     /// What the window shows while no board is paired.
     public let empty: EmptyRoom?
     public let thisMac: ThisMacCard

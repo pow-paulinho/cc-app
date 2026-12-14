@@ -449,6 +449,16 @@ describe("a page's states", () => {
     expect(t.reads().map((r) => r.path.slice(PREFIX.length)).sort()).toEqual(["plans/P-404", "tasks/CC-404"]);
   });
 
+  test("not found: any page of a board that is not at its address any more, with the board's words", async () => {
+    const t = setup();
+    await t.pair();
+    t.stub.next(`${PREFIX}zones`, { status: 404, body: { error: "No such board." } });
+    const zones = await t.open({ kind: "zones" });
+    await t.clock.advance(0);
+    expect(await t.page(zones)).toMatchObject({ state: "not_found", message: `${BOARD}: No such board.` });
+    expect((await t.page(zones)).zones).toBeUndefined();
+  });
+
   test("unreachable, with what the last good read found and when", async () => {
     const t = setup();
     fullTask(t);

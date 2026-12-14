@@ -159,10 +159,11 @@ jobs:
           fi
           cat refusal.log
           grep -q "PlusJakartaSans-Light does not resolve after registering the fonts in" refusal.log
+      # The Studio's pages (CC-21) add five entries of seven states each to what it draws.
       - name: Draw every catalog entry and state, light and dark, at the minimum size and 1440x960, into screens/
         if: ${{ !cancelled() }}
         shell: bash
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           echo "Renders start at $(date -u +%H:%M:%S)."
           "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
@@ -272,10 +273,10 @@ jobs:
       # The pictures above show no focus: keyboard navigation was off. These do, with it on:
       # the Studio, the pairing view and the onboarding as each opens, and after each Tab, round
       # their controls, each stop drawing the design system's focus outline (CC-20).
-      - name: Draw the Studio, the pairing view and the onboarding with keyboard focus, light and dark, into screens/focus/
+      - name: Draw the Studio, its pages, the pairing view and the onboarding with keyboard focus, light and dark, into screens/focus/
         if: ${{ !cancelled() }}
         shell: bash
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           "$(swift build --package-path app --show-bin-path)/RenderScreens" --focus screens/focus
           ls -l screens/focus
@@ -293,7 +294,7 @@ jobs:
       - name: Test CCForMacUI's windows, keys and pictures
         if: ${{ !cancelled() }}
         shell: bash
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           # The pairing view's, the Studio's and the onboarding's Tab tests fail, rather than
           # skip, if keyboard navigation is off. The Studio's ⌘W test checks that the real core

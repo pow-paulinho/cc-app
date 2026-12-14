@@ -25,6 +25,8 @@ struct WindowKeys {
         case w
         /// The R key: with Command, the Studio reads its board again.
         case r
+        /// The [ key: with Command, the Studio goes back from a page.
+        case leftBracket
 
         var code: UInt16 {
             switch self {
@@ -35,6 +37,7 @@ struct WindowKeys {
             case .v: 9
             case .w: 13
             case .r: 15
+            case .leftBracket: 33
             }
         }
 
@@ -47,6 +50,7 @@ struct WindowKeys {
             case .v: "v"
             case .w: "w"
             case .r: "r"
+            case .leftBracket: "["
             }
         }
     }

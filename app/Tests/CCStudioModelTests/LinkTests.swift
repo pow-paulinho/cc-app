@@ -4,8 +4,8 @@ import CCStudioModel
 import Foundation
 import Testing
 
-/// Every link the presenters make (CC-21, criterion 1). Each presenter runs over every
-/// state the catalog draws, and every value it returns is walked to its leaves: each
+/// Every link the presenters make (CC-21, criterion 1). Each presenter, the pages' among
+/// them, runs over every state the catalog draws, and every value it returns is walked to its leaves: each
 /// ``Place`` found is collected, and nothing else may lead anywhere. A place opens a page
 /// inside the app, or it is a ``ConsoleLink`` of one of the three named kinds, the things
 /// that write: deciding, pairing's Connect a machine, and New task. A URL anywhere in a
@@ -34,6 +34,17 @@ import Testing
             }
         }
 
+        // The pages: every kind in every state, and each again with the core stopped.
+        for (name, state) in PageFixtures.all {
+            var stopped = state
+            stopped.coreChanged(.stopped)
+            for (shown, label) in [(state, ""), (stopped, ", the core stopped")] {
+                let screen = StudioPresenter.screen(shown, appearance: .system, context: context)
+                #expect(screen.page != nil, "page \(name) shows no page")
+                found.walk(screen, from: "page, \(name)\(label)")
+            }
+        }
+
         // The menu: every state, every board paired.
         for (name, state) in StudioFixtures.named {
             found.walk(MenuPresenter.screen(state, keyed: state.boards, context: context), from: "menu, \(name)")
@@ -48,7 +59,7 @@ import Testing
         }
 
         // Each presenter yielded places: a presenter the test did not reach would yield none.
-        for source in ["Studio", "menu", "pairing"] {
+        for source in ["Studio", "page", "menu", "pairing"] {
             #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
         }
         #expect(found.places.count > 100, "only \(found.places.count) places")
@@ -76,7 +87,7 @@ import Testing
             #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
-        for kind in ["room", "task", "requests", "zones", "plans", "console newTask", "console connectMachine"] {
+        for kind in ["room", "task", "requests", "zones", "plans", "plan", "console decide", "console newTask", "console connectMachine"] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
     }

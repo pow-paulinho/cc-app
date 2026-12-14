@@ -38,7 +38,8 @@ public struct CCStudioView: View {
             CCStudioContent(
                 screen: observer.model.screen, actions: observer.model.actions,
                 select: { board in observer.model.select(board) },
-                showMore: { board in observer.model.showMore(of: board) })
+                showMore: { board in observer.model.showMore(of: board) },
+                back: { observer.model.back() })
         }
     }
 }
@@ -77,16 +78,18 @@ public struct CCStudioContent: View {
     let actions: StudioActions
     let select: @MainActor (BoardName) -> Void
     let showMore: @MainActor (BoardName) -> Void
+    let back: @MainActor () -> Void
     @FocusState private var focusedBoard: BoardName?
 
     public init(
         screen: StudioScreen, actions: StudioActions, select: @escaping @MainActor (BoardName) -> Void,
-        showMore: @escaping @MainActor (BoardName) -> Void = { _ in }
+        showMore: @escaping @MainActor (BoardName) -> Void = { _ in }, back: @escaping @MainActor () -> Void = {}
     ) {
         self.screen = screen
         self.actions = actions
         self.select = select
         self.showMore = showMore
+        self.back = back
     }
 
     public var body: some View {
@@ -98,8 +101,9 @@ public struct CCStudioContent: View {
         .foregroundStyle(CCColor.textPrimary)
         .font(CCTextStyle.body.font)
         .background(CCColor.canvas)
-        .defaultFocus($focusedBoard, screen.boards.first?.board)
-        .onAppear { focusedBoard = screen.boards.first?.board }
+        .defaultFocus($focusedBoard, screen.page == nil ? screen.boards.first?.board : nil)
+        // A window that opens on a page gives focus to its title, as the page does.
+        .onAppear { if screen.page == nil { focusedBoard = screen.boards.first?.board } }
     }
 
     /// The canvas, with no background of its own: the logo, the boards, and at its foot the
@@ -144,11 +148,14 @@ public struct CCStudioContent: View {
         .padding(CCSpace.space3)
     }
 
-    /// The room, or what the window says while no board is paired, on the inset panel.
+    /// The page open over the room, the room, or what the window says while no board is
+/// paired, on the inset panel.
     private var panel: some View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
         return Group {
-            if let room = screen.room {
+            if let page = screen.page {
+                StudioPage(page: page, actions: actions, back: back)
+            } else if let room = screen.room {
                 StudioRoom(room: room, actions: actions, showMore: showMore)
             } else if let empty = screen.empty {
                 StudioEmptyRoom(empty: empty) { actions.showPairing() }

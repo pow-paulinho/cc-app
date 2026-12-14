@@ -1,0 +1,270 @@
+import CCBoardView
+import CCFixtures
+import CCStudioModel
+import Foundation
+import Testing
+
+/// The Studio's pages: the stack a person opens them on, and what each says in each state.
+@Suite @MainActor struct PageStackTests {
+    let room = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: StudioFixtures.ccApp)
+    let app = StudioFixtures.ccApp
+    let other = StudioFixtures.commitcycle
+
+    @Test func aPageOpensOverItsBoardsRoomAndBackShowsWhatWasUnderIt() {
+        var state = room
+        #expect(state.page == nil && state.openPages.isEmpty)
+        state.open(.plan(app, "P-1"))
+        state.open(.task(app, "CC-14"))
+        #expect(state.page == .task(app, "CC-14"))
+        #expect(state.openPages.map(\.description) == ["pow/cc-app plan P-1", "pow/cc-app task CC-14"])
+        state.back()
+        #expect(state.page == .plan(app, "P-1"))
+        state.back()
+        #expect(state.page == nil && state.shown == app)
+        // Back with no page does nothing.
+        state.back()
+        #expect(state.page == nil && state.shown == app)
+    }
+
+    @Test func aPageAlreadyOpenClosesThePagesOverItAndAnotherBoardsPageStartsAgain() {
+        var state = room
+        state.open(.plans(app))
+        state.open(.plan(app, "P-1"))
+        state.open(.task(app, "CC-14"))
+        state.open(.plans(app))
+        #expect(state.stack == [.plans(app)])
+        state.open(.requests(other))
+        #expect(state.shown == other && state.stack == [.requests(other)])
+        // A room shows its board with no page over it.
+        state.open(.task(other, "CC-1431"))
+        state.open(.room(other))
+        #expect(state.page == nil && state.stack.isEmpty && state.shown == other)
+        // A board pressed in the sidebar shows its room.
+        state.open(.zones(other))
+        state.select(other)
+        #expect(state.page == nil)
+        // The console is not a place in the window.
+        state.open(.console(.newTask(app)))
+        #expect(state.page == nil && state.shown == other)
+    }
+
+    @Test func theStackHoldsEightPagesAndLetsGoOfTheFirstOpened() {
+        var state = room
+        for index in 1...10 {
+            state.open(.task(app, "CC-\(index)"))
+        }
+        #expect(state.stack.count == StudioState.stackAtMost)
+        #expect(state.stack.first == .task(app, "CC-3") && state.stack.last == .task(app, "CC-10"))
+    }
+
+    @Test func whatTheCoreReadIsKeptOnlyWhileThePageIsOpenAndAReopenedPageKeepsItUntilItsReadSettles() throws {
+        var state = room
+        let task = Place.task(app, "CC-14")
+        let address = try #require(task.page)
+        state.open(task)
+        var read = PageView.Snapshot(page: "page-1", board: address.board, place: address.place, state: .content, lastOkAt: StudioFixtures.iso(-5))
+        read.task = PageFixtures.task()
+        state.receive(read)
+        #expect(state.read(task)?.task?.title == read.task?.title)
+        // A page nobody holds open is not kept.
+        state.receive(PageView.Snapshot(page: "page-2", board: address.board, place: .zones, state: .content, zones: .init(rows: [])))
+        #expect(state.pages.count == 1)
+        // The core opened the page again: it says loading, and what was read stays, being read again.
+        state.receive(PageView.Snapshot(page: "page-7", board: address.board, place: address.place, state: .loading))
+        #expect(state.read(task)?.task == read.task && state.read(task)?.updating == true)
+        // Closed: forgotten.
+        state.back()
+        #expect(state.pages.isEmpty)
+    }
+
+    @Test func theModelOpensAndGoesBackAndTheScreenShowsThePageInPlaceOfTheRoom() {
+        let model = StudioFixtures.model(room)
+        model.open(.zones(other))
+        #expect(model.screen.page?.title == "Zone map")
+        #expect(model.screen.page?.back.voiceOver == "Back to pow/commitcycle")
+        model.open(.plans(other))
+        #expect(model.screen.page?.back.voiceOver == "Back to Zone map")
+        model.back()
+        model.back()
+        #expect(model.screen.page == nil && model.screen.room?.board == other)
+    }
+}
+
+@Suite @MainActor struct PagePresenterTests {
+    static let context = StudioFixtures.model(StudioState()).context
+
+    func screen(_ kind: PageFixtures.Kind, _ name: String) throws -> PageScreen {
+        let state = PageFixtures.state(kind, name)
+        return try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page)
+    }
+
+    @Test func everyPageIsDrawnInEveryStateAndEachStateSaysWhatItIs() throws {
+        for kind in PageFixtures.Kind.allCases {
+            #expect(PageFixtures.named(kind).map(\.name) == PageFixtures.stateNames)
+            let loading = try screen(kind, "loading")
+            #expect(loading.loading?.isBusy == true && loading.sections.isEmpty && loading.lastRead == "Updating…", "\(kind)")
+            let content = try screen(kind, "content")
+            #expect(content.loading == nil && content.notice == nil && content.empty == nil && !content.sections.isEmpty, "\(kind)")
+            #expect(content.lastRead == "Updated 9\(StudioPresenter.noBreak)s ago", "\(kind)")
+            let long = try screen(kind, "long")
+            #expect(long.sections.count >= content.sections.count, "\(kind)")
+            let empty = try screen(kind, "empty")
+            #expect(empty.loading == nil && empty.notice == nil, "\(kind)")
+            let notFound = try screen(kind, "not-found")
+            #expect(notFound.empty != nil && notFound.sections.isEmpty && notFound.loading == nil, "\(kind)")
+            let unreachable = try screen(kind, "unreachable")
+            #expect(unreachable.notice?.tone == .warning && unreachable.notice?.button?.label == "Retry", "\(kind)")
+            #expect(unreachable.notice?.text.contains("Showing the last good read, from 4\(StudioPresenter.noBreak)min ago.") == true, "\(kind)")
+            #expect(unreachable.sections == content.sections, "\(kind): an unreachable page keeps what was read")
+            let notPaired = try screen(kind, "not-paired")
+            #expect(notPaired.notice?.tone == .danger && notPaired.notice?.button?.label == "Pair again", "\(kind)")
+            #expect(notPaired.sections.isEmpty && notPaired.chips.isEmpty && notPaired.console == nil && notPaired.loading == nil, "\(kind)")
+        }
+    }
+
+    @Test func aTaskPageShowsTheSpecTheChecksTheGrantTheFilesTheNoteAndTheHistory() throws {
+        let page = try screen(.task, "content")
+        #expect(page.eyebrow == "CC-14 · Task")
+        #expect(page.title == "The Studio window: a room for each paired board, read-only")
+        #expect(page.voiceOver == "CC-14 · Task. The Studio window: a room for each paired board, read-only")
+        #expect(page.chips.map(\.text) == ["In Progress", "High priority", "swiftui", "design-system"])
+        #expect(page.sections.map(\.title) == ["Details", "Goal", "Non-goals", "Criteria", "Grant and zones", "Files touched", "Last reply", "Pull requests", "History"])
+        let details = try #require(page.sections.first)
+        guard case .facts(let facts) = details.blocks.first else { Issue.record("no facts"); return }
+        #expect(facts.first == PageFact(label: "Plan", value: "P-1 #10", place: .plan(StudioFixtures.ccApp, "P-1"), voiceOver: "Plan: P-1 #10. Opens the plan"))
+        let criteria = try #require(page.sections.first { $0.id == "criteria" })
+        #expect(criteria.count == "2 of 3 checked")
+        guard case .rows(let checks) = criteria.blocks.first else { Issue.record("no criteria"); return }
+        #expect(checks.map(\.mark) == [.checked, .checked, .open])
+        #expect(checks[0].lines == ["Checked by owner@example.com · 3\(StudioPresenter.noBreak)h ago", "Hand-in: RenderScreens draws 14 states at both sizes."])
+        #expect(checks[2].voiceOver.hasPrefix("Criterion 3 of 3, not checked yet: "))
+        let grant = try #require(page.sections.first { $0.id == "grant" })
+        #expect(grant.blocks.first == .facts([PageFact(label: "Grant", value: "2h 40m left")]))
+        // The console's one button: renew, while the task is under way, and it says where it goes.
+        #expect(page.console?.place == .console(.decide(StudioFixtures.ccApp, .task("CC-14"))))
+        #expect(page.console?.hint == "Opens dash.commitcycle.com in your browser")
+        #expect(page.console?.voiceOver == "Decide in the console, to renew the grant. Opens dash.commitcycle.com in your browser")
+        let history = try #require(page.sections.last)
+        guard case .rows(let events) = history.blocks.first else { Issue.record("no history"); return }
+        #expect(events.first?.title == "mutation · Edit")
+        #expect(events.first?.lines == ["app/Sources/CCForMacUI/Studio/StudioView.swift", "agent · 20\(StudioPresenter.noBreak)min ago"])
+    }
+
+    @Test func aLongTaskSaysWhatItLeavesOutAndAHandInIsShownByItsHeadings() throws {
+        let page = try screen(.task, "long")
+        #expect(page.chips.last?.text == "+3")
+        #expect(page.console?.voiceOver.contains("close or send back") == true)
+        let note = try #require(page.sections.first { $0.id == "note" })
+        #expect(note.title == "Hand-in")
+        let headings = note.blocks.compactMap { block -> String? in
+            if case .subheading(let text) = block { return text }
+            return nil
+        }
+        #expect(headings == ["Done", "Beyond the ask", "Different from the ask", "Verification", "Review against the ask", "Merge danger"])
+        #expect(note.blocks.contains(.more("8 more not listed here")))
+        let files = try #require(page.sections.first { $0.id == "files" })
+        #expect(files.count == "140" && files.blocks.last == .more("40 more files not listed here"))
+        let history = try #require(page.sections.last)
+        #expect(history.blocks.last == .more("The newest 25 events: the board holds older ones."))
+    }
+
+    @Test func anEmptyTaskSaysWhatItHasNotAndHasNoConsoleButton() throws {
+        let page = try screen(.task, "empty")
+        #expect(page.chips.map(\.text) == ["Triage"])
+        #expect(page.console == nil)
+        let empties = page.sections.flatMap(\.blocks).compactMap { block -> String? in
+            if case .empty(let text) = block { return text }
+            return nil
+        }
+        #expect(empties == [
+            "No details yet.", "The task has no goal written yet.", "The task has no criteria yet.", "The task declared no zones.",
+            "The task has touched no files yet.", "No hand-in yet.", "Nothing has happened to the task yet.",
+        ])
+    }
+
+    @Test func notFoundNamesTheTaskOrThePlanOrSaysTheBoardIsNotAtItsAddress() throws {
+        #expect(try screen(.task, "not-found").empty?.title == "No task CC-404 on pow/cc-app")
+        #expect(try screen(.task, "not-found").title == "CC-404")
+        #expect(try screen(.plan, "not-found").empty?.title == "No plan P-404 on pow/cc-app")
+        let zones = try screen(.zones, "not-found")
+        #expect(zones.empty?.title == "pow/commitcycle is not at its address")
+        #expect(zones.empty?.text == "pow/commitcycle: No such board. If the board was renamed, pair it again under its new name.")
+    }
+
+    @Test func eachPendingRequestCarriesDecideInTheConsoleAndOpensItsTask() throws {
+        let page = try screen(.requests, "content")
+        #expect(page.sections.map(\.title) == ["Waiting on a decision", "Decided"])
+        guard case .rows(let pending) = page.sections[0].blocks.first, case .rows(let decided) = page.sections[1].blocks.first else {
+            Issue.record("no rows")
+            return
+        }
+        #expect(pending.map(\.title) == ["CC-1431 asks to write in Database schema", "CC-1428 asks to write in Shared contracts"])
+        #expect(pending[0].place == .task(StudioFixtures.commitcycle, "CC-1431"))
+        #expect(pending[0].console?.place == .console(.decide(StudioFixtures.commitcycle, .request("REQ-88"))))
+        #expect(pending[0].console?.voiceOver == "Decide in the console, to approve or deny. Opens dash.commitcycle.com in your browser")
+        #expect(pending[0].lines.contains("Reason: The drawer reads the zone's risk from a new column."))
+        #expect(decided.allSatisfy { $0.console == nil })
+        #expect(decided.map(\.chip?.text) == ["Approved", "Denied"])
+        #expect(decided[0].lines.last == "Approved by owner@example.com · 5\(StudioPresenter.noBreak)h ago")
+        #expect(try screen(.requests, "empty").empty?.title == "No access requests")
+    }
+
+    @Test func theZoneMapShowsEachZonesOwnerPolicyAndPaths() throws {
+        let page = try screen(.zones, "content")
+        guard case .rows(let zones) = page.sections.first?.blocks.first else {
+            Issue.record("no zones")
+            return
+        }
+        #expect(zones.map(\.title) == ["Database schema", "Shared contracts", "Enforcement layers", "Brand and design system"])
+        #expect(zones[0].lines == ["Owner: owner@example.com", "By default: closed unless granted"])
+        #expect(zones[0].code == ["apps/api/migrations/**", "apps/api/src/db/schema/**"])
+        #expect(zones[0].chip?.text == "High risk" && zones[0].place == nil)
+        #expect(try screen(.zones, "empty").empty?.title == "No zones agreed yet")
+    }
+
+    @Test func thePlansOpenTheirPagesAndAPlansItemsOpenTheirTasks() throws {
+        let plans = try screen(.plans, "content")
+        guard case .rows(let rows) = plans.sections.first?.blocks.first else {
+            Issue.record("no plans")
+            return
+        }
+        #expect(rows.map(\.place) == ["P-3", "P-4", "P-1", "P-2"].map { .plan(StudioFixtures.commitcycle, $0) })
+        #expect(rows.map(\.chip?.text) == ["Active", "Draft", "Closed · Achieved", "Closed · Abandoned"])
+        #expect(rows[0].lines == ["Phase 2 · The drawer", "2 of 9 items proved · 2 In Progress · 1 In Review"])
+
+        let plan = try screen(.plan, "content")
+        #expect(plan.eyebrow == "P-1 · Plan" && plan.chips.map(\.text) == ["Active"])
+        #expect(plan.sections.map(\.title) == ["Details", "Goal", "Phase 1 · The reader", "Phase 2 · The Studio", "Tasks on no item"])
+        #expect(plan.sections[2].chip?.text == "Complete" && plan.sections[3].chip?.text == "Current")
+        guard case .rows(let items) = plan.sections[3].blocks.last else {
+            Issue.record("no items")
+            return
+        }
+        #expect(items.map(\.eyebrow) == ["#10", "CC-14", "#11", "CC-15", "CC-9", "#12"])
+        #expect(items.map(\.isIndented) == [false, true, false, true, true, false])
+        #expect(items.filter { $0.place != nil }.map(\.place) == ["CC-14", "CC-15", "CC-9"].map { .task(StudioFixtures.ccApp, $0) })
+        #expect(items[4].lines == ["Earlier task"])
+        let empty = try screen(.plan, "empty")
+        #expect(empty.sections.map(\.title) == ["Details", "Phases"])
+    }
+
+    @Test func theCoreStoppedOrStartingSaysSoAndKeepsWhatWasRead() throws {
+        var state = PageFixtures.state(.task, "content")
+        state.coreChanged(.stopped)
+        let stopped = try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page)
+        #expect(stopped.notice?.text == "Not updating while the core is stopped. This page is from the last read, 9\(StudioPresenter.noBreak)s ago. Quit CC and open it again to start the core.")
+        #expect(!stopped.sections.isEmpty && stopped.lastRead == "Updated 9\(StudioPresenter.noBreak)s ago")
+        var loading = PageFixtures.state(.task, "loading")
+        loading.coreChanged(.stopped)
+        let nothing = try #require(StudioPresenter.screen(loading, appearance: .system, context: Self.context).page)
+        #expect(nothing.loading?.text == "Nothing has been read of CC-14 yet." && nothing.loading?.isBusy == false)
+        #expect(nothing.notice?.text == "The core stopped before it read this page. Quit CC and open it again to start the core.")
+    }
+
+    @Test func aBoardWhoseKeyStoppedWorkingShowsNothingOfItsPagesWhateverThePageSays() throws {
+        var state = PageFixtures.state(.task, "content")
+        state.receive(BoardView.Snapshot(board: StudioFixtures.ccApp.description, status: .notPaired))
+        let page = try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page)
+        #expect(page.notice?.button?.label == "Pair again" && page.sections.isEmpty && page.title == "CC-14")
+    }
+}

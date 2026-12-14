@@ -1,0 +1,497 @@
+import CCDesign
+import CCStudioModel
+import CCTokens
+import SwiftUI
+
+/// A page of the Studio, in the room's place on the panel: a task, the board's access
+/// requests, its zones, its plans or a plan, read-only. The top bar holds Back, the page's
+/// last read and, on a task in review or under way, Decide in the console with the line that
+/// says it opens the browser; under it the page's eyebrow, its title, its chips, its line
+/// about its state, and its parts.
+///
+/// Focus lands on the title as the page opens, and again as another page takes its place:
+/// the title is the page's first heading, which VoiceOver reads with its eyebrow, and the
+/// first stop Tab reaches in the page after the top bar's. Every part's title is a heading
+/// too. Each row that opens a page, each fact that does, and each console button is a control
+/// Tab reaches in reading order, with the design system's focus outline. ⌘[ and Escape go
+/// back, as Back does (``CCStudioWindow``).
+struct StudioPage: View {
+    let page: PageScreen
+    let actions: StudioActions
+    let back: @MainActor () -> Void
+    @FocusState private var titleFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            Rectangle().fill(CCColor.border).frame(height: 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: CCSpace.space6) {
+                    header
+                    if let notice = page.notice {
+                        StudioNotice(notice: notice, actions: actions)
+                    }
+                    if let loading = page.loading {
+                        HStack(spacing: CCSpace.space2) {
+                            if loading.isBusy {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(loading.text).ccTextStyle(.body, color: CCColor.textSecondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    if let empty = page.empty {
+                        StudioPageEmpty(empty: empty, icon: empty.isNotFound ? .search01 : .inbox)
+                    }
+                    ForEach(page.sections) { section in
+                        StudioPageSection(section: section, actions: actions)
+                    }
+                }
+                .padding(CCSpace.space6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // Tab takes focus to rows below the fold: the page scrolls to show where it went.
+            .ccScrollsToFocus()
+        }
+        .onAppear { titleFocused = true }
+        .onChange(of: page.place) { _ in titleFocused = true }
+    }
+
+    /// Back, the page's last read, and the console's button when the page has one.
+    private var topBar: some View {
+        HStack(spacing: CCSpace.space3) {
+            Button {
+                back()
+            } label: {
+                HStack(spacing: CCSpace.space2) {
+                    CCIconView(.arrowLeft01).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                    Text(page.back.text)
+                }
+            }
+            .buttonStyle(.cc(.ghost))
+            .fixedSize()
+            .help(page.back.voiceOver)
+            .accessibilityLabel(page.back.voiceOver)
+            Text(page.lastRead)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .lineLimit(1)
+                .fixedSize()
+            Spacer(minLength: CCSpace.space4)
+            if let console = page.console {
+                StudioConsoleButton(link: console, actions: actions)
+            }
+        }
+        .padding(.horizontal, CCSpace.space6)
+        .frame(height: CCStudioPage.topBarHeight)
+    }
+
+    /// The eyebrow, the title, which takes focus as the page opens, and the chips.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space2) {
+            Text(page.eyebrow)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .accessibilityHidden(true)
+            Text(page.title)
+                .ccTextStyle(.h3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
+                .focusable()
+                .focused($titleFocused)
+                .ccFocusRing(cornerRadius: CCRadius.radiusSm, isFocused: titleFocused)
+                .accessibilityLabel(page.voiceOver)
+                .accessibilityAddTraits(.isHeader)
+            if !page.chips.isEmpty {
+                StudioFlow(spacing: CCSpace.space2) {
+                    ForEach(page.chips) { chip in
+                        StudioChip(chip: chip)
+                    }
+                }
+                .padding(.top, CCSpace.space1)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// A console button, with the line before it that says it opens the browser: whole where
+/// it fits, shorter where it does not, and gone at the narrowest, where the button's own
+/// words still say it goes to the console.
+struct StudioConsoleButton: View {
+    let link: LinkRow
+    let actions: StudioActions
+    var size: CCButtonStyle.Size = .regular
+
+    var body: some View {
+        HStack(spacing: CCSpace.space3) {
+            if let hint = link.hint {
+                ViewThatFits(in: .horizontal) {
+                    Text(hint).fixedSize()
+                    Text(ConsoleLink.opensShort).fixedSize()
+                    EmptyView()
+                }
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .lineLimit(1)
+                .accessibilityHidden(true)
+            }
+            Button {
+                actions.open(link.place)
+            } label: {
+                HStack(spacing: CCSpace.space2) {
+                    CCIconView(.link01).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                    Text(link.text)
+                }
+            }
+            .buttonStyle(.cc(.outline, size: size))
+            .fixedSize()
+            .accessibilityLabel(link.voiceOver)
+        }
+    }
+}
+
+/// A part of a page: its title, how many and its state, over a card of what it holds.
+struct StudioPageSection: View {
+    let section: PageSection
+    let actions: StudioActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space3) {
+            HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
+                Text(section.title)
+                    .ccTextStyle(.h4)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let count = section.count {
+                    Text(count)
+                        .ccTextStyle(.small, color: CCColor.textSecondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, CCSpace.space2)
+                        .background(CCColor.bgElev3, in: Capsule())
+                }
+                if let chip = section.chip {
+                    StudioChip(chip: chip)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            StudioCard {
+                ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
+                    StudioPageBlock(block: block, isFirst: index == 0, actions: actions)
+                }
+            }
+        }
+    }
+}
+
+/// What a part of a page holds, one block of it.
+struct StudioPageBlock: View {
+    let block: PageBlock
+    let isFirst: Bool
+    let actions: StudioActions
+
+    var body: some View {
+        switch block {
+        case .text(let text):
+            Text(text)
+                .ccTextStyle(.body, color: CCColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
+                .padding(.horizontal, CCSpace.space4)
+                .padding(.vertical, CCSpace.space3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .facts(let facts):
+            StudioFacts(facts: facts, actions: actions)
+        case .subheading(let text):
+            Text(text)
+                .ccTextStyle(.micro, color: CCColor.textSecondary)
+                .padding(.horizontal, CCSpace.space4)
+                .padding(.top, isFirst ? CCSpace.space3 : CCSpace.space5)
+                .padding(.bottom, CCSpace.space1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+        case .rows(let rows):
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                StudioPageRow(row: row, isFirst: index == 0, actions: actions)
+            }
+        case .empty(let text):
+            StudioEmptyLine(text: text)
+        case .more(let text):
+            Text(text)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, CCSpace.space4)
+                .padding(.vertical, CCSpace.space2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Labels and their values, two columns; a value that opens a page is a link.
+struct StudioFacts: View {
+    let facts: [PageFact]
+    let actions: StudioActions
+
+    var body: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: CCSpace.space4, verticalSpacing: CCSpace.space2) {
+            ForEach(facts) { fact in
+                GridRow {
+                    Text(fact.label)
+                        .ccTextStyle(.small, color: CCColor.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                    if let place = fact.place {
+                        Button {
+                            actions.open(place)
+                        } label: {
+                            HStack(spacing: CCSpace.space1) {
+                                Text(fact.value)
+                                CCIconView(.arrowRight01).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                            }
+                            .ccTextStyle(.body, color: CCColor.primaryText)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .ccFocusRing(cornerRadius: CCRadius.radiusSm)
+                        .accessibilityLabel(fact.voiceOver)
+                    } else {
+                        Text(fact.value)
+                            .ccTextStyle(.body, color: CCColor.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityLabel(fact.voiceOver)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, CCSpace.space4)
+        .padding(.vertical, CCSpace.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A row of a page's list: its mark, eyebrow, title, lines and paths, and its state. A row
+/// that opens a page is a button, with the arrow the room's rows carry; a pending request
+/// carries Decide in the console under it, with its line.
+struct StudioPageRow: View {
+    let row: PageRow
+    let isFirst: Bool
+    let actions: StudioActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let place = row.place {
+                Button {
+                    actions.open(place)
+                } label: {
+                    content(opens: true)
+                }
+                .buttonStyle(StudioRowStyle())
+                .accessibilityLabel(row.voiceOver)
+                .ccFocusRing(cornerRadius: CCRadius.radiusMd)
+            } else {
+                content(opens: false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.voiceOver)
+            }
+            if let console = row.console {
+                StudioConsoleButton(link: console, actions: actions, size: .small)
+                    .padding(.horizontal, CCSpace.space4)
+                    .padding(.bottom, CCSpace.space3)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .padding(.leading, row.isIndented ? CCSpace.space8 : 0)
+        .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
+    }
+
+    private func content(opens: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: CCSpace.space3) {
+            if let mark = row.mark {
+                StudioMark(mark: mark)
+            }
+            VStack(alignment: .leading, spacing: CCSpace.space1) {
+                if let eyebrow = row.eyebrow {
+                    Text(eyebrow).ccTextStyle(.small, color: CCColor.textSecondary).lineLimit(1)
+                }
+                Text(row.title)
+                    .ccTextStyle(.body, color: CCColor.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(row.lines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .ccTextStyle(.small, color: CCColor.textSecondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(Array(row.code.enumerated()), id: \.offset) { _, path in
+                    Text(path)
+                        .ccTextStyle(.mono, color: CCColor.textSecondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let chip = row.chip {
+                StudioChip(chip: chip)
+            }
+            if opens {
+                CCIconView(.arrowRight01)
+                    .frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                    .foregroundStyle(CCColor.textTertiary)
+            }
+        }
+        .padding(.horizontal, CCSpace.space4)
+        .padding(.vertical, CCSpace.space3)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A criterion's mark: the check in success where a person checked it, an empty ring where
+/// nobody has yet. The row's line says which in words.
+struct StudioMark: View {
+    let mark: PageMark
+
+    var body: some View {
+        Group {
+            switch mark {
+            case .checked:
+                CCIconView(.checkmarkCircle02).foregroundStyle(CCColor.success)
+            case .open:
+                // A ring as wide as the icons' strokes, inside the icon's square as theirs are.
+                Circle()
+                    .strokeBorder(CCColor.textSecondary, lineWidth: CCFocusRing.width)
+                    .padding(CCFocusRing.width)
+            }
+        }
+        .frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - CCSpace.space1 }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A short label in a soft capsule of its tone: a state, a priority, a topic.
+struct StudioChip: View {
+    let chip: Chip
+
+    var body: some View {
+        Text(chip.text)
+            .ccTextStyle(.small, color: chip.tone.text)
+            .lineLimit(1)
+            .padding(.horizontal, CCSpace.space2)
+            .background(chip.tone.ground, in: Capsule())
+            .fixedSize()
+            .accessibilityLabel(chip.voiceOver)
+    }
+}
+
+extension PageTone {
+    /// The chip's words.
+    var text: Color {
+        switch self {
+        case .primary: CCColor.primaryText
+        case .success: CCColor.success
+        case .warning: CCColor.warning
+        case .danger: CCColor.danger
+        case .info: CCColor.info
+        case .neutral: CCColor.textSecondary
+        }
+    }
+
+    /// The chip's ground.
+    var ground: Color {
+        switch self {
+        case .primary: CCColor.primarySoft
+        case .success: CCColor.successSoft
+        case .warning: CCColor.warningSoft
+        case .danger: CCColor.dangerSoft
+        case .info: CCColor.infoSoft
+        case .neutral: CCColor.bgElev3
+        }
+    }
+}
+
+/// What a page says in place of its parts, as the empty room draws it: a centred column in
+/// a dashed border, the icon on a tinted tile, the title and the line under it.
+struct StudioPageEmpty: View {
+    let empty: PageEmpty
+    let icon: CCIcon
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
+        VStack(spacing: 0) {
+            CCIconView(icon)
+                .frame(width: CCStudioPage.emptyIcon, height: CCStudioPage.emptyIcon)
+                .foregroundStyle(CCColor.primaryText)
+                .frame(width: CCStudioPage.emptyMark, height: CCStudioPage.emptyMark)
+                .background(CCColor.primarySoft, in: RoundedRectangle(cornerRadius: CCRadius.radiusLg))
+                .padding(.bottom, CCSpace.space3)
+                .accessibilityHidden(true)
+            Text(empty.title)
+                .ccTextStyle(.h4)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(empty.text)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, CCSpace.space2)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: CCStudioPage.emptyMeasure)
+        .padding(.vertical, CCSpace.space10)
+        .padding(.horizontal, CCSpace.space6)
+        .frame(maxWidth: .infinity)
+        .overlay { shape.strokeBorder(CCColor.border, style: CCStudioPage.emptyBorder) }
+    }
+}
+
+/// Lays its views out in lines, as text wraps: as many on a line as fit its width, the rest
+/// on the next. The page's chips: a task's topics run past one line at the smallest window.
+struct StudioFlow: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lines = self.lines(of: subviews, in: proposal.width ?? .infinity)
+        let height = lines.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(lines.count - 1, 0))
+        let width = lines.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width.map { min($0, width) } ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in lines(of: subviews, in: bounds.width) {
+            var x = bounds.minX
+            for (index, size) in zip(line.indices, line.sizes) {
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += line.height + spacing
+        }
+    }
+
+    private struct Line {
+        var indices: [Int] = []
+        var sizes: [CGSize] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func lines(of subviews: Subviews, in width: CGFloat) -> [Line] {
+        var lines: [Line] = []
+        var line = Line()
+        for (index, subview) in subviews.enumerated() {
+            var size = subview.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if !line.indices.isEmpty, line.width + spacing + size.width > width {
+                lines.append(line)
+                line = Line()
+            }
+            line.width += (line.indices.isEmpty ? 0 : spacing) + size.width
+            line.height = max(line.height, size.height)
+            line.indices.append(index)
+            line.sizes.append(size)
+        }
+        if !line.indices.isEmpty { lines.append(line) }
+        return lines
+    }
+}

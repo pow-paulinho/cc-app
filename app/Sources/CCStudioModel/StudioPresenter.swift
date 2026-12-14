@@ -37,8 +37,16 @@ public enum StudioPresenter {
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
                 rows: state.rows(of: board), context: context)
         }
+        // The page over the room, if one is open: Back shows the page under it, or the room.
+        let page = state.page.flatMap { place -> PageScreen? in
+            guard let board = place.board else { return nil }
+            let around = PagePresenter.Around(
+                under: state.stack.dropLast().last ?? .room(board), core: state.core, isNotPaired: state.isNotPaired(board),
+                asked: state.asked.contains(board))
+            return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
+        }
         return StudioScreen(
-            boards: boards, room: shownRoom, empty: shown == nil ? emptyRoom : nil, thisMac: thisMac(state.core),
+            boards: boards, room: shownRoom, page: page, empty: shown == nil ? emptyRoom : nil, thisMac: thisMac(state.core),
             appearance: appearance)
     }
 
@@ -396,18 +404,25 @@ public enum StudioPresenter {
         case .granted(let expires, let zones):
             let ends = ([expires] + zones.rows.map(\.expires)).compactMap { $0.flatMap(PairingPresenter.date) }
             guard let end = ends.min() else { return ("Grant · no expiry", nil) }
-            let seconds = end.timeIntervalSince(now)
-            if seconds <= 0 { return ("Grant expired", .warning) }
-            if seconds < 60 { return ("Grant · under a minute left", nil) }
-            let minutes = Int(seconds / 60)
-            if minutes < 60 { return ("Grant · \(minutes)m left", nil) }
-            let hours = minutes / 60
-            if hours < 24 {
-                let rest = minutes % 60
-                return (rest == 0 ? "Grant · \(hours)h left" : "Grant · \(hours)h \(rest)m left", nil)
-            }
-            return ("Grant · \(hours)h left", nil)
+            guard let left = left(until: end, now: now) else { return ("Grant expired", .warning) }
+            return ("Grant · \(left)", nil)
         }
+    }
+
+    /// The time left until `end`, as a grant words it: 'under a minute left', '12m left',
+    /// '3h 12m left' and, from a day, '26h left'. Nil at or past it.
+    public static func left(until end: Date, now: Date) -> String? {
+        let seconds = end.timeIntervalSince(now)
+        if seconds <= 0 { return nil }
+        if seconds < 60 { return "under a minute left" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes)m left" }
+        let hours = minutes / 60
+        if hours < 24 {
+            let rest = minutes % 60
+            return rest == 0 ? "\(hours)h left" : "\(hours)h \(rest)m left"
+        }
+        return "\(hours)h left"
     }
 
     /// How long ago something happened: '12 s ago' under a minute, '4 min ago' under an

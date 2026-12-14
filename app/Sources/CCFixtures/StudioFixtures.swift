@@ -101,7 +101,7 @@ public enum StudioFixtures {
     // MARK: - States
 
     /// Boards read by a running core, one of them shown.
-    static func read(_ views: [BoardView.Snapshot], showing board: BoardName) -> StudioState {
+    public static func read(_ views: [BoardView.Snapshot], showing board: BoardName) -> StudioState {
         var state = StudioState(paired: views.compactMap { BoardName($0.board) })
         state.coreChanged(.running(version: version))
         for view in views {
@@ -132,7 +132,7 @@ public enum StudioFixtures {
     /// pow/commitcycle, read `read` seconds before the fixtures' clock: what waits, its
     /// zones, and three tasks In Progress, with a grant, an expired one and none. No task
     /// was updated after the read that carried it.
-    static func commitcycleView(
+    public static func commitcycleView(
         status: BoardView.Status = .ok, message: String? = nil, until: String? = nil, read: TimeInterval = -12
     ) -> BoardView.Snapshot {
         BoardView.Snapshot(
@@ -178,7 +178,7 @@ public enum StudioFixtures {
     }
 
     /// pow/cc-app, as it is: no zones agreed and no requests.
-    static func ccAppView() -> BoardView.Snapshot {
+    public static func ccAppView() -> BoardView.Snapshot {
         BoardView.Snapshot(
             board: ccApp.description, status: .ok, lastOkAt: iso(-8),
             counts: BoardView.Counts(triage: 0, todo: 4, inProgress: 2, inReview: 1, done: 13, canceled: 0),

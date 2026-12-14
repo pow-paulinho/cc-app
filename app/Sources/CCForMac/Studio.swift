@@ -47,8 +47,9 @@ final class AppStudio {
         // The window's events go to the reader one at a time, in the order they came.
         let window = CCStudioWindow(model: model, windows: windows, events: link.events)
         self.window = window
+        // A room, or a page over its board's room: the window comes forward at it.
         inApp.show = { [weak model, weak window] place in
-            if let board = place.board { model?.select(board) }
+            model?.open(place)
             window?.show()
         }
 

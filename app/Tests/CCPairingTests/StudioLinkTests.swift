@@ -70,6 +70,27 @@ import Testing
         await link.events.closed()
     }
 
+    @Test func aPageOpenedInTheModelIsReadThroughTheReaderAndClosedWhenThePersonGoesBack() async throws {
+        let core = ReaderCore(boards: ["pow/cc-app"])
+        var state = StudioState(paired: [ccApp], core: .running(version: "0.1.0"))
+        state.select(ccApp)
+        let (link, model) = linked(core, state: state)
+        await link.events.opened()
+        model.open(.zones(ccApp))
+        try await until { model.state.read(.zones(ccApp))?.state == .content }
+        #expect(model.screen.page?.empty?.title == "No zones agreed yet")
+        #expect(core.calls.contains("\(PageOpen.name) zones"))
+        // Back: the page closes in the core too.
+        model.back()
+        await link.pagesHanded()
+        #expect(core.calls.last { $0.hasPrefix(PageClose.name) } == "\(PageClose.name) page-1")
+        #expect(model.screen.page == nil)
+        // Show 30 more: the reader asks the core for the rows.
+        model.showMore(of: ccApp)
+        await link.pagesHanded()
+        await link.events.closed()
+    }
+
     @Test func retryAsksAgainOnceTheFloorHasPassedAndShowsItIsWorking() async throws {
         // Within 20 seconds of the last read's start, the core reads nothing: too_soon.
         let core = ReaderCore(refreshes: [.tooSoon, .tooSoon, .reading], readStartsOnRefresh: true)
@@ -195,6 +216,8 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
     private var revisions: [String: Int] = [:]
     private var taken: [String] = []
     private var asked: [String] = []
+    /// The place of each page opened, page-1 first.
+    private var pages: [PageView.Place] = []
 
     /// With `readStartsOnRefresh`, a board.refresh answered `reading` starts a read that
     /// runs until ``read(status:)`` ends it; without, the read is over as the core answers.
@@ -259,6 +282,26 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
             taken.append(method)
             let rows = boards.map { #"{"board":"\#($0)","base":"https://dash.commitcycle.com","status":"unreachable"}"# }
             return #"{"boards":[\#(rows.joined(separator: ","))]}"#
+        case PageOpen.name:
+            let said = try JSONDecoder().decode(PageOpen.Params.self, from: params)
+            pages.append(said.place)
+            taken.append("\(method) \(said.place)")
+            return #"{"page":"page-\#(pages.count)"}"#
+        case PageView.name:
+            let page = try JSONDecoder().decode(PageView.Params.self, from: params).page
+            taken.append(method)
+            guard let index = Int(page.dropFirst("page-".count)), pages.indices.contains(index - 1) else {
+                throw CoreProcess.Failure.refused(CoreError(code: .unknownPage, message: "This core holds no page \(page)."))
+            }
+            var view = PageView.Snapshot(
+                page: page, board: boards[0], place: pages[index - 1], state: .content, lastOkAt: "2026-12-12T09:55:00.000Z")
+            view.zones = PageView.Rows(rows: [])
+            let encoded = String(decoding: try JSONEncoder().encode(view), as: UTF8.self)
+            return #"{"page":"\#(page)","revision":"000000000000000\#(index)","view":\#(encoded)}"#
+        case PageClose.name:
+            let page = try JSONDecoder().decode(PageClose.Params.self, from: params).page
+            taken.append("\(method) \(page)")
+            return #"{"page":"\#(page)","closed":true}"#
         case BoardRefresh.name:
             taken.append(method)
             let board = try JSONDecoder().decode(BoardRefresh.Params.self, from: params).board

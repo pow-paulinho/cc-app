@@ -1,3 +1,4 @@
+import CCBoardView
 import Foundation
 
 /// Where a click in the app goes: a read-only page inside the app, or, for what writes, the
@@ -34,6 +35,31 @@ public enum Place: Hashable, Sendable {
     public var isInApp: Bool {
         if case .console = self { return false }
         return true
+    }
+
+    /// The page the core reads for the place: nil for a room, which the board's view draws,
+    /// and for the console.
+    public var page: PageAddress? {
+        switch self {
+        case .room, .console: nil
+        case .task(let board, let id): PageAddress(board: board.description, place: .task(id))
+        case .requests(let board): PageAddress(board: board.description, place: .requests)
+        case .zones(let board): PageAddress(board: board.description, place: .zones)
+        case .plans(let board): PageAddress(board: board.description, place: .plans)
+        case .plan(let board, let id): PageAddress(board: board.description, place: .plan(id))
+        }
+    }
+
+    /// The place of a page the core read: nil for a board that is not `tenant/repo`.
+    public init?(_ page: PageAddress) {
+        guard let board = BoardName(page.board) else { return nil }
+        switch page.place {
+        case .task(let id): self = .task(board, id)
+        case .requests: self = .requests(board)
+        case .zones: self = .zones(board)
+        case .plans: self = .plans(board)
+        case .plan(let id): self = .plan(board, id)
+        }
     }
 }
 
@@ -88,11 +114,11 @@ public enum ConsoleLink: Hashable, Sendable {
         }
     }
 
-    /// The line on or under its button, which says what pressing it does before it does it:
-    /// 'Opens dash.commitcycle.com in your browser'.
     /// What a console button's line says where there is no room for ``opens(_:)``.
     public static let opensShort = "Opens your browser"
 
+    /// The line on or under its button, which says what pressing it does before it does it:
+    /// 'Opens dash.commitcycle.com in your browser'.
     public static func opens(_ links: StudioLinks) -> String {
         "Opens \(links.host) in your browser"
     }

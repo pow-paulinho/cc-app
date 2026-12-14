@@ -138,3 +138,239 @@ import Testing
         #expect(supervisor.stopAndWait(timeout: .seconds(1)))
     }
 }
+
+// MARK: - The poll's pages
+
+/// A core that holds pages as the real one does, from a script: each page.open names a new
+/// page, page.view answers its revision, and the test can make the core forget every page,
+/// as one started again does, or answer for a page with another place.
+final class PagedCore: CoreCalling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var next = 0
+    private var held: [String: PageView.Place] = [:]
+    private var board = "pow/cc-app"
+    private var revision = "00000000000000a1"
+    private var taken: [String] = []
+    private var crossed = false
+
+    /// Every call taken, in order, with what it named.
+    var calls: [String] {
+        lock.withLock { taken }
+    }
+
+    /// The pages the core holds open.
+    var open: [String: PageView.Place] {
+        lock.withLock { held }
+    }
+
+    /// Every page's revision from now on.
+    func set(revision: String) {
+        lock.withLock { self.revision = revision }
+    }
+
+    /// The core forgets every page and names them from 1 again, as one started again does.
+    func restart() {
+        lock.withLock {
+            held = [:]
+            next = 0
+        }
+    }
+
+    /// The next page.view answers with the zones, whatever its page is of.
+    func crossNextAnswer() {
+        lock.withLock { crossed = true }
+    }
+
+    func call<Method: CoreMethod>(
+        _ method: Method.Type, _ params: Method.Params?, timeout: Duration
+    ) async throws -> Method.Result {
+        let encoded = try JSONEncoder().encode(params)
+        let json = try answer(Method.name, encoded)
+        return try JSONDecoder().decode(Method.Result.self, from: Data(json.utf8))
+    }
+
+    private func answer(_ method: String, _ params: Data) throws -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let decoder = JSONDecoder()
+        switch method {
+        case ReaderVisible.name:
+            let said = try decoder.decode(ReaderVisible.Params.self, from: params)
+            taken.append("\(method) \(said.visible)")
+            if !said.visible { held = [:] }
+            return #"{"visible":\#(said.visible)}"#
+        case BoardsStatus.name:
+            return #"{"boards":[{"board":"\#(board)","base":"https://dash.commitcycle.com","status":"ok"}]}"#
+        case BoardView.name:
+            let said = try decoder.decode(BoardView.Params.self, from: params)
+            taken.append("\(method) \(said.rows.map(String.init) ?? "30")")
+            return #"{"board":"\#(board)","revision":"0000000000000001","unchanged":true}"#
+        case PageOpen.name:
+            let said = try decoder.decode(PageOpen.Params.self, from: params)
+            next += 1
+            let page = "page-\(next)"
+            held[page] = said.place
+            taken.append("\(method) \(said.place) \(page)")
+            return #"{"page":"\#(page)"}"#
+        case PageView.name:
+            let said = try decoder.decode(PageView.Params.self, from: params)
+            taken.append("\(method) \(said.page) \(said.revision ?? "-")")
+            guard var place = held[said.page] else {
+                throw CoreProcess.Failure.refused(CoreError(code: .unknownPage, message: "This core holds no page \(said.page)."))
+            }
+            if crossed {
+                crossed = false
+                place = .zones
+            }
+            if said.revision == revision {
+                return #"{"page":"\#(said.page)","revision":"\#(revision)","unchanged":true}"#
+            }
+            let view = PageView.Snapshot(page: said.page, board: board, place: place, state: .loading)
+            let encoded = String(decoding: try JSONEncoder().encode(view), as: UTF8.self)
+            return #"{"page":"\#(said.page)","revision":"\#(revision)","view":\#(encoded)}"#
+        case PageClose.name:
+            let said = try decoder.decode(PageClose.Params.self, from: params)
+            taken.append("\(method) \(said.page)")
+            return #"{"page":"\#(said.page)","closed":\#(held.removeValue(forKey: said.page) != nil)}"#
+        default:
+            taken.append(method)
+            return "{}"
+        }
+    }
+}
+
+extension ChangeLog {
+    /// The pages published, each by its place and revision, in order.
+    var pages: [String] {
+        all.compactMap { change in
+            if case .page(let view, let revision) = change { return "\(view.place) \(revision)" }
+            return nil
+        }
+    }
+}
+
+@Suite struct PagePollTests {
+    let task = PageAddress(board: "pow/cc-app", place: .task("CC-14"))
+    let plan = PageAddress(board: "pow/cc-app", place: .plan("P-1"))
+
+    func waitFor(_ log: ChangeLog, pages count: Int) async throws {
+        try await log.waitForChanges(within: .seconds(5)) { _ in log.pages.count >= count }
+    }
+
+    @Test func thePollHoldsTheWindowsPagesOpenReadsTheOneOnTopAndClosesWhatTheWindowLetsGo() async throws {
+        let core = PagedCore()
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
+        let log = ChangeLog(poller)
+        await poller.windowOpened()
+        // Shown at once, before the next round: opened and published.
+        await poller.show(pages: [task])
+        #expect(log.pages.count == 1 || core.calls.contains("\(PageOpen.name) task(\"CC-14\") page-1"))
+        try await waitFor(log, pages: 1)
+        #expect(log.pages == [#"task("CC-14") 00000000000000a1"#])
+        // Rounds ask with the revision held, and publish nothing more.
+        try await log.waitForChanges(within: .seconds(5)) { _ in
+            core.calls.filter { $0 == "\(PageView.name) page-1 00000000000000a1" }.count >= 3
+        }
+        #expect(log.pages.count == 1)
+        // A page over it opens; the one under stays open, unread.
+        await poller.show(pages: [task, plan])
+        try await waitFor(log, pages: 2)
+        #expect(log.pages.last == #"plan("P-1") 00000000000000a1"#)
+        #expect(core.open.values.sorted { "\($0)" < "\($1)" } == [.plan("P-1"), .task("CC-14")])
+        // Back: the plan's page closes, and the task's is read again.
+        await poller.show(pages: [task])
+        #expect(core.open == ["page-1": .task("CC-14")])
+        #expect(core.calls.filter { $0.hasPrefix(PageOpen.name) }.count == 2)
+        // A change of the page is published.
+        core.set(revision: "00000000000000a2")
+        try await waitFor(log, pages: 3)
+        #expect(log.pages.last == #"task("CC-14") 00000000000000a2"#)
+
+        // The window closes: the core forgets the pages, and the poll asks for none.
+        await poller.windowClosed()
+        let calls = core.calls.count
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(core.calls.count == calls)
+        #expect(core.open.isEmpty)
+        // It opens again: the page shown is opened again, and published.
+        await poller.windowOpened()
+        try await waitFor(log, pages: 4)
+        #expect(core.open.values.map { "\($0)" } == [#"task("CC-14")"#])
+        await poller.windowClosed()
+    }
+
+    @Test func aPageTheCoreNoLongerHoldsIsOpenedAgainAndOneAnsweredForAnotherPlaceToo() async throws {
+        let core = PagedCore()
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
+        let log = ChangeLog(poller)
+        await poller.windowOpened()
+        await poller.show(pages: [plan, task])
+        try await waitFor(log, pages: 1)
+        // A core started again holds no page: the poll opens the one shown again.
+        core.restart()
+        core.set(revision: "00000000000000b1")
+        try await waitFor(log, pages: 2)
+        #expect(log.pages.last == #"task("CC-14") 00000000000000b1"#)
+        // A new core's page of the same name, of another place: not published, and opened again.
+        core.restart()
+        core.set(revision: "00000000000000b2")
+        _ = try await core.openPage(.zones, on: "pow/cc-app")
+        core.crossNextAnswer()
+        try await waitFor(log, pages: 3)
+        #expect(log.pages.allSatisfy { $0.hasPrefix(#"task("CC-14")"#) }, "\(log.pages)")
+        await poller.windowClosed()
+    }
+
+    @Test func aRoomThatAskedForMoreRowsGetsThemAtEachRound() async throws {
+        let core = PagedCore()
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
+        await poller.windowOpened()
+        await poller.rows(60, of: "pow/cc-app")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !core.calls.contains("\(BoardView.name) 60") {
+            try #require(ContinuousClock.now < deadline, "\(core.calls)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await poller.rows(nil, of: "pow/cc-app")
+        let asked = core.calls.count
+        while core.calls.count < asked + 4 {
+            try #require(ContinuousClock.now < deadline, "\(core.calls)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(core.calls.last { $0.hasPrefix(BoardView.name) } == "\(BoardView.name) 30")
+        await poller.windowClosed()
+    }
+
+    @Test(
+        .enabled(
+            if: Fixtures.realCore != nil && StubBoard.executable != nil,
+            "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func thePollReadsAPageThroughTheRealCoreAndTheStubBoardWithGetsOnly() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let board = stub.credential
+        let executable = try #require(Fixtures.realCore)
+        let supervisor = CoreSupervisor(
+            policy: CoreSupervisor.Policy(startTimeout: .seconds(20)), boards: { [board] }, now: { ContinuousClock.now }
+        ) { CoreProcess(executable: executable) }
+        await supervisor.start()
+        let poller = BoardViewPoller(core: supervisor, interval: .milliseconds(200))
+        let log = ChangeLog(poller)
+        await poller.windowOpened()
+        await poller.show(pages: [PageAddress(board: stub.board, place: .task("CC-4"))])
+        try await log.waitForChanges(within: .seconds(20)) { changes in
+            changes.contains { change in
+                if case .page(let view, _) = change { return view.state == .content }
+                return false
+            }
+        }
+        let read = log.all.compactMap { change -> PageView.Snapshot? in
+            if case .page(let view, _) = change { return view }
+            return nil
+        }
+        #expect(read.last?.task?.title == "The window")
+        await poller.windowClosed()
+        #expect(try await stub.requests().allSatisfy { $0.method == "GET" })
+        #expect(supervisor.stopAndWait(timeout: .seconds(1)))
+    }
+}

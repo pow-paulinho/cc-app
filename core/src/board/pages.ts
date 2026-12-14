@@ -417,6 +417,10 @@ export class Pages {
       case "outside_perimeter":
         this.settle(page, "unreachable", result.message);
         return result.kind;
+      case "wrong_board":
+        // The board itself is not at its address: nothing of it is found, whatever the page.
+        this.settle(page, "not_found", result.message);
+        return "wrong_board";
       case "not_found":
         this.settle(page, "refused", `${page.board} has no ${path.split("?")[0]} to read.`);
         return "refused";

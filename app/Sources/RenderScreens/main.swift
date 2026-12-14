@@ -38,7 +38,7 @@ import VirtualDisplay
 //
 // The third form draws where keyboard focus is, which the catalog's pictures cannot show:
 // CI draws them before it turns keyboard navigation on. With it on, it walks the focus
-// through states of the Studio, the pairing view and the onboarding (`focusWalks`), each at
+// through states of the Studio, its pages, the pairing view and the onboarding (`focusWalks`), each at
 // its minimum size, light and dark: it takes the window as it opens, then presses Tab and
 // takes the window after each press, round the window's controls once, until focus is back
 // on the first, or for as many Tabs as the walk gives: <screen>-<state>-<theme>-focus-<n>.png,
@@ -474,6 +474,14 @@ enum RenderScreens {
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "pair-code"),
         // The three appearance cards, Back and Open CC.
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "appearance-system"),
+        // A task's page from its title, where focus lands as it opens: the sidebar, Back,
+        // Decide in the console, and the link to its plan (CC-21).
+        FocusWalk(screen: CCStudioPages.screen(.task).id, state: "content"),
+        // The access requests: each row that opens its task, and the console button beside
+        // each request that waits on a decision.
+        FocusWalk(screen: CCStudioPages.screen(.requests).id, state: "content"),
+        // A plan: its phases' items, indented under them, each opening its task.
+        FocusWalk(screen: CCStudioPages.screen(.plan).id, state: "content"),
     ]
 
     /// The most Tabs a round may take before it fails for not coming back to its first stop.
