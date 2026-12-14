@@ -267,11 +267,13 @@ struct OnboardingAppearanceCard: View {
     }
 }
 
-/// An appearance card as a person points at it and presses it: on bg-elev-2 under the
-/// pointer and while pressed, as the design system's bordered button is, unless it is the
-/// one chosen, which keeps the brand's soft ground. Not bg-hover, a row's: in dark it is
-/// the same wash as bg, the card's own ground, and would show nothing. The keyboard's focus
-/// ring is the system's, drawn around the card's shape, as it is for every button.
+/// An appearance card as a person points at it and presses it: on bg-elev-2, as the design
+/// system's bordered button is, inside border-strong, as its field is, under the pointer
+/// and while pressed, unless it is the one chosen, which keeps the brand's soft ground and
+/// border. The ground shows it in dark and the border in light, where bg-elev-2 is two
+/// levels off white. Not bg-hover, a row's: in dark it is the same wash as bg, the card's
+/// own ground. The keyboard's focus ring is the system's, drawn around the card's shape,
+/// as it is for every button.
 struct OnboardingCardStyle: ButtonStyle {
     let isSelected: Bool
     /// The catalog's: the card drawn as it is under the pointer.
@@ -297,11 +299,14 @@ private struct OnboardingCardBody: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
+        let isPointedAt = isHovered || showsHover || configuration.isPressed
         let ground = OnboardingCardStyle.ground(
             isSelected: isSelected, isHovered: isHovered || showsHover, isPressed: configuration.isPressed)
         configuration.label
             .background(Color.cc(ground), in: shape)
-            .overlay { shape.strokeBorder(isSelected ? CCColor.borderBrand : CCColor.border) }
+            .overlay {
+                shape.strokeBorder(isSelected ? CCColor.borderBrand : isPointedAt ? CCColor.borderStrong : CCColor.border)
+            }
             .contentShape(shape)
             .onHover { isHovered = $0 }
     }
