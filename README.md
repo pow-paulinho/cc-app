@@ -247,6 +247,14 @@ check the activation policy and that a window, once laid out, keeps its screen's
 minimum size, press Tab and Return in the canary's window, through
 `NSApp.sendEvent`, with a helper that reports which element has focus, and draw a
 state to check its picture, or, on a 1x display, check that the renderer refuses it.
+Every catalog screen's window, made through `CCScreenWindow.make`, has no title bar of
+its own (CC-16): a full-size content view, a transparent title bar and a hidden title,
+its title kept, closable, miniaturizable and, where the screen is, resizable, the
+screen's whole minimum size below the band and the three buttons inside the band. A
+press in the band, clear of the buttons, goes to a view that lets it move the window,
+never to SwiftUI's hosting view. The window server moves a window, and a drag posted on
+the app's own queue moved none on CI's runner, so the test checks what decides it, and
+the owner drags a window by hand.
 In the pairing view, with the app's own flow and a core that records what it is
 asked, ⌘V pastes a board's name, Return asks for a code, Escape takes the code back,
 and Tab moves through the view in order. In the Studio, in each of its catalog states,

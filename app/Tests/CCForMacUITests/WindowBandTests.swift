@@ -1,11 +1,13 @@
 import AppKit
+import CCDesign
 import CCForMacUI
 import Testing
 
 /// Every window without a title bar of its own (CC-16): the canvas to its top edge, the
 /// system's three buttons in the band there, the title kept for the Window menu, Mission
-/// Control and VoiceOver, and the band still drags the window. In ``WindowTests``, whose
-/// tests run one at a time: they share the application and its key window.
+/// Control and VoiceOver, and a press in the band still moves the window. In
+/// ``WindowTests``, whose tests run one at a time: they share the application and its key
+/// window.
 extension WindowTests {
     @Test func everyCatalogScreenOpensWithTheCanvasToItsTopEdgeAndKeepsItsTitle() async throws {
         for entry in CCCatalog.entries {
@@ -55,116 +57,44 @@ extension WindowTests {
         }
     }
 
-    @Test func theWindowDragsByTheBandAtItsTop() async throws {
-        let controller = CCWindowController()
-        let window = try #require(CCScreenRenderer.nested { controller.show(CCStudioPage.entry, state: "counts") })
-        defer { CCScreenRenderer.nested { controller.closeAll() } }
-        let keys = WindowKeys(window: window)
-        let isKey = await keys.makeKey()
-        try #require(isKey, "the Studio's window never became key: \(keys.diagnosis)")
-        await CCScreenRenderer.settle(for: .milliseconds(300))
+    /// A press in the band moves the window as a press in a title bar does: in the window
+    /// server, not in this process. On CI's runner, a drag posted on the app's own queue, as
+    /// ``WindowKeys`` posts keys, reached the view in the band and moved nothing, so this test
+    /// checks what decides that the band drags: the window can move, and a press in the band,
+    /// clear of the buttons, goes to a view that lets it move the window, never to SwiftUI's
+    /// hosting view, which takes every press for itself. The owner drags a window by hand.
+    @Test func aPressInTheBandAtTheTopOfEveryWindowCanMoveIt() async throws {
+        for entry in CCCatalog.entries {
+            let screen = entry.screen
+            let name = screen.id
+            let state = try #require(entry.states.first, "\(name) has no state")
+            let window = CCScreenWindow.make(screen, content: state.view())
+            defer { CCScreenRenderer.nested { window.close() } }
+            CCScreenRenderer.nested { window.orderFrontRegardless() }
+            await CCScreenRenderer.settle(for: .milliseconds(200))
 
-        // Points in the band, clear of the buttons, over the sidebar and over the room: a
-        // press there goes to a view that lets it move the window, never to SwiftUI's
-        // hosting view, which takes every press for itself.
-        let band = CCScreenWindow.band(of: window)
-        let screenView = try #require(CCScreenWindow.screenView(of: window))
-        #expect(window.isMovable)
-        let across: [CGFloat] = [150, window.frame.width * 3 / 4]
-        let points = across.map { CGPoint(x: $0, y: window.frame.height - band / 2) }
-        var hitName = "nothing"
-        for point in points {
-            let hit = window.contentView?.superview?.hitTest(point)
-            hitName = hit.map { String(describing: type(of: $0)) } ?? "nothing"
-            note("the band at \(point) hits \(hitName), which can move the window: \(hit?.mouseDownCanMoveWindow ?? false)")
-            #expect(hit != nil && hit?.isDescendant(of: screenView) == false, "the band at \(point) hits \(hitName)")
-            #expect(hit?.mouseDownCanMoveWindow == true, "the band at \(point) hits \(hitName), which keeps the window still")
-        }
-        let start = points[1]
-
-        let before = window.frame
-        let offset = CGVector(dx: 40, dy: -30)
-        let said = await WindowMouse(window: window).drag(from: start, by: offset)
-        await CCScreenRenderer.settle(for: .milliseconds(400))
-        let after = window.frame
-        note("dragged from \(start) by \(offset): \(said); frame \(before) to \(after)")
-        #expect(after.size == before.size)
-        #expect(
-            after.origin == CGPoint(x: before.minX + offset.dx, y: before.minY + offset.dy),
-            "the window did not move with the drag in its band: \(before) to \(after); \(said); the band hits \(hitName)")
-    }
-}
-
-/// Presses the mouse in a window of this process, as AppKit delivers a press a person makes:
-/// each event goes on this app's own queue and comes off it before `NSApp.sendEvent` hands it
-/// on, as ``WindowKeys`` does with keys. It reaches only this process's own windows.
-@MainActor
-struct WindowMouse {
-    let window: NSWindow
-
-    /// Presses the left button at `start`, in the window's coordinates, moves the pointer by
-    /// `offset` in `steps`, and lets go. Every event is on the queue, in order, before the
-    /// press is handed on, so that a loop AppKit runs while it handles the press, as a title
-    /// bar's drag does, finds the moves and the release there. Whatever it leaves on the
-    /// queue is handed on after, in order. Says what happened, for the test's log.
-    func drag(from start: CGPoint, by offset: CGVector, steps: Int = 8) async -> String {
-        let application = NSApplication.shared
-        let number = window.windowNumber
-        func event(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent? {
-            NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: number, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
-        }
-        let end = CGPoint(x: start.x + offset.dx, y: start.y + offset.dy)
-        var events = [event(.leftMouseDown, at: start)]
-        for step in 1...steps {
-            let share = CGFloat(step) / CGFloat(steps)
-            events.append(event(.leftMouseDragged, at: CGPoint(x: start.x + offset.dx * share, y: start.y + offset.dy * share)))
-        }
-        events.append(event(.leftMouseUp, at: end))
-        let made = events.compactMap { $0 }
-        guard made.count == events.count else { return "AppKit made \(made.count) of \(events.count) mouse events" }
-
-        let moves = Count()
-        let center = NotificationCenter.default
-        // Posted on the main thread. No queue, so each runs before the call that posted it returns.
-        let watching = [NSWindow.willMoveNotification, NSWindow.didMoveNotification].map { name in
-            center.addObserver(forName: name, object: window, queue: nil) { _ in
-                MainActor.assumeIsolated { moves.value += 1 }
+            #expect(window.isMovable, "\(name)")
+            #expect(!window.isMovableByWindowBackground, "\(name)")
+            let band = CCScreenWindow.band(of: window)
+            let screenView = try #require(CCScreenWindow.screenView(of: window), "\(name): no hosting view")
+            let buttons = CCScreenWindow.buttonFrames(of: window)
+            let clear = (buttons.map(\.maxX).max() ?? 0) + CCSpace.space4
+            // Beside the buttons, in the middle and near the right edge, halfway down the band.
+            let across = [clear, window.frame.width / 2, window.frame.width - CCSpace.space4]
+            for x in across {
+                let point = CGPoint(x: x, y: window.frame.height - band / 2)
+                let hit = window.contentView?.superview?.hitTest(point)
+                let hitName = hit.map { String(describing: type(of: $0)) } ?? "nothing"
+                note("\(name): the band at \(point) hits \(hitName), which can move the window: \(hit?.mouseDownCanMoveWindow ?? false)")
+                #expect(hit != nil && hit?.isDescendant(of: screenView) == false, "\(name): the band at \(point) hits \(hitName)")
+                #expect(hit?.mouseDownCanMoveWindow == true, "\(name): the band at \(point) hits \(hitName), which keeps the window still")
             }
+            // Below the band, the screen's own view takes the press.
+            let below = CGPoint(x: window.frame.width / 2, y: window.frame.height - band - CCSpace.space4)
+            let inside = window.contentView?.superview?.hitTest(below)
+            #expect(inside?.isDescendant(of: screenView) == true, "\(name): below the band, \(below) hits \(String(describing: inside))")
         }
-        defer {
-            for observer in watching {
-                center.removeObserver(observer)
-            }
-        }
-
-        for posted in made {
-            application.postEvent(posted, atStart: false)
-        }
-        guard
-            let press = application.nextEvent(
-                matching: .leftMouseDown, until: Date(timeIntervalSinceNow: 1), inMode: .default, dequeue: true)
-        else { return "the press did not come off the queue" }
-        CCScreenRenderer.nested { application.sendEvent(press) }
-        var after = 0
-        while let next = application.nextEvent(
-            matching: [.leftMouseDragged, .leftMouseUp], until: Date(timeIntervalSinceNow: 0.2), inMode: .default, dequeue: true)
-        {
-            after += 1
-            CCScreenRenderer.nested { application.sendEvent(next) }
-            if next.type == .leftMouseUp { break }
-        }
-        await CCScreenRenderer.settle(for: .milliseconds(200))
-        return "\(made.count - 1 - after) of \(made.count - 1) moves and the release taken while the press was handed on, "
-            + "\(after) after; window move notices: \(moves.value)"
     }
-}
-
-/// A count kept on the main actor.
-@MainActor
-private final class Count {
-    var value = 0
 }
 
 /// A line in the test log, for a run that needs reading.

@@ -12,8 +12,8 @@ import SwiftUI
 /// but not drawn, so that the Window menu, Mission Control and VoiceOver still name the
 /// window. The screen's view lies below the band, in the window's content layout guide, so
 /// nothing is drawn under the buttons, and keeps the whole of its size there. The band
-/// itself is a plain view of AppKit's, which lets a press there move the window: it drags
-/// the window, and zooms it on a double-click, as the Mac's setting says.
+/// itself is a plain view of AppKit's, which lets a press there move the window, as a title
+/// bar does.
 @MainActor
 public enum CCScreenWindow {
     /// A window for `screen`, titled, closable, miniaturizable and, unless the screen says
@@ -73,6 +73,10 @@ public enum CCScreenWindow {
                 content.frame(minWidth: minimum.width, maxWidth: .infinity, minHeight: minimum.height, maxHeight: .infinity)
             ))
         host.sizingOptions = [.minSize]
+        // At the screen's size from the start, below the band, as it was when it was the
+        // content view: the constraints keep it there, and a table lays its columns out at
+        // the width it has first.
+        host.frame = CGRect(origin: .zero, size: size)
         host.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(host)
         if let guide = window.contentLayoutGuide as? NSLayoutGuide {
@@ -90,6 +94,10 @@ public enum CCScreenWindow {
                 host.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             ])
         }
+        // The hosting view takes the keys when the window first opens, as it did when it was
+        // the content view: the plain view around it never does, and the window would keep
+        // them, so that SwiftUI would focus nothing and Tab would go nowhere.
+        window.initialFirstResponder = host
         window.contentMinSize = CGSize(width: minimum.width, height: minimum.height + band)
         window.setContentSize(CGSize(width: size.width, height: size.height + band))
         window.center()
