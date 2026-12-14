@@ -50,6 +50,7 @@ import {
   type TaskFacts,
   taskFrom,
   tasksFrom,
+  type ViewRows,
   type ZoneFacts,
   zonesFrom,
 } from "./view.ts";
@@ -349,10 +350,10 @@ export class Reader {
 
   /**
    * The board's view and its revision; undefined when the core holds no such board. `rows`:
-   * how many rows its lists of tasks In Progress and In Review hold at most, 30 unless the
-   * room asked for more.
+   * how many rows its list of tasks In Progress, and its list of tasks In Review, hold at
+   * most, each 30 unless the room asked for more of that list.
    */
-  view(id: string, rows?: number): { view: BoardView; revision: string } | undefined {
+  view(id: string, rows: ViewRows = {}): { view: BoardView; revision: string } | undefined {
     const held = this.registry.state(id);
     const state = this.stateOf(id);
     if (!held || !state) return undefined;
@@ -361,7 +362,7 @@ export class Reader {
     // While a read is under way the view says so, and nothing of what the last one met.
     const message = updating ? undefined : held.message;
     const until = updating ? undefined : held.until;
-    const key = JSON.stringify([state.version, status, message, until, rows]);
+    const key = JSON.stringify([state.version, status, message, until, rows.inProgress, rows.inReview]);
     if (state.memo?.key !== key) {
       const view = buildView({
         board: id,
@@ -390,6 +391,23 @@ export class Reader {
   /** A task's grant as the reader last read it: none, one, or undefined when it has not read it. */
   grantOf(id: string, task: string): GrantFacts | null | undefined {
     return this.boards.get(id)?.grants.get(task)?.grant;
+  }
+
+  /**
+   * How many grant reads the reader's own schedule sends the board within the next `ms`:
+   * the grants of its tasks In Progress that come due by then, at most the ten a minute it
+   * reads. Page reads leave the board room for them, and for a full read (pages.ts), so they
+   * never put off a read of the reader's. Grants are read only while a window shows boards.
+   */
+  grantsDueWithin(id: string, ms: number): number {
+    const state = this.boards.get(id);
+    if (!state || !this.visible) return 0;
+    const horizon = this.runtime.monotonic() + ms;
+    let due = 0;
+    for (const task of state.inProgress) {
+      if (task.plain && grantDueAt(state.grants.get(task.id), task) < horizon) due += 1;
+    }
+    return Math.min(due, READER.grantsPerMinute);
   }
 
   /** Whether the reader reads boards now: a window shows them, or it follows them. */

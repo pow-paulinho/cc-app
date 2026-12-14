@@ -544,8 +544,13 @@ export const params = {
   "reader.visible": object({ visible: bool(), forward: bool() }, ["forward"]),
   "reader.follow": object({ follow: bool() }),
   "board.view": object(
-    { board: boardId, revision, rows: int({ min: VIEW_ROWS.in_progress, max: VIEW_ROWS_MOST }) },
-    ["revision", "rows"],
+    {
+      board: boardId,
+      revision,
+      in_progress_rows: int({ min: VIEW_ROWS.in_progress, max: VIEW_ROWS_MOST }),
+      in_review_rows: int({ min: VIEW_ROWS.in_review, max: VIEW_ROWS_MOST }),
+    },
+    ["revision", "in_progress_rows", "in_review_rows"],
   ),
   "board.refresh": object({ board: boardId }),
   "page.open": object({ board: boardId, place }),

@@ -2,18 +2,22 @@
 // and a plan (PROTOCOL.md, "Pages"). The app opens a page with page.open, reads what the
 // core holds of it with page.view, and closes it with page.close.
 //
-// A page is read when it opens, and again only when the board reader's own reads show its
-// thing changed (reader.ts, ReaderChange): a task whose updated_at moved, the pending
-// requests, the zones, the plans; and a page whose read met no answer tries again after the
-// next read of the board that works. No page reads on a timer of its own. What a page read
+// A page is read when it opens, and again when the board reader's own reads show its thing
+// changed (reader.ts, ReaderChange): a task whose updated_at moved, the pending requests,
+// the zones, the plans; a page whose read met no answer tries again after the next read of
+// the board that works; and a page of a board given another key is read with it. The task's
+// page the app reads has its history, its note, its checks and its pull requests, which move
+// no updated_at, read again once its last read is a minute old (PAGES.partsEveryMs). No page
+// reads on a timer of its own: the app's page.view of the page on screen calls for that. What a page read
 // is kept in memory while the page is open, and only there: nothing goes to disk, and the
 // log says how many requests a page read took, never what they brought.
 //
 // Page reads share the board's budget with the reader. Every GET goes through the same
 // client, and so counts on the same per-board meter; a page's GET waits until the board has
-// had fewer than PAGES.ceiling requests in the last minute and is sent with that as its
-// limit, so pages never take the last four of the reader's 19, which a full read needs on
-// time. Page reads wait in line behind the budget, the page opened last first: a page read
+// had fewer than PAGES.ceiling requests in the last minute, less the grants the reader will
+// read within the minute, and is sent with that as its limit: pages never take the last four
+// of the reader's 19, which a full read needs on time, nor the room of a grant coming due.
+// Page reads wait in line behind the budget, the page opened last first: a page read
 // a moment ago and closed is dropped from the line, and its reads still to come are never
 // sent. Closing a page, the window (reader.visible false) or stdin stops its reads.
 
@@ -29,13 +33,20 @@ import { createHash } from "node:crypto";
 export const PAGES = {
   /**
    * A page's GET is sent only while the board has had fewer than this many requests in the
-   * last minute, retries included, and with this as the client's limit: the reader's own
+   * last minute, retries included, less the grant reads the reader will send within the
+   * minute (Reader.grantsDueWithin), and with that as the client's limit: the reader's own
    * full read (tasks, the pending requests, zones and plans) always finds its four under the
-   * reader's 19.
+   * reader's 19, and its grants their room, so no read of the reader's waits for a page.
    */
   ceiling: 15,
   /** The most pages the core holds open. Opening one more closes the one opened longest ago. */
   open: 16,
+  /**
+   * A task's page the app reads (page.view: the one on screen) has its parts that no
+   * updated_at moves for, its history, its note, its checks and its pull requests, read again
+   * this long after its last read: two GETs a minute, for that page only.
+   */
+  partsEveryMs: 60_000,
 } as const;
 
 export type PlaceParam =
@@ -64,12 +75,28 @@ type Page = {
   lastOkAt?: number;
   /** A read is owed: it opened, or what it shows changed. */
   due: boolean;
+  /**
+   * A task's page on screen is owed a read of its parts: its dossier and its history, which
+   * change with no change to the task's updated_at (PAGES.partsEveryMs).
+   */
+  parts: boolean;
+  /** When the last read that worked ended, on the monotonic clock. */
+  readAt?: number;
+  /**
+   * A task's page: what its last full read brought of the task and its files, in memory
+   * only, which a read of its parts alone shows again with the parts it reads.
+   */
+  held?: { task: unknown; files: unknown };
   /** The read under way, which closing the page aborts. */
   reading: AbortController | null;
+  /** The key the read under way goes with. */
+  readingWith?: BoardCredential;
+  /**
+   * The key the page was last read with, or found the board refusing: a page whose board
+   * gets any other key is read again with it.
+   */
+  readWith?: BoardCredential;
 };
-
-/** How many GETs a page read takes. */
-const cost = (place: PlaceParam) => (place.kind === "task" ? 4 : 1);
 
 export class Pages {
   private readonly pages = new Map<string, Page>();
@@ -103,7 +130,7 @@ export class Pages {
       if (oldest) this.drop(oldest);
     }
     const id = `page-${++this.next}`;
-    this.pages.set(id, { id, board, place, key, holds: 1, order, state: "loading", due: true, reading: null });
+    this.pages.set(id, { id, board, place, key, holds: 1, order, state: "loading", due: true, parts: false, reading: null });
     this.serve(board);
     return id;
   }
@@ -124,10 +151,21 @@ export class Pages {
     this.lines.clear();
   }
 
-  /** boards.set changed the boards: a page of a board paired again with a new key is read again. */
+  /**
+   * boards.set changed the boards. A page of a board that has another key now is read again
+   * with it, whatever it showed: its read under way with the old key stops, and nothing more
+   * goes with that key. A page of a board dropped stops reading, and is read once a key
+   * comes again.
+   */
   boardsChanged(): void {
     for (const page of this.pages.values()) {
-      if (this.registry.credential(page.board) && page.state === "not_paired") page.due = true;
+      const credential = this.registry.credential(page.board);
+      if (page.reading && page.readingWith !== credential) {
+        page.reading.abort();
+        page.due = true;
+      } else if (credential && !page.reading && page.readWith !== credential) {
+        page.due = true;
+      }
     }
     for (const board of new Set([...this.pages.values()].map((page) => page.board))) this.serve(board);
   }
@@ -136,6 +174,7 @@ export class Pages {
   view(id: string): { view: Record<string, unknown>; revision: string } | undefined {
     const page = this.pages.get(id);
     if (!page) return undefined;
+    this.partsDue(page);
     let state = page.state;
     let message = page.message;
     // Not paired any more: the board refused the key, or the core holds none for it now.
@@ -157,6 +196,18 @@ export class Pages {
     const clean = JSON.parse(JSON.stringify(view)) as Record<string, unknown>;
     const revision = createHash("sha256").update(JSON.stringify(clean)).digest("hex").slice(0, 16);
     return { view: clean, revision };
+  }
+
+  /**
+   * The task's page the app reads: once its last read is a minute old, its parts are owed a
+   * read. Its history, its note, its checks and its pull requests change with no change to
+   * the task's updated_at, which the reader's reads would show (PROTOCOL.md, "Pages").
+   */
+  private partsDue(page: Page): void {
+    if (page.place.kind !== "task" || page.state !== "content" || page.reading || page.due || page.parts) return;
+    if (page.readAt === undefined || this.runtime.monotonic() - page.readAt < PAGES.partsEveryMs) return;
+    page.parts = true;
+    this.serve(page.board);
   }
 
   /** A task's grant as the reader holds it now: a grant read after the page was read shows. */
@@ -215,15 +266,11 @@ export class Pages {
     }
     const line = { controller: new AbortController(), wake: null as (() => void) | null };
     this.lines.set(board, line);
-    void this.run(board, line)
-      .catch((error: unknown) => {
-        if (!line.controller.signal.aborted) {
-          this.runtime.log(`the pages of ${board} stopped (${error instanceof Error ? error.name : typeof error})`);
-        }
-      })
-      .finally(() => {
-        if (this.lines.get(board) === line) this.lines.delete(board);
-      });
+    void this.run(board, line).catch((error: unknown) => {
+      if (!line.controller.signal.aborted) {
+        this.runtime.log(`the pages of ${board} stopped (${error instanceof Error ? error.name : typeof error})`);
+      }
+    });
   }
 
   /**
@@ -232,17 +279,38 @@ export class Pages {
    * closed meanwhile is not read at all.
    */
   private async run(board: string, line: { controller: AbortController; wake: (() => void) | null }): Promise<void> {
+    // The line ends in the same turn as it finds nothing owed, not a turn later: a page owed
+    // a read from then on starts a line of its own rather than waking one that has ended.
+    const end = () => {
+      if (this.lines.get(board) === line) this.lines.delete(board);
+    };
+    try {
+      await this.lineOf(board, line, end);
+    } finally {
+      end();
+    }
+  }
+
+  private async lineOf(board: string, line: { controller: AbortController; wake: (() => void) | null }, end: () => void): Promise<void> {
     const signal = line.controller.signal;
     while (!signal.aborted) {
       const owed = () =>
-        [...this.pages.values()].filter((candidate) => candidate.board === board && candidate.due).sort((a, b) => b.order - a.order)[0];
-      if (!owed()) return;
+        [...this.pages.values()]
+          .filter((candidate) => candidate.board === board && (candidate.due || candidate.parts))
+          .sort((a, b) => b.order - a.order)[0];
+      if (!owed()) return end();
       const credential = this.registry.credential(board);
       const blocked = this.client.blocked(board);
       if (!credential || blocked?.kind === "not_paired") {
-        // Nothing is read until boards.set brings a key the board takes.
-        for (const held of this.pages.values()) if (held.board === board) held.due = false;
-        return;
+        // Nothing is read until boards.set brings a key the board takes: a page owed a read
+        // now is read as soon as one comes (boardsChanged).
+        for (const held of this.pages.values()) {
+          if (held.board !== board || !(held.due || held.parts)) continue;
+          held.due = false;
+          held.parts = false;
+          held.readWith = credential;
+        }
+        return end();
       }
       if (blocked?.kind === "paused") {
         await this.wait(line, blocked.resumeAt - this.runtime.monotonic(), signal);
@@ -257,18 +325,26 @@ export class Pages {
       const page = owed();
       // A new key came while this waited: read with it, from the top.
       if (!page || this.registry.credential(board) !== credential) continue;
+      // Owed a full read, or only its parts.
+      const partsOnly = !page.due;
       page.due = false;
+      page.parts = false;
       const controller = new AbortController();
       const abort = () => controller.abort();
       signal.addEventListener("abort", abort, { once: true });
       page.reading = controller;
+      page.readingWith = credential;
       try {
-        await this.read(page, credential, controller.signal);
+        await this.read(page, credential, controller.signal, partsOnly);
+        page.readWith = credential;
       } catch (error) {
         if (!controller.signal.aborted) throw error;
       } finally {
         signal.removeEventListener("abort", abort);
-        if (page.reading === controller) page.reading = null;
+        if (page.reading === controller) {
+          page.reading = null;
+          page.readingWith = undefined;
+        }
       }
     }
   }
@@ -290,23 +366,32 @@ export class Pages {
     });
   }
 
-  /** Waits until the board has had fewer than the pages' ceiling of requests in the last minute. */
-  private async headroom(board: string, signal: AbortSignal): Promise<void> {
+  /**
+   * Waits until the board has had fewer requests in the last minute than the pages' room:
+   * their ceiling, less the grants the reader will read within the minute. The room, which
+   * is the limit the GET is sent with.
+   */
+  private async headroom(board: string, signal: AbortSignal): Promise<number> {
     for (;;) {
       if (signal.aborted) throw abortError();
       const sent = this.client.sentInLastMinute(board);
-      if (sent.length < PAGES.ceiling) return;
-      const frees = (sent[sent.length - PAGES.ceiling] ?? 0) + 60_000;
+      const room = PAGES.ceiling - this.reader.grantsDueWithin(board, 60_000);
+      if (sent.length < room) return room;
+      const frees = (sent[sent.length - room] ?? 0) + 60_000;
       await this.runtime.sleep(Math.max(frees - this.runtime.monotonic(), 1), signal);
     }
   }
 
-  /** One GET of a page, under the pages' ceiling; one the budget stopped waits and goes again. */
-  private async get(board: string, credential: BoardCredential, path: string, signal: AbortSignal): Promise<GetResult> {
+  /**
+   * One GET of a page, under the pages' ceiling; one the budget stopped waits and goes again.
+   * Null: the board has another key now, and nothing more goes with this one.
+   */
+  private async get(board: string, credential: BoardCredential, path: string, signal: AbortSignal): Promise<GetResult | null> {
     for (;;) {
-      await this.headroom(board, signal);
+      const room = await this.headroom(board, signal);
+      if (this.registry.credential(board) !== credential) return null;
       const result = await this.client.get(credential, path, signal, {
-        limit: PAGES.ceiling,
+        limit: room,
         timeoutMs: READER.requestTimeoutMs,
       });
       if (signal.aborted) throw abortError();
@@ -314,11 +399,16 @@ export class Pages {
     }
   }
 
-  /** Reads a page: its GETs one after another, the first that fails deciding its state. */
-  private async read(page: Page, credential: BoardCredential, signal: AbortSignal): Promise<void> {
+  /**
+   * Reads a page: its GETs one after another, the first that fails deciding its state. With
+   * `partsOnly`, a task's page reads its dossier and its history alone, and shows them with
+   * the task and the files its last full read brought.
+   */
+  private async read(page: Page, credential: BoardCredential, signal: AbortSignal, partsOnly = false): Promise<void> {
     const board = page.board;
     const place = page.place;
     const started = this.runtime.monotonic();
+    const held = place.kind === "task" && partsOnly ? page.held : undefined;
     const paths =
       place.kind === "task"
         ? [
@@ -326,7 +416,7 @@ export class Pages {
             `tasks/${place.id}/dossier`,
             `tasks/${place.id}/files`,
             `tasks/${place.id}/events?limit=${PAGE_ROWS.history}&order=newest`,
-          ]
+          ].filter((_, index) => !held || index === 1 || index === 3)
         : place.kind === "plan"
           ? [`plans/${place.id}`]
           : place.kind === "requests"
@@ -337,9 +427,24 @@ export class Pages {
     try {
       for (const [index, path] of paths.entries()) {
         const result = await this.get(board, credential, path, signal);
+        if (result === null) {
+          // Read again from the top with the key the board has now.
+          page.due = true;
+          outcome = "new_key";
+          return;
+        }
         // The task or the plan the page is of: its own 404 says the board has none.
         if (result.kind === "not_found" && index === 0 && (place.kind === "task" || place.kind === "plan")) {
+          if (held) {
+            // Its dossier's 404: the task may be gone, which a full read says.
+            page.due = true;
+            outcome = "read_in_full";
+            return;
+          }
           this.settle(page, "not_found");
+          // The read that found nothing worked: the page says when.
+          page.lastOkAt = this.runtime.now();
+          page.readAt = this.runtime.monotonic();
           outcome = "not_found";
           return;
         }
@@ -349,19 +454,23 @@ export class Pages {
         }
         bodies.push(result.body);
       }
-      const facts = this.facts(page, bodies);
+      const all = held ? [held.task, bodies[0], held.files, bodies[1]] : bodies;
+      const facts = this.facts(page, all);
       if (!facts) {
         outcome = this.failed(page, { kind: "rejected", http: 200, message: `${board} answered in a shape this app cannot read.` }, paths[0] ?? "");
         return;
       }
       page.facts = facts;
+      if (place.kind === "task") page.held = { task: all[0], files: all[2] };
       page.lastOkAt = this.runtime.now();
+      page.readAt = this.runtime.monotonic();
       this.settle(page, "content");
     } finally {
       if (!signal.aborted) {
         const ms = Math.round(this.runtime.monotonic() - started);
         // The board, the kind of page and how it went: never what it holds.
-        this.runtime.log(`page ${board} ${place.kind}: ${outcome}, ${bodies.length} of ${cost(place)} reads, ${ms} ms`);
+        const kind = held ? `${place.kind} (its parts)` : place.kind;
+        this.runtime.log(`page ${board} ${kind}: ${outcome}, ${bodies.length} of ${paths.length} reads, ${ms} ms`);
       }
     }
   }
@@ -399,7 +508,10 @@ export class Pages {
   private settle(page: Page, state: PageState, message?: string): void {
     page.state = state;
     page.message = message;
-    if (state === "not_found") page.facts = undefined;
+    if (state === "not_found") {
+      page.facts = undefined;
+      page.held = undefined;
+    }
   }
 
   /** What a failed GET makes of the page, and the word the log says for it. */
@@ -420,6 +532,8 @@ export class Pages {
       case "wrong_board":
         // The board itself is not at its address: nothing of it is found, whatever the page.
         this.settle(page, "not_found", result.message);
+        page.lastOkAt = this.runtime.now();
+        page.readAt = this.runtime.monotonic();
         return "wrong_board";
       case "not_found":
         this.settle(page, "refused", `${page.board} has no ${path.split("?")[0]} to read.`);

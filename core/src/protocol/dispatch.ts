@@ -252,7 +252,10 @@ export class Core {
 
   private boardView(params: Record<string, unknown>) {
     const id = params.board as string;
-    const held = this.reader.view(id, params.rows as number | undefined);
+    const held = this.reader.view(id, {
+      inProgress: params.in_progress_rows as number | undefined,
+      inReview: params.in_review_rows as number | undefined,
+    });
     if (!held) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     if (params.revision === held.revision) return { board: id, revision: held.revision, unchanged: true };
     return { board: id, revision: held.revision, view: held.view };

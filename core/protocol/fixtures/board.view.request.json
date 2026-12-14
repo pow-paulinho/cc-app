@@ -1,1 +1,1 @@
-{"id":9,"method":"board.view","params":{"board":"pow/cc-app","revision":"5d0c2f1e9a7b3c84"},"timeout_ms":2000}
+{"id":9,"method":"board.view","params":{"board":"pow/cc-app","revision":"5d0c2f1e9a7b3c84","in_progress_rows":60},"timeout_ms":2000}

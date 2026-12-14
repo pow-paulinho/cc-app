@@ -87,7 +87,7 @@ function setup() {
   const reads = () => sent.filter((request) => request.path.startsWith(PREFIX));
   const at = (offsetMs: number) => new Date(clock.now + offsetMs).toISOString();
   const facts = stub.facts();
-  return { stub, facts, keys, clock, sent, logged, hold, client, registry, reader, core, call, pair, open, page, reads, at };
+  return { stub, facts, keys, clock, runtime, sent, logged, hold, client, registry, reader, core, call, pair, open, page, reads, at };
 }
 
 type Setup = ReturnType<typeof setup>;
@@ -443,9 +443,11 @@ describe("a page's states", () => {
     const task = await t.open({ kind: "task", id: "CC-404" });
     const plan = await t.open({ kind: "plan", id: "P-404" });
     await t.clock.advance(0);
-    expect(await t.page(task)).toMatchObject({ state: "not_found" });
+    // When the read that found nothing ended: the page says when it looked.
+    const looked = new Date(t.clock.now).toISOString();
+    expect(await t.page(task)).toMatchObject({ state: "not_found", last_ok_at: looked });
     expect((await t.page(task)).task).toBeUndefined();
-    expect(await t.page(plan)).toMatchObject({ state: "not_found" });
+    expect(await t.page(plan)).toMatchObject({ state: "not_found", last_ok_at: looked });
     expect(t.reads().map((r) => r.path.slice(PREFIX.length)).sort()).toEqual(["plans/P-404", "tasks/CC-404"]);
   });
 
@@ -455,7 +457,7 @@ describe("a page's states", () => {
     t.stub.next(`${PREFIX}zones`, { status: 404, body: { error: "No such board." } });
     const zones = await t.open({ kind: "zones" });
     await t.clock.advance(0);
-    expect(await t.page(zones)).toMatchObject({ state: "not_found", message: `${BOARD}: No such board.` });
+    expect(await t.page(zones)).toMatchObject({ state: "not_found", message: `${BOARD}: No such board.`, last_ok_at: new Date(t.clock.now).toISOString() });
     expect((await t.page(zones)).zones).toBeUndefined();
   });
 
@@ -573,6 +575,52 @@ describe("when a page reads", () => {
     for (const id of [task, other]) expect((await t.page(id)).state).toBe("content");
   });
 
+  test("the task's page on screen shows its history, its note, its checks and its pull requests within a minute, which move no updated_at", async () => {
+    const t = setup();
+    fullTask(t);
+    // Under way, with no hand-in yet: the page shows the agent's last reply.
+    t.facts.tasks.find((task) => task.id === "CC-7")!.state = "In Progress";
+    t.facts.notes.splice(0, t.facts.notes.length, ...t.facts.notes.filter((note) => note.kind === "reply"));
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    const id = await t.open({ kind: "task", id: "CC-7" });
+    // Another task's page, open under it and not read by the app: its parts are not read again.
+    const under = await t.open({ kind: "task", id: "CC-8" });
+    await t.clock.advance(0);
+    const first = await t.page(id);
+    expect(first.state).toBe("content");
+    // The agent works, and the reviewer checks: none of it moves the task's updated_at.
+    t.facts.events.push(stubEvent({ task_id: "CC-7", t: t.at(1_000), type: "mutation", tool: "Write", path: "core/src/board/new.ts" }));
+    t.facts.notes.push(stubNote({ task_id: "CC-7", kind: "reply", body: "Done with the reader.", at: t.at(2_000), author: "agent" }));
+    t.facts.checks.push({ task_id: "CC-7", idx: 0, checked_by: "owner@example.com", checked_at: t.at(3_000), text_hash: "h" });
+    t.facts.prs.push(stubPr({ task_id: "CC-7", number: 16, title: "CC-7: the parts", state: "OPEN" }));
+    // The app reads the page on screen every two seconds.
+    let shown = -1;
+    for (let second = 0; second <= 90; second += 2) {
+      const view = await t.page(id);
+      if (shown < 0 && view.task.prs.rows.some((pr: { number: number }) => pr.number === 16)) shown = second;
+      await t.clock.advance(2_000);
+    }
+    expect(shown).toBeGreaterThan(0);
+    expect(shown).toBeLessThanOrEqual(62);
+    const later = await t.page(id);
+    expect(first.task.note).toMatchObject({ kind: "reply", text: "Working on it." });
+    expect(later.task.note).toMatchObject({ kind: "reply", text: "Done with the reader." });
+    expect(later.task.history.rows[0]).toMatchObject({ head: "mutation · Write" });
+    expect(later.task.history.rows).toHaveLength(first.task.history.rows.length + 1);
+    expect(later.task.criteria.rows[0].checked_by).toBe("owner@example.com");
+    expect(first.task.criteria.rows[0].checked_by).toBeUndefined();
+    // Two reads a minute, the dossier and the history, and nothing else of the task.
+    const count = (path: string) => t.reads().filter((r) => r.path === `${PREFIX}${path}`).length;
+    expect(count("tasks/CC-7")).toBe(1);
+    expect(count("tasks/CC-7/files")).toBe(1);
+    expect(count("tasks/CC-7/dossier")).toBe(2);
+    expect(count(`tasks/CC-7/events?limit=25&order=newest`)).toBe(2);
+    expect(count("tasks/CC-8/dossier")).toBe(1);
+    expect(t.logged.filter((line) => line.startsWith(`page ${BOARD} task (its parts): ok, 2 of 2 reads`))).toHaveLength(1);
+    expect((await t.page(under)).state).toBe("content");
+  });
+
   test("a page opened twice is one page, read once, until both let go of it", async () => {
     const t = setup();
     fullTask(t);
@@ -665,6 +713,115 @@ describe("when a page reads", () => {
     expect(await t.call("page.open", { board: BOARD, place: { kind: "task" } })).toMatchObject({ error: { code: "invalid_params" } });
     expect(await t.call("page.view", { page: "page-99" })).toMatchObject({ error: { code: "unknown_page" } });
     expect(t.reads()).toEqual([]);
+  });
+});
+
+describe("a new key", () => {
+  const FRESH = "ccm_fresh0123456789abcdef";
+  const refused = { status: 401, body: { error: "That session is not valid any more. Sign in again." } };
+  const pageReads = (t: Setup) => t.reads().filter((request) => request.path.startsWith(`${PREFIX}tasks/CC-7`)).length;
+
+  test("a page opened while the board refused the key is read as soon as boards.set brings one it takes", async () => {
+    const t = setup();
+    fullTask(t);
+    await t.pair();
+    t.stub.next(`${PREFIX}mode`, refused);
+    await t.call("board.check", { board: BOARD });
+    const id = await t.open({ kind: "task", id: "CC-7" });
+    await t.clock.advance(0);
+    expect(await t.page(id)).toMatchObject({ state: "not_paired" });
+    expect(pageReads(t)).toBe(0);
+    t.keys[BOARD] = FRESH;
+    await t.pair(FRESH);
+    await t.clock.advance(0);
+    expect(await t.page(id)).toMatchObject({ state: "content", task: { id: "CC-7" } });
+    expect(pageReads(t)).toBe(4);
+  });
+
+  test("a page that showed what it read when the key was refused is read again with the new key, not left as it was", async () => {
+    const t = setup();
+    fullTask(t);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    const id = await t.open({ kind: "task", id: "CC-7" });
+    await t.clock.advance(0);
+    expect((await t.page(id)).task.files.rows).toHaveLength(2);
+    // The board stops taking the key: the reader's next read meets the 401.
+    t.keys[BOARD] = FRESH;
+    await t.clock.advance(MINUTE + 1_000);
+    expect(t.client.blocked(BOARD)).toEqual({ kind: "not_paired" });
+    expect(await t.page(id)).toMatchObject({ state: "not_paired" });
+    // Meanwhile a file is recorded; then the board is paired again.
+    t.facts.files.push({ task_id: "CC-7", path: "core/src/new.ts", status: "added", source: "diff", recorded_at: t.at(0) });
+    await t.pair(FRESH);
+    await t.clock.advance(0);
+    const again = await t.page(id);
+    expect(again.state).toBe("content");
+    expect(again.task.files.rows).toHaveLength(3);
+    expect(pageReads(t)).toBe(8);
+  });
+
+  test("a key that changes while a page waits for room between its reads: the rest go with the new key, and the board stays paired", async () => {
+    const t = setup();
+    fullTask(t);
+    await t.pair();
+    // Fourteen requests this minute: the page's first read is the fifteenth, and the rest wait.
+    for (let i = 0; i < PAGES.ceiling - 1; i++) await t.call("board.check", { board: BOARD });
+    const id = await t.open({ kind: "task", id: "CC-7" });
+    await t.clock.advance(0);
+    expect(pageReads(t)).toBe(1);
+    // Paired again: the board takes only the new key from now on.
+    t.keys[BOARD] = FRESH;
+    await t.pair(FRESH);
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(5 * MINUTE);
+    expect(t.client.blocked(BOARD)).toBeNull();
+    expect(await t.page(id)).toMatchObject({ state: "content" });
+    expect((await t.call("board.view", { board: BOARD })).result.view.status).toBe("ok");
+    // Nothing went with the old key once the new one came: the board refused no read.
+    expect(t.logged.filter((message) => message.includes("not_paired"))).toEqual([]);
+    expect(t.reads().filter((request) => request.path === `${PREFIX}tasks`).length).toBeGreaterThan(3);
+  });
+
+  test("a read under way when the key changes stops, and the page is read again with the new key", async () => {
+    const t = setup();
+    fullTask(t);
+    await t.pair();
+    const release = t.hold(`${PREFIX}tasks/CC-7`);
+    const id = await t.open({ kind: "task", id: "CC-7" });
+    await t.clock.advance(0);
+    t.keys[BOARD] = FRESH;
+    await t.pair(FRESH);
+    await release();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(5 * MINUTE);
+    expect(t.client.blocked(BOARD)).toBeNull();
+    expect(await t.page(id)).toMatchObject({ state: "content" });
+    expect(t.logged.filter((message) => message.includes("not_paired"))).toEqual([]);
+  });
+
+  test("a page owed a read the moment its board's line of reads ends is read all the same", async () => {
+    // A page opened in any turn after the line's last read, before its line is gone.
+    for (let turns = 0; turns < 8; turns++) {
+      const t = setup();
+      fullTask(t);
+      await t.pair();
+      const log = t.runtime.log;
+      let opened: Promise<string> | null = null;
+      t.runtime.log = (message: string) => {
+        log(message);
+        if (!message.startsWith(`page ${BOARD} task:`) || opened) return;
+        const later = (n: number, then: () => void): void => (n === 0 ? then() : queueMicrotask(() => later(n - 1, then)));
+        later(turns, () => {
+          opened = t.open({ kind: "zones" });
+        });
+      };
+      await t.open({ kind: "task", id: "CC-7" });
+      await t.clock.advance(0);
+      const zones = await (opened as Promise<string> | null)!;
+      await t.clock.advance(0);
+      expect({ turns, state: (await t.page(zones)).state }).toEqual({ turns, state: "content" });
+    }
   });
 });
 
@@ -762,6 +919,57 @@ describe("the budget", () => {
     // Only the page on screen is read: a page closed before its turn never is.
     expect(t.logged.filter((message) => message.startsWith("page ")).length).toBeLessThan(pages.length);
   }, 60_000);
+
+  /**
+   * Twenty tasks In Progress, whose grants the reader reads ten a minute, and every ten
+   * minutes again; at 9:30 a person opens four task pages in six seconds, sixteen requests,
+   * just before the first ten grants come due at 10:00 with a full read that reads zones and
+   * plans too.
+   */
+  async function grantsComingDue(withPages: boolean) {
+    const t = setup();
+    for (let n = 1; n <= 40; n++) {
+      const state = n <= 20 ? "In Progress" : "Todo";
+      t.facts.tasks.push(stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state, created_at: t.at(-9e6), updated_at: t.at(-2e6) }));
+      if (n <= 20) t.facts.grants.set(`CC-${n}`, stubGrant(BOARD, { task_id: `CC-${n}`, expires: t.at(8 * 3_600_000) }));
+    }
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    const start = t.clock.now;
+    await t.clock.advance(9 * MINUTE + 30_000);
+    const opened: string[] = [];
+    if (withPages) {
+      for (const id of ["CC-21", "CC-22", "CC-23", "CC-24"]) {
+        opened.push(await t.open({ kind: "task", id }));
+        await t.clock.advance(2_000);
+      }
+    }
+    await t.clock.advance(6 * MINUTE);
+    const studio = t
+      .reads()
+      .filter((r) => /^(tasks|access-requests\?state=pending|zones|plans|tasks\/CC-\d+\/grant)$/.test(r.path.slice(PREFIX.length)))
+      .map((r) => `${Math.round((r.at - start) / 1_000)} s ${r.path.slice(PREFIX.length)}`);
+    const states = await Promise.all(opened.map(async (id) => (await t.page(id)).state));
+    return { t, studio, states };
+  }
+
+  test("pages opened just before grants come due put off none of the reader's reads, and still show once the grants are read", async () => {
+    const alone = await grantsComingDue(false);
+    const withPages = await grantsComingDue(true);
+    // The grants due at 10:00, and the full read with zones and plans, go when they would.
+    expect(alone.studio.filter((line) => line.startsWith("600 s ")).length).toBeGreaterThanOrEqual(12);
+    expect(withPages.studio).toEqual(alone.studio);
+    // The pages wait for the grants, and show within the five minutes after.
+    expect(withPages.states).toEqual(["content", "content", "content", "content"]);
+    let most = 0;
+    const reads = withPages.t.reads();
+    for (let i = 0; i < reads.length; i++) {
+      let count = 0;
+      for (let j = i; j < reads.length && reads[j]!.at - reads[i]!.at < MINUTE; j++) count += 1;
+      most = Math.max(most, count);
+    }
+    expect(most).toBeLessThan(20);
+  });
 });
 
 describe("the fixture", () => {
@@ -774,7 +982,7 @@ describe("the fixture", () => {
 });
 
 describe("the room's 'Show 30 more'", () => {
-  test("board.view lists up to 150 tasks In Progress and In Review, 30 more at a time, when the room asks", async () => {
+  test("board.view lists up to 150 tasks In Progress, and up to 150 In Review, 30 more at a time, each list as the room asks", async () => {
     const t = setup();
     for (let n = 1; n <= 200; n++) {
       t.facts.tasks.push(stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state: n % 2 ? "In Progress" : "In Review", updated_at: t.at(-n * 1_000) }));
@@ -782,18 +990,27 @@ describe("the room's 'Show 30 more'", () => {
     await t.pair();
     await t.call("reader.visible", { visible: true });
     await t.clock.advance(0);
-    const view = async (rows?: number) => (await t.call("board.view", rows === undefined ? { board: BOARD } : { board: BOARD, rows })).result.view;
+    const view = async (rows: { in_progress_rows?: number; in_review_rows?: number } = {}) =>
+      (await t.call("board.view", { board: BOARD, ...rows })).result.view;
+    const lengths = (v: any) => [v.in_progress.rows.length, v.in_progress.left_out, v.in_review.rows.length, v.in_review.left_out];
     const first = await view();
-    expect([first.in_progress.rows.length, first.in_progress.left_out, first.in_review.rows.length, first.in_review.left_out]).toEqual([30, 70, 30, 70]);
-    expect(first.todo).toEqual((await view(60)).todo);
-    const more = await view(60);
-    expect([more.in_progress.rows.length, more.in_progress.left_out, more.in_review.rows.length, more.in_review.left_out]).toEqual([60, 40, 60, 40]);
+    expect(lengths(first)).toEqual([30, 70, 30, 70]);
+    expect(first.todo).toEqual((await view({ in_progress_rows: 60 })).todo);
+    // Each list grows on its own: more of one leaves the other at its 30.
+    const progress = await view({ in_progress_rows: 60 });
+    expect(lengths(progress)).toEqual([60, 40, 30, 70]);
+    const review = await view({ in_review_rows: 60 });
+    expect(lengths(review)).toEqual([30, 70, 60, 40]);
+    const both = await view({ in_progress_rows: 90, in_review_rows: 60 });
+    expect(lengths(both)).toEqual([90, 10, 60, 40]);
     // The first 30 as they were, and the next 30 after them.
-    expect(more.in_progress.rows.slice(0, 30)).toEqual(first.in_progress.rows);
-    const most = await view(VIEW_ROWS_MOST);
-    expect([most.in_progress.rows.length, most.in_progress.left_out]).toEqual([100, 0]);
-    expect(await t.call("board.view", { board: BOARD, rows: VIEW_ROWS_MOST + 1 })).toMatchObject({ error: { code: "invalid_params" } });
-    expect(await t.call("board.view", { board: BOARD, rows: VIEW_ROWS.in_progress - 1 })).toMatchObject({ error: { code: "invalid_params" } });
+    expect(progress.in_progress.rows.slice(0, 30)).toEqual(first.in_progress.rows);
+    expect(review.in_review.rows.slice(0, 30)).toEqual(first.in_review.rows);
+    const most = await view({ in_progress_rows: VIEW_ROWS_MOST, in_review_rows: VIEW_ROWS_MOST });
+    expect(lengths(most)).toEqual([100, 0, 100, 0]);
+    for (const rows of [{ in_progress_rows: VIEW_ROWS_MOST + 1 }, { in_review_rows: VIEW_ROWS_MOST + 1 }, { in_progress_rows: VIEW_ROWS.in_progress - 1 }, { in_review_rows: VIEW_ROWS.in_review - 1 }, { rows: 60 }]) {
+      expect(await t.call("board.view", { board: BOARD, ...rows })).toMatchObject({ error: { code: "invalid_params" } });
+    }
   });
 
   test("asked for its most rows, the largest view this core can build stays under 512 KiB, and under 256 KiB at its first 30", () => {
@@ -847,7 +1064,7 @@ describe("the room's 'Show 30 more'", () => {
       grants: new Map(tasks.map((task) => [task.id, grant])),
     };
     const bytes = (rows?: number) => {
-      const view = buildView({ ...input, rows });
+      const view = buildView({ ...input, rows: { inProgress: rows, inReview: rows } });
       const answer = { id: Number.MAX_SAFE_INTEGER, result: { board: view.board, revision: revisionOf(view), view } };
       expect(problems(MESSAGE_TYPES["board.view.result"]!, answer)).toEqual([]);
       return new TextEncoder().encode(JSON.stringify(answer)).length;

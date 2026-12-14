@@ -116,6 +116,21 @@ describe("each answer the board gives maps to a typed result", () => {
     expect((await client.get(board, "mode", signal())).kind).toBe("ok");
   });
 
+  test("a 401 or a 429 to a key replaced before its read began is that key's alone: the new key is still read", async () => {
+    const old = { ...board, key: "ccm_notthekey00000000" };
+    // boards.set brought the key the board takes; a read that captured the old one goes on.
+    client.forget("pow/cc-app", board);
+    expect((await client.get(old, "mode", signal())).kind).toBe("not_paired");
+    stub.next("/v1/pow/cc-app/mode", { status: 429, body: { error: "Slow down." }, headers: { "cc-rate": "limited" } });
+    expect((await client.get(old, "mode", signal())).kind).toBe("paused");
+    expect(client.blocked("pow/cc-app")).toBeNull();
+    expect((await client.get(board, "mode", signal())).kind).toBe("ok");
+    // The key the entry is for is refused as before.
+    stub.next("/v1/pow/cc-app/mode", { status: 401, body: { error: "Gone." } });
+    expect((await client.get(board, "mode", signal())).kind).toBe("not_paired");
+    expect(client.blocked("pow/cc-app")).toEqual({ kind: "not_paired" });
+  });
+
   test('404 "No such board." is the wrong board', async () => {
     const other = { ...board, repo: "other" };
     expect(await client.get(other, "mode", signal())).toEqual({ kind: "wrong_board", message: "pow/other: No such board." });

@@ -95,7 +95,7 @@ The message is plain English, fit to show a person.
 | `reader.visible.result` | core → app | no | `visible`, as the core now holds it. |
 | `reader.follow.request` | app → core | no | Whether the core keeps boards current while no window shows them, as the menu needs: `follow`. |
 | `reader.follow.result` | core → app | no | `follow`, as the core now holds it. |
-| `board.view.request` | app → core | no | A board's view. `revision`, when given, is the one the app holds; `rows`, when given, how many tasks In Progress and In Review its lists hold, 30 to 150. |
+| `board.view.request` | app → core | no | A board's view. `revision`, when given, is the one the app holds; `in_progress_rows` and `in_review_rows`, each when given, how many tasks the list In Progress and the list In Review hold, 30 to 150. |
 | `board.view.result` | core → app | no | The board's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `board.refresh.request` | app → core | no | Read a board now: ⌘R, or Retry. |
 | `board.refresh.result` | core → app | no | What the core did, as `outcome`. |
@@ -337,9 +337,10 @@ board's feed is.
 ## A board's view
 
 `board.view` answers `{board, revision, view}`, or `{board, revision, unchanged: true}`
-when the request's `revision` is the board's current one. With `rows`, from 30 to 150,
-the lists of tasks In Progress and In Review hold that many rows at most rather than 30:
-the room's "Show 30 more". A board the core does not
+when the request's `revision` is the board's current one. With `in_progress_rows`, from
+30 to 150, the list of tasks In Progress holds that many rows at most rather than 30, and
+`in_review_rows` does the same for the list In Review: the room's "Show 30 more" asks for
+more of the list it closes and leaves the other as it was. A board the core does not
 hold is `unknown_board`. The revision is the first 16 hex digits of the SHA-256 of the
 view's JSON, as the core writes it: it changes when the view changes, and only then,
 across restarts of the core too.
@@ -429,23 +430,44 @@ What a page reads:
 | Plans | `GET plans` |
 | A plan | `GET plans/<id>` |
 
-**When.** A page is read once when it opens, and then only when the reader's own reads
-show its thing changed: a task whose `updated_at` moved, the pending requests, the zones,
-the plans (a plan's page too), or a task of the plan. A page whose last read met no
-answer, or a refusal, is read again after the next read of the board that works; one the
-board stopped taking the key for, once `boards.set` brings another. No page has a timer of
-its own: with no window, nothing reads it.
+**When.** A page is read once when it opens, and then when the reader's own reads show its
+thing changed: a task whose `updated_at` moved, the pending requests, the zones, the plans
+(a plan's page too), or a task of the plan. A page whose last read met no answer, or a
+refusal, is read again after the next read of the board that works. A page of a board that
+`boards.set` gives another key is read again with it, whatever it showed, and a read of it
+under way with the old key stops: nothing more goes with that key.
 
-**The budget.** A page's request goes only while the board has had fewer than 15 requests
-from this Mac in the last minute, everything included, and is sent with 15 as its limit:
-the reader's own reads always find their room under its 19, and happen when they would
-with no page open. Page reads wait their turn, one at a time per board, the page opened
-last first; a page closed before its turn is never read. A task's page costs four
-requests, any other one.
+A task's parts that move no `updated_at` are read on a minute of their own, for the page
+the app reads and no other. The board writes a task's events, its notes (the agent's
+replies, and the hand-in note), its checked criteria and its pull requests without touching
+the task's `updated_at`, and leaves no event for the notes, the checks or the pull requests
+(pow/commitcycle apps/api/src/store.ts and d1.ts, `mirrorEvents`, `addTaskNote`,
+`setTaskCheck`, `upsertTaskPr`, called from routes/tasks.ts, github-webhook.ts and
+autopilot.ts). Its files are recorded only with a move, which sets `updated_at` (store.ts
+and d1.ts, `commitMove`): the reader's reads show those. So no signal the reader holds
+covers the rest, and no single GET does: the dossier holds the notes, the checks and the pull
+requests, and the history is its own route. The cheapest cover is those two: once a minute
+has passed since the page's last read, the next `page.view` of a task's page owes it
+`GET tasks/<id>/dossier` and `GET tasks/<id>/events?limit=25&order=newest`, which it shows
+with the task and the files its last full read brought. The app reads with `page.view` only
+the page on screen, so a page under it, or one no window shows, is never read this way: two
+requests a minute at most, under the budget below like any page read. No page has a timer
+of its own: with no window, nothing reads it.
+
+**The budget.** A page's request goes only while the board has had fewer requests from
+this Mac in the last minute, everything included, than the pages' room: 15, less the grant
+reads the reader's schedule sends within the next minute (the grants of tasks In Progress
+coming due, at most its ten), and is sent with that room as its limit. The four above 15
+are a full read's (the two lists, zones and plans) and the grants' room is theirs, so the
+reader's own reads happen when they would with no page open: a page opened as grants come
+due waits until they are read. Page reads wait their turn, one at a time per board, the
+page opened last first; a page closed before its turn is never read. A task's page costs
+four requests, two for its parts, any other page one.
 
 The view is `{page, board, place, state, updating, message?, last_ok_at?}` and what the
 page shows: one of `task`, `requests`, `zones`, `plans` or `plan`. `updating` is true while
-a read of it is under way; `last_ok_at` is when the last read that worked ended.
+a read of it is under way; `last_ok_at` is when the last read the board answered ended,
+with what the page shows or with its finding there is nothing to show (`not_found`).
 
 | State | Meaning |
 | --- | --- |
