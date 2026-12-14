@@ -36,10 +36,23 @@ extension WindowTests {
             _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
             #expect(studio.presses == [.action(.readAgain(CCStudioStates.commitcycle))], "\(studio.presses)")
             studio.presses = []
+            // Caps Lock on changes nothing: ⌘R still reads the board again.
+            await keys.press(.r, modifiers: [.command, .capsLock])
+            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            #expect(studio.presses == [.action(.readAgain(CCStudioStates.commitcycle))], "⌘R with Caps Lock on: \(studio.presses)")
+            studio.presses = []
             // Return on each control does what Space does: each row opens its own page.
             if try fullKeyboardAccess() {
                 let walked = await walk(studio, with: keys, pressing: .return, stops: expected.count)
                 check(walked, against: expected, in: "counts, with Return")
+                // The walk's last Tab came back to its first stop: Return there with Caps Lock
+                // on does what Return did there.
+                studio.presses = []
+                await keys.press(.return, modifiers: .capsLock)
+                _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+                #expect(
+                    !studio.presses.isEmpty && studio.presses == walked.stops.first?.presses,
+                    "Return with Caps Lock on did \(studio.presses), and without it \(walked.stops.first?.presses ?? [])")
             }
         }
 
@@ -372,19 +385,25 @@ func walk(_ studio: RecordedStudio, with keys: WindowKeys, pressing key: WindowK
 
 /// The walk pressed every control once, each calling one thing, in reading order, and the Tab
 /// after the last came back to the first: Tab goes round the window's controls in reading
-/// order, from wherever focus starts.
+/// order. Focus starts on the first of them: the sidebar's first board, or with no board
+/// paired, This Mac's Pair a board….
 @MainActor
 func check(_ walk: Walk, against expected: [StudioPress], in name: String) {
     let did = walk.stops.map { $0.presses.count == 1 ? $0.presses[0] : nil }
     let shown = expected.enumerated().map { "\($0.offset): \($0.element)" }.joined(separator: "\n")
     #expect(!did.contains(nil), "\(name): a stop did not do one thing:\n\(walk)")
     #expect(walk.end == walk.stops.first?.frame, "\(name): the Tab after the last stop went to \(describe(walk.end))")
-    // From wherever focus started: the order round the window is the reading order.
+    // The order round the window is the reading order.
     let turn = (0..<max(did.count, 1)).first { offset in
         Array(did[offset...] + did[..<offset]) == expected.map(Optional.some)
     }
     #expect(turn != nil, "\(name): Tab and the key pressed did\n\(walk)\nand reading order is\n\(shown)")
     if let turn {
+        // Focus was on the first stop in reading order as the window opened.
+        let first = walk.stops[turn].frame
+        #expect(
+            walk.start != nil && walk.start == first,
+            "\(name): focus was at \(describe(walk.start)) as the window opened, not on the first stop, \(expected[0]), at \(describe(first))")
         report("\(name): \(expected.count) stops in reading order, from stop \(turn), with focus first at \(describe(walk.start))")
     }
 }
