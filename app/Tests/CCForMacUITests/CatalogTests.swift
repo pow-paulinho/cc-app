@@ -1,3 +1,4 @@
+import CCFixtures
 import CCForMacUI
 import CCTokens
 import CoreGraphics
@@ -10,6 +11,22 @@ import Testing
         #expect(CCCatalog.entries.map(\.screen.id).prefix(2) == ["specimen", "canary"])
         #expect(CCSpecimen.entry.states.map(\.name) == ["colours", "type", "shapes", "icons"])
         #expect(CCCanary.entry.states.map(\.name) == ["default"])
+    }
+
+    @Test func eachKindOfPageIsDrawnInEveryStateAsTheStudiosWindowAfterTheStudio() throws {
+        let ids = CCCatalog.entries.map(\.screen.id)
+        let studio = try #require(ids.firstIndex(of: CCStudioPage.screen.id))
+        let pages = PageFixtures.Kind.allCases.map { "studio-\($0.rawValue)" }
+        #expect(Array(ids.dropFirst(studio + 1).prefix(pages.count)) == pages, "\(ids)")
+        #expect(PageFixtures.stateNames == [
+            "loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired",
+        ])
+        for kind in PageFixtures.Kind.allCases {
+            let entry = try #require(CCCatalog.entries.first { $0.screen.id == "studio-\(kind.rawValue)" })
+            #expect(entry.states.map(\.name) == PageFixtures.stateNames, "\(kind)")
+            #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.isResizable, "\(kind)")
+            #expect(entry.showsFocus, "\(kind)")
+        }
     }
 
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {

@@ -1,3 +1,4 @@
+import AppKit
 import CCDesign
 import CCStudioModel
 import CCTokens
@@ -9,52 +10,88 @@ import SwiftUI
 /// says it opens the browser; under it the page's eyebrow, its title, its chips, its line
 /// about its state, and its parts.
 ///
-/// Focus lands on the title as the page opens, and again as another page takes its place:
-/// the title is the page's first heading, which VoiceOver reads with its eyebrow, and the
-/// first stop Tab reaches in the page after the top bar's. Every part's title is a heading
-/// too. Each row that opens a page, each fact that does, and each console button is a control
-/// Tab reaches in reading order, with the design system's focus outline. ⌘[ and Escape go
-/// back, as Back does (``CCStudioWindow``).
+/// With keyboard navigation on, focus lands on the title as the page opens, and again as
+/// another page takes its place: the title is the page's first heading, which VoiceOver
+/// reads with its eyebrow, and the first stop Tab reaches in the page after the top bar's.
+/// With it off, as Tab then reaches no button, the title takes no focus and draws no
+/// outline. Every part's title is a heading too. Each row that opens a page, each fact that
+/// does, and each console button is a control Tab reaches in reading order, with the design
+/// system's focus outline. ⌘[ and Escape go back, as Back does (``CCStudioWindow``). Each
+/// page opens at its top, Back's too.
 struct StudioPage: View {
     let page: PageScreen
     let actions: StudioActions
     let back: @MainActor () -> Void
+    /// Raised as a board of the sidebar takes focus: the page goes back to its top.
+    var toTop = 0
     @FocusState private var titleFocused: Bool
+
+    /// The page's content, which the page scrolls back to the top of.
+    private static let top = "top"
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
             Rectangle().fill(CCColor.border).frame(height: 1)
-            ScrollView {
-                VStack(alignment: .leading, spacing: CCSpace.space6) {
-                    header
-                    if let notice = page.notice {
-                        StudioNotice(notice: notice, actions: actions)
+            ScrollViewReader { scroller in
+                content
+                    // The title takes focus as the page's first stop: the page shows its head.
+                    .onChange(of: titleFocused) { focused in
+                        if focused { showTop(scroller) }
                     }
-                    if let loading = page.loading {
-                        HStack(spacing: CCSpace.space2) {
-                            if loading.isBusy {
-                                ProgressView().controlSize(.small)
-                            }
-                            Text(loading.text).ccTextStyle(.body, color: CCColor.textSecondary)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                    if let empty = page.empty {
-                        StudioPageEmpty(empty: empty, icon: empty.isNotFound ? .search01 : .inbox)
-                    }
-                    ForEach(page.sections) { section in
-                        StudioPageSection(section: section, actions: actions)
-                    }
-                }
-                .padding(CCSpace.space6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                    .onChange(of: toTop) { _ in showTop(scroller) }
             }
-            // Tab takes focus to rows below the fold: the page scrolls to show where it went.
-            .ccScrollsToFocus()
         }
-        .onAppear { titleFocused = true }
-        .onChange(of: page.place) { _ in titleFocused = true }
+        .task(id: page.place) {
+            // The control that had focus, the row pressed or Back, leaves the window as the
+            // page opens, and AppKit gives focus out again as it goes, maybe after this.
+            for attempt in 0..<CCStudioPage.focusAttempts {
+                if attempt > 0 { try? await Task.sleep(for: CCStudioPage.focusRetry) }
+                guard !Task.isCancelled else { return }
+                if !titleFocused { titleFocused = true }
+            }
+        }
+    }
+
+    /// Scrolls the page to its top, now and once the scroll that brings the control with
+    /// focus into sight, which may come after this, is done.
+    private func showTop(_ scroller: ScrollViewProxy) {
+        scroller.scrollTo(Self.top, anchor: .top)
+        Task { @MainActor in scroller.scrollTo(Self.top, anchor: .top) }
+    }
+
+    /// The page under its top bar: a scroll view of its own for each page, so that each
+    /// opens at its top.
+    private var content: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: CCSpace.space6) {
+                header
+                if let notice = page.notice {
+                    StudioNotice(notice: notice, actions: actions)
+                }
+                if let loading = page.loading {
+                    HStack(spacing: CCSpace.space2) {
+                        if loading.isBusy {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(loading.text).ccTextStyle(.body, color: CCColor.textSecondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if let empty = page.empty {
+                    StudioPageEmpty(empty: empty, icon: empty.isNotFound ? .search01 : .inbox)
+                }
+                ForEach(page.sections) { section in
+                    StudioPageSection(section: section, actions: actions)
+                }
+            }
+            .padding(CCSpace.space6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .id(Self.top)
+        }
+        // Tab takes focus to rows below the fold: the page scrolls to show where it went.
+        .ccScrollsToFocus()
+        .id(page.place)
     }
 
     /// Back, the page's last read, and the console's button when the page has one.
@@ -72,10 +109,12 @@ struct StudioPage: View {
             .fixedSize()
             .help(page.back.voiceOver)
             .accessibilityLabel(page.back.voiceOver)
-            Text(page.lastRead)
-                .ccTextStyle(.small, color: CCColor.textSecondary)
-                .lineLimit(1)
-                .fixedSize()
+            if let lastRead = page.lastRead {
+                Text(lastRead)
+                    .ccTextStyle(.small, color: CCColor.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
             Spacer(minLength: CCSpace.space4)
             if let console = page.console {
                 StudioConsoleButton(link: console, actions: actions)
@@ -85,7 +124,8 @@ struct StudioPage: View {
         .frame(height: CCStudioPage.topBarHeight)
     }
 
-    /// The eyebrow, the title, which takes focus as the page opens, and the chips.
+    /// The eyebrow, the title, which takes focus as the page opens under keyboard
+    /// navigation, and the chips.
     private var header: some View {
         VStack(alignment: .leading, spacing: CCSpace.space2) {
             Text(page.eyebrow)
@@ -95,7 +135,7 @@ struct StudioPage: View {
                 .ccTextStyle(.h3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
-                .focusable()
+                .focusable(NSApplication.shared.isFullKeyboardAccessEnabled)
                 .focused($titleFocused)
                 .ccFocusRing(cornerRadius: CCRadius.radiusSm, isFocused: titleFocused)
                 .accessibilityLabel(page.voiceOver)
@@ -148,7 +188,8 @@ struct StudioConsoleButton: View {
     }
 }
 
-/// A part of a page: its title, how many and its state, over a card of what it holds.
+/// A part of a page: its title, how many and its state, over a card of what it holds; a
+/// part that is prose alone, a goal, under its title with no card.
 struct StudioPageSection: View {
     let section: PageSection
     let actions: StudioActions
@@ -174,12 +215,46 @@ struct StudioPageSection: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            StudioCard {
-                ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
-                    StudioPageBlock(block: block, isFirst: index == 0, actions: actions)
+            if section.isProse {
+                StudioProse(blocks: section.blocks)
+            } else {
+                StudioCard {
+                    ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
+                        StudioPageBlock(block: block, isFirst: index == 0, actions: actions)
+                    }
                 }
             }
         }
+    }
+}
+
+/// A part's prose, under its title as the console sets a goal: the text at the measure,
+/// and what the part says when it has none.
+struct StudioProse: View {
+    let blocks: [PageBlock]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space3) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                Text(Self.text(of: block))
+                    .ccTextStyle(.body, color: Self.isEmpty(block) ? CCColor.textSecondary : CCColor.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    static func text(of block: PageBlock) -> String {
+        switch block {
+        case .text(let text), .empty(let text): text
+        default: ""
+        }
+    }
+
+    static func isEmpty(_ block: PageBlock) -> Bool {
+        if case .empty = block { return true }
+        return false
     }
 }
 
@@ -251,7 +326,7 @@ struct StudioFacts: View {
                             .ccTextStyle(.body, color: CCColor.primaryText)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudioLinkStyle())
                         .ccFocusRing(cornerRadius: CCRadius.radiusSm)
                         .accessibilityLabel(fact.voiceOver)
                     } else {

@@ -40,9 +40,10 @@ public enum CCStudioStates {
 
 /// The Studio's pages in each state the task names, a catalog entry for each kind of page:
 /// a task, the board's access requests, its zones, its plans and a plan, each loading, read,
-/// read with long content, empty, not found, unreachable and not paired any more. Each is the
-/// Studio's window with the page open over its board's room, through the app's own model and
-/// presenters. The data is ``PageFixtures``', which the tests on Linux read too.
+/// read with long content, empty, not found, unreachable, refused by the core and not paired
+/// any more. Each is the Studio's window with the page open over its board's room, through
+/// the app's own model and presenters. The data is ``PageFixtures``', which the tests on
+/// Linux read too.
 public enum CCStudioPages {
     /// The screen of each kind of page: the Studio's window, named for the page.
     public static func screen(_ kind: PageFixtures.Kind) -> CCScreen {

@@ -1,4 +1,5 @@
 import AppKit
+import CCBoardView
 import CCCoreLink
 import CCForMacUI
 import CCPairing
@@ -278,7 +279,7 @@ extension WindowTests {
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
     case select(BoardName)
-    case showMore(BoardName)
+    case showMore(BoardName, BoardView.GrowingList)
     /// Back, from a page.
     case back
 
@@ -289,7 +290,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.showPairing): "open the pairing window"
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
         case .select(let board): "show \(board)'s room"
-        case .showMore(let board): "show more of \(board)'s room"
+        case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
         }
     }
@@ -333,8 +334,8 @@ final class RecordedStudio: StudioViewModel {
         recorded.presses.append(.select(board))
     }
 
-    func showMore(of board: BoardName) {
-        recorded.presses.append(.showMore(board))
+    func showMore(_ list: BoardView.GrowingList, of board: BoardName) {
+        recorded.presses.append(.showMore(board, list))
     }
 
     func back() {
@@ -359,7 +360,7 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
         if let list = room.inProgress {
             stops += list.rows.map { StudioPress.action(.open($0.place)) }
             if let more = list.more, more.canShowMore {
-                stops.append(.showMore(more.board))
+                stops.append(.showMore(more.board, more.list))
             }
         }
         if let waiting = room.waiting {
@@ -368,7 +369,7 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
             }
             stops += waiting.review.map { StudioPress.action(.open($0.place)) }
             if let more = waiting.more, more.canShowMore {
-                stops.append(.showMore(more.board))
+                stops.append(.showMore(more.board, more.list))
             }
         }
         if let zones = room.zones {

@@ -1,15 +1,18 @@
 import AppKit
+import ApplicationServices
 import CCBoardView
 import CCFixtures
 import CCForMacUI
 import CCStudioModel
 import Foundation
 import Testing
+import os
 
 /// The Studio's pages with the keyboard only (CC-21, criterion 4): Return on a row opens its
-/// page, focus lands on the page's title, ⌘[ and Escape go back, Tab reaches every control
-/// of a page in reading order, and VoiceOver reads the title and each part's title as
-/// headings. In ``WindowTests``, whose tests run one at a time, pressed with the key helper.
+/// page, focus lands on the page's title, ⌘[ and Escape go back, and back in the room focus
+/// is on the row that opened the page; Tab reaches every control of a page in reading
+/// order, and VoiceOver reads the title and each part's title as headings. In
+/// ``WindowTests``, whose tests run one at a time, pressed with the key helper.
 extension WindowTests {
     @Test func returnOnARowOpensItsPageWithFocusOnItsTitleAndCommandBracketAndEscapeGoBack() async throws {
         let counts = try #require(CCStudioStates.state(named: "counts"))
@@ -55,6 +58,16 @@ extension WindowTests {
             await keys.press(.escape, modifiers: .capsLock)
             _ = await poll(within: .seconds(2)) { studio.model.state.page == nil }
             #expect(studio.model.state.page == nil && studio.screen.room?.board == CCStudioStates.commitcycle)
+            // Focus is back on the row that opened the task: Space there opens it again.
+            await CCScreenRenderer.settle(for: .milliseconds(300))
+            studio.presses = []
+            await keys.press(.space)
+            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            #expect(studio.presses == [.action(.open(opened))], "Space back in the room pressed \(studio.presses): \(keys.diagnosis)")
+            #expect(studio.model.state.page == opened)
+            report("Back in the room, Space pressed \(studio.presses)")
+            await keys.press(.escape)
+            _ = await poll(within: .seconds(2)) { studio.model.state.page == nil }
             // In the room, Escape and ⌘[ do nothing.
             await keys.press(.escape)
             await keys.press(.leftBracket, modifiers: .command)
@@ -93,6 +106,34 @@ extension WindowTests {
         }
     }
 
+    @Test func eachPageOpensAtItsTopAndBackShowsThePageUnderItAtItsTopToo() async throws {
+        let studio = NavigatingStudio(PageFixtures.state(.plan, "long"))
+        let task = try #require(
+            pagePlaces(in: studio.screen).last { place in
+                if case .task = place { return true }
+                return false
+            })
+        try await withStudio(studio, named: "plan long, scrolled") { keys in
+            await CCScreenRenderer.settle(for: .milliseconds(300))
+            // A person scrolls the plan down, and clicks a task low on it.
+            let plan = try #require(panelScrollView(in: keys.window), "no scroll view on the panel")
+            scroll(plan, by: 400)
+            await CCScreenRenderer.settle(for: .milliseconds(200))
+            let scrolled = distanceFromTop(of: panelScrollView(in: keys.window))
+            try #require(scrolled > 100, "the plan did not scroll: \(scrolled)")
+            studio.actions.open(task)
+            _ = await poll(within: .seconds(2)) { studio.model.state.page == task }
+            await CCScreenRenderer.settle(for: .milliseconds(300))
+            let opened = distanceFromTop(of: panelScrollView(in: keys.window))
+            #expect(studio.model.state.page == task && opened < 1, "the task opened \(opened) points from its top")
+            studio.back()
+            await CCScreenRenderer.settle(for: .milliseconds(300))
+            let back = distanceFromTop(of: panelScrollView(in: keys.window))
+            #expect(studio.model.state.page != task && back < 1, "Back showed the plan \(back) points from its top")
+            report("the plan scrolled \(scrolled) points; the task opened \(opened) from its top, and Back showed the plan \(back) from its top")
+        }
+    }
+
     @Test func voiceOverReadsThePagesTitleAndEachPartsTitleAsHeadings() async throws {
         for kind in PageFixtures.Kind.allCases {
             let state = PageFixtures.state(kind, "content")
@@ -100,13 +141,18 @@ extension WindowTests {
             let page = try #require(model.screen.page)
             try await withStudio(model, named: "\(kind) content, VoiceOver") { keys in
                 await CCScreenRenderer.settle(for: .milliseconds(300))
-                let elements = accessibilityElements(in: keys.window)
+                let reading = await accessibilityElements(in: keys.window) { found in
+                    found.contains { $0.isHeading && $0.label == page.voiceOver }
+                }
+                let elements = reading.elements
                 let headings = elements.filter(\.isHeading).map(\.label)
-                #expect(headings.contains(page.voiceOver), "\(kind): no heading reads \(page.voiceOver); headings: \(headings)\n\(elements.prefix(80))")
+                #expect(
+                    headings.contains(page.voiceOver),
+                    "\(kind): no heading reads \(page.voiceOver), read \(reading.how); headings: \(headings)\n\(elements.prefix(80))")
                 for section in page.sections {
                     #expect(headings.contains { $0.hasPrefix(section.title) }, "\(kind): no heading reads \(section.title); headings: \(headings)")
                 }
-                report("\(kind): VoiceOver reads \(headings.count) headings: \(headings.prefix(6))")
+                report("\(kind): VoiceOver reads \(headings.count) headings, \(reading.how): \(headings.prefix(6))")
             }
         }
     }
@@ -252,9 +298,9 @@ final class NavigatingStudio: StudioViewModel {
         model.select(board)
     }
 
-    func showMore(of board: BoardName) {
-        presses.append(.showMore(board))
-        model.showMore(of: board)
+    func showMore(_ list: BoardView.GrowingList, of board: BoardName) {
+        presses.append(.showMore(board, list))
+        model.showMore(list, of: board)
     }
 
     func back() {
@@ -275,30 +321,159 @@ private final class PressBox {
 
 /// One element of a window's accessibility tree: its role, what it reads, and whether
 /// VoiceOver calls it a heading.
-struct AccessibilityElement: CustomStringConvertible {
+struct AccessibilityElement: CustomStringConvertible, Sendable {
     let role: String
+    let roleDescription: String
     let label: String
+
+    init(role: String, roleDescription: String, subrole: String = "", label: String) {
+        self.role = role
+        self.roleDescription = roleDescription
+        self.label = label
+        isHeading = role == "AXHeading" || subrole == "AXHeading" || roleDescription.lowercased() == "heading"
+    }
+
     let isHeading: Bool
 
-    var description: String { "\(role)\(isHeading ? " (heading)" : ""): \(label)" }
+    var description: String { "\(role) (\(roleDescription))\(isHeading ? " heading" : ""): \(label)" }
 }
 
-/// Every element of a window's accessibility tree, depth first.
+/// The AppKit scroll view a page's or a room's SwiftUI scroll view stands on: the one on the
+/// panel, right of the sidebar, that holds the most.
 @MainActor
-func accessibilityElements(in window: NSWindow) -> [AccessibilityElement] {
+func panelScrollView(in window: NSWindow) -> NSScrollView? {
+    var found: [NSScrollView] = []
+    func visit(_ view: NSView) {
+        if let scroll = view as? NSScrollView { found.append(scroll) }
+        view.subviews.forEach(visit)
+    }
+    if let content = window.contentView { visit(content) }
+    return found
+        .filter { $0.convert($0.bounds, to: nil).minX >= CCStudioPage.screen.minimumSize.width / 4 }
+        .max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+}
+
+/// Scrolls a scroll view down by `points`, as a person's wheel does.
+@MainActor
+func scroll(_ scrollView: NSScrollView, by points: CGFloat) {
+    let clip = scrollView.contentView
+    let flipped = scrollView.documentView?.isFlipped ?? true
+    var origin = clip.bounds.origin
+    origin.y += flipped ? points : -points
+    clip.scroll(to: origin)
+    scrollView.reflectScrolledClipView(clip)
+}
+
+/// How far down a scroll view shows its content, in points: 0 at its top.
+@MainActor
+func distanceFromTop(of scrollView: NSScrollView?) -> CGFloat {
+    guard let scrollView, let document = scrollView.documentView else { return .infinity }
+    let shown = scrollView.contentView.bounds
+    return document.isFlipped ? shown.minY : document.frame.height - shown.maxY
+}
+
+/// Every element of a window's accessibility tree, depth first, as VoiceOver reads it, and
+/// how it was read. SwiftUI builds its part of the tree only once something asks for it:
+/// the walk asks, lets the window draw, and asks again until `done` holds, for up to three
+/// seconds, through each element's own accessibility methods, or through the attributes of
+/// the older protocol where an element answers only those. Failing that, and where macOS
+/// trusts this process, it reads the tree through the accessibility API, as VoiceOver does,
+/// from another thread while this one answers.
+@MainActor
+func accessibilityElements(
+    in window: NSWindow, until done: ([AccessibilityElement]) -> Bool
+) async -> (elements: [AccessibilityElement], how: String) {
+    var found = inProcessElements(of: window)
+    let clock = ContinuousClock()
+    let end = clock.now.advanced(by: .seconds(3))
+    while !done(found), clock.now < end {
+        await CCScreenRenderer.settle(for: .milliseconds(200))
+        found = inProcessElements(of: window)
+    }
+    if done(found) { return (found, "in this process") }
+    guard AXIsProcessTrusted() else {
+        return (found, "in this process, with \(found.count) elements; the accessibility API was not tried: macOS does not trust this process")
+    }
+    let read = OSAllocatedUnfairLock<[AccessibilityElement]?>(initialState: nil)
+    let pid = ProcessInfo.processInfo.processIdentifier
+    let title = window.title
+    Thread.detachNewThread {
+        let elements = axElements(of: pid, windowTitled: title)
+        read.withLock { $0 = elements }
+    }
+    let deadline = clock.now.advanced(by: .seconds(20))
+    while read.withLock({ $0 }) == nil, clock.now < deadline {
+        await CCScreenRenderer.settle(for: .milliseconds(50))
+    }
+    guard let api = read.withLock({ $0 }) else {
+        return (found, "in this process, with \(found.count) elements; the accessibility API did not answer in 20 seconds")
+    }
+    return (api, "through the accessibility API, \(api.count) elements, after \(found.count) in this process")
+}
+
+/// The window's tree, read through the elements' own methods in this process.
+@MainActor
+private func inProcessElements(of window: NSWindow) -> [AccessibilityElement] {
     var found: [AccessibilityElement] = []
     func visit(_ element: Any, depth: Int) {
-        guard depth < 60, let element = element as? NSAccessibilityProtocol else { return }
-        let role = (element.accessibilityRole()?.rawValue) ?? ""
-        let label = element.accessibilityLabel() ?? (element.accessibilityValue() as? String) ?? element.accessibilityTitle() ?? ""
-        let description = element.accessibilityRoleDescription() ?? ""
-        let isHeading = role == "AXHeading" || description.lowercased() == "heading"
-        found.append(AccessibilityElement(role: role, label: label, isHeading: isHeading))
-        for child in element.accessibilityChildren() ?? [] {
+        guard depth < 60, found.count < 5_000 else { return }
+        if let element = element as? NSAccessibilityProtocol {
+            let role = element.accessibilityRole()?.rawValue ?? ""
+            let label = [element.accessibilityLabel(), element.accessibilityTitle(), element.accessibilityValue() as? String]
+                .compactMap { $0 }.first { !$0.isEmpty } ?? ""
+            found.append(
+                AccessibilityElement(role: role, roleDescription: element.accessibilityRoleDescription() ?? "", label: label))
+            for child in element.accessibilityChildren() ?? [] {
+                visit(child, depth: depth + 1)
+            }
+            return
+        }
+        // An element that answers only the older protocol, attribute by attribute.
+        let selector = NSSelectorFromString("accessibilityAttributeValue:")
+        guard let object = element as? NSObject, object.responds(to: selector) else { return }
+        func attribute(_ name: String) -> Any? {
+            object.perform(selector, with: name)?.takeUnretainedValue()
+        }
+        let label = ["AXDescription", "AXTitle", "AXValue"].compactMap { attribute($0) as? String }.first { !$0.isEmpty } ?? ""
+        found.append(
+            AccessibilityElement(
+                role: attribute("AXRole") as? String ?? "", roleDescription: attribute("AXRoleDescription") as? String ?? "",
+                subrole: attribute("AXSubrole") as? String ?? "", label: label))
+        for child in attribute("AXChildren") as? [Any] ?? [] {
             visit(child, depth: depth + 1)
         }
     }
-    if let content = window.contentView { visit(content, depth: 0) }
+    visit(window, depth: 0)
+    return found
+}
+
+/// The tree of this process's window titled `title`, read through the accessibility API, as
+/// VoiceOver reads it. Off the main thread: the main thread answers.
+private func axElements(of pid: pid_t, windowTitled title: String) -> [AccessibilityElement] {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 5)
+    func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+    var found: [AccessibilityElement] = []
+    func visit(_ element: AXUIElement, depth: Int) {
+        guard depth < 60, found.count < 5_000 else { return }
+        let label = [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute]
+            .compactMap { attribute(element, $0) as? String }.first { !$0.isEmpty } ?? ""
+        found.append(
+            AccessibilityElement(
+                role: attribute(element, kAXRoleAttribute) as? String ?? "",
+                roleDescription: attribute(element, kAXRoleDescriptionAttribute) as? String ?? "",
+                subrole: attribute(element, kAXSubroleAttribute) as? String ?? "", label: label))
+        for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+            visit(child, depth: depth + 1)
+        }
+    }
+    let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    let window = windows.first { attribute($0, kAXTitleAttribute) as? String == title } ?? windows.first
+    if let window { visit(window, depth: 0) }
     return found
 }
 
