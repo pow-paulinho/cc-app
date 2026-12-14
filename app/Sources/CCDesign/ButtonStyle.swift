@@ -16,9 +16,17 @@ import SwiftUI
 /// spinner beside its label say, is the caller's.
 ///
 /// The style sets no keyboard role: a primary that Return presses keeps
-/// `.keyboardShortcut(.defaultAction)`, and one Escape presses `.cancelAction`. Focus is
-/// the system's ring, which AppKit draws around the button while keyboard navigation is on.
-public struct CCButtonStyle: ButtonStyle {
+/// `.keyboardShortcut(.defaultAction)`, and one Escape presses `.cancelAction`. With keyboard
+/// navigation on, a button that has focus draws the design system's focus round it
+/// (`ccFocusRing`), from macOS 14, in the place of the system's ring; on macOS 13 the
+/// system's ring stays.
+///
+/// It is a primitive style that draws the button it is given as a button of its own
+/// (`Button(configuration)`), the face in `CCButtonFace`: the system's ring is the button's
+/// to turn off, from outside it, which a style's face, inside it, cannot do. The keyboard
+/// shortcut, the role, whether it is enabled and its label reach that button as they reach
+/// any, so it takes Return, Escape, Space and the pointer as the button did.
+public struct CCButtonStyle: PrimitiveButtonStyle {
     /// The variants of components.css: `.btn-primary`, `.btn-outline`, `.btn-ghost` and
     /// `.btn-danger`, an outline in the danger colour.
     public enum Variant: Sendable, Hashable, CaseIterable {
@@ -76,11 +84,13 @@ public struct CCButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        CCButtonBody(configuration: configuration, style: self)
+        Button(configuration)
+            .buttonStyle(CCButtonFace(style: self))
+            .ccFocusRing(cornerRadius: CCRadius.radiusButton)
     }
 }
 
-extension ButtonStyle where Self == CCButtonStyle {
+extension PrimitiveButtonStyle where Self == CCButtonStyle {
     /// The design system's button in `variant`, at `size`.
     public static func cc(_ variant: CCButtonStyle.Variant, size: CCButtonStyle.Size = .regular) -> CCButtonStyle {
         CCButtonStyle(variant, size: size)
@@ -136,6 +146,16 @@ public struct CCButtonLook: Equatable, Sendable {
             // components.css keeps the live surface for a busy primary or danger only.
             CCButtonLook(fill: .bgElev3, label: .textMuted, border: .border, isRaised: false)
         }
+    }
+}
+
+/// The face of the design system's button: its fill, label, border, raise and press, which
+/// `CCButtonStyle` puts on the button it draws.
+private struct CCButtonFace: ButtonStyle {
+    let style: CCButtonStyle
+
+    func makeBody(configuration: Configuration) -> some View {
+        CCButtonBody(configuration: configuration, style: style)
     }
 }
 

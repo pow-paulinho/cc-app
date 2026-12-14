@@ -37,12 +37,16 @@ import VirtualDisplay
 // <picture>-cachedisplay.png, and prints `cachedisplay <file>`.
 //
 // The third form draws where keyboard focus is, which the catalog's pictures cannot show:
-// CI draws them before it turns keyboard navigation on. With it on, it opens the Studio's
-// counts state at its minimum size, light and dark, takes the window as it opens, with
-// focus on the first board, then presses Tab eight times, through the sidebar to the room's
-// first task row, and takes the window after each press: studio-counts-<theme>-focus-<n>.png,
-// where n is the Tabs pressed. It says where focus was in each, and fails when the window
-// was not key in the active app, or when a Tab left focus where it was.
+// CI draws them before it turns keyboard navigation on. With it on, it walks the focus
+// through states of the Studio, the pairing view and the onboarding (`focusWalks`), each at
+// its minimum size, light and dark: it takes the window as it opens, then presses Tab and
+// takes the window after each press, round the window's controls once, until focus is back
+// on the first, or for as many Tabs as the walk gives: <screen>-<state>-<theme>-focus-<n>.png,
+// where n is the Tabs pressed. Each stop shows the design system's focus outline (CC-20). It
+// says where focus was in each, and fails when the window was not key in the active app,
+// when a Tab left focus where it was or on nothing, when focus lay outside the window, when
+// the scroll view the control lies in cuts its outline, or when a round did not come back to
+// its first stop.
 
 @MainActor
 final class RenderScreensDelegate: NSObject, NSApplicationDelegate {
@@ -438,18 +442,45 @@ enum RenderScreens {
         return 0
     }
 
-    /// The Tabs from the first board to the room's first task row in the Studio's counts
-    /// state: its boards, This Mac's Pair a board…, the three appearances, New task in the
-    /// console and the counts.
-    static let focusTabs = 8
+    /// A walk of the keyboard's focus through one state of a screen.
+    struct FocusWalk {
+        let screen: String
+        let state: String
+        /// As many Tabs as this, or, with none, round the window's controls once: until focus
+        /// is back on the control it was on as the window opened, or, with none then, on the
+        /// first the first Tab reached.
+        var tabs: Int?
+    }
 
-    /// Draws the Studio with keyboard focus on each stop from the first board to the first
-    /// task row, light and dark, into `folder`.
+    /// The walks CI draws: every kind of control that takes focus, on every ground the focus
+    /// outline is drawn on.
+    static let focusWalks: [FocusWalk] = [
+        // Every stop of a board's room, from the first board in the sidebar round to it again.
+        FocusWalk(screen: CCStudioPage.screen.id, state: "counts"),
+        // To the button on the room's warning line, Retry: the two boards, This Mac's Pair a
+        // board…, the three appearances, New task in the console, then Retry.
+        FocusWalk(screen: CCStudioPage.screen.id, state: "cannot-be-reached", tabs: 7),
+        // The empty room's Pair a board….
+        FocusWalk(screen: CCStudioPage.screen.id, state: "no-board-paired"),
+        // The board's field and Ask for a code.
+        FocusWalk(screen: CCPairingPage.screen.id, state: "no-code"),
+        // A primary button and two outlined ones.
+        FocusWalk(screen: CCPairingPage.screen.id, state: "answer-lost"),
+        // The danger button, and Cancel.
+        FocusWalk(screen: CCPairingPage.screen.id, state: "unpair"),
+        // Continue.
+        FocusWalk(screen: CCOnboardingPage.screen.id, state: "welcome"),
+        // The pairing view's buttons on the pair step, and Back.
+        FocusWalk(screen: CCOnboardingPage.screen.id, state: "pair-code"),
+        // The three appearance cards, Back and Open CC.
+        FocusWalk(screen: CCOnboardingPage.screen.id, state: "appearance-system"),
+    ]
+
+    /// The most Tabs a round may take before it fails for not coming back to its first stop.
+    static let roundLimit = 40
+
+    /// Draws each walk of ``focusWalks``, light and dark, into `folder`.
     static func renderFocus(into folder: URL, on stage: Stage) async -> Int32 {
-        guard let entry = CCCatalog.entry(CCStudioPage.screen.id), let state = entry.state(named: "counts") else {
-            fail("the catalog has no Studio in its counts state")
-            return 1
-        }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(
             "RenderScreens-\(UUID().uuidString)", isDirectory: true)
         do {
@@ -462,38 +493,16 @@ enum RenderScreens {
         defer { try? FileManager.default.removeItem(at: scratch) }
         say("keyboard navigation: AppleKeyboardUIMode \(UserDefaults.standard.integer(forKey: "AppleKeyboardUIMode"))")
         var problems: [String] = []
-        let size = entry.screen.minimumSize
-        for theme in CCTheme.allCases {
-            let window = CCScreenRenderer.window(entry.screen, theme: theme, size: size, on: stage.screen, content: state.view())
-            defer { CCScreenRenderer.nested { window.close() } }
-            await CCScreenRenderer.settle(for: .milliseconds(600))
-            if !(application.isActive && window.isKeyWindow) {
-                CCScreenRenderer.nested {
-                    application.activate(ignoringOtherApps: true)
-                    window.makeKeyAndOrderFront(nil)
-                }
-                await CCScreenRenderer.settle(for: .milliseconds(400))
-            }
-            guard application.isActive && window.isKeyWindow else {
-                problems.append("\(theme): the window was not key in the active app, so it draws no focus")
+        var drawn = 0
+        for walk in focusWalks {
+            guard let entry = CCCatalog.entry(walk.screen), let state = entry.state(named: walk.state) else {
+                problems.append("\(walk.screen) has no state \(walk.state) in the catalog")
                 continue
             }
-            var before: CGRect?
-            for tabs in 0...focusTabs {
-                if tabs > 0 { await pressTab(in: window) }
-                let file = "studio-counts-\(theme.rawValue)-focus-\(tabs).png"
-                let focus = focusFrame(in: window)
-                if tabs > 0, focus == before {
-                    problems.append("\(file): Tab left focus where it was, at \(describe(focus))")
-                }
-                before = focus
-                do {
-                    let picture = try await LiveCapture.take(window, size: size, theme: theme, scratch: scratch)
-                    try picture.write(to: folder.appendingPathComponent(file))
-                    say("drew \(file): focus at \(describe(focus)), from the window's top left")
-                } catch {
-                    problems.append("\(file): \(error)")
-                }
+            for theme in CCTheme.allCases {
+                let taken = await renderFocus(walk, entry: entry, state: state, theme: theme, into: folder, on: stage, scratch: scratch)
+                problems += taken.problems
+                drawn += taken.pictures
             }
         }
         guard problems.isEmpty else {
@@ -502,7 +511,89 @@ enum RenderScreens {
             }
             return 1
         }
+        say("drew \(drawn) focus pictures of \(focusWalks.count) walks, light and dark: each Tab moved focus, and each round came back to its first stop")
         return 0
+    }
+
+    /// Walks the focus through one state in one theme, taking the window at each stop.
+    static func renderFocus(
+        _ walk: FocusWalk, entry: CCCatalogEntry, state: CCCatalogState, theme: CCTheme, into folder: URL, on stage: Stage,
+        scratch: URL
+    ) async -> (pictures: Int, problems: [String]) {
+        let name = "\(walk.screen)-\(walk.state)-\(theme.rawValue)"
+        let size = entry.screen.minimumSize
+        let window = CCScreenRenderer.window(entry.screen, theme: theme, size: size, on: stage.screen, content: state.view())
+        defer { CCScreenRenderer.nested { window.close() } }
+        await CCScreenRenderer.settle(for: .milliseconds(600))
+        if !(application.isActive && window.isKeyWindow) {
+            CCScreenRenderer.nested {
+                application.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+            }
+            await CCScreenRenderer.settle(for: .milliseconds(400))
+        }
+        guard application.isActive && window.isKeyWindow else {
+            return (0, ["\(name): the window was not key in the active app, so it draws no focus"])
+        }
+        var problems: [String] = []
+        var pictures = 0
+        /// Takes the window after `tabs` Tabs: nil, or what went wrong.
+        func take(_ tabs: Int, focus: CGRect?) async -> String? {
+            let file = "\(name)-focus-\(tabs).png"
+            do {
+                let picture = try await LiveCapture.take(window, size: size, theme: theme, scratch: scratch)
+                try picture.write(to: folder.appendingPathComponent(file))
+                let sight = focus.flatMap { scrollSight(in: window, around: $0) }
+                say("drew \(file): focus at \(describe(focus))\(sight.map { ", in a scroll view showing \(describe($0))" } ?? ""), from the window's top left")
+                if let focus, let problem = outlineCut(focus, by: sight) {
+                    return "\(file): \(problem)"
+                }
+                return nil
+            } catch {
+                return "\(file): \(error)"
+            }
+        }
+        /// A stop the window shows whole: its outline is drawn where the picture can show it.
+        func inSight(_ focus: CGRect?, _ tabs: Int) -> String? {
+            guard let focus, let content = window.contentView, !content.bounds.contains(focus) else { return nil }
+            return "\(name)-focus-\(tabs).png: focus at \(describe(focus)) lies outside the window, which shows \(describe(content.bounds))"
+        }
+        var first = focusFrame(in: window)
+        let openedWithFocus = first != nil
+        var before = (frame: first, responder: window.firstResponder.map { ObjectIdentifier($0) })
+        if let problem = inSight(first, 0) { problems.append(problem) }
+        if let problem = await take(0, focus: first) { problems.append(problem) } else { pictures += 1 }
+        var tabs = 0
+        while true {
+            if let limit = walk.tabs, tabs >= limit { break }
+            guard tabs < roundLimit else {
+                problems.append("\(name): \(roundLimit) Tabs did not bring focus back to its first stop, at \(describe(first))")
+                break
+            }
+            await pressTab(in: window)
+            tabs += 1
+            let focus = focusFrame(in: window)
+            let responder = window.firstResponder.map { ObjectIdentifier($0) }
+            guard focus != nil else {
+                problems.append("\(name)-focus-\(tabs).png: Tab left nothing with focus")
+                break
+            }
+            if first == nil {
+                first = focus
+            } else if walk.tabs == nil, focus == first {
+                say("\(name): Tab \(tabs) brought focus back to its first stop, a round of \(openedWithFocus ? tabs : tabs - 1)")
+                break
+            }
+            // The same responder in the same place: a scroll view that brought the next stop
+            // into sight may show it where the last one was.
+            if focus == before.frame, responder == before.responder {
+                problems.append("\(name)-focus-\(tabs).png: Tab left focus where it was, at \(describe(focus))")
+            }
+            before = (focus, responder)
+            if let problem = inSight(focus, tabs) { problems.append(problem) }
+            if let problem = await take(tabs, focus: focus) { problems.append(problem) } else { pictures += 1 }
+        }
+        return (pictures, problems)
     }
 
     /// Presses Tab in a window as a person does: the key down and up go on this app's queue,
@@ -525,13 +616,55 @@ enum RenderScreens {
     }
 
     /// Where the control that has focus lies, from the window's top left: the first
-    /// responder's frame, a proxy view of SwiftUI's over the control it stands for.
+    /// responder's frame, a proxy view of SwiftUI's over the control it stands for, or, in a
+    /// field being typed in, the field round the field editor that has focus.
     static func focusFrame(in window: NSWindow) -> CGRect? {
-        guard let view = window.firstResponder as? NSView, view !== window.contentView, let content = window.contentView else {
+        guard var view = window.firstResponder as? NSView, view !== window.contentView, let content = window.contentView else {
             return nil
         }
+        if let editor = view as? NSText, let field = editor.delegate as? NSTextField { view = field }
         let frame = view.convert(view.bounds, to: nil)
         return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// Where the scroll view round the control that has focus shows its content, from the
+    /// window's top left: the clip view of the AppKit scroll view a SwiftUI one stands on,
+    /// the responder's own or else the one it lies over. Nil when it lies in none.
+    static func scrollSight(in window: NSWindow, around focus: CGRect) -> CGRect? {
+        guard let content = window.contentView else { return nil }
+        func sight(_ scrollView: NSScrollView) -> CGRect {
+            let clip = scrollView.contentView
+            let frame = clip.convert(clip.bounds, to: nil)
+            return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+        }
+        if let view = window.firstResponder as? NSView, let scrollView = view.enclosingScrollView {
+            return sight(scrollView)
+        }
+        var found: CGRect?
+        func search(_ view: NSView) {
+            for child in view.subviews where found == nil {
+                if let scrollView = child as? NSScrollView, sight(scrollView).contains(CGPoint(x: focus.midX, y: focus.midY)) {
+                    found = sight(scrollView)
+                } else {
+                    search(child)
+                }
+            }
+        }
+        search(content)
+        return found
+    }
+
+    /// The focus outline cut by the scroll view the control lies in: its top or its bottom,
+    /// `reach` beyond the control's, outside what the scroll view shows. Nil when whole, or
+    /// when the control lies in no scroll view. Across, the responder's frame can run under
+    /// a scroll bar, so only up and down are measured, where a scroll view cuts.
+    static func outlineCut(_ focus: CGRect, by sight: CGRect?) -> String? {
+        guard let sight else { return nil }
+        // A pixel either way, for frames that land between two.
+        let slack = 1 / CGFloat(CCPicture.scale)
+        let top = focus.minY - CCFocusRing.reach, bottom = focus.maxY + CCFocusRing.reach
+        guard top < sight.minY - slack || bottom > sight.maxY + slack else { return nil }
+        return "the outline round \(describe(focus)) runs from \(Int(top)) to \(Int(bottom)) pt, and its scroll view shows \(Int(sight.minY)) to \(Int(sight.maxY)): the outline is cut"
     }
 
     static func describe(_ frame: CGRect?) -> String {

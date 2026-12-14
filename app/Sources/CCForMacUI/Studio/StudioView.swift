@@ -66,6 +66,11 @@ final class StudioObserver: ObservableObject {
 ///
 /// With keyboard navigation on, the window opens with focus on the first board, the first
 /// stop in that order: not on This Mac's Pair a board…, which Return would have pressed.
+///
+/// Each control that has focus draws the design system's outline round it (`ccFocusRing`),
+/// which lies outside the control: every column, card and scroll view leaves its controls
+/// that much room, so that the outline is never cut, and each scroll view scrolls the
+/// control that takes focus into sight (`ccScrollsToFocus`).
 public struct CCStudioContent: View {
     let screen: StudioScreen
     let actions: StudioActions
@@ -108,12 +113,16 @@ public struct CCStudioContent: View {
             ScrollView {
                 VStack(spacing: CCSpace.space1) {
                     ForEach(screen.boards) { row in
-                        StudioBoardButton(row: row) { select(row.board) }
+                        StudioBoardButton(row: row, isFocused: focusedBoard == row.board) { select(row.board) }
                             .focused($focusedBoard, equals: row.board)
                     }
                 }
                 .padding(.horizontal, CCSpace.space2)
+                // Room for the focus outline of the first board and the last, which the
+                // scroll view would cut: as much as the outline reaches out.
+                .padding(.vertical, CCSpace.space1)
             }
+            .ccScrollsToFocus()
             footer
         }
         .frame(width: CCStudioPage.sidebarWidth)
@@ -174,6 +183,8 @@ struct StudioLogo: View {
 /// 'Not paired any more' in its place, in the danger tone, once the board's key stopped working.
 struct StudioBoardButton: View {
     let row: BoardRow
+    /// The board has keyboard focus: the sidebar binds it, to open the window on the first.
+    let isFocused: Bool
     let press: () -> Void
 
     var body: some View {
@@ -213,6 +224,7 @@ struct StudioBoardButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StudioBoardStyle(isSelected: row.isSelected))
+        .ccFocusRing(cornerRadius: CCRadius.radiusMd, isFocused: isFocused)
         .help(row.text)
         .accessibilityLabel(row.voiceOver)
         .accessibilityAddTraits(row.isSelected ? .isSelected : [])
@@ -280,19 +292,21 @@ struct StudioThisMac: View {
 }
 
 /// System, Light and Dark: the appearance of every window of the app, as the console's
-/// theme toggle sets the console's.
+/// theme toggle sets the console's. Its border and its options lie space-2 apart, so that the
+/// focus outline of one, which reaches space-1 out, touches neither the border nor the next;
+/// the border's corners are the options' grown by as much, so that they run parallel.
 struct StudioAppearanceControl: View {
     let selected: Appearance
     let choose: (Appearance) -> Void
 
     var body: some View {
-        let outer = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
-        HStack(spacing: CCSpace.space1) {
+        let outer = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
+        HStack(spacing: CCSpace.space2) {
             ForEach(Appearance.allCases, id: \.self) { appearance in
                 StudioAppearanceButton(appearance: appearance, isSelected: appearance == selected) { choose(appearance) }
             }
         }
-        .padding(CCSpace.space1)
+        .padding(CCSpace.space2)
         .overlay { outer.strokeBorder(CCColor.border) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(StudioScreen.appearanceTitle)
@@ -321,6 +335,7 @@ struct StudioAppearanceButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .ccFocusRing(cornerRadius: CCRadius.radiusMd)
         .accessibilityLabel(appearance.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -396,6 +411,8 @@ struct StudioRoom: View {
                 .padding(CCSpace.space6)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // Tab takes focus to rows below the fold: the room scrolls to show where it went.
+            .ccScrollsToFocus()
         }
     }
 
@@ -476,6 +493,12 @@ struct StudioNotice: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(notice.tone.soft, in: shape)
         .overlay { shape.strokeBorder(tone) }
+        // On the tone's soft ground over the dark panel, primary measures under 3:1 (2.3 on
+        // warning-soft, 2.6 on danger-soft): its button's focus outline is in primary-hover,
+        // the purple fill the design system lifts for a dark surface, which measures 3:1 or
+        // more on both grounds in both themes (pairs.json). Not primary-text, which is for
+        // text: the purple is a fill.
+        .ccFocusRingColor(.primaryHover)
     }
 }
 
@@ -506,6 +529,7 @@ struct StudioCounts: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(StudioRowStyle())
+            .ccFocusRing(cornerRadius: CCRadius.radiusMd)
             .accessibilityLabel(counts.voiceOver)
         }
     }
@@ -540,7 +564,10 @@ struct StudioSection<Content: View>: View {
     }
 }
 
-/// A card of rows: a border, the card radius, and the rows' own dividers.
+/// A card of rows: a border, the card radius, and the rows' own dividers. Its rows lie
+/// space-2 inside its edge, so that the focus outline of one, which reaches space-1 out of
+/// it, lies inside the card, clear of its border: the card cuts what lies outside it. Their
+/// corners, radius-md, are the card's less that room, so that they run parallel to it.
 struct StudioCard<Content: View>: View {
     let content: Content
 
@@ -551,6 +578,7 @@ struct StudioCard<Content: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusCard)
         VStack(spacing: 0) { content }
+            .padding(CCSpace.space2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipShape(shape)
             .overlay { shape.strokeBorder(CCColor.border) }
@@ -596,6 +624,7 @@ struct StudioTaskButton: View {
         .buttonStyle(StudioRowStyle())
         .accessibilityLabel(row.voiceOver)
         .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
+        .ccFocusRing(cornerRadius: CCRadius.radiusMd)
     }
 }
 
@@ -629,6 +658,7 @@ struct StudioLinkButton: View {
         .buttonStyle(StudioRowStyle())
         .accessibilityLabel(row.voiceOver)
         .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
+        .ccFocusRing(cornerRadius: CCRadius.radiusMd)
     }
 }
 
@@ -656,7 +686,8 @@ struct StudioDivider: View {
     }
 }
 
-/// A row of the room: bg-hover under the pointer and while pressed.
+/// A row of the room: bg-hover under the pointer and while pressed, on radius-md, inside its
+/// card's room.
 struct StudioRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         StudioRowBody(configuration: configuration)
@@ -669,7 +700,10 @@ private struct StudioRowBody: View {
 
     var body: some View {
         configuration.label
-            .background(isHovered || configuration.isPressed ? CCColor.bgHover : Color.clear)
+            .background(
+                isHovered || configuration.isPressed ? CCColor.bgHover : Color.clear,
+                in: RoundedRectangle(cornerRadius: CCRadius.radiusMd)
+            )
             .onHover { isHovered = $0 }
     }
 }
