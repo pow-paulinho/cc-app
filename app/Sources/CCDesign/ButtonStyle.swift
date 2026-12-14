@@ -9,9 +9,11 @@ import SwiftUI
 /// on the button radius, behind a one-point border. Under the pointer the primary darkens
 /// to primary-press, and the others take bg-elev-2 or danger-soft. Pressed, it scales to 0.97 with
 /// the press-feedback motion, at once under Reduce Motion. Disabled, it lies flat on
-/// bg-elev-3 in text-muted; a disabled primary on primary-soft in primary-text. Busy, it
-/// keeps the live surface it had when it was pressed: a request is in flight, and the
-/// button says so rather than look refused.
+/// bg-elev-3 in text-muted; a disabled primary on primary-soft in primary-text. Busy, a
+/// primary or a danger keeps the live surface it had when it was pressed: a confirm is in
+/// flight, and the button says so rather than look refused. A busy outline or ghost lies
+/// flat as a disabled one, as components.css draws it, and whatever shows it working, a
+/// spinner beside its label say, is the caller's.
 ///
 /// The style sets no keyboard role: a primary that Return presses keeps
 /// `.keyboardShortcut(.defaultAction)`, and one Escape presses `.cancelAction`. Focus is
@@ -58,7 +60,8 @@ public struct CCButtonStyle: ButtonStyle {
 
     public let variant: Variant
     public let size: Size
-    /// A request is in flight: with the button disabled, it keeps its live surface.
+    /// A request is in flight, with the button disabled: a primary or a danger keeps its
+    /// live surface, an outline or a ghost lies flat.
     public let isBusy: Bool
 
     public init(_ variant: Variant, size: Size = .regular, isBusy: Bool = false) {
@@ -117,11 +120,11 @@ public struct CCButtonLook: Equatable, Sendable {
             CCButtonLook(fill: .primaryPress, label: .ink50, border: nil, isRaised: true)
         case (.primary, .disabled):
             CCButtonLook(fill: .primarySoft, label: .primaryText, border: nil, isRaised: false)
-        case (.outline, .rest), (.outline, .busy):
+        case (.outline, .rest):
             CCButtonLook(fill: nil, label: .textSecondary, border: .borderStrong, isRaised: false)
         case (.outline, .hover):
             CCButtonLook(fill: .bgElev2, label: .textPrimary, border: .borderStrong, isRaised: false)
-        case (.ghost, .rest), (.ghost, .busy):
+        case (.ghost, .rest):
             CCButtonLook(fill: nil, label: .textSecondary, border: nil, isRaised: false)
         case (.ghost, .hover):
             CCButtonLook(fill: .bgElev2, label: .textPrimary, border: nil, isRaised: false)
@@ -129,7 +132,8 @@ public struct CCButtonLook: Equatable, Sendable {
             CCButtonLook(fill: nil, label: .danger, border: .danger, isRaised: false)
         case (.danger, .hover):
             CCButtonLook(fill: .dangerSoft, label: .danger, border: .danger, isRaised: false)
-        case (_, .disabled):
+        case (_, .disabled), (.outline, .busy), (.ghost, .busy):
+            // components.css keeps the live surface for a busy primary or danger only.
             CCButtonLook(fill: .bgElev3, label: .textMuted, border: .border, isRaised: false)
         }
     }
