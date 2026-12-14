@@ -172,11 +172,7 @@ public enum PageFixtures {
         task.nonGoals = String(repeating: "No writes to the board, no web view, and no second reader or cursor: pages read through the reader's budget. ", count: 4)
         let criteria: [PageView.Criterion] = (1...40).map(longCriterion)
         task.criteria = PageView.Rows(rows: criteria, leftOut: 3)
-        let files: [PageView.File] = (0..<100).map { index in
-            PageView.File(
-                path: "app/Sources/CCForMacUI/Studio/Pages/A/Folder/Deep/In/The/Tree/PageViewNumber\(index).swift",
-                status: index % 4 == 0 ? "modified" : "added")
-        }
+        let files: [PageView.File] = (0..<100).map(longFile)
         task.files = PageView.Rows(rows: files, leftOut: 40)
         let items: [String] = (1...4).map { index in
             "Item \(index) under this heading, long enough to wrap at the smallest window: what was done, how it was checked and where to look for it in the diff."
@@ -185,13 +181,24 @@ public enum PageFixtures {
             PageView.NotePart(part: part, items: PageView.Rows(rows: items, leftOut: part == .done ? 8 : 0))
         }
         task.note = PageView.Note(kind: .handIn, at: iso(-15 * 60), author: "agent", parts: parts)
-        let events: [PageView.HistoryLine] = (0..<25).map { index in
-            PageView.HistoryLine(
-                at: iso(Double(-index * 1_800 - 60)), head: index % 5 == 0 ? "Gate passed, grant issued" : "mutation · Edit",
-                note: "app/Sources/CCForMacUI/Studio/Pages/PageView\(index).swift", by: "agent")
-        }
+        let events: [PageView.HistoryLine] = (0..<25).map(longEvent)
         task.history = PageView.History(rows: events, more: true)
         return task
+    }
+
+    /// A file of the long task, deep in the tree: every fourth modified, the rest added.
+    static func longFile(_ index: Int) -> PageView.File {
+        let path: String = "app/Sources/CCForMacUI/Studio/Pages/A/Folder/Deep/In/The/Tree/PageViewNumber\(index).swift"
+        let status: String = index % 4 == 0 ? "modified" : "added"
+        return PageView.File(path: path, status: status)
+    }
+
+    /// An event of the long task's history, half an hour apart: every fifth a gate's.
+    static func longEvent(_ index: Int) -> PageView.HistoryLine {
+        let seconds: Double = Double(-index * 1_800 - 60)
+        let head: String = index % 5 == 0 ? "Gate passed, grant issued" : "mutation · Edit"
+        let note: String = "app/Sources/CCForMacUI/Studio/Pages/PageView\(index).swift"
+        return PageView.HistoryLine(at: iso(seconds), head: head, note: note, by: "agent")
     }
 
     /// A criterion of the long task: every third checked, every second with what the hand-in said.
