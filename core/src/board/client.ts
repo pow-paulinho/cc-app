@@ -11,6 +11,7 @@
 // connector), stops calling a board whose key the board no longer accepts, and
 // waits at least a minute after the board says it is rate limited.
 
+import { couldNotReach } from "../network/unreachable.ts";
 import { abortError, redact, type Runtime } from "../runtime/index.ts";
 
 /** The protocol this core speaks to the board, sent as the cc-protocol header. */
@@ -442,25 +443,4 @@ function errorText(body: unknown): string | null {
 
 export function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
-}
-
-/** What the network said of a request that reached nothing, in plain words, by the code of
- *  the error the runtime's fetch threw. */
-const UNREACHABLE: Record<string, string> = {
-  ECONNREFUSED: "it refused the connection",
-  ENOTFOUND: "this Mac could not look up its address",
-  EAI_AGAIN: "this Mac could not look up its address",
-  ECONNRESET: "the connection was reset",
-  ETIMEDOUT: "the connection timed out",
-};
-
-/**
- * The sentence for a request that reached nothing: 'Could not reach <host>: it refused the
- * connection.' where the error's code says why, and 'Could not reach <host>.' where it does
- * not. Never a JavaScript error's name: a person reads it, in the app's window.
- */
-export function couldNotReach(host: string, error: unknown): string {
-  const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
-  const why = Object.hasOwn(UNREACHABLE, code) ? UNREACHABLE[code] : undefined;
-  return why ? `Could not reach ${host}: ${why}.` : `Could not reach ${host}.`;
 }

@@ -196,6 +196,21 @@ import Testing
         #expect(gone.field?.isEnabled == true)
     }
 
+    /// Offline, the core's words say what failed in plain words, never a JavaScript error's
+    /// name (CC-17), and the view shows them whole, as an alert, with a code to ask for again.
+    @Test func noCodeFromABoardThatCannotBeReachedShowsTheCoresWordsWhole() throws {
+        let offline = "Could not reach dash.commitcycle.com: this Mac could not look up its address, and nothing was sent again."
+        let noCode = screen(.noCode(board, message: offline))
+        let notice = try #require(noCode.notices.first)
+        #expect(notice.tone == .danger)
+        #expect(notice.title == "No code from pow/cc-app.")
+        #expect(notice.detail == offline)
+        #expect(noCode.announcement == "No code from pow/cc-app. \(offline)")
+        #expect(noCode.announcesAFailure)
+        #expect(noCode.actions == [.init(operation: .askForCode, label: "Ask for a code", role: .primary, enabled: true, busy: false)])
+        #expect(noCode.field?.isEnabled == true)
+    }
+
     @Test func aLostKeyNamesTheMachineToRemoveInTheConsole() throws {
         let lost = screen(.lost(board, .answerLost("That pairing was already collected."), label: label))
         let notice = try #require(lost.notices.first)
