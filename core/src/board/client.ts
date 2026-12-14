@@ -46,11 +46,15 @@ export type GetResult =
   /** This core's own budget for the board is spent; nothing was sent. */
   | { kind: "over_budget"; message: string };
 
-/** Counts the bytes of every answer a read receives, for the line the reader logs. */
-export type Meter = { bytes: number };
+/**
+ * Counts the bytes of every answer a read receives, for the line the reader logs, and with
+ * `answers`, the answers themselves, a 5xx included: a read that met none could not reach
+ * the board, where one that met a 5xx reached it, and the board failed that one thing.
+ */
+export type Meter = { bytes: number; answers?: number };
 
 export type GetOptions = {
-  /** Counts the bytes of every answer received. */
+  /** Counts the bytes of every answer received, and each answer when it has `answers`. */
   meter?: Meter;
   /**
    * Requests the board may have had in the last minute once this call is done, retries
@@ -258,6 +262,7 @@ export class BoardClient {
           continue;
         }
 
+        if (options.meter?.answers !== undefined) options.meter.answers += 1;
         const result = await this.mapBoardAnswer(response, id, host, signal, options.meter);
         if ("retry" in result) {
           last = { kind: "unreachable", message: deadline.passed() ? late : result.retry };

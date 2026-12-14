@@ -23,7 +23,7 @@ import {
   stubRequest,
   stubTask,
 } from "../stub-board.ts";
-import { TestClock, testRuntime } from "../test-clock.ts";
+import { fetchError, TestClock, testRuntime } from "../test-clock.ts";
 
 const BOARD = "pow/cc-app";
 const KEY = "ccm_feed0123456789abcdef";
@@ -55,19 +55,22 @@ function setup(options: { dateHeader?: boolean } = {}) {
   }
   // What the board answered, and when: a read counts as made only once it worked.
   const answered: { at: number; path: string; status: number }[] = [];
-  // While `down` is set, the board's routes answer 503, as a board that cannot be reached.
-  const outage = { down: false };
+  // While `down` is set, the board's routes answer 503, as a board that cannot be reached;
+  // a path in `broken` answers 500 every time, as one thing the board fails on.
+  const outage = { down: false, broken: new Set<string>() };
   const handle = stub.handle;
   stub.handle = async (request) => {
     const url = new URL(request.url);
     const answer =
       outage.down && url.pathname.startsWith(PREFIX)
         ? new Response(JSON.stringify({ error: "down" }), { status: 503, headers: { "content-type": "application/json" } })
-        : await handle(request);
+        : outage.broken.has(url.pathname + url.search)
+          ? new Response(JSON.stringify({ error: "It threw." }), { status: 500, headers: { "content-type": "application/json" } })
+          : await handle(request);
     answered.push({ at: clock.now, path: url.pathname + url.search, status: answer.status });
     return answer;
   };
-  const { runtime, sent, logged, hold } = testRuntime(clock, stub);
+  const { runtime, sent, logged, hold, fail } = testRuntime(clock, stub);
   const client = new BoardClient(runtime);
   const registry = new Registry(client, runtime);
   const reader = new Reader(runtime, client, registry);
@@ -91,7 +94,7 @@ function setup(options: { dateHeader?: boolean } = {}) {
   const sinces = () => feeds().map((request) => new URL(`http://x${request.path}`).searchParams.get("since"));
   const at = (offsetMs: number) => new Date(clock.now + offsetMs).toISOString();
   const facts = stub.facts();
-  return { stub, facts, clock, sent, answered, outage, logged, hold, client, registry, reader, core, call, pair, view, reads, feeds, sinces, at };
+  return { stub, facts, clock, sent, answered, outage, logged, hold, fail, client, registry, reader, core, call, pair, view, reads, feeds, sinces, at };
 }
 type Setup = ReturnType<typeof setup>;
 
@@ -428,7 +431,7 @@ function refreshes(t: Setup): { at: number; sinces: (string | null)[] }[] {
 }
 
 describe("a refresh that fails or stops part-way", () => {
-  test("a read the board's events call for that fails keeps neither the rows nor where the head and the trail moved: the next refresh reads them again", async () => {
+  test("a read the board's events call for that fails stays owed: the board stays current, the head and the trail move on, and the next refresh reads it again", async () => {
     const t = setup();
     smallBoard(t);
     const act = board(t);
@@ -447,34 +450,189 @@ describe("a refresh that fails or stops part-way", () => {
     for (let i = 0; i < 3; i++) t.stub.next(`${PREFIX}tasks/CC-1`, { status: 503, body: { error: "down" } });
     const failedAt = t.clock.now;
     await t.clock.advance(READER.feedEveryMs + 2_000);
-    const failed = refreshSinces(t, failedAt, t.clock.now);
-    expect(failed).toEqual([new Date(t0 - MINUTE).toISOString(), new Date(t0 - 15 * MINUTE).toISOString()]);
-    const down = await t.view();
-    expect(down.status).toBe("unreachable");
-    expect(down.counts?.in_review).toBe(1);
-    expect(down.last_ok_at).toBe(good.last_ok_at!);
+    expect(refreshSinces(t, failedAt, t.clock.now)).toEqual([new Date(t0 - MINUTE).toISOString(), new Date(t0 - 15 * MINUTE).toISOString()]);
+    // The board answered everything else: it is current but for CC-1, which is owed. The
+    // time of the last good read stays, as the view is not as current as a full read's.
+    const owed = await t.view();
+    expect(owed.status).toBe("ok");
+    expect(owed.counts?.in_review).toBe(1);
+    expect(owed.last_ok_at).toBe(good.last_ok_at!);
+    expect(t.logged.filter((line) => line.startsWith("owed "))).toEqual([
+      "owed pow/cc-app: tasks/CC-1 failed (unreachable), 1 in a row; read again at the next refresh",
+    ]);
 
-    // The next refresh reads from the same places, and finds CC-1's event again. While its
-    // read is owed, the status does not say the board is current.
+    // The next refresh reads from where the rows moved the head and the trail, and reads
+    // CC-1 again, though no new row names it.
     const release = t.hold(`${PREFIX}tasks/CC-1`);
     const nextAt = t.clock.now;
     await t.clock.advance(READER.feedEveryMs - 2_000);
-    expect(refreshSinces(t, nextAt, t.clock.now)).toEqual(failed);
-    const owed = await t.view();
-    expect(owed.status).toBe("unreachable");
-    expect(owed.counts?.in_review).toBe(1);
+    expect(refreshSinces(t, nextAt, t.clock.now)).toEqual([new Date(t0 - 20_000).toISOString(), new Date(t0 - 14 * MINUTE - 10_000).toISOString()]);
+    expect((await t.view()).counts?.in_review).toBe(1);
     await release();
     const back = await t.view();
     expect(back.status).toBe("ok");
     expect(back.counts?.in_review).toBe(2);
     expect(Date.parse(back.last_ok_at!)).toBeGreaterThan(Date.parse(good.last_ok_at!));
-    // Only now do the head and the trail move on, and CC-1 is not read again.
+    // Nothing is owed: the next refresh reads the feed only, and CC-1 is not read again.
     const movedAt = t.clock.now;
     await t.clock.advance(READER.feedEveryMs);
     const handedIn = t.facts.events.find((event) => event.task_id === "CC-1")!.t;
     expect(refreshSinces(t, movedAt, t.clock.now)).toEqual([handedIn, new Date(t0 - 14 * MINUTE - 10_000).toISOString()]);
     await t.clock.advance(2 * READER.feedEveryMs);
     expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-1`)).toHaveLength(4);
+  });
+
+  test("one task whose read always fails holds up nothing else: the board stays ok, another close is read at the next refresh, and the change shows once the read works", async () => {
+    const t = setup();
+    smallBoard(t);
+    const act = board(t);
+    await following(t);
+    await t.clock.advance(READER.feedEveryMs);
+    // CC-1 is handed in, and the board answers 500 to every read of it; a minute and a half
+    // later CC-2 is closed.
+    t.outage.broken.add(`${PREFIX}tasks/CC-1`);
+    act.handIn("CC-1");
+    const from = t.clock.now;
+    let closed = 0;
+    const statuses: string[] = [];
+    for (let step = 1; step <= 6 * 6; step++) {
+      if (step === 9) {
+        act.close("CC-2");
+        closed = t.clock.now;
+      }
+      await t.clock.advance(10_000);
+      if (step % 6 === 0) statuses.push((await t.view()).status);
+    }
+    // The last refresh's retries.
+    await t.clock.advance(2_000);
+    // Six minutes of it: ok throughout, and CC-2's close read at the next refresh.
+    expect(statuses).toEqual(["ok", "ok", "ok", "ok", "ok", "ok"]);
+    const close = t.answered.find((a) => a.path === `${PREFIX}tasks/CC-2` && a.at > closed && a.status === 200)!;
+    expect(close.at - closed).toBeLessThanOrEqual(READER.feedEveryMs);
+    const view = await t.view();
+    expect(view.counts?.done).toBe(2);
+    expect(view.counts?.in_review).toBe(1);
+    // The head and the trail moved past CC-1's event.
+    const handedIn = t.facts.events.find((event) => event.task_id === "CC-1")!.t;
+    const last = refreshes(t).at(-1)!;
+    expect(last.sinces[0]! > handedIn).toBe(true);
+    // Each refresh read CC-1 once, three tries: two refreshes a minute, each two pages and
+    // three tries, and CC-2's read: 11 in the busiest minute, never the limit.
+    const reads = t.reads().filter((r) => r.at > from);
+    expect(reads.filter((r) => r.path === `${PREFIX}tasks/CC-1`)).toHaveLength(12 * 3);
+    expect(mostInAMinute(reads.map((r) => r.at))).toBeLessThanOrEqual(11);
+    // The log says which read keeps failing and how often, and nothing the board answered.
+    const owed = t.logged.filter((line) => line.startsWith("owed "));
+    expect(owed).toHaveLength(12);
+    expect(owed.at(-1)).toBe("owed pow/cc-app: tasks/CC-1 failed (unreachable), 12 in a row; read again at the next refresh");
+    expect(t.logged.some((line) => line.includes("threw"))).toBe(false);
+
+    // The board reads CC-1 again: its change shows at the next refresh, well before the safety net.
+    t.outage.broken.delete(`${PREFIX}tasks/CC-1`);
+    const fixed = t.clock.now;
+    await t.clock.advance(READER.feedEveryMs - 2_000);
+    const shown = await t.view();
+    expect(shown.counts?.in_review).toBe(2);
+    expect(shown.counts).toEqual(countsOf(t.facts));
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks`)).toHaveLength(1);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-1` && r.at > fixed)).toHaveLength(1);
+    await t.clock.advance(2 * READER.feedEveryMs);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-1` && r.at > fixed)).toHaveLength(1);
+  });
+
+  test("a read that always fails is owed until the safety net's full read reads every task: then it is read no more", async () => {
+    const t = setup();
+    smallBoard(t);
+    const act = board(t);
+    await following(t);
+    const t0 = t.clock.now;
+    t.outage.broken.add(`${PREFIX}tasks/CC-1`);
+    act.handIn("CC-1");
+    await t.clock.advance(READER.safetyNetMs - 1_000);
+    expect((await t.view()).status).toBe("ok");
+    expect((await t.view()).counts?.in_review).toBe(1);
+    await t.clock.advance(1_000);
+    // The full read holds CC-1 In Review, and nothing is owed any more.
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks`)).toHaveLength(2);
+    const full = t.clock.now;
+    expect((await t.view()).counts?.in_review).toBe(2);
+    await t.clock.advance(3 * READER.feedEveryMs);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-1` && r.at >= full)).toHaveLength(0);
+    expect((await t.view()).status).toBe("ok");
+    expect(Date.parse((await t.view()).last_ok_at!)).toBeGreaterThan(t0 + READER.safetyNetMs);
+  });
+
+  test("an owed read that reaches nothing says the board cannot be reached, and the rest wait with it for the next refresh", async () => {
+    const t = setup();
+    smallBoard(t);
+    const act = board(t);
+    await following(t);
+    await t.clock.advance(READER.feedEveryMs);
+    act.handIn("CC-1");
+    act.handIn("CC-2");
+    // The feed answers; then nothing does, for the three tries of CC-1's read.
+    for (let i = 0; i < 3; i++) t.fail(`${PREFIX}tasks/CC-1`, "GET", fetchError("ECONNREFUSED", "Unable to connect."));
+    const from = t.clock.now;
+    await t.clock.advance(READER.feedEveryMs + 2_000);
+    const down = await t.view();
+    expect(down.status).toBe("unreachable");
+    expect(down.message).toContain("refused the connection");
+    expect(down.counts?.in_review).toBe(1);
+    // CC-2's read waits for the next refresh with CC-1's; the log names no owed read, as none failed on its own.
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-2` && r.at > from)).toHaveLength(0);
+    expect(t.logged.filter((line) => line.startsWith("owed "))).toEqual([]);
+    expect(t.logged.at(-1)).toMatch(/^events pow\/cc-app: unreachable, 2 pages, \d+ bytes, \d+ ms$/);
+    await t.clock.advance(READER.feedEveryMs - 2_000);
+    const back = await t.view();
+    expect(back.status).toBe("ok");
+    expect(back.counts?.in_review).toBe(3);
+    // Both read once more, from where the rows moved the head: their events are not read again.
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-1` && r.at > from)).toHaveLength(4);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-2` && r.at > from)).toHaveLength(1);
+  });
+
+  test("the pending list and a grant whose reads fail stay owed: the full read reads the pending list and the tasks, and the grant is still read after it", async () => {
+    const t = setup();
+    smallBoard(t);
+    const act = board(t);
+    await following(t);
+    const t0 = t.clock.now;
+    // The last refresh before the safety net's full read.
+    await t.clock.advance(READER.safetyNetMs - READER.feedEveryMs - 20_000);
+    act.gatePassed("CC-5");
+    act.request("REQ-2", "CC-1");
+    act.handIn("CC-2");
+    for (const path of ["tasks/CC-5/grant", "access-requests?state=pending", "tasks/CC-2"]) {
+      for (let i = 0; i < 3; i++) t.stub.next(`${PREFIX}${path}`, { status: 500, body: { error: "It threw." } });
+    }
+    // The refresh, and the retries of the three reads that fail.
+    await t.clock.advance(25_000);
+    const owed = await t.view();
+    expect(owed.status).toBe("ok");
+    const five = owed.in_progress?.rows.find((row) => row.id === "CC-5");
+    expect(five?.grant).toEqual({ state: "unread" });
+    expect(owed.requests?.rows.map((row) => row.id)).toEqual(["REQ-1"]);
+    expect(owed.counts?.in_review).toBe(1);
+    expect(t.logged.filter((line) => line.startsWith("owed ")).map((line) => line.split(" ")[2])).toEqual([
+      "tasks/CC-2",
+      "access-requests?state=pending",
+      "tasks/CC-5/grant",
+    ]);
+    // The safety net's full read reads every task and the pending list.
+    await t.clock.advance(READER.feedEveryMs - 5_000);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks`)).toHaveLength(2);
+    const full = t.clock.now;
+    expect(full).toBe(t0 + READER.safetyNetMs);
+    const read = await t.view();
+    expect(read.counts?.in_review).toBe(2);
+    expect(read.requests?.rows.map((row) => row.id).sort()).toEqual(["REQ-1", "REQ-2"]);
+    // The next refresh reads the grant, which a full read does not, and nothing else it owed.
+    await t.clock.advance(READER.feedEveryMs);
+    const paths = t.reads().filter((r) => r.at > full).map((r) => r.path.slice(PREFIX.length)).filter((p) => !p.startsWith("events"));
+    expect(paths).toEqual(["tasks/CC-5/grant"]);
+    const done = await t.view();
+    expect(done.in_progress?.rows.find((row) => row.id === "CC-5")?.grant.state).toBe("granted");
+    expect(Date.parse(done.last_ok_at!)).toBeGreaterThan(full);
   });
 
   test("a refresh stopped part-way, by following stopping or a new key, keeps nothing either: the next reads the same rows again", async () => {

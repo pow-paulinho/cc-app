@@ -244,20 +244,39 @@ board's feed is.
   machine gave it, perhaps hours ahead: it is never read for what it says. Of the rows,
   the core keeps the board's own events it acted on, from the earlier of the two
   positions on, and nothing else.
-- **A refresh keeps nothing until it is done.** The rows it found, and where the head
-  and the trail move, are kept only once every read those rows called for has worked;
-  until then the status says what the last read that failed met. A refresh that fails or
-  is stopped part-way (following turned off, a new key) leaves both positions and the
-  rows seen as they were, so the next refresh reads the same rows again.
+- **A read the events call for is owed until it works.** The core keeps, in memory, the
+  reads its refreshes owe each board: tasks, the pending list, grants. A refresh adds
+  what its new rows call for and tries every read owed, once each. One that works is
+  done; one that fails stays owed and is tried again at the next refresh. A full read
+  that works pays every task and the pending list owed, as it read them all; the grants
+  owed stay, as it reads none. A grant is owed only while its task is In Progress.
+- **What a failed owed read says.** When the board answered it, with a 5xx after the
+  retries or an answer the core cannot read, that one thing failed: the other reads go
+  on, the status stays what the feed found, and the core logs the read and how many
+  times in a row it failed, never what the board answered (`owed pow/cc-app:
+  tasks/CC-1 failed (unreachable), 3 in a row; read again at the next refresh`). When it
+  says the board as a whole cannot be read now (no answer at all, `not_paired`, a pause,
+  `too_old`, `wrong_board`, `outside_perimeter`), the status says so, and the other reads
+  owed wait for the next refresh.
+- **A refresh keeps what it read once its reads are owed.** The rows it found, and where
+  the head and the trail move, are kept at its end, whether or not the reads they called
+  for worked: those that did not are owed. A refresh whose feed reads fail, or that is
+  stopped part-way (following turned off, a new key), keeps nothing: both positions, the
+  rows seen and the reads owed stay as they were, and the next refresh reads the same
+  rows again. The board is `unreachable` when the feed, a full read, or an owed read that
+  met no answer at all could not reach it; not because one thing on it fails while the
+  rest answers.
 - **The board's clock** is the latest of its `Date` header and the times it wrote on its
   own events, tasks and requests, each against the core's own clock when the answer
   that brought it arrived.
 - **The head** starts, at each full read, at the board's clock as of the `GET tasks`
   answer less 60 seconds: that answer holds everything the board wrote before it, so
-  nothing behind it is paged through, however long the board was quiet. A refresh moves
-  it to the newest `t` it read, exactly as the board wrote it, that is in the board's
-  own form (`2026-12-11T18:00:00.000Z`) and that the board's clock puts more than 60
-  seconds in the past. So a machine's row dated ahead never moves it past an event the
+  nothing behind it is paged through, however long the board was quiet. That `since` is
+  a time the core writes, not one the board wrote, in the board's own form, which the
+  board compares as text; so is the trail's. A refresh moves it to the newest `t` it
+  read, exactly as the board wrote it, that is in the board's own form
+  (`2026-12-11T18:00:00.000Z`) and that the board's clock puts more than 60 seconds in
+  the past. So a machine's row dated ahead never moves it past an event the
   board writes later, and an event the board writes within 60 seconds of the time it
   carries is read at the next refresh.
 - **The trail** starts, at each full read, 15 minutes before the board's clock as of
@@ -289,7 +308,7 @@ board's feed is.
   every 15 minutes; a feed that takes a thousand mirrored rows a minute costs 2 pages of
   the head and 1 of the trail a refresh, so 6 (`test/board/feed.test.ts`).
 - **`last_ok_at`** moves on a full read that worked, and on a refresh that read the head
-  to the board's present and every read it named. A refresh that fails leaves the
+  to the board's present and owes no read after it. A refresh that fails leaves the
   status as the client found it, as a full read does, and keeps the view; the next
   refresh is due 30 seconds after the last started. `not_paired` stops every read, as
   above.
