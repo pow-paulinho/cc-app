@@ -92,13 +92,15 @@ public struct StudioState: Equatable, Sendable {
     /// nothing of the board, unchecked or reading it: what it says next, a failure or its
     /// first read, takes the room's line. A read again over a status the room draws a line
     /// for keeps that status, its message and its time, which the core leaves out while it
-    /// reads, until the read settles. Any view answers a person's ask to read the board.
+    /// reads, until the read settles: all but a key the board no longer takes, which the
+    /// core never reads again, so that a read over it is one with the new key a pairing
+    /// again brought. Any view answers a person's ask to read the board.
     public mutating func receive(_ view: BoardView.Snapshot) {
         guard let board = BoardName(view.board) else { return }
         var incoming = view
         let held = views[board]
         asked.remove(board)
-        let isReading = view.status == .updating && held.map { Self.drawsALine($0.view.status) } == true
+        let isReading = view.status == .updating && held.map { Self.keepsItsLine($0.view.status) } == true
         if isReading, let old = held?.view {
             incoming.status = old.status
             incoming.message = old.message
@@ -118,9 +120,10 @@ public struct StudioState: Equatable, Sendable {
         views[board] = Held(view: incoming, isStale: (held?.isStale ?? false) && saidNothing, isReading: isReading)
     }
 
-    /// Whether the room draws a line for a status: every one but unchecked, ok and updating.
-    static func drawsALine(_ status: BoardView.Status) -> Bool {
-        ![.unchecked, .ok, .updating].contains(status)
+    /// Whether a read again keeps a status's line until it settles: every status the room
+    /// draws a line for, all but unchecked, ok and updating, save not paired.
+    static func keepsItsLine(_ status: BoardView.Status) -> Bool {
+        ![.unchecked, .ok, .updating, .notPaired].contains(status)
     }
 
     /// The core holds the board no more: it was unpaired.

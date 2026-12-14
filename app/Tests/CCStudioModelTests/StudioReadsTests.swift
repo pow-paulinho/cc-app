@@ -129,7 +129,7 @@ import Testing
     }
 
     @Test func everyStatusWithALineKeepsItThroughAReadAgain() {
-        for status in [BoardView.Status.unreachable, .notPaired, .paused, .wrongBoard, .tooOld, .outsidePerimeter, .rejected] {
+        for status in [BoardView.Status.unreachable, .paused, .wrongBoard, .tooOld, .outsidePerimeter, .rejected] {
             var state = StudioState(paired: [ccApp], core: .running(version: "0.4.0"))
             state.receive(view(status, message: "The board said so."))
             let line = room(state).notice
@@ -138,6 +138,16 @@ import Testing
             #expect(room(state).notice?.text == line?.text, "\(status)")
             #expect(room(state).notice?.tone == line?.tone, "\(status)")
         }
+        // A key the board no longer takes is never read again: updating over it is a read
+        // with the new key a pairing again brought, and the line that said pair it goes.
+        var repaired = StudioState(paired: [ccApp], core: .running(version: "0.4.0"))
+        repaired.receive(view(.notPaired, message: "pow/cc-app no longer accepts this Mac's key."))
+        #expect(room(repaired).notice?.button?.label == "Pair again")
+        repaired.receive(view(.updating))
+        #expect(repaired.views[ccApp]?.view.status == .updating)
+        #expect(repaired.views[ccApp]?.isReading == false)
+        #expect(room(repaired).notice == nil)
+        #expect(room(repaired).lastRead == "Updating…")
         // Over a read that worked, updating is a read under way, as before.
         var state = StudioState(paired: [ccApp], core: .running(version: "0.4.0"))
         state.receive(view(.ok))
