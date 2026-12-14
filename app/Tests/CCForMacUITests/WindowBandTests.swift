@@ -40,6 +40,10 @@ extension WindowTests {
             #expect(band > 0, "\(name): \(layout)")
             #expect(window.contentView?.frame.size == window.frame.size, "\(name): \(layout)")
             #expect(window.contentLayoutRect.size == screen.minimumSize, "\(name): \(layout)")
+            // The screen's view lies below the band, and only there: nothing it draws is under
+            // the buttons.
+            let screenView = try #require(CCScreenWindow.screenView(of: window), "\(name): no hosting view")
+            #expect(screenView.convert(screenView.bounds, to: nil) == window.contentLayoutRect, "\(name): \(screenView.frame), \(layout)")
 
             // The system's own three buttons, inside the band, inset from the window's corner.
             let buttons = CCScreenWindow.buttonFrames(of: window)
@@ -60,14 +64,23 @@ extension WindowTests {
         try #require(isKey, "the Studio's window never became key: \(keys.diagnosis)")
         await CCScreenRenderer.settle(for: .milliseconds(300))
 
-        // A point in the band over the room, clear of the buttons: SwiftUI's content lies
-        // under it, and must not take the press from the title bar.
+        // Points in the band, clear of the buttons, over the sidebar and over the room: a
+        // press there goes to a view that lets it move the window, never to SwiftUI's
+        // hosting view, which takes every press for itself.
         let band = CCScreenWindow.band(of: window)
-        let start = CGPoint(x: window.frame.width * 3 / 4, y: window.frame.height - band / 2)
-        let hit = window.contentView?.superview?.hitTest(start)
-        let host = try #require(window.contentView)
-        let hitName = hit.map { String(describing: type(of: $0)) } ?? "nothing"
-        note("the band at \(start) hits \(hitName); in the content: \(hit.map { $0.isDescendant(of: host) } ?? false)")
+        let screenView = try #require(CCScreenWindow.screenView(of: window))
+        #expect(window.isMovable)
+        let across: [CGFloat] = [150, window.frame.width * 3 / 4]
+        let points = across.map { CGPoint(x: $0, y: window.frame.height - band / 2) }
+        var hitName = "nothing"
+        for point in points {
+            let hit = window.contentView?.superview?.hitTest(point)
+            hitName = hit.map { String(describing: type(of: $0)) } ?? "nothing"
+            note("the band at \(point) hits \(hitName), which can move the window: \(hit?.mouseDownCanMoveWindow ?? false)")
+            #expect(hit != nil && hit?.isDescendant(of: screenView) == false, "the band at \(point) hits \(hitName)")
+            #expect(hit?.mouseDownCanMoveWindow == true, "the band at \(point) hits \(hitName), which keeps the window still")
+        }
+        let start = points[1]
 
         let before = window.frame
         let offset = CGVector(dx: 40, dy: -30)
@@ -126,8 +139,8 @@ struct WindowMouse {
             }
         }
 
-        for made in made {
-            application.postEvent(made, atStart: false)
+        for posted in made {
+            application.postEvent(posted, atStart: false)
         }
         guard
             let press = application.nextEvent(

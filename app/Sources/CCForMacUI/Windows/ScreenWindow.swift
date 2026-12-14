@@ -10,18 +10,17 @@ import SwiftUI
 /// the window's three buttons sit inside it, in a band as tall as the title bar was: the
 /// system's own buttons, in AppKit's own title bar, made transparent, with the title kept
 /// but not drawn, so that the Window menu, Mission Control and VoiceOver still name the
-/// window. The band still drags the window and zooms it on a double-click, as the Mac's
-/// setting says. The screen's view starts below the band, so nothing is drawn under the
-/// buttons, and keeps the whole of its size there.
+/// window. The screen's view lies below the band, in the window's content layout guide, so
+/// nothing is drawn under the buttons, and keeps the whole of its size there. The band
+/// itself is a plain view of AppKit's, which lets a press there move the window: it drags
+/// the window, and zooms it on a double-click, as the Mac's setting says.
 @MainActor
 public enum CCScreenWindow {
-    /// TRIAL, to compare pictures: windows made from now on have an empty unified toolbar.
-    public static var trialToolbar = false
-
     /// A window for `screen`, titled, closable, miniaturizable and, unless the screen says
     /// otherwise, resizable, on the canvas colour, with the band at its top. Below the band,
     /// the screen has `contentSize`, or its minimum size, in points, and never less than
-    /// its minimum: the window is the band taller. Not yet on screen.
+    /// its minimum: the window is the band taller, as it was the title bar taller. Not yet
+    /// on screen.
     ///
     /// With `keepsFrame`, the window keeps its size and place even where they run past the
     /// screen, which AppKit would otherwise shrink it to fit: RenderScreens draws 1440×960
@@ -46,31 +45,53 @@ public enum CCScreenWindow {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        if trialToolbar {
-            // TRIAL, to compare pictures: an empty toolbar of the system's unified style,
-            // which insets the buttons further, in a taller band.
-            window.toolbar = NSToolbar(identifier: "CCScreenWindow.trial")
-            window.toolbarStyle = .unified
-            window.layoutIfNeeded()
-        }
         window.identifier = NSUserInterfaceItemIdentifier(screen.id)
         // The controller keeps each window while it is open, and lets it go once it closes.
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.backgroundColor = CCNSColor.canvas
+        let band = Self.band(of: window)
+
+        // The content view is a plain view, which draws nothing, so the band shows the
+        // window's canvas, and which lets a press in the band move the window, as a title
+        // bar does. SwiftUI's hosting view takes a press for itself wherever it lies, the band
+        // included: laid under the band, it kept the window from being dragged there.
+        let container = NSView(frame: CGRect(origin: .zero, size: CGSize(width: size.width, height: size.height + band)))
+        window.contentView = container
         // The screen fills whatever size the window has below the band, down to its minimum.
         // The hosting view holds the window to its content's minimum size, which is the
-        // screen's and the band's, and to no ideal size: the window's size is the screen's to
-        // set. Once the window is laid out, its minimum content size is the hosting view's,
-        // whatever was set before: with no minimum in the hosting view, it was zero.
-        let band = CCWindowBand(window)
+        // screen's, and to no ideal size: the window's size is the screen's to set. Once the
+        // window is laid out, its minimum content size is what the hosting view's minimum
+        // and the band make, whatever was set before. Laid out in the content layout guide,
+        // the hosting view is never under the title bar, so SwiftUI finds no safe area to
+        // keep clear on any macOS, and the guide follows the band as AppKit lays it out, as
+        // it does in and out of full screen.
         let minimum = screen.minimumSize
-        let host = NSHostingView(rootView: AnyView(CCBandedScreen(band: band, minimum: minimum, content: content)))
+        let host = NSHostingView(
+            rootView: AnyView(
+                content.frame(minWidth: minimum.width, maxWidth: .infinity, minHeight: minimum.height, maxHeight: .infinity)
+            ))
         host.sizingOptions = [.minSize]
-        window.contentView = host
-        window.contentMinSize = CGSize(width: minimum.width, height: minimum.height + band.height)
-        window.setContentSize(CGSize(width: size.width, height: size.height + band.height))
+        host.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(host)
+        if let guide = window.contentLayoutGuide as? NSLayoutGuide {
+            NSLayoutConstraint.activate([
+                host.topAnchor.constraint(equalTo: guide.topAnchor),
+                host.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+                host.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+                host.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                host.topAnchor.constraint(equalTo: container.topAnchor, constant: band),
+                host.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                host.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                host.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            ])
+        }
+        window.contentMinSize = CGSize(width: minimum.width, height: minimum.height + band)
+        window.setContentSize(CGSize(width: size.width, height: size.height + band))
         window.center()
         return window
     }
@@ -93,43 +114,10 @@ public enum CCScreenWindow {
             return CGRect(x: frame.minX, y: window.frame.height - frame.maxY, width: frame.width, height: frame.height)
         }
     }
-}
 
-/// The band at a window's top, where its buttons sit: its height, as AppKit has it, and
-/// again whenever AppKit lays the title bar out anew, as it does in and out of full screen.
-@MainActor
-final class CCWindowBand: ObservableObject {
-    @Published private(set) var height: CGFloat
-    private var observation: NSKeyValueObservation?
-
-    init(_ window: NSWindow) {
-        height = CCScreenWindow.band(of: window)
-        observation = window.observe(\.contentLayoutRect, options: [.new]) { [weak self] window, _ in
-            MainActor.assumeIsolated {
-                self?.update(CCScreenWindow.band(of: window))
-            }
-        }
-    }
-
-    private func update(_ height: CGFloat) {
-        if height != self.height { self.height = height }
-    }
-}
-
-/// A screen in its window: the canvas over the whole window, and the screen's view below
-/// the band, at least its minimum size. SwiftUI lays it out over the whole window, title bar
-/// included, on every macOS: the band, read from the window, is the one inset it gets.
-struct CCBandedScreen<Content: View>: View {
-    @ObservedObject var band: CCWindowBand
-    let minimum: CGSize
-    let content: Content
-
-    var body: some View {
-        content
-            .frame(minWidth: minimum.width, maxWidth: .infinity, minHeight: minimum.height, maxHeight: .infinity)
-            .padding(.top, band.height)
-            .background(CCColor.canvas)
-            .ignoresSafeArea()
+    /// The hosting view that shows the screen's SwiftUI view, below the band.
+    public static func screenView(of window: NSWindow) -> NSView? {
+        window.contentView?.subviews.first { $0 is NSHostingView<AnyView> }
     }
 }
 

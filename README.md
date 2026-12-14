@@ -165,6 +165,17 @@ Every screen opens in a window one way, and becomes a picture to review one way 
   is open the app is a regular app: it has a Dock icon, the app icon in its bundle, an
   app menu and the standard Edit shortcuts. Once the last window closes it is an
   accessory again, and the menu bar item and the core carry on.
+- No window has a title bar of its own (CC-16). `CCScreenWindow.make`, which makes every
+  window, gives it a full-size content view and a transparent title bar with a hidden
+  title: the canvas runs to the window's top edge, and the system's own three buttons sit
+  inside it, in a band as tall as the title bar was (32 points on macOS 26). The screen's
+  hosting view lies below the band, in the window's `contentLayoutGuide`, so nothing is
+  drawn under the buttons and SwiftUI finds no safe area to keep clear, and keeps its
+  whole size there: the window is the band taller, as it was the title bar taller. The
+  band itself is the plain view the hosting view sits in, which lets a press there move
+  the window: SwiftUI's hosting view takes every press for itself, and laid under the
+  band it kept the window from being dragged there. The window keeps its title for the
+  Window menu, Mission Control and VoiceOver.
 - `CCCatalog` registers each screen with its states and the fixture data that puts it
   in each. A screen task adds its entry there. The first two are the token specimen,
   every colour, type style, spacing step, radius, shadow, gradient and icon and the
@@ -174,13 +185,16 @@ Every screen opens in a window one way, and becomes a picture to review one way 
   minimum size and, if a person can resize its window, at 1440×960 points (the
   onboarding's window has one size), into 2x sRGB PNGs, with an `index.json` that
   names each file's screen, state, theme, size and pixel dimensions, and how it was
-  taken. Each picture is its window, opened through `NSHostingView` on a display of
-  RenderScreens' own at 2x and captured live with `screencapture -l`, its title bar cut
-  off. It fails when a face of Plus Jakarta Sans does not resolve, when macOS will not
-  make that display, and when a picture is missing, one flat colour, not 2x, or not the
-  canvas colour in its margin, or, for a screen that shows focus such as the canary,
-  taken while it was not the active app with the window key. It never starts the core,
-  and it is never part of the app.
+  taken. Each picture is its whole window, opened through `NSHostingView` on a display
+  of RenderScreens' own at 2x and captured live with `screencapture -l`: the band at its
+  top, with the window's buttons in it, over the screen at its size, so a picture is a
+  few points taller than its size's name says, and `index.json` gives the window's size
+  and the band's. It fails when a face of Plus Jakarta Sans does not resolve, when macOS
+  will not make that display, and when a picture is missing, one flat colour, not 2x, not
+  the canvas colour in its margin, not the canvas in the band anywhere but the window's
+  buttons, or without those buttons inside the band, or, for a screen that shows focus
+  such as the canary, taken while it was not the active app with the window key. It never
+  starts the core, and it is never part of the app.
 
 To draw them on a Mac, into `screens/`:
 
@@ -203,8 +217,9 @@ blur. macOS asks the first time whether the terminal may record the screen.
 With `--live <screen> [--state <name>] [--theme light|dark]` it opens one state in its
 window instead and prints the window's number. `tools/render/compare.sh` uses it to put
 two more pictures beside each of the canary's minimum-size pictures: its live window,
-title bar and all, captured with `screencapture -l`, and the same window drawn with
-`cacheDisplay`, so that what one draws and the other misses shows. The script needs
+band and buttons and all, captured with `screencapture -l`, and the same window drawn
+with `cacheDisplay`, which draws only the screen below the band, so that what one draws
+and the other misses shows. The script needs
 `jq`, which macOS includes from 15; on 13 and 14, `brew install jq`.
 
 With `--focus <folder>` it draws the Studio with keyboard focus instead: a board with

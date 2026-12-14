@@ -92,8 +92,6 @@ struct Options {
     var seconds = 60
     var cacheDisplay: URL?
     var focus: URL?
-    /// TRIAL: draws a few windows with an empty unified toolbar, to compare.
-    var trial: URL?
 
     init(_ arguments: [String]) throws {
         var rest = arguments[...]
@@ -116,13 +114,12 @@ struct Options {
                 self.seconds = seconds
             case "--cache-display": cacheDisplay = try URL(fileURLWithPath: value(argument), isDirectory: true)
             case "--focus": focus = try URL(fileURLWithPath: value(argument), isDirectory: true)
-            case "--toolbar-trial": trial = try URL(fileURLWithPath: value(argument), isDirectory: true)
             default:
                 guard !argument.hasPrefix("--"), output == nil else { throw CCPictureError("unexpected \(argument)") }
                 output = URL(fileURLWithPath: argument, isDirectory: true)
             }
         }
-        guard [live != nil, output != nil, focus != nil, trial != nil].filter({ $0 }).count == 1 else {
+        guard [live != nil, output != nil, focus != nil].filter({ $0 }).count == 1 else {
             throw CCPictureError("give an output folder, --live <screen> or --focus <output folder>")
         }
         guard cacheDisplay == nil || live != nil else { throw CCPictureError("--cache-display goes with --live") }
@@ -219,10 +216,6 @@ enum RenderScreens {
         }
         if let focus = options.focus {
             return await renderFocus(into: focus, on: stage)
-        }
-        if let trial = options.trial {
-            CCScreenWindow.trialToolbar = true
-            return await renderTrial(into: trial, on: stage)
         }
         guard let output = options.output else { return 2 }
         return await renderAll(into: output, on: stage, mainDisplay: mainDisplay)
@@ -442,32 +435,6 @@ enum RenderScreens {
         say("window \(window.windowNumber) \(spec.file)")
         try? await Task.sleep(for: .seconds(options.seconds))
         CCScreenRenderer.nested { window.close() }
-        return 0
-    }
-
-    /// TRIAL: a few pictures with an empty unified toolbar, beside the catalog's, to compare.
-    static func renderTrial(into folder: URL, on stage: Stage) async -> Int32 {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "RenderScreens-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let wanted: [(String, String?)] = [("studio", "counts"), ("onboarding", "welcome"), ("pairing", nil), ("canary", "default")]
-        for (id, name) in wanted {
-            guard let entry = CCCatalog.entry(id), let state = name.flatMap(entry.state(named:)) ?? entry.states.first else { continue }
-            for theme in CCTheme.allCases {
-                for size in CCCatalog.sizes(of: entry.screen) {
-                    let spec = CCPictureSpec(screen: id, state: state.name, theme: theme, size: size.name, points: size.points)
-                    do {
-                        let taken = try await take(spec, entry: entry, state: state, on: stage, scratch: scratch)
-                        try taken.picture.write(to: folder.appendingPathComponent(spec.file))
-                        say("trial \(spec.file): band \(taken.band) pt; \(taken.problems.joined(separator: "; "))")
-                    } catch {
-                        say("trial \(spec.file): \(error)")
-                    }
-                }
-            }
-        }
         return 0
     }
 
