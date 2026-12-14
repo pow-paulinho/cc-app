@@ -171,6 +171,20 @@ describe("each answer the board gives maps to a typed result", () => {
     expect(clock.slept).toEqual([250, 1000]);
   });
 
+  test("with tries: 1, a 5xx is tried once and reported unreachable, with no retry and no wait", async () => {
+    for (let i = 0; i < 3; i++) stub.next("/v1/pow/cc-app/plans", { status: 500, body: { error: "It threw." } });
+    const before = requestsTo("/v1/pow/cc-app/plans");
+    const meter = { bytes: 0, answers: 0 };
+    expect((await client.get(board, "plans", signal(), { tries: 1, meter })).kind).toBe("unreachable");
+    expect(requestsTo("/v1/pow/cc-app/plans") - before).toBe(1);
+    expect(meter.answers).toBe(1);
+    expect(clock.slept).toEqual([]);
+    // The two answers left: the next read without tries gets the client's own retries.
+    expect((await client.get(board, "plans", signal())).kind).toBe("ok");
+    expect(requestsTo("/v1/pow/cc-app/plans") - before).toBe(4);
+    expect(clock.slept).toEqual([250, 1000]);
+  });
+
   test("a 5xx followed by an answer is the answer", async () => {
     stub.next("/v1/pow/cc-app/mode", { status: 502, body: { error: "upstream" } });
     expect((await client.get(board, "mode", signal())).kind).toBe("ok");

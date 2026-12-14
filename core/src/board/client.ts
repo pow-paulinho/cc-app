@@ -66,6 +66,11 @@ export type GetOptions = {
    * by then is no answer: it is tried again, and the read is unreachable after the last.
    */
   timeoutMs?: number;
+  /**
+   * How many tries the read has at most: the client's own retries when unset. One is a
+   * single try, as when a read already owed is tried again at its time.
+   */
+  tries?: number;
 };
 
 /**
@@ -220,8 +225,10 @@ export class BoardClient {
     const limit = Math.min(this.budget, options.limit ?? this.budget);
     const late = `${host} did not answer within ${Math.round((options.timeoutMs ?? 0) / 1000)} s.`;
 
+    const retries = Math.max(0, Math.min(this.retryDelays.length, (options.tries ?? Number.POSITIVE_INFINITY) - 1));
+
     let last: GetResult | null = null;
-    for (let attempt = 0; attempt <= this.retryDelays.length; attempt++) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
       if (attempt > 0) await this.runtime.sleep(this.retryDelays[attempt - 1] ?? 0, signal);
       // Before every try, retries included: another read of this board may have been
       // refused, or told to wait, while this one waited to try again.

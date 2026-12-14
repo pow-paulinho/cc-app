@@ -246,18 +246,25 @@ board's feed is.
   positions on, and nothing else.
 - **A read the events call for is owed until it works.** The core keeps, in memory, the
   reads its refreshes owe each board: tasks, the pending list, grants. A refresh adds
-  what its new rows call for and tries every read owed, once each. One that works is
-  done; one that fails stays owed and is tried again at the next refresh. A full read
-  that works pays every task and the pending list owed, as it read them all; the grants
-  owed stay, as it reads none. A grant is owed only while its task is In Progress.
+  what its new rows call for and tries every read owed that is due, once each. One that
+  works is done; one that fails stays owed. A read is first sent with the client's
+  retries; owed, it is tried again with one try and no retries. One the board keeps
+  failing on waits twice as long after each failure: the next refresh, then 1, 2, 4 and
+  8 minutes, and at most the safety net's 15. A full read that works pays every task and
+  the pending list owed, as it read them all, so one named again later is read afresh;
+  the grants owed stay, with their waits, as it reads none. A grant is owed only while its
+  task is In Progress.
 - **What a failed owed read says.** When the board answered it, with a 5xx after the
   retries or an answer the core cannot read, that one thing failed: the other reads go
-  on, the status stays what the feed found, and the core logs the read and how many
-  times in a row it failed, never what the board answered (`owed pow/cc-app:
-  tasks/CC-1 failed (unreachable), 3 in a row; read again at the next refresh`). When it
-  says the board as a whole cannot be read now (no answer at all, `not_paired`, a pause,
-  `too_old`, `wrong_board`, `outside_perimeter`), the status says so, and the other reads
-  owed wait for the next refresh.
+  on, and the status stays what the feed found. The core logs it when it first fails and
+  each time its wait grows, not at every refresh: the read, how many times in a row it
+  failed and when it is tried next, never what the board answered (`owed pow/cc-app:
+  tasks/CC-1 failed (unreachable), 3 in a row; read again in 2 min`). A read counts as
+  answered when any of its tries met an answer: a 503 and then two tries that met none is
+  still that one thing's failure. When it says the board as a whole cannot be read now
+  (no answer at all, `not_paired`, a pause, `too_old`, `wrong_board`,
+  `outside_perimeter`), the status says so, and the other reads owed wait for the next
+  refresh, as does this one.
 - **A refresh keeps what it read once its reads are owed.** The rows it found, and where
   the head and the trail move, are kept at its end, whether or not the reads they called
   for worked: those that did not are owed. A refresh whose feed reads fail, or that is
@@ -308,7 +315,9 @@ board's feed is.
   every 15 minutes; a feed that takes a thousand mirrored rows a minute costs 2 pages of
   the head and 1 of the trail a refresh, so 6 (`test/board/feed.test.ts`).
 - **`last_ok_at`** moves on a full read that worked, and on a refresh that read the head
-  to the board's present and owes no read after it. A refresh that fails leaves the
+  to the board's present, when no read it still owes last met no answer at all. A read
+  the board answered with a failure of its own does not hold it, as it does not change
+  the status: the board is current but for that one thing. A refresh that fails leaves the
   status as the client found it, as a full read does, and keeps the view; the next
   refresh is due 30 seconds after the last started. `not_paired` stops every read, as
   above.
@@ -329,7 +338,7 @@ in_review?, todo?, requests?, zones?, plans?}`. `board` is `tenant/repo`, and no
 name. `status` is one of a board's statuses above, or `updating` while a full read is
 under way, when `message` and `until` are left out. `last_ok_at` is when the last full
 read that worked ended, or the last refresh from the events feed that read the board to
-its present: how old the lists are. Each list appears once it has been read,
+its present, but for what it owes: how old the lists are. Each list appears once it has been read,
 and keeps what the last good read found whatever the status. A list is
 `{rows, left_out}`: at most so many rows, and how many it left out.
 

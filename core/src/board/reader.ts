@@ -19,7 +19,8 @@
 // after a full read, the reader follows each board's events feed (feed.ts) from two
 // positions, a head a minute behind the board's clock and a trail 15 minutes behind it,
 // reads again only what the board's own events name, keeping each such read owed until
-// it works, and reads every task again every 15 minutes.
+// it works, and trying one the board keeps failing less and less often, and reads every
+// task again every 15 minutes.
 
 import { abortError, type Runtime } from "../runtime/index.ts";
 import type { REFRESH_OUTCOMES } from "../protocol/messages.ts";
@@ -127,6 +128,15 @@ type GrantMemo = {
  */
 type Owed = { tasks: ReadonlySet<string>; requests: boolean; grants: ReadonlySet<string> };
 
+/**
+ * An owed read that failed. `times`: how often in a row the board answered it with a
+ * failure of its own. `waitMs`: the wait that gave it, which doubles with each, from the
+ * feed's 30 seconds to the safety net's 15 minutes. `dueAt`: when it is tried again, on the
+ * monotonic clock. `answered`: whether its last try met an answer; one that met none holds
+ * the time of the last good read, as the board could not be reached.
+ */
+type Failing = { times: number; waitMs: number; dueAt: number; answered: boolean };
+
 /** The pending list's path, as the reader reads it. */
 const PENDING = "access-requests?state=pending";
 
@@ -140,7 +150,11 @@ type BoardRead = {
   zones?: ZoneFacts[];
   plans?: PlanFacts[];
   grants: Map<string, GrantMemo>;
-  /** When the last full read that worked ended. */
+  /**
+   * When the last read ended that left the view as current as a full read leaves it: a full
+   * read that worked, or a refresh that reached the board's present, and that no read the
+   * board did not answer at all held up.
+   */
   lastOkAt?: number;
   /** When zones and plans were last read, as the start of the full read that read them. */
   zonesAt?: number;
@@ -186,8 +200,8 @@ type BoardRead = {
   dated: boolean;
   /** The reads the feed's rows called for that have not worked yet: each refresh tries them again. */
   owed: Owed;
-  /** How many times in a row each owed read has failed, by its path: for the log, and nothing else. */
-  failing: Map<string, number>;
+  /** Each owed read that failed, by its path: when it is tried again, and why. */
+  failing: Map<string, Failing>;
   /** Bumped whenever anything the view shows changes. */
   version: number;
   memo?: { key: string; view: BoardView; revision: string };
@@ -528,13 +542,14 @@ export class Reader {
     }
   }
 
-  /** One GET of the reader, its retries within the reader's limit; aborts throw. */
-  private async get(id: string, credential: BoardCredential, path: string, signal: AbortSignal, meter?: Meter) {
+  /** One GET of the reader, its retries within the reader's limit, or `tries` at most; aborts throw. */
+  private async get(id: string, credential: BoardCredential, path: string, signal: AbortSignal, meter?: Meter, tries?: number) {
     await this.headroom(id, signal);
     const result = await this.client.get(credential, path, signal, {
       meter,
       limit: READER.perMinute,
       timeoutMs: READER.requestTimeoutMs,
+      tries,
     });
     if (signal.aborted) throw abortError();
     return result;
@@ -543,7 +558,8 @@ export class Reader {
   /**
    * Reads a list, and records what it met as the board's status. With `hold`, nothing is
    * recorded: what it met comes back, as `answer` or `result`, for the caller to record,
-   * with whether the board answered at all when `meter` counts answers.
+   * with whether the board answered at all when `meter` counts answers. `tries` bounds the
+   * GET's tries, the client's own retries when unset.
    */
   private async list<T>(
     id: string,
@@ -552,12 +568,12 @@ export class Reader {
     parse: (body: unknown) => T | null,
     meter: Meter,
     signal: AbortSignal,
-    options: { route?: string; missing?: T; hold?: boolean } = {},
+    options: { route?: string; missing?: T; hold?: boolean; tries?: number } = {},
   ): Promise<
     { list: T; date?: number; at: number; answer: GetResult } | { failed: GetResult["kind"]; result: GetResult; answered: boolean }
   > {
     const answers = meter.answers ?? 0;
-    const result = await this.get(id, credential, path, signal, meter);
+    const result = await this.get(id, credential, path, signal, meter, options.tries);
     const at = this.runtime.monotonic();
     const route = options.route ?? path.split("?")[0] ?? path;
     let recorded: GetResult = result;
@@ -755,6 +771,11 @@ export class Reader {
    * rows found and where the head and the trail moved are kept, as their reads are owed. A
    * refresh whose feed reads fail, or that is aborted part-way, keeps nothing: the next
    * reads the same rows again.
+   *
+   * An owed read is tried again with one try, no retries. One the board keeps failing on
+   * its own waits longer each time: the next refresh, then a minute, two, four, eight, and
+   * at most the safety net's 15 minutes. The log says when it first failed and each time its
+   * wait grows, never what the board answered.
    */
   private async feedRead(id: string, state: BoardRead, credential: BoardCredential, signal: AbortSignal): Promise<void> {
     const meter: Meter = { bytes: 0, answers: 0 };
@@ -805,21 +826,36 @@ export class Reader {
      * Anything else says the board as a whole cannot be read now: the others wait.
      */
     const met = (path: string, result: GetResult, done: boolean, answered: boolean): boolean => {
+      const now = started ?? this.runtime.monotonic();
+      const before = state.failing.get(path);
       if (done) {
         answer = result;
         state.failing.delete(path);
         return true;
       }
       if (result.kind === "rejected" || (result.kind === "unreachable" && answered)) {
-        const times = (state.failing.get(path) ?? 0) + 1;
-        state.failing.set(path, times);
-        // The board, the read and how often: never what the board answered.
-        this.runtime.log(`owed ${id}: ${path} failed (${result.kind}), ${times} in a row; read again at the next refresh`);
+        const times = (before?.times ?? 0) + 1;
+        const waitMs = Math.min(READER.feedEveryMs * 2 ** (times - 1), READER.safetyNetMs);
+        state.failing.set(path, { times, waitMs, dueAt: now + waitMs, answered: true });
+        // The board, the read, how often and when next, once each time the wait changes:
+        // never what the board answered.
+        if (waitMs !== before?.waitMs) {
+          const next = waitMs <= READER.feedEveryMs ? "at the next refresh" : `in ${Math.round(waitMs / 60_000)} min`;
+          this.runtime.log(`owed ${id}: ${path} failed (${result.kind}), ${times} in a row; read again ${next}`);
+        }
         return true;
+      }
+      // No answer at all: tried again at the next refresh, its wait as it was.
+      if (result.kind === "unreachable") {
+        state.failing.set(path, { times: before?.times ?? 0, waitMs: before?.waitMs ?? 0, dueAt: now, answered: false });
       }
       stopped = result;
       return false;
     };
+    /** Whether an owed read is due this refresh: never failed, or its wait is over. */
+    const due = (path: string) => (state.failing.get(path)?.dueAt ?? Number.NEGATIVE_INFINITY) <= (started ?? 0);
+    /** An owed read that failed before is tried once: its wait between refreshes is its backoff. */
+    const tries = (path: string) => (state.failing.has(path) ? 1 : undefined);
     try {
       await this.headroom(id, signal);
       started = this.runtime.monotonic();
@@ -879,10 +915,12 @@ export class Reader {
       // What the rows call for, and what earlier refreshes still owe: each read once.
       let going = true;
       for (const task of [...tasks]) {
+        if (!due(`tasks/${task}`)) continue;
         const read = await this.list(id, credential, `tasks/${task}`, (body) => taskFrom(body, task), meter, signal, {
           route: "tasks/<id>",
           missing: null,
           hold: true,
+          tries: tries(`tasks/${task}`),
         });
         if ("failed" in read) {
           going = met(`tasks/${task}`, read.result, false, read.answered);
@@ -893,8 +931,8 @@ export class Reader {
         tasks.delete(task);
         this.replaceTask(state, task, read.list);
       }
-      if (going && requests) {
-        const read = await this.list(id, credential, PENDING, requestsFrom, meter, signal, { hold: true });
+      if (going && requests && due(PENDING)) {
+        const read = await this.list(id, credential, PENDING, requestsFrom, meter, signal, { hold: true, tries: tries(PENDING) });
         if ("failed" in read) {
           going = met(PENDING, read.result, false, read.answered);
         } else {
@@ -913,10 +951,12 @@ export class Reader {
           grants.delete(task);
           continue;
         }
-        const read = await this.grantRead(id, state, credential, facts, signal, meter);
+        const path = `tasks/${task}/grant`;
+        if (!due(path)) continue;
+        const read = await this.grantRead(id, state, credential, facts, signal, meter, tries(path));
         if (read === undefined) throw abortError();
         if (read.done) grants.delete(task);
-        if (!met(`tasks/${task}/grant`, read.result, read.done, read.answered)) break;
+        if (!met(path, read.result, read.done, read.answered)) break;
       }
 
       // The rows found are acted on, or what they call for is owed: both positions move.
@@ -933,8 +973,11 @@ export class Reader {
       } else if (answer) {
         this.registry.record(id, answer, credential);
       }
-      if (present && !failure && tasks.size === 0 && !requests && grants.size === 0) {
-        // The view is as current as a full read would make it.
+      // A read still owed that the board answered with a failure of its own holds up nothing
+      // else: the board is current, as its status says. One that met no answer holds it.
+      const unanswered = owedPaths(state.owed).some((path) => state.failing.get(path)?.answered === false);
+      if (present && !failure && !unanswered) {
+        // The view is as current as a full read would make it, but for what is owed.
         state.lastOkAt = this.runtime.now();
         state.version += 1;
       }
@@ -971,7 +1014,8 @@ export class Reader {
    * Reads a task's grant. What it met comes back, whether it is `done` (a grant, or none),
    * and whether the board answered at all; undefined when aborted. With `owed`, the meter
    * of the refresh that owes it, nothing is recorded as the board's status and the grants'
-   * own reads go on: the refresh decides what the read met says of the board.
+   * own reads go on: the refresh decides what the read met says of the board. `tries`
+   * bounds the GET's tries.
    */
   private async grantRead(
     id: string,
@@ -980,6 +1024,7 @@ export class Reader {
     task: TaskFacts,
     signal: AbortSignal,
     owed?: Meter,
+    tries?: number,
   ): Promise<{ result: GetResult; done: boolean; answered: boolean } | undefined> {
     try {
       await this.headroom(id, signal);
@@ -987,7 +1032,7 @@ export class Reader {
       const sentWall = this.runtime.now();
       state.grantTimes.push(sentAt);
       const answers = owed?.answers ?? 0;
-      const result = await this.get(id, credential, `tasks/${task.id}/grant`, signal, owed);
+      const result = await this.get(id, credential, `tasks/${task.id}/grant`, signal, owed, tries);
       const answered = (owed?.answers ?? 0) > answers;
       // A task the board does not know holds no grant.
       const grant = result.kind === "not_found" ? null : result.kind === "ok" ? grantFrom(result.body) : undefined;
@@ -1022,13 +1067,22 @@ export class Reader {
   }
 }
 
-/** Forgets how often a read failed once it is no longer owed: it worked, or a full read read it. */
+/** The paths of the reads owed. */
+function owedPaths(owed: Owed): string[] {
+  const paths: string[] = [];
+  for (const task of owed.tasks) paths.push(`tasks/${task}`);
+  if (owed.requests) paths.push(PENDING);
+  for (const task of owed.grants) paths.push(`tasks/${task}/grant`);
+  return paths;
+}
+
+/**
+ * Forgets how a read failed once it is no longer owed: it worked, or a full read read it.
+ * Read again later, it starts afresh, with the client's retries and the shortest wait.
+ */
 function forgetPaid(state: BoardRead): void {
   if (state.failing.size === 0) return;
-  const owed = new Set<string>();
-  for (const task of state.owed.tasks) owed.add(`tasks/${task}`);
-  if (state.owed.requests) owed.add(PENDING);
-  for (const task of state.owed.grants) owed.add(`tasks/${task}/grant`);
+  const owed = new Set(owedPaths(state.owed));
   for (const path of state.failing.keys()) if (!owed.has(path)) state.failing.delete(path);
 }
 
