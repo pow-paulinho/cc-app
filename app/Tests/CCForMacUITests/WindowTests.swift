@@ -27,10 +27,14 @@ import os
         #expect(application.activationPolicy() == .regular)
         #expect(specimen.isVisible)
         #expect(specimen.contentView is NSHostingView<AnyView>)
-        // Laid out, as a window is once the run loop turns, it keeps the screen's minimum.
+        // Laid out, as a window is once the run loop turns, it keeps the screen's minimum below
+        // the band at its top: its content view is the whole window, band and all (CC-16).
         await CCScreenRenderer.settle(for: .milliseconds(300))
         note("the specimen's window, laid out: \(sizes(of: specimen))")
-        #expect(specimen.contentMinSize == CCSpecimen.screen.minimumSize, "\(sizes(of: specimen))")
+        let minimum = CCSpecimen.screen.minimumSize
+        let band = CCScreenWindow.band(of: specimen)
+        #expect(band > 0, "\(sizes(of: specimen))")
+        #expect(specimen.contentMinSize == CGSize(width: minimum.width, height: minimum.height + band), "\(sizes(of: specimen))")
         #expect(controller.openScreens == ["specimen"])
         // A regular app has an Edit menu, so text fields cut, copy and paste.
         #expect(CCMainMenu.hasEditShortcuts(application.mainMenu), "\(CCMainMenu.describe(application.mainMenu))")

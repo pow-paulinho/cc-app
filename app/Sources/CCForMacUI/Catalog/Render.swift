@@ -10,11 +10,11 @@ import SwiftUI
 /// leaves out the focus ring, scroll bars that are always shown and SwiftUI's blur.
 @MainActor
 public enum CCScreenRenderer {
-    /// Opens a screen's window for a picture: its content `size` points, in `theme`, with no
-    /// motion, at the top left of `display`, or where AppKit puts it without one, in front of
-    /// every other window and made key. A field shows its focus only in the key window of
-    /// the active app, which a caller makes this one if it can. The window keeps its size
-    /// on any display. Close it when done.
+    /// Opens a screen's window for a picture: the screen `size` points below the window's
+    /// band, in `theme`, with no motion, at the top left of `display`, or where AppKit puts it
+    /// without one, in front of every other window and made key. A field shows its focus only
+    /// in the key window of the active app, which a caller makes this one if it can. The
+    /// window keeps its size on any display. Close it when done.
     public static func window<Content: View>(
         _ screen: CCScreen, theme: CCTheme, size: CGSize, on display: NSScreen? = nil, content: Content
     ) -> NSWindow {
@@ -78,16 +78,21 @@ public enum CCScreenRenderer {
         }
     }
 
-    /// Draws a window's content into a picture with cacheDisplay, at ``CCPicture/scale``
-    /// pixels a point, in sRGB. Fails when the content is not `size` points, and when the
-    /// window does not draw at that scale itself: on a 1x display, cacheDisplay would put
-    /// SwiftUI's text into the picture at 1x, doubled.
+    /// Draws a window's screen, below its band, into a picture with cacheDisplay, at
+    /// ``CCPicture/scale`` pixels a point, in sRGB: without the band, whose buttons are
+    /// AppKit's title bar's, which the content view does not hold. Fails when the screen is
+    /// not `size` points, and when the window does not draw at that scale itself: on a 1x
+    /// display, cacheDisplay would put SwiftUI's text into the picture at 1x, doubled.
     public static func draw(_ window: NSWindow, size: CGSize) throws -> CCPicture {
         guard let view = window.contentView else { throw CCPictureError("the window has no content view") }
         view.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
-        guard view.bounds.size == size else {
-            throw CCPictureError("the content is \(view.bounds.width)x\(view.bounds.height) points, not \(size.width)x\(size.height)")
+        // The content view runs under the band: the screen is its part below it, in the view's
+        // own coordinates, flipped or not.
+        let screen = view.convert(window.contentLayoutRect, from: nil)
+        guard screen.size == size else {
+            throw CCPictureError(
+                "the content below the band is \(screen.width)x\(screen.height) points, not \(size.width)x\(size.height)")
         }
         let scale = CCPicture.scale
         guard window.backingScaleFactor == CGFloat(scale) else {
@@ -104,7 +109,7 @@ public enum CCScreenRenderer {
         else { throw CCPictureError("AppKit could not make a bitmap of \(size.width)x\(size.height) points") }
         // Points, so the bitmap holds `scale` pixels for each.
         rep.size = size
-        view.cacheDisplay(in: view.bounds, to: rep)
+        view.cacheDisplay(in: screen, to: rep)
         guard let image = rep.cgImage else { throw CCPictureError("the bitmap holds no image") }
         return CCPicture(image: image, points: size)
     }

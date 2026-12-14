@@ -2,10 +2,13 @@
 # Puts two more pictures of the canary beside each of its minimum-size pictures, in light
 # and in dark, in the screens folder, and lists them in index.json under "live":
 #
-#   <picture>-live.png          the whole live window, title bar included, captured here
-#                               with screencapture -l, as the display shows it;
+#   <picture>-live.png          the whole live window, the band at its top and the window's
+#                               buttons included, captured here with screencapture -l, as
+#                               the display shows it;
 #   <picture>-cachedisplay.png  the same window drawn with cacheDisplay, as RenderScreens
-#                               drew its pictures before it took them from live windows.
+#                               drew its pictures before it took them from live windows: the
+#                               screen below the band only, since the buttons are not in
+#                               the content view.
 #
 # Open the three side by side: a control the live capture shows and the cacheDisplay
 # drawing misses is one cacheDisplay does not draw, which is why RenderScreens' pictures
@@ -77,13 +80,13 @@ for theme in light dark; do
   render="$(echo "$line" | cut -d' ' -f3)"
   drawn="$(grep -m1 '^cachedisplay ' "$out" | cut -d' ' -f2 || true)"
   if [ -n "$drawn" ] && [ -s "$screens/$drawn" ]; then
-    list "$drawn" "$render" "$theme" "cacheDisplay of the same window, its content only, at 2x"
+    list "$drawn" "$render" "$theme" "cacheDisplay of the same window, the screen below its band only, at 2x"
   else
     echo "RenderScreens drew no cacheDisplay picture of window $number ($theme)."
   fi
   capture="${render%.png}-live.png"
   if screencapture -x -o -l "$number" "$screens/$capture" 2>"$work/refusal" && [ -s "$screens/$capture" ]; then
-    list "$capture" "$render" "$theme" "screencapture -l of the live window, title bar included, at the display's scale"
+    list "$capture" "$render" "$theme" "screencapture -l of the whole live window, band and buttons included, at the display's scale"
   else
     rm -f "$screens/$capture"
     echo "macOS refused this process a capture of window $number ($theme): $(cat "$work/refusal")"
