@@ -117,16 +117,17 @@ public final class CCOnboardingWindow {
 
     /// Return and Enter press Continue while it is the window's primary button and can be
     /// pressed, and go on as they came otherwise. ⌘W finds Close in the main menu, which
-    /// closes the window. Every other key goes on as it came.
+    /// closes the window. Every other key goes on as it came. Caps Lock is no key held down:
+    /// with it on, each key does what it does with it off.
     private func key(_ event: NSEvent) -> NSEvent? {
         if event.type == .keyDown { keyPressedOnThisStep = true }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
+        if modifiers.subtracting(.capsLock) == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
             CCMainMenu.addCloseIfMissing(in: NSApplication.shared)
             return event
         }
         let isReturn = event.keyCode == CCStudioWindow.returnKey || event.keyCode == CCStudioWindow.enterKey
-        guard isReturn, modifiers.subtracting([.numericPad, .function]).isEmpty else { return event }
+        guard isReturn, modifiers.subtracting([.numericPad, .function, .capsLock]).isEmpty else { return event }
         if event.type == .keyUp {
             defer { tookReturn = false }
             return tookReturn ? nil : event

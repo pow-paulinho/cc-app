@@ -194,11 +194,12 @@ extension WindowTests {
         await CCScreenRenderer.settle(for: .milliseconds(300))
         application.mainMenu = swiftUIMainMenu()
         #expect(!CCMainMenu.hasClose(application.mainMenu))
+        let before = keys.diagnosis
         await keys.press(.w, modifiers: [.command, .capsLock])
         _ = await poll(within: .seconds(3)) { setUp.onboarding.window == nil }
         #expect(
             setUp.onboarding.window == nil && !window.isVisible,
-            "⌘W with Caps Lock on: \(keys.diagnosis); main menu \(CCMainMenu.describe(application.mainMenu))")
+            "⌘W with Caps Lock on: before it, \(before); after it, \(keys.diagnosis); main menu \(CCMainMenu.describe(application.mainMenu))")
     }
 
     /// The appearance step with Dark under the pointer is drawn as the same step with nothing
