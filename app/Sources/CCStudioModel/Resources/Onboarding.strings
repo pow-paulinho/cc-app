@@ -33,6 +33,14 @@
 
 /* Step 2: pair. The pairing view, as the menu's Pair a board… shows it, says the rest. */
 "pair.keychain" = "The keys are kept in your Keychain. This app uses them only to read.";
+/* Under the pairing view, while this Mac holds a key in use for a board it paired before: the
+   board, then both boards, then how many there are. */
+"pair.pairedWith.one" = "This Mac is paired with %@.";
+"pair.pairedWith.two" = "This Mac is paired with %1$@ and %2$@.";
+"pair.pairedWith.many" = "This Mac is paired with %d boards.";
+/* Under the pairing view, once every board was unpaired past this step and Continue, Open CC
+   or opening CC again brought the person back to it. */
+"pair.noLongerPaired" = "This Mac is no longer paired with a board.";
 
 /* Step 3: how decisions work. */
 "decisions.title" = "How decisions work";

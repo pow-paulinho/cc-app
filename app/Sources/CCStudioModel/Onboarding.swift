@@ -35,6 +35,42 @@ public enum LaunchWindow: String, Sendable {
     }
 }
 
+/// The window a reopen from the Dock or Finder opens (CC-18): the Studio while a board has a
+/// key in use; while none has, the onboarding instead of an empty Studio, at the pair step
+/// if it ran to its end before, which then says this Mac is no longer paired, and at the
+/// first step if it never did.
+public enum ReopenWindow: Equatable, Sendable {
+    case studio
+    case onboarding(OnboardingStep)
+
+    /// The window for a reopen with these boards paired, the onboarding finished or not.
+    public init(boards: [BoardName], onboardingFinished: Bool) {
+        if !boards.isEmpty {
+            self = .studio
+        } else {
+            self = .onboarding(onboardingFinished ? .pair : .welcome)
+        }
+    }
+
+    /// The window, as the app's log names it: "the Studio", "the onboarding at step 2".
+    public var name: String {
+        switch self {
+        case .studio: "the Studio"
+        case .onboarding(let step): "the onboarding at step \(step.rawValue)"
+        }
+    }
+}
+
+/// What the pair step says of this Mac's boards, under the pairing view, in one line (CC-18).
+public enum OnboardingBoardsLine: Equatable, Sendable {
+    /// The boards with a key in use, paired before the step showed them: through Set up CC for
+    /// Mac…, or with Pair another board. Once the pairing view says Paired, it says it alone.
+    case pairedWith([BoardName])
+    /// No board has a key in use any more: every board was unpaired past the pair step, and
+    /// Continue, Open CC or a reopen brought the person back to it.
+    case noLongerPaired
+}
+
 /// Everything the onboarding asks of the app, and nothing else: open CC, which closes the
 /// onboarding and opens the Studio, and apply an appearance to every window. Pairing is the
 /// pairing flow's own; the onboarding hosts its view.
@@ -111,6 +147,9 @@ public final class OnboardingModel {
 
     private let defaults: UserDefaults?
     private let actions: OnboardingActions
+    /// Continue, Open CC or a reopen brought the person back to the pair step with no board:
+    /// the step says why, while no board is paired, until Set up CC for Mac… starts again.
+    private var broughtBack = false
 
     /// - Parameters:
     ///   - defaults: where Open CC writes that the onboarding ran to its end: the app's,
@@ -142,9 +181,25 @@ public final class OnboardingModel {
     }
 
     /// Whether Continue, or Open CC, can be pressed now: on the pair step, only once a
-    /// board's key is collected.
+    /// board's key is collected. Past it, always: with no board paired any more, they take
+    /// the person back to the pair step.
     public var canContinue: Bool {
         step != .pair || keyCollected
+    }
+
+    /// Whether this Mac holds a board's key: one in use, or the one the pairing just stored.
+    public var hasBoard: Bool {
+        pairingPhase.keyIsStored || !boards.isEmpty
+    }
+
+    /// What the pair step says of this Mac's boards, if anything: the boards it is paired
+    /// with, while the pairing view does not say Paired itself; or, with none, that it is no
+    /// longer paired, once Continue, Open CC or a reopen brought the person back. Nothing on
+    /// the other steps.
+    public var boardsLine: OnboardingBoardsLine? {
+        guard step == .pair, !pairingPhase.keyIsStored else { return nil }
+        if !boards.isEmpty { return .pairedWith(boards) }
+        return broughtBack ? .noLongerPaired : nil
     }
 
     /// Whether Continue is the window's one primary button. On the pair step, the pairing
@@ -175,9 +230,14 @@ public final class OnboardingModel {
 
     /// Continue: the next step, once ``canContinue``. On the last step, Open CC: the flag
     /// goes into the app's defaults, then the app closes the onboarding and opens the Studio.
+    /// Past the pair step with no board paired any more, both go back to the pair step
+    /// instead, which says why, and nothing is written.
     public func next() {
         guard canContinue else { return }
-        if let next = step.next {
+        if step.rawValue > OnboardingStep.pair.rawValue, !hasBoard {
+            broughtBack = true
+            step = .pair
+        } else if let next = step.next {
             step = next
         } else {
             defaults?.set(true, forKey: AppDefaults.onboardingFinished)
@@ -193,7 +253,20 @@ public final class OnboardingModel {
     /// The menu's Set up CC for Mac…: the first step again, whether or not the onboarding
     /// ran to its end before. What was entered stays.
     public func restart() {
+        broughtBack = false
         step = .welcome
+    }
+
+    /// A reopen from the Dock or Finder while no board is paired (``ReopenWindow``): the
+    /// onboarding at `step`. A reopen opens the pair step only once the onboarding ran to its
+    /// end, with a board paired, so there the step says this Mac is no longer paired.
+    public func reopen(at step: OnboardingStep) {
+        if step == .pair { broughtBack = true }
+        if self.step == step {
+            onChange?()
+        } else {
+            self.step = step
+        }
     }
 
     /// Whether the onboarding ran to its end, as the app's defaults say.

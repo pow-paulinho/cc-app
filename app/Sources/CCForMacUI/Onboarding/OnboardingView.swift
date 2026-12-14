@@ -8,8 +8,9 @@ import SwiftUI
 /// Studio. One size fits every step, the pairing view in its tallest state included, so a
 /// person cannot resize it.
 public enum CCOnboardingPage {
-    /// 720 points square: the pair step gives the pairing view at least the 600 points of
-    /// its own window's height, under the step's note and over the footer.
+    /// 720 points square: the pair step gives the pairing view the 600 points of its own
+    /// window's height, under the step's note and over the footer, less the line on this Mac's
+    /// boards where the step shows one, which its tallest state still fits above.
     public static let screen = CCScreen(
         id: "onboarding", title: OnboardingCopy.shared[.windowTitle], minimumSize: CGSize(width: 720, height: 720),
         isResizable: false)
@@ -48,7 +49,7 @@ public struct CCOnboardingView: View {
         case .welcome:
             OnboardingWelcome(copy: model.copy)
         case .pair:
-            OnboardingPair(pairing: model.pairing, copy: model.copy)
+            OnboardingPair(pairing: model.pairing, boardsLine: model.boardsLine, copy: model.copy)
         case .decisions:
             OnboardingDecisions(copy: model.copy)
         case .appearance:
@@ -150,14 +151,22 @@ struct OnboardingList: View {
     }
 }
 
-/// Step 2: the pairing view, the menu's Pair a board… as it is, over where the keys are kept.
+/// Step 2: the pairing view, the menu's Pair a board… as it is, over what the step says of
+/// this Mac's boards, when it says anything (CC-18), and where the keys are kept. The line
+/// stands over the keys' note, which keeps its place.
 struct OnboardingPair: View {
     let pairing: any PairingViewModel
+    let boardsLine: OnboardingBoardsLine?
     let copy: OnboardingCopy
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             CCPairingView(model: pairing)
+            if let boardsLine {
+                OnboardingBoardsNote(line: boardsLine, copy: copy)
+                    .padding(.horizontal, CCSpace.space8)
+                    .padding(.bottom, CCSpace.space2)
+            }
             HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
                 CCIconView(.key01)
                     .frame(width: CCSpace.space4, height: CCSpace.space4)
@@ -168,6 +177,42 @@ struct OnboardingPair: View {
             .accessibilityElement(children: .combine)
             .padding(.horizontal, CCSpace.space8)
             .padding(.bottom, CCSpace.space6)
+        }
+    }
+}
+
+/// What the pair step says of this Mac's boards (CC-18), as the keys' note under it is drawn:
+/// an icon, then a line of small text, here in text-primary. The icon is a tick in success
+/// for the boards this Mac is paired with, and an alert in warning for none: the words say
+/// it too, so the colour is never all that says it.
+struct OnboardingBoardsNote: View {
+    let line: OnboardingBoardsLine
+    let copy: OnboardingCopy
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
+            CCIconView(icon)
+                .frame(width: CCSpace.space4, height: CCSpace.space4)
+                .foregroundStyle(iconColor)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - CCSpace.space1 }
+            Text(copy.line(line))
+                .ccTextStyle(.small, color: CCColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var icon: CCIcon {
+        switch line {
+        case .pairedWith: .checkmarkCircle02
+        case .noLongerPaired: .alertCircle
+        }
+    }
+
+    private var iconColor: Color {
+        switch line {
+        case .pairedWith: CCColor.success
+        case .noLongerPaired: CCColor.warning
         }
     }
 }

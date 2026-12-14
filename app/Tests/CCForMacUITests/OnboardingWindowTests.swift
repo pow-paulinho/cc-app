@@ -484,8 +484,9 @@ final class PairingCoreThatPairs: PairingCore {
     }
 }
 
-/// The onboarding's catalog entry: each step, the pair step in the pairing view's states, and
-/// each appearance chosen, at the window's one size.
+/// The onboarding's catalog entry: each step, the pair step in the pairing view's states, with
+/// a board paired before and with every board unpaired since (CC-18), and each appearance
+/// chosen, at the window's one size.
 @Suite struct OnboardingCatalogTests {
     @Test func everyStepAndStateOfTheOnboardingIsInTheCatalogAtTheWindowsOneSize() {
         #expect(CCCatalog.entry("onboarding")?.screen == CCOnboardingPage.screen)
@@ -495,7 +496,8 @@ final class PairingCoreThatPairs: PairingCore {
         #expect(
             CCOnboardingPage.entry.states.map(\.name) == [
                 "welcome", "pair-empty", "pair-asking", "pair-code", "pair-storing-the-key", "pair-paired", "pair-failed",
-                "decisions", "appearance-system", "appearance-light", "appearance-dark", "appearance-hover",
+                "pair-already-paired", "pair-no-board-any-more", "decisions", "appearance-system", "appearance-light",
+                "appearance-dark", "appearance-hover",
             ])
         let pictures = CCCatalog.pictures.filter { $0.screen == "onboarding" }
         #expect(pictures.count == CCOnboardingPage.entry.states.count * 2)

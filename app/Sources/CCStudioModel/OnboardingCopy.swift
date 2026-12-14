@@ -34,6 +34,10 @@ public enum OnboardingText: String, CaseIterable, Sendable {
 
     // Step 2: pair.
     case pairKeychain = "pair.keychain"
+    case pairPairedWithOne = "pair.pairedWith.one"
+    case pairPairedWithTwo = "pair.pairedWith.two"
+    case pairPairedWithMany = "pair.pairedWith.many"
+    case pairNoLongerPaired = "pair.noLongerPaired"
 
     // Step 3: how decisions work.
     case decisionsTitle = "decisions.title"
@@ -139,6 +143,22 @@ public struct OnboardingCopy: Equatable, Sendable {
     /// Where the person is: "Step 2 of 4".
     public func step(_ step: OnboardingStep) -> String {
         String(format: self[.footerStep], step.rawValue, OnboardingStep.allCases.count)
+    }
+
+    /// What the pair step says of this Mac's boards (CC-18): the board it is paired with,
+    /// both for two, how many for more; or that it is no longer paired with any.
+    public func line(_ line: OnboardingBoardsLine) -> String {
+        switch line {
+        case .noLongerPaired:
+            return self[.pairNoLongerPaired]
+        case .pairedWith(let boards):
+            switch boards.count {
+            case 0: return self[.pairNoLongerPaired]
+            case 1: return String(format: self[.pairPairedWithOne], boards[0].description)
+            case 2: return String(format: self[.pairPairedWithTwo], boards[0].description, boards[1].description)
+            default: return String(format: self[.pairPairedWithMany], boards.count)
+            }
+        }
     }
 
     /// Whether the copy holds a word for every key the views ask for.

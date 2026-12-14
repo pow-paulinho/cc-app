@@ -12,8 +12,9 @@ import os
 /// The onboarding's window, and what feeds it: the app's one pairing flow, through a view
 /// of its own without Close, the boards with a key in use, as the Studio lists them, and
 /// the app's appearance. It opens at launch while no board has a key in use, and from CC's
-/// menu, Set up CC for Mac…, at its first step. Open CC, on its last step, opens the Studio
-/// and closes it.
+/// menu, Set up CC for Mac…, at its first step; on a reopen from the Dock or Finder while no
+/// board has one, at the step ``ReopenWindow`` chooses. Open CC, on its last step, opens the
+/// Studio and closes it.
 @MainActor
 final class AppOnboarding {
     let model: OnboardingModel
@@ -58,6 +59,17 @@ final class AppOnboarding {
         window.show()
         log.notice(
             "onboarding: opened at launch, titled \(CCOnboardingPage.screen.title, privacy: .public), at step \(self.model.step.rawValue, privacy: .public) of \(OnboardingStep.allCases.count, privacy: .public), as no board is paired")
+    }
+
+    /// A reopen from the Dock or Finder while no board is paired (CC-18): the step
+    /// ``ReopenWindow`` chose, the pair step once the onboarding ran to its end and the first
+    /// before. An onboarding open already comes forward as it stands, at its step.
+    func showOnReopen(at step: OnboardingStep) {
+        let isOpen = window.window != nil
+        if !isOpen { model.reopen(at: step) }
+        window.show()
+        log.notice(
+            "onboarding: \(isOpen ? "brought forward" : "opened", privacy: .public) on a reopen, at step \(self.model.step.rawValue, privacy: .public) of \(OnboardingStep.allCases.count, privacy: .public), as no board is paired; finished before: \(self.model.isFinished, privacy: .public)")
     }
 
     /// CC's menu, Set up CC for Mac…: the first step again, whether or not it ran to its end

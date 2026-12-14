@@ -271,6 +271,201 @@ import Testing
     }
 }
 
+/// The three fixes CC-15's review found (CC-18): Continue and Open CC after every board was
+/// unpaired, a reopen with no board, and the pair step with a board already paired. Each
+/// drives the step machine and checks the step, Continue and the line the pair step shows.
+extension OnboardingTests {
+    var commitcycle: BoardName { BoardName(tenant: "pow", repo: "commitcycle")! }
+
+    @Test func continueAndOpenCCGoBackToThePairStepOnceEveryBoardIsUnpairedWhichSaysWhy() throws {
+        let suite = "com.commitcycle.mac.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let finished = Finished()
+        let actions = OnboardingActions(
+            finish: { finished.flags.append(defaults.bool(forKey: AppDefaults.onboardingFinished)) }, setAppearance: { _ in })
+        let onboarding = model(defaults: defaults, actions: actions)
+        onboarding.next()
+        onboarding.pairingChanged(.storing(ccApp, typed: ccApp))
+        onboarding.paired([ccApp])
+        onboarding.pairingChanged(.paired(ccApp, typed: ccApp, replaced: 0))
+        #expect(onboarding.step == .pair && onboarding.canContinue)
+        #expect(onboarding.boardsLine == nil, "the pairing view says Paired itself")
+        onboarding.next()
+        #expect(onboarding.step == .decisions)
+
+        // On step 3, pow/cc-app is unpaired in CC's menu: the flow says so, and the Keychain
+        // holds no key in use. Continue can still be pressed, and takes the person back.
+        onboarding.pairingChanged(.confirmUnpair(ccApp))
+        onboarding.pairingChanged(.unpairing(ccApp))
+        onboarding.pairingChanged(.unpaired(ccApp))
+        onboarding.paired([])
+        #expect(onboarding.step == .decisions && onboarding.canContinue && onboarding.footer.nextEnabled)
+        #expect(onboarding.boardsLine == nil, "the line is the pair step's")
+        onboarding.next()
+        #expect(onboarding.step == .pair, "Continue on step 3 with no board")
+        #expect(!onboarding.canContinue && !onboarding.footer.nextEnabled)
+        #expect(onboarding.footer.reason == .footerPairFirst)
+        #expect(onboarding.boardsLine == .noLongerPaired)
+        #expect(onboarding.copy.line(.noLongerPaired) == "This Mac is no longer paired with a board.")
+        onboarding.next()
+        #expect(onboarding.step == .pair, "Continue stays disabled until a key is collected")
+
+        // Paired again: the view says Paired, and the line goes.
+        onboarding.pairingChanged(.storing(ccApp, typed: ccApp))
+        onboarding.paired([ccApp])
+        #expect(onboarding.boardsLine == .pairedWith([ccApp]) && !onboarding.canContinue, "the key on its way")
+        onboarding.pairingChanged(.paired(ccApp, typed: ccApp, replaced: 0))
+        #expect(onboarding.canContinue && onboarding.boardsLine == nil)
+        onboarding.next()
+        onboarding.next()
+        #expect(onboarding.step == .appearance)
+
+        // On step 4, unpaired again: Open CC goes back to the pair step, writes nothing and
+        // opens no Studio.
+        onboarding.pairingChanged(.unpaired(ccApp))
+        onboarding.paired([])
+        #expect(onboarding.canContinue && onboarding.footer.next == .footerOpen)
+        onboarding.next()
+        #expect(onboarding.step == .pair, "Open CC with no board")
+        #expect(!onboarding.canContinue && onboarding.footer.reason == .footerPairFirst)
+        #expect(onboarding.boardsLine == .noLongerPaired)
+        #expect(finished.flags.isEmpty, "the Studio was not opened")
+        #expect(!onboarding.isFinished && defaults.object(forKey: AppDefaults.onboardingFinished) == nil)
+
+        // Back, then Continue: the step still says why while no board is paired.
+        onboarding.back()
+        onboarding.next()
+        #expect(onboarding.step == .pair && onboarding.boardsLine == .noLongerPaired)
+        // Set up CC for Mac… starts again: the pair step says nothing until it has a reason.
+        onboarding.restart()
+        #expect(onboarding.boardsLine == nil, "no line on the welcome")
+        onboarding.next()
+        #expect(onboarding.step == .pair && onboarding.boardsLine == nil && !onboarding.canContinue)
+    }
+
+    @Test func aBoardPairedLeavesContinueAndOpenCCAsTheyWere() {
+        // Another board unpaired, one left: Continue goes on, and Open CC finishes.
+        let finished = Finished()
+        let onboarding = model(
+            boards: [ccApp, commitcycle],
+            actions: OnboardingActions(finish: { finished.flags.append(true) }, setAppearance: { _ in }))
+        onboarding.next()
+        onboarding.next()
+        onboarding.pairingChanged(.unpaired(commitcycle))
+        onboarding.paired([ccApp])
+        onboarding.next()
+        #expect(onboarding.step == .appearance)
+        onboarding.next()
+        #expect(finished.flags == [true])
+        // A key just stored counts before the Keychain's list says so.
+        let storing = model()
+        storing.next()
+        storing.pairingChanged(.paired(ccApp, typed: ccApp, replaced: 0))
+        storing.next()
+        storing.next()
+        #expect(storing.step == .appearance)
+    }
+
+    @Test func aReopenWithNoBoardOpensTheOnboardingAtStepTwoOnceFinishedAndAtStepOneBefore() throws {
+        // The choice: the boards in use, and the onboarding's flag.
+        #expect(ReopenWindow(boards: [], onboardingFinished: false) == .onboarding(.welcome))
+        #expect(ReopenWindow(boards: [], onboardingFinished: true) == .onboarding(.pair))
+        #expect(ReopenWindow(boards: [ccApp], onboardingFinished: false) == .studio)
+        #expect(ReopenWindow(boards: [ccApp, commitcycle], onboardingFinished: true) == .studio)
+        #expect(ReopenWindow(boards: [], onboardingFinished: true).name == "the onboarding at step 2")
+        #expect(ReopenWindow(boards: [], onboardingFinished: false).name == "the onboarding at step 1")
+        #expect(ReopenWindow(boards: [ccApp], onboardingFinished: true).name == "the Studio")
+        // A launch keeps its own rule: the onboarding at step 1 while no board is paired.
+        #expect(LaunchWindow(boards: []) == .onboarding)
+
+        let suite = "com.commitcycle.mac.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Never finished: the welcome, as at launch, and the pair step says nothing of boards.
+        let first = model(defaults: defaults)
+        guard case .onboarding(let step) = ReopenWindow(boards: first.boards, onboardingFinished: first.isFinished) else {
+            Issue.record("a reopen with no board opened the Studio")
+            return
+        }
+        first.reopen(at: step)
+        #expect(first.step == .welcome && first.canContinue && first.boardsLine == nil)
+        first.next()
+        #expect(first.step == .pair && !first.canContinue && first.boardsLine == nil)
+        #expect(first.footer.reason == .footerPairFirst)
+
+        // Finished before, every board unpaired since: the pair step, which says why.
+        defaults.set(true, forKey: AppDefaults.onboardingFinished)
+        let again = model(defaults: defaults)
+        #expect(ReopenWindow(boards: again.boards, onboardingFinished: again.isFinished) == .onboarding(.pair))
+        var changes = 0
+        again.onChange = { changes += 1 }
+        again.reopen(at: .pair)
+        #expect(again.step == .pair && changes == 1)
+        #expect(!again.canContinue && again.footer.reason == .footerPairFirst)
+        #expect(again.boardsLine == .noLongerPaired)
+        // At the pair step already, it is drawn again with its line.
+        again.reopen(at: .pair)
+        #expect(changes == 2 && again.boardsLine == .noLongerPaired)
+        // A board paired there: the pairing view says Paired, and Continue can be pressed.
+        again.pairingChanged(.paired(ccApp, typed: ccApp, replaced: 0))
+        again.paired([ccApp])
+        #expect(again.canContinue && again.boardsLine == nil)
+    }
+
+    @Test func thePairStepNamesTheBoardsAlreadyPairedEnablesContinueAndStillPairsAnother() {
+        let flow = FixedPairing()
+        let views = PairingViews(flow)
+        let onboarding = model(pairing: views.view(leavingOut: [.close]), boards: [ccApp])
+        func show(_ phase: PairingPhase) {
+            flow.phase = phase
+            onboarding.pairingChanged(phase)
+        }
+        #expect(onboarding.boardsLine == nil, "the welcome says nothing of boards")
+        onboarding.next()
+        #expect(onboarding.step == .pair)
+        #expect(onboarding.boardsLine == .pairedWith([ccApp]))
+        #expect(onboarding.copy.line(.pairedWith([ccApp])) == "This Mac is paired with pow/cc-app.")
+        #expect(onboarding.canContinue && onboarding.footer.nextEnabled && onboarding.footer.reason == nil)
+        #expect(onboarding.continueIsPrimary && onboarding.returnPressesContinue, "the field is empty")
+        // The pairing view still pairs another board: its field, and Ask for a code once a
+        // name is typed, which Return then presses.
+        #expect(onboarding.pairing.screen.field != nil)
+        #expect(onboarding.pairing.screen.actions.map(\.operation) == [.askForCode])
+        flow.boardText = "pow/commitcycle"
+        #expect(onboarding.pairing.screen.actions.first?.enabled == true)
+        #expect(onboarding.canContinue && !onboarding.returnPressesContinue)
+        onboarding.pairing.perform(.askForCode)
+        #expect(flow.performed == [.askForCode])
+
+        // Pairing the other board: the line stays while the code waits, and while the key is
+        // stored Continue waits for it.
+        show(.waiting(commitcycle, code: "KX7P-M3QH", expiresAt: now + 600, pairing: "pairing-2", label: "CC for Mac"))
+        #expect(onboarding.boardsLine == .pairedWith([ccApp]) && onboarding.canContinue)
+        show(.storing(commitcycle, typed: commitcycle))
+        onboarding.paired([ccApp, commitcycle])
+        #expect(onboarding.boardsLine == .pairedWith([ccApp, commitcycle]) && !onboarding.canContinue)
+        // Paired: the view says so, with Pair another board, and the line steps aside.
+        show(.paired(commitcycle, typed: commitcycle, replaced: 0))
+        #expect(onboarding.boardsLine == nil && onboarding.canContinue)
+        #expect(onboarding.pairing.screen.actions.map(\.operation) == [.pairAnother])
+        // Pair another board: the field again, and the line names both boards.
+        show(.empty)
+        #expect(onboarding.boardsLine == .pairedWith([ccApp, commitcycle]) && onboarding.canContinue)
+        #expect(
+            onboarding.copy.line(.pairedWith([ccApp, commitcycle]))
+                == "This Mac is paired with pow/cc-app and pow/commitcycle.")
+        // More than two: how many.
+        let three = [ccApp, commitcycle, BoardName(tenant: "acme", repo: "api")!]
+        onboarding.paired(three)
+        #expect(onboarding.boardsLine == .pairedWith(three))
+        #expect(onboarding.copy.line(.pairedWith(three)) == "This Mac is paired with 3 boards.")
+        onboarding.next()
+        #expect(onboarding.step == .decisions && onboarding.boardsLine == nil)
+    }
+}
+
 /// The pairing views of one flow: each view hears every change, a view can leave a button
 /// out, and what is typed in one is in the other.
 extension OnboardingTests {
