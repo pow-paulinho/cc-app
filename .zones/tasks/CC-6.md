@@ -1,7 +1,7 @@
 ---
 id: CC-6
 title: Menu bar: per board, "N waiting · M working", and every row opens the console
-state: In Progress
+state: In Review
 plan_task: P-1#6
 owner: agent
 mode: standard
@@ -59,5 +59,5 @@ None (unprotected paths).
 
 | When | State | Note |
 |---|---|---|
-| 2026-12-14 | In Progress | Recorded from the board |
+| 2026-12-14 | In Review | Recorded from the board |
 
