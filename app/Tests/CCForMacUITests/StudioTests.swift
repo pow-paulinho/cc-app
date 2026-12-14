@@ -1,6 +1,7 @@
 import AppKit
 import CCCoreLink
 import CCForMacUI
+import CCPairing
 import CCStudioModel
 import Foundation
 import Testing
@@ -36,10 +37,23 @@ extension WindowTests {
             _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
             #expect(studio.presses == [.action(.readAgain(CCStudioStates.commitcycle))], "\(studio.presses)")
             studio.presses = []
+            // Caps Lock on changes nothing: ⌘R still reads the board again.
+            await keys.press(.r, modifiers: [.command, .capsLock])
+            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            #expect(studio.presses == [.action(.readAgain(CCStudioStates.commitcycle))], "⌘R with Caps Lock on: \(studio.presses)")
+            studio.presses = []
             // Return on each control does what Space does: each row opens its own page.
             if try fullKeyboardAccess() {
                 let walked = await walk(studio, with: keys, pressing: .return, stops: expected.count)
                 check(walked, against: expected, in: "counts, with Return")
+                // The walk's last Tab came back to its first stop: Return there with Caps Lock
+                // on does what Return did there.
+                studio.presses = []
+                await keys.press(.return, modifiers: .capsLock)
+                _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+                #expect(
+                    !studio.presses.isEmpty && studio.presses == walked.stops.first?.presses,
+                    "Return with Caps Lock on did \(studio.presses), and without it \(walked.stops.first?.presses ?? [])")
             }
         }
 
@@ -70,27 +84,28 @@ extension WindowTests {
         defer { application.mainMenu = menu }
         #expect(!CCMainMenu.hasClose(application.mainMenu))
 
-        // The menu bar item, which stays, and the core with the board reader on it, as the
-        // app has them, when this run has a core.
+        // The menu bar item, which stays, and the core with the board reader on it through
+        // the app's own link, when this run has a core. What the reader tells the core is noted.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.title = "CC"
         defer { NSStatusBar.system.removeStatusItem(item) }
         let core = try await startCore()
         defer { core?.stopAndWait(timeout: .seconds(2)) }
-        let reader = core.map { BoardViewPoller(core: $0) }
+        let told = core.map { ToldCore(core: $0) }
+        let link = StudioLink(reader: told.map { BoardViewPoller(core: $0) })
         let heard = HeardEvents()
         let events = CCStudioWindow.Events(
             opened: {
                 heard.list.append("opened")
-                await reader?.windowOpened()
+                await link.events.opened()
             },
             cameForward: {
                 heard.list.append("came forward")
-                await reader?.windowCameForward()
+                await link.events.cameForward()
             },
             closed: {
                 heard.list.append("closed")
-                await reader?.windowClosed()
+                await link.events.closed()
             })
 
         let controller = CCWindowController()
@@ -141,6 +156,10 @@ extension WindowTests {
         // Each event once, in order: opened first, closed last.
         #expect(heard.list.first == "opened" && heard.list.last == "closed", "\(heard.list)")
         #expect(heard.list.filter { $0 != "came forward" } == ["opened", "closed"], "\(heard.list)")
+        // The core was told the window is open, and last that it closed: it reads no more.
+        if let told {
+            #expect(told.visibles.first == true && told.visibles.last == false, "reader.visible: \(told.visibles)")
+        }
         // The menu bar item stays, and the core still answers.
         #expect(item.isVisible)
         if let core {
@@ -231,6 +250,21 @@ extension WindowTests {
             ])
         // The console's frame: a 250-point sidebar, in a window wider than 880 points.
         #expect(CCStudioPage.screen.minimumSize.width > 880)
+    }
+
+    @Test func noFixtureShowsATaskUpdatedAfterTheReadThatCarriedIt() {
+        var checked = 0
+        for (name, state) in CCStudioStates.named {
+            for held in state.views.values {
+                guard let read = held.view.lastOkAt.flatMap(PairingPresenter.date) else { continue }
+                for task in held.view.inReview?.rows ?? [] {
+                    guard let updated = task.updatedAt.flatMap(PairingPresenter.date) else { continue }
+                    checked += 1
+                    #expect(updated <= read, "\(name): \(task.id) was updated after the read of \(held.view.board) that carried it")
+                }
+            }
+        }
+        #expect(checked > 30)
     }
 }
 
@@ -372,19 +406,25 @@ func walk(_ studio: RecordedStudio, with keys: WindowKeys, pressing key: WindowK
 
 /// The walk pressed every control once, each calling one thing, in reading order, and the Tab
 /// after the last came back to the first: Tab goes round the window's controls in reading
-/// order, from wherever focus starts.
+/// order. Focus starts on the first of them: the sidebar's first board, or with no board
+/// paired, This Mac's Pair a board….
 @MainActor
 func check(_ walk: Walk, against expected: [StudioPress], in name: String) {
     let did = walk.stops.map { $0.presses.count == 1 ? $0.presses[0] : nil }
     let shown = expected.enumerated().map { "\($0.offset): \($0.element)" }.joined(separator: "\n")
     #expect(!did.contains(nil), "\(name): a stop did not do one thing:\n\(walk)")
     #expect(walk.end == walk.stops.first?.frame, "\(name): the Tab after the last stop went to \(describe(walk.end))")
-    // From wherever focus started: the order round the window is the reading order.
+    // The order round the window is the reading order.
     let turn = (0..<max(did.count, 1)).first { offset in
         Array(did[offset...] + did[..<offset]) == expected.map(Optional.some)
     }
     #expect(turn != nil, "\(name): Tab and the key pressed did\n\(walk)\nand reading order is\n\(shown)")
     if let turn {
+        // Focus was on the first stop in reading order as the window opened.
+        let first = walk.stops[turn].frame
+        #expect(
+            walk.start != nil && walk.start == first,
+            "\(name): focus was at \(describe(walk.start)) as the window opened, not on the first stop, \(expected[0]), at \(describe(first))")
         report("\(name): \(expected.count) stops in reading order, from stop \(turn), with focus first at \(describe(walk.start))")
     }
 }
@@ -456,6 +496,29 @@ func startCore() async throws -> CoreSupervisor? {
 @MainActor
 final class HeardEvents {
     var list: [String] = []
+}
+
+/// A core whose every call goes through, with a note of what each `reader.visible` said.
+final class ToldCore: CoreCalling, @unchecked Sendable {
+    private let core: any CoreCalling
+    private let lock = NSLock()
+    private var said: [Bool] = []
+
+    init(core: any CoreCalling) {
+        self.core = core
+    }
+
+    /// Each `reader.visible`'s `visible`, in the order it was sent.
+    var visibles: [Bool] {
+        lock.withLock { said }
+    }
+
+    func call<Method: CoreMethod>(_ method: Method.Type, _ params: Method.Params?, timeout: Duration) async throws -> Method.Result {
+        if let visible = params as? ReaderVisible.Params {
+            lock.withLock { said.append(visible.visible) }
+        }
+        return try await core.call(method, params, timeout: timeout)
+    }
 }
 
 /// Every task title a fixture state holds.

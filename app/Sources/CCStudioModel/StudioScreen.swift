@@ -83,6 +83,15 @@ public struct Notice: Equatable, Sendable {
 public struct NoticeButton: Equatable, Sendable {
     public let label: String
     public let action: StudioAction
+    /// The read it asks for is under way, or asked for and not yet begun: the button shows
+    /// it is working, and pressing it again asks for nothing more.
+    public let isBusy: Bool
+
+    public init(label: String, action: StudioAction, isBusy: Bool = false) {
+        self.label = label
+        self.action = action
+        self.isBusy = isBusy
+    }
 }
 
 /// The counts of a board's tasks, which open the board.

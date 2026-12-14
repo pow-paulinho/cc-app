@@ -246,7 +246,7 @@ export class BoardClient {
           });
         } catch (error) {
           if (signal.aborted) throw abortError();
-          last = { kind: "unreachable", message: deadline.passed() ? late : `Could not reach ${host} (${errorName(error)}).` };
+          last = { kind: "unreachable", message: deadline.passed() ? late : couldNotReach(host, error) };
           continue;
         }
 
@@ -321,7 +321,7 @@ export class BoardClient {
       if (signal.aborted) throw abortError();
       // Only a body that is not JSON is the answer of something else. A connection that
       // drops while the body arrives is no answer, and is tried again.
-      if (!(error instanceof SyntaxError)) return { retry: `${host} stopped answering midway (${errorName(error)}).` };
+      if (!(error instanceof SyntaxError)) return { retry: `${host} stopped answering midway.` };
       return { kind: "outside_perimeter", message: `${host} answered ${response.status} with a body that is not JSON.` };
     }
     const error = errorText(body);
@@ -361,7 +361,7 @@ export class BoardClient {
         });
       } catch (error) {
         if (signal.aborted) throw abortError();
-        last = { kind: "unreachable", message: `Could not reach ${host} (${errorName(error)}).` };
+        last = { kind: "unreachable", message: couldNotReach(host, error) };
         continue;
       }
       if (response.status >= 500) {
@@ -377,7 +377,7 @@ export class BoardClient {
         if (signal.aborted) throw abortError();
         // As for a board's read: a connection that drops midway is no answer, and is tried again.
         if (!(error instanceof SyntaxError)) {
-          last = { kind: "unreachable", message: `${host} stopped answering midway (${errorName(error)}).` };
+          last = { kind: "unreachable", message: `${host} stopped answering midway.` };
           continue;
         }
       }
@@ -426,4 +426,25 @@ function errorText(body: unknown): string | null {
 
 export function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
+}
+
+/** What the network said of a request that reached nothing, in plain words, by the code of
+ *  the error the runtime's fetch threw. */
+const UNREACHABLE: Record<string, string> = {
+  ECONNREFUSED: "it refused the connection",
+  ENOTFOUND: "this Mac could not look up its address",
+  EAI_AGAIN: "this Mac could not look up its address",
+  ECONNRESET: "the connection was reset",
+  ETIMEDOUT: "the connection timed out",
+};
+
+/**
+ * The sentence for a request that reached nothing: 'Could not reach <host>: it refused the
+ * connection.' where the error's code says why, and 'Could not reach <host>.' where it does
+ * not. Never a JavaScript error's name: a person reads it, in the app's window.
+ */
+export function couldNotReach(host: string, error: unknown): string {
+  const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+  const why = Object.hasOwn(UNREACHABLE, code) ? UNREACHABLE[code] : undefined;
+  return why ? `Could not reach ${host}: ${why}.` : `Could not reach ${host}.`;
 }

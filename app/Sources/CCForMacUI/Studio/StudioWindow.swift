@@ -15,24 +15,7 @@ import SwiftUI
 public final class CCStudioWindow {
     /// What the app does as the window opens, comes forward and closes. Each runs once the
     /// one before it has finished.
-    public struct Events: Sendable {
-        public var opened: @MainActor @Sendable () async -> Void
-        public var cameForward: @MainActor @Sendable () async -> Void
-        public var closed: @MainActor @Sendable () async -> Void
-
-        public init(
-            opened: @escaping @MainActor @Sendable () async -> Void,
-            cameForward: @escaping @MainActor @Sendable () async -> Void,
-            closed: @escaping @MainActor @Sendable () async -> Void
-        ) {
-            self.opened = opened
-            self.cameForward = cameForward
-            self.closed = closed
-        }
-
-        /// Events that do nothing.
-        public static let none = Events(opened: {}, cameForward: {}, closed: {})
-    }
+    public typealias Events = StudioWindowEvents
 
     public let model: any StudioViewModel
     private let windows: CCWindowController
@@ -133,7 +116,8 @@ public final class CCStudioWindow {
     /// Space does. ⌘W finds Close in the main menu, which closes the window. Every other key
     /// goes on as it came.
     private func key(_ event: NSEvent) -> NSEvent? {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Caps Lock changes no shortcut: ⌘R and Return work with it on.
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
         let letter = event.charactersIgnoringModifiers?.lowercased()
         if modifiers == .command, letter == "r" {
             if event.type == .keyDown, let board = model.screen.room?.board {

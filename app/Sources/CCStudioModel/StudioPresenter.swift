@@ -29,7 +29,11 @@ public enum StudioPresenter {
         let boards = state.boards.map { board in
             boardRow(board, view: state.views[board]?.view, isSelected: board == shown, context: context)
         }
-        let shownRoom = shown.map { Self.room($0, held: state.views[$0], core: state.core, context: context) }
+        let shownRoom = shown.map { board in
+            Self.room(
+                board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
+                context: context)
+        }
         return StudioScreen(
             boards: boards, room: shownRoom, empty: shown == nil ? emptyRoom : nil, thisMac: thisMac(state.core),
             appearance: appearance)
@@ -90,20 +94,25 @@ public enum StudioPresenter {
 
     // MARK: - A room
 
-    /// A board's room, from its last view.
-    public static func room(_ board: BoardName, held: StudioState.Held?, core: StudioCore, context: StudioContext) -> Room {
+    /// A board's room, from its last view. `unheld`: the core holds no key for the board, so
+    /// nothing reads it. `asked`: a person asked to read it again, and the core has not
+    /// answered with a read yet.
+    public static func room(
+        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
+        context: StudioContext
+    ) -> Room {
         let view = held?.view
         var loading: RoomLoading?
         if view?.lastOkAt == nil {
-            let reading = core.isRunning && [nil, .unchecked, .updating, .ok].contains(view?.status)
+            let reading = core.isRunning && !unheld && [nil, .unchecked, .updating, .ok].contains(view?.status)
             loading = RoomLoading(
                 text: reading ? "Reading \(board) for the first time…" : "Nothing has been read from \(board) yet.",
                 isBusy: reading)
         }
         return Room(
-            board: board, title: board.description, lastRead: lastRead(view, core: core, context: context),
+            board: board, title: board.description, lastRead: lastRead(view, core: core, unheld: unheld, context: context),
             newTask: newTask(board, context: context),
-            notice: notice(board, held: held, core: core, context: context), loading: loading,
+            notice: notice(board, held: held, core: core, unheld: unheld, asked: asked, context: context), loading: loading,
             counts: view.flatMap { counts($0, context: context) },
             inProgress: view.flatMap { inProgress($0, context: context) },
             waiting: view.flatMap { waiting($0, context: context) },
@@ -112,11 +121,14 @@ public enum StudioPresenter {
 
     /// The room's last read: 'Updating…' while a read is under way, the first one included,
     /// else 'Updated 12 s ago' from the last read that worked, or 'Not read yet' when nothing
-    /// reads the board: the core is not running, or the board said why it cannot be read.
-    public static func lastRead(_ view: BoardView.Snapshot?, core: StudioCore, context: StudioContext) -> String {
+    /// reads the board: the core is not running or holds no key for it (`unheld`), or the
+    /// board said why it cannot be read.
+    public static func lastRead(_ view: BoardView.Snapshot?, core: StudioCore, unheld: Bool = false, context: StudioContext)
+        -> String
+    {
         if view?.status == .updating, core.isRunning { return "Updating…" }
         guard let read = view?.lastOkAt.flatMap(PairingPresenter.date) else {
-            return core.isRunning && [nil, .unchecked, .ok].contains(view?.status) ? "Updating…" : "Not read yet"
+            return core.isRunning && !unheld && [nil, .unchecked, .ok].contains(view?.status) ? "Updating…" : "Not read yet"
         }
         return "Updated \(ago(read, context: context))"
     }
@@ -189,12 +201,14 @@ public enum StudioPresenter {
             url: context.links.requests(board))
     }
 
-    /// A task In Review, with when it was last updated. VoiceOver reads '<id>, <title>, In Review'.
+    /// A task In Review, with when it was last updated. VoiceOver reads '<id>, <title>, In
+    /// Review, Updated 2 h ago', as the row shows it.
     public static func reviewRow(_ task: BoardView.ReviewTask, board: BoardName, context: StudioContext) -> TaskRow {
         let updated = task.updatedAt.flatMap(PairingPresenter.date).map { "Updated \(ago($0, context: context))" }
         return TaskRow(
             id: task.id, title: task.title, plan: nil, detail: updated ?? "In Review", detailTone: nil,
-            voiceOver: "\(task.id), \(task.title), In Review", url: context.links.task(task.id, on: board))
+            voiceOver: [task.id, task.title, "In Review", updated].compactMap { $0 }.joined(separator: ", "),
+            url: context.links.task(task.id, on: board))
     }
 
     /// The zones, in one line: '4 zones · Zone map', or 'No zones agreed yet'. Both open the
@@ -221,25 +235,34 @@ public enum StudioPresenter {
     // MARK: - The line at the top of a room
 
     /// The room's one line, with at most one button: the core not running or started again,
-    /// or the board's status when it is not read as it should be. A status says what
-    /// happened (the core's own sentence when it sent one), that the rows are the last good
-    /// read, and what to do now.
-    public static func notice(_ board: BoardName, held: StudioState.Held?, core: StudioCore, context: StudioContext) -> Notice? {
+    /// the core holding no key for the board (`unheld`), or the board's status when it is not
+    /// read as it should be. A status says what happened (the core's own sentence when it
+    /// sent one), that the rows are the last good read, and what to do now. Retry shows it is
+    /// working while the board is read again, or asked to be (`asked`).
+    public static func notice(
+        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
+        context: StudioContext
+    ) -> Notice? {
         let view = held?.view
         let read = view?.lastOkAt.flatMap(PairingPresenter.date)
         let fromLastRead = read.map { "These rows are from the last read, \(ago($0, context: context))." }
         switch core {
         case .stopped:
-            guard let fromLastRead else { return nil }
-            return Notice(
-                tone: .warning,
-                text: "Not updating while the core is stopped. \(fromLastRead) Quit CC and open it again to start the core.",
-                button: nil)
+            let restart = "Quit CC and open it again to start the core."
+            guard let fromLastRead else {
+                return Notice(tone: .warning, text: "The core stopped before it read \(board). \(restart)", button: nil)
+            }
+            return Notice(tone: .warning, text: "Not updating while the core is stopped. \(fromLastRead) \(restart)", button: nil)
         case .starting:
             guard let fromLastRead else { return nil }
             return Notice(tone: .warning, text: "Not updating while the core starts again. \(fromLastRead)", button: nil)
         case .running:
             break
+        }
+        if unheld {
+            return Notice(
+                tone: .warning, text: "CC's core has no key it can use for \(board), so nothing reads it. Pair it again to read it.",
+                button: NoticeButton(label: "Pair again", action: .showPairing))
         }
         if held?.isStale == true, let read {
             return Notice(
@@ -256,7 +279,7 @@ public enum StudioPresenter {
         case .unreachable:
             return Notice(
                 tone: .warning, text: "\(message ?? "\(board) did not answer.") \(last)",
-                button: NoticeButton(label: "Retry", action: .readAgain(board)))
+                button: NoticeButton(label: "Retry", action: .readAgain(board), isBusy: held?.isReading == true || asked))
         case .notPaired:
             return Notice(
                 tone: .danger, text: "This Mac's key no longer works on \(board): the board stopped accepting it. Pair it again to read it.",
@@ -317,14 +340,18 @@ public enum StudioPresenter {
     }
 
     /// How long ago something happened: '12 s ago' under a minute, '4 min ago' under an
-    /// hour, '3 h ago' from there. Never under a second. A no-break space keeps the number
-    /// on the line of its unit.
+    /// hour, '3 h ago' under 48 hours and '2 days ago' from there, as the design system's
+    /// relativeTime words it. Each unit is counted whole, never rounded up: 3 h 59 min is
+    /// '3 h ago'. Never under a second. A no-break space keeps the number on the line of its
+    /// unit.
     public static func ago(_ date: Date, context: StudioContext) -> String {
         let seconds = max(1, Int(context.now.timeIntervalSince(date)))
         if seconds < 60 { return "\(seconds)\(noBreak)s ago" }
         let minutes = seconds / 60
         if minutes < 60 { return "\(minutes)\(noBreak)min ago" }
-        return "\(number(minutes / 60, context))\(noBreak)h ago"
+        let hours = minutes / 60
+        if hours < 48 { return "\(number(hours, context))\(noBreak)h ago" }
+        return "\(number(hours / 24, context))\(noBreak)days ago"
     }
 
     /// The space between a number and its unit, which a line never breaks at.

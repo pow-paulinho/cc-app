@@ -56,6 +56,13 @@ public enum PairedBoards {
         Array(Set(((try? store.entries()) ?? []).map(\.board))).sorted()
     }
 
+    /// Every board with a key in use, once each, in order: what the Studio lists, the boards
+    /// the core is handed a key for. A board with only an older key is left out, as the core
+    /// reads it with none.
+    public static func inUse(in store: any KeyStore) -> [BoardName] {
+        Array(Set(((try? store.entries()) ?? []).filter { $0.generation == 0 }.map(\.board))).sorted()
+    }
+
     /// A machine key as the core takes it: `ccm_` and at least 8 of `A-Z a-z 0-9 _ -`, at
     /// most 200 in all (core/src/protocol/messages.ts, machineKey).
     static func isMachineKey(_ key: String) -> Bool {

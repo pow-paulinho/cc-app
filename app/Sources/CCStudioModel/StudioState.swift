@@ -27,10 +27,14 @@ public struct StudioState: Equatable, Sendable {
         /// The rows are a core's that stopped: they stay until the new core's first read
         /// replaces them.
         public var isStale: Bool
+        /// The core is reading the board again, and the view keeps the status of the read
+        /// before, a failure, until this read settles.
+        public var isReading: Bool
 
-        public init(view: BoardView.Snapshot, isStale: Bool = false) {
+        public init(view: BoardView.Snapshot, isStale: Bool = false, isReading: Bool = false) {
             self.view = view
             self.isStale = isStale
+            self.isReading = isReading
         }
     }
 
@@ -41,6 +45,15 @@ public struct StudioState: Equatable, Sendable {
     public private(set) var core: StudioCore
     /// The board a person chose, if they chose one.
     public private(set) var selected: BoardName?
+    /// The boards the core holds a key for, as the board reader or the last hand-over said:
+    /// nil until one has.
+    public private(set) var coreHolds: Set<BoardName>?
+    /// Boards listed since the core was last handed the boards: none is called unheld until
+    /// a hand-over is over, however long the boards.set waits, on a Keychain prompt say.
+    private var handing: Set<BoardName> = []
+    /// The boards a person asked to read again, until the read the core started is over, or
+    /// the core answered that it started none.
+    public private(set) var asked: Set<BoardName> = []
     /// How many times a core has answered: from the second, a core started again.
     private var coreRuns = 0
 
@@ -63,18 +76,34 @@ public struct StudioState: Equatable, Sendable {
         return boards.first
     }
 
-    /// The Keychain's boards, read again after a pairing or an unpairing.
+    /// The boards with a key in use, read from the Keychain at launch and again after a
+    /// pairing or an unpairing. A board new to the list is still to be handed to the core,
+    /// as it starts or as it is paired: it is not called unheld until that hand-over is over,
+    /// or the reader says the core holds it.
     public mutating func pair(_ boards: [BoardName]) {
+        handing.formUnion(boards.filter { !paired.contains($0) })
         paired = boards.sorted()
     }
 
     /// A board's view from the reader. A view with nothing read yet, a new core's after a
-    /// restart, keeps the rows read before, still stale; the new core's first read
-    /// replaces them.
+    /// restart, keeps the rows read before. They stay stale while the new core has said
+    /// nothing of the board, unchecked or reading it: what it says next, a failure or its
+    /// first read, takes the room's line. A read again over a status the room draws a line
+    /// for keeps that status, its message and its time, which the core leaves out while it
+    /// reads, until the read settles: all but a key the board no longer takes, which the
+    /// core never reads again, so that a read over it is one with the new key a pairing
+    /// again brought. Any view answers a person's ask to read the board.
     public mutating func receive(_ view: BoardView.Snapshot) {
         guard let board = BoardName(view.board) else { return }
         var incoming = view
         let held = views[board]
+        asked.remove(board)
+        let isReading = view.status == .updating && held.map { Self.keepsItsLine($0.view.status) } == true
+        if isReading, let old = held?.view {
+            incoming.status = old.status
+            incoming.message = old.message
+            incoming.until = old.until
+        }
         if incoming.lastOkAt == nil, let old = held?.view, old.lastOkAt != nil {
             incoming.lastOkAt = old.lastOkAt
             incoming.counts = old.counts
@@ -84,10 +113,15 @@ public struct StudioState: Equatable, Sendable {
             incoming.requests = old.requests
             incoming.zones = old.zones
             incoming.plans = old.plans
-            views[board] = Held(view: incoming, isStale: held?.isStale ?? false)
-        } else {
-            views[board] = Held(view: incoming, isStale: false)
         }
+        let saidNothing = [.unchecked, .updating].contains(view.status)
+        views[board] = Held(view: incoming, isStale: (held?.isStale ?? false) && saidNothing, isReading: isReading)
+    }
+
+    /// Whether a read again keeps a status's line until it settles: every status the room
+    /// draws a line for, all but unchecked, ok and updating, save not paired.
+    static func keepsItsLine(_ status: BoardView.Status) -> Bool {
+        ![.unchecked, .ok, .updating, .notPaired].contains(status)
     }
 
     /// The core holds the board no more: it was unpaired.
@@ -113,5 +147,40 @@ public struct StudioState: Equatable, Sendable {
     /// Shows a board's room.
     public mutating func select(_ board: BoardName) {
         selected = board
+    }
+
+    /// The boards the core holds a key for, from the board reader: each round of its poll
+    /// says them again.
+    public mutating func coreHolds(_ boards: [String]) {
+        let holds = Set(boards.compactMap { BoardName($0) })
+        coreHolds = holds
+        handing.subtract(holds)
+    }
+
+    /// The core was handed the boards, as a core starts or after a pairing: `boards` is what
+    /// its boards.set answered it holds, or nil when it answered nothing, the Keychain not
+    /// listing the keys or the core not answering. Every board listed before it is now the
+    /// core's or not, as the answer, or failing one the reader, last said.
+    public mutating func handedOver(_ boards: [String]?) {
+        handing.removeAll()
+        if let boards { coreHolds = Set(boards.compactMap { BoardName($0) }) }
+    }
+
+    /// Whether nothing reads a board the Studio lists: a core runs and holds no key for it,
+    /// as a key the Keychain would not give, or a boards.set that failed, leaves it. A board
+    /// with a view is the core's, whatever the reader said of it first.
+    public func isUnheld(_ board: BoardName) -> Bool {
+        guard core.isRunning, views[board] == nil, let coreHolds else { return false }
+        return !coreHolds.contains(board) && !handing.contains(board)
+    }
+
+    /// A person asked to read a board again: ⌘R or Retry.
+    public mutating func ask(_ board: BoardName) {
+        asked.insert(board)
+    }
+
+    /// The ask is done: the read it started is over, or the core started none.
+    public mutating func answered(_ board: BoardName) {
+        asked.remove(board)
     }
 }

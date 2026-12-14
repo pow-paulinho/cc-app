@@ -96,10 +96,11 @@ public struct CCPairingContent: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                HStack(spacing: CCSpace.space3) {
-                    ForEach(screen.actions) { action in
-                        PairingButton(action: action, perform: perform)
-                    }
+                // In a row, or one over the other when the row is wider than the column: the
+                // three buttons of a lost key come close to it.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: CCSpace.space3) { buttons }
+                    VStack(alignment: .leading, spacing: CCSpace.space3) { buttons }
                 }
             }
             .frame(maxWidth: CCPairingPage.column, alignment: .leading)
@@ -109,6 +110,12 @@ public struct CCPairingContent: View {
         .onAppear { focusField() }
         .onChange(of: screen.field?.isEnabled) { _ in focusField() }
         .onChange(of: screen.announcement) { text in announce(text, screen.announcesAFailure) }
+    }
+
+    private var buttons: some View {
+        ForEach(screen.actions) { action in
+            PairingButton(action: action, perform: perform)
+        }
     }
 
     private func fieldView(_ field: PairingScreen.Field) -> some View {
@@ -203,9 +210,10 @@ struct PairingCode: View {
     }
 }
 
-/// A button of the screen's, in its role: the primary one, which Return presses; one a
-/// person can take back, which Escape presses; a destructive one, which only a click, or
-/// Space once Tab has reached it, presses. Busy, it keeps its look, with a spinner beside it.
+/// A button of the screen's, in its role, in the design system's button: the primary one,
+/// which Return presses; one a person can take back, outlined, which Escape presses; a
+/// destructive one, the danger outline, which only a click, or Space once Tab has reached
+/// it, presses. Busy, it keeps its look, with a spinner beside it.
 struct PairingButton: View {
     let action: PairingScreen.Action
     let perform: @MainActor (PairingOperation) -> Void
@@ -213,7 +221,6 @@ struct PairingButton: View {
     var body: some View {
         HStack(spacing: CCSpace.space2) {
             styled
-                .controlSize(.large)
                 .disabled(!action.enabled)
             if action.busy {
                 ProgressView().controlSize(.small).accessibilityLabel(action.label)
@@ -226,20 +233,19 @@ struct PairingButton: View {
         switch action.role {
         case .primary:
             Button(action.label, action: press)
-                .buttonStyle(.borderedProminent)
-                .tint(CCColor.primary)
+                .buttonStyle(CCButtonStyle(.primary, isBusy: action.busy))
                 .keyboardShortcut(.defaultAction)
         case .secondary:
             Button(action.label, action: press)
-                .buttonStyle(.bordered)
+                .buttonStyle(CCButtonStyle(.outline, isBusy: action.busy))
         case .destructive:
-            // A push button as AppKit draws it, never the primary's fill, and not the
-            // default: Return does not unpair. Its words and the page's say what it does.
+            // The danger outline, never the primary's fill, and not the default: Return
+            // does not unpair. Its words and the page's say what it does.
             Button(action.label, role: .destructive, action: press)
-                .buttonStyle(.bordered)
+                .buttonStyle(CCButtonStyle(.danger, isBusy: action.busy))
         case .cancel:
             Button(action.label, role: .cancel, action: press)
-                .buttonStyle(.bordered)
+                .buttonStyle(CCButtonStyle(.outline, isBusy: action.busy))
                 .keyboardShortcut(.cancelAction)
         }
     }

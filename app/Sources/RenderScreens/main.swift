@@ -24,6 +24,7 @@ import VirtualDisplay
 //   RenderScreens [--fonts <folder>] <output folder>
 //   RenderScreens [--fonts <folder>] --live <screen> [--state <name>] [--theme light|dark]
 //                 [--seconds <n>] [--cache-display <folder>]
+//   RenderScreens [--fonts <folder>] --focus <output folder>
 //
 // The second form opens one state in its window at the screen's minimum size, on the
 // virtual display, prints `window <window number> <picture file>`, and keeps the window
@@ -31,6 +32,14 @@ import VirtualDisplay
 // window with screencapture and puts the capture beside the picture. With --cache-display,
 // it first draws the same window with cacheDisplay into that folder, as
 // <picture>-cachedisplay.png, and prints `cachedisplay <file>`.
+//
+// The third form draws where keyboard focus is, which the catalog's pictures cannot show:
+// CI draws them before it turns keyboard navigation on. With it on, it opens the Studio's
+// counts state at its minimum size, light and dark, takes the window as it opens, with
+// focus on the first board, then presses Tab eight times, through the sidebar to the room's
+// first task row, and takes the window after each press: studio-counts-<theme>-focus-<n>.png,
+// where n is the Tabs pressed. It says where focus was in each, and fails when the window
+// was not key in the active app, or when a Tab left focus where it was.
 
 @MainActor
 final class RenderScreensDelegate: NSObject, NSApplicationDelegate {
@@ -60,6 +69,7 @@ struct Options {
     static let usage = """
         usage: RenderScreens [--fonts <folder>] <output folder>
                RenderScreens [--fonts <folder>] --live <screen> [--state <name>] [--theme light|dark] [--seconds <n>] [--cache-display <folder>]
+               RenderScreens [--fonts <folder>] --focus <output folder>
         """
 
     /// The vendored fonts, from this file's place in the repository:
@@ -78,6 +88,7 @@ struct Options {
     var theme = CCTheme.light
     var seconds = 60
     var cacheDisplay: URL?
+    var focus: URL?
 
     init(_ arguments: [String]) throws {
         var rest = arguments[...]
@@ -99,12 +110,15 @@ struct Options {
                 guard let seconds = Int(text), seconds > 0 else { throw CCPictureError("--seconds needs a whole number") }
                 self.seconds = seconds
             case "--cache-display": cacheDisplay = try URL(fileURLWithPath: value(argument), isDirectory: true)
+            case "--focus": focus = try URL(fileURLWithPath: value(argument), isDirectory: true)
             default:
                 guard !argument.hasPrefix("--"), output == nil else { throw CCPictureError("unexpected \(argument)") }
                 output = URL(fileURLWithPath: argument, isDirectory: true)
             }
         }
-        guard (live == nil) != (output == nil) else { throw CCPictureError("give an output folder, or --live <screen>") }
+        guard [live != nil, output != nil, focus != nil].filter({ $0 }).count == 1 else {
+            throw CCPictureError("give an output folder, --live <screen> or --focus <output folder>")
+        }
         guard cacheDisplay == nil || live != nil else { throw CCPictureError("--cache-display goes with --live") }
     }
 }
@@ -191,6 +205,9 @@ enum RenderScreens {
 
         if let live = options.live {
             return await openLive(live, options: options, on: stage)
+        }
+        if let focus = options.focus {
+            return await renderFocus(into: focus, on: stage)
         }
         guard let output = options.output else { return 2 }
         return await renderAll(into: output, on: stage, mainDisplay: mainDisplay)
@@ -391,6 +408,106 @@ enum RenderScreens {
         try? await Task.sleep(for: .seconds(options.seconds))
         CCScreenRenderer.nested { window.close() }
         return 0
+    }
+
+    /// The Tabs from the first board to the room's first task row in the Studio's counts
+    /// state: its boards, This Mac's Pair a board…, the three appearances, New task in the
+    /// console and the counts.
+    static let focusTabs = 8
+
+    /// Draws the Studio with keyboard focus on each stop from the first board to the first
+    /// task row, light and dark, into `folder`.
+    static func renderFocus(into folder: URL, on stage: Stage) async -> Int32 {
+        guard let entry = CCCatalog.entry(CCStudioPage.screen.id), let state = entry.state(named: "counts") else {
+            fail("the catalog has no Studio in its counts state")
+            return 1
+        }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "RenderScreens-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        } catch {
+            fail("cannot make \(folder.path) and \(scratch.path): \(error)")
+            return 1
+        }
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        say("keyboard navigation: AppleKeyboardUIMode \(UserDefaults.standard.integer(forKey: "AppleKeyboardUIMode"))")
+        var problems: [String] = []
+        let size = entry.screen.minimumSize
+        for theme in CCTheme.allCases {
+            let window = CCScreenRenderer.window(entry.screen, theme: theme, size: size, on: stage.screen, content: state.view())
+            defer { CCScreenRenderer.nested { window.close() } }
+            await CCScreenRenderer.settle(for: .milliseconds(600))
+            if !(application.isActive && window.isKeyWindow) {
+                CCScreenRenderer.nested {
+                    application.activate(ignoringOtherApps: true)
+                    window.makeKeyAndOrderFront(nil)
+                }
+                await CCScreenRenderer.settle(for: .milliseconds(400))
+            }
+            guard application.isActive && window.isKeyWindow else {
+                problems.append("\(theme): the window was not key in the active app, so it draws no focus")
+                continue
+            }
+            var before: CGRect?
+            for tabs in 0...focusTabs {
+                if tabs > 0 { await pressTab(in: window) }
+                let file = "studio-counts-\(theme.rawValue)-focus-\(tabs).png"
+                let focus = focusFrame(in: window)
+                if tabs > 0, focus == before {
+                    problems.append("\(file): Tab left focus where it was, at \(describe(focus))")
+                }
+                before = focus
+                do {
+                    let picture = try await LiveCapture.take(window, size: size, theme: theme, scratch: scratch)
+                    try picture.write(to: folder.appendingPathComponent(file))
+                    say("drew \(file): focus at \(describe(focus)), from the window's top left")
+                } catch {
+                    problems.append("\(file): \(error)")
+                }
+            }
+        }
+        guard problems.isEmpty else {
+            for problem in problems {
+                fail(problem)
+            }
+            return 1
+        }
+        return 0
+    }
+
+    /// Presses Tab in a window as a person does: the key down and up go on this app's queue,
+    /// come off it, and go through `sendEvent`, as the tests' key helper presses keys.
+    static func pressTab(in window: NSWindow) async {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard
+                let event = NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
+                    isARepeat: false, keyCode: 48)
+            else { continue }
+            application.postEvent(event, atStart: true)
+            let mask: NSEvent.EventTypeMask = type == .keyDown ? .keyDown : .keyUp
+            if let taken = application.nextEvent(matching: mask, until: Date(timeIntervalSinceNow: 1), inMode: .default, dequeue: true) {
+                CCScreenRenderer.nested { application.sendEvent(taken) }
+            }
+        }
+        await CCScreenRenderer.settle(for: .milliseconds(400))
+    }
+
+    /// Where the control that has focus lies, from the window's top left: the first
+    /// responder's frame, a proxy view of SwiftUI's over the control it stands for.
+    static func focusFrame(in window: NSWindow) -> CGRect? {
+        guard let view = window.firstResponder as? NSView, view !== window.contentView, let content = window.contentView else {
+            return nil
+        }
+        let frame = view.convert(view.bounds, to: nil)
+        return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    static func describe(_ frame: CGRect?) -> String {
+        frame.map { "(\(Int($0.minX)), \(Int($0.minY))) \(Int($0.width))x\(Int($0.height))" } ?? "nothing"
     }
 
     static var macOSVersion: String {

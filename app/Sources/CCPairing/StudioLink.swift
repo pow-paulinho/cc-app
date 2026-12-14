@@ -1,0 +1,120 @@
+import CCCoreLink
+import CCStudioModel
+import Foundation
+
+/// The Studio's link to the core, as the app makes it and the window tests make it too: the
+/// window's events go to the board reader, ⌘R and Retry ask the core to read a board, and
+/// the reader's views and the boards the core holds go to the model. Nothing here reads a
+/// board: only the core does.
+@MainActor
+public final class StudioLink {
+    /// The board reader, while the build has a core.
+    public let reader: BoardViewPoller?
+    /// The end of each hand-over of the boards to the core: the supervisor's.
+    private let handOvers: AsyncStream<[String]?>?
+    private weak var model: StudioModel?
+    private let again: Duration
+    private let tries: Int
+    /// Each board's ask under way, until the core has answered it.
+    private var asking: [BoardName: Task<Void, Never>] = [:]
+
+    /// A link through `reader`, told by `handOvers` when the core was handed the boards. An
+    /// ask the core answers too_soon, its board's last read having started within 20
+    /// seconds, is made again `again` later, at most `tries` times in all: 6 times 5 seconds
+    /// covers the 20.
+    public init(
+        reader: BoardViewPoller?, handOvers: AsyncStream<[String]?>? = nil, askAgainAfter again: Duration = .seconds(5),
+        tries: Int = 6
+    ) {
+        self.reader = reader
+        self.handOvers = handOvers
+        self.again = again
+        self.tries = max(tries, 1)
+    }
+
+    /// The window's events, each to the reader, in the order they came.
+    public var events: StudioWindowEvents {
+        let reader = reader
+        return StudioWindowEvents(
+            opened: { await reader?.windowOpened() },
+            cameForward: { await reader?.windowCameForward() },
+            closed: { await reader?.windowClosed() })
+    }
+
+    /// The Studio's four actions: pages, the pairing window and the appearance as the app
+    /// gives them, and reading a board again through this link.
+    public func actions(
+        openPage: @escaping @MainActor @Sendable (URL) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
+        setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void
+    ) -> StudioActions {
+        StudioActions(
+            openPage: openPage, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
+            setAppearance: setAppearance)
+    }
+
+    /// Hands the model every change the reader publishes, the boards the core holds as each
+    /// of its rounds says them, and the end of each hand-over, from now on. Each stream ends
+    /// with what publishes it.
+    public func feed(_ model: StudioModel) {
+        self.model = model
+        if let handOvers {
+            Task { [weak model] in
+                for await boards in handOvers {
+                    model?.handedOver(boards)
+                }
+            }
+        }
+        guard let reader else { return }
+        let changes = reader.changes
+        let holdings = reader.holdings
+        Task { [weak model] in
+            for await change in changes {
+                switch change {
+                case .view(let view, _): model?.received(view)
+                case .removed(let board): model?.removed(board)
+                }
+            }
+        }
+        Task { [weak model] in
+            for await boards in holdings {
+                model?.coreHolds(boards)
+            }
+        }
+    }
+
+    /// ⌘R or Retry: the core reads the board now. Retry shows it is working from the press
+    /// until the read the core started is over, as the poll finds it, or until the core
+    /// answers without one, paused, not paired, hidden or a board it does not hold, and Retry
+    /// is as it was. An ask the core answers too_soon is made again until a read starts. A
+    /// press while an ask is under way asks nothing more.
+    public func readAgain(_ board: BoardName) {
+        guard let reader, asking[board] == nil else { return }
+        model?.asked(board)
+        let again = again
+        let tries = tries
+        asking[board] = Task { [weak self] in
+            var outcome: BoardRefresh.Outcome?
+            for ask in 1...tries {
+                outcome = try? await reader.refresh(board.description)
+                guard outcome == .tooSoon, ask < tries else { break }
+                try? await Task.sleep(for: again)
+            }
+            // The read's views, if any come, show it under way and how it went; one that ends
+            // as the last one did sends none, so the poll says when it is over.
+            if outcome == .reading { await reader.readEnded(board.description) }
+            self?.answered(board)
+        }
+    }
+
+    private func answered(_ board: BoardName) {
+        asking[board] = nil
+        model?.answered(board)
+    }
+
+    /// Waits until the core has answered every ask under way, and each read it started is over.
+    public func asksAnswered() async {
+        while let ask = asking.values.first {
+            await ask.value
+        }
+    }
+}

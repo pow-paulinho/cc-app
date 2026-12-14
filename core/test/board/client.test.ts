@@ -366,6 +366,56 @@ describe("health", () => {
   });
 });
 
+describe("a board that cannot be reached is named in plain words, never with a JavaScript error's name", () => {
+  /** A client whose every request fails as Bun's fetch does, with the error's `code`, if any. */
+  function failing(code?: string) {
+    const runtime: Runtime = {
+      ...clock.runtime,
+      fetch: async () => {
+        throw Object.assign(new TypeError("fetch failed"), code === undefined ? {} : { code });
+      },
+    };
+    return new BoardClient(runtime, { retryDelaysMs: [250, 1000] });
+  }
+  const remote = { ...board, base: "https://dash.commitcycle.com" };
+  const words: [string | undefined, string][] = [
+    ["ECONNREFUSED", "Could not reach dash.commitcycle.com: it refused the connection."],
+    ["ENOTFOUND", "Could not reach dash.commitcycle.com: this Mac could not look up its address."],
+    ["ECONNRESET", "Could not reach dash.commitcycle.com: the connection was reset."],
+    ["ETIMEDOUT", "Could not reach dash.commitcycle.com: the connection timed out."],
+    ["ERR_SOMETHING_NEW", "Could not reach dash.commitcycle.com."],
+    [undefined, "Could not reach dash.commitcycle.com."],
+  ];
+  for (const [code, message] of words) {
+    test(`a request that fails with ${code ?? "no code"}`, async () => {
+      expect(await failing(code).get(remote, "mode", signal())).toEqual({ kind: "unreachable", message });
+      expect(await failing(code).health(remote.base, signal())).toEqual({ kind: "unreachable", message });
+    });
+  }
+
+  test("a port that refuses, as the network does, and no message carries an error's name", async () => {
+    const closed = startStubBoard();
+    const base = closed.base;
+    closed.stop();
+    const host = new URL(base).host;
+    const message = `Could not reach ${host}: it refused the connection.`;
+    expect(await client.get({ ...board, base }, "mode", signal())).toEqual({ kind: "unreachable", message });
+    expect(await client.health(base, signal())).toEqual({ kind: "unreachable", message });
+  });
+
+  test("a connection that drops while the body arrives", async () => {
+    const dropping = startDroppingServer();
+    try {
+      const host = new URL(dropping.base).host;
+      const message = `${host} stopped answering midway.`;
+      expect(await client.get({ ...board, base: dropping.base }, "mode", signal())).toEqual({ kind: "unreachable", message });
+      expect(await client.health(dropping.base, signal())).toEqual({ kind: "unreachable", message });
+    } finally {
+      dropping.stop();
+    }
+  });
+});
+
 describe("after every test above", () => {
   test("every request the stub received is a GET with cc-protocol 1, and none reached /v1/mcp", () => {
     expect(stub.requests.length).toBeGreaterThan(70);

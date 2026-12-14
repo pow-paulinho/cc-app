@@ -167,6 +167,12 @@ private let nb = "\u{00A0}"
         #expect(lastRead(3599) == "Updated 59\(nb)min ago")
         #expect(lastRead(3600) == "Updated 1\(nb)h ago")
         #expect(lastRead(3 * 3600 + 59 * 60) == "Updated 3\(nb)h ago")
+        // From 48 hours, days, as the design system's relativeTime has it.
+        #expect(lastRead(47 * 3600 + 59 * 60) == "Updated 47\(nb)h ago")
+        #expect(lastRead(48 * 3600) == "Updated 2\(nb)days ago")
+        #expect(lastRead(50 * 3600) == "Updated 2\(nb)days ago")
+        #expect(lastRead(9 * 24 * 3600) == "Updated 9\(nb)days ago")
+        #expect(lastRead(365 * 24 * 3600) == "Updated 365\(nb)days ago")
         #expect(lastRead(12, status: .updating) == "Updating…")
         // A read under way shows only while a core runs.
         var updating = view(status: .updating)
@@ -204,7 +210,49 @@ private let nb = "\u{00A0}"
         let none = try #require(room(view()).inProgress?.rows.last)
         #expect(none.voiceOver == "CC-15, The onboarding, In Progress, No grant")
         #expect(none.plan == nil)
-        #expect(room(view()).waiting?.review.first?.voiceOver == "CC-5, Pair this Mac with a board, In Review")
+        // An In Review row reads what it shows: its last update, as its fourth part.
+        #expect(room(view()).waiting?.review.first?.voiceOver == "CC-5, Pair this Mac with a board, In Review, Updated 2\(nb)h ago")
+        #expect(room(view()).waiting?.review.first?.detail == "Updated 2\(nb)h ago")
+    }
+
+    @Test func countsComeFromTheBoardsCountsAndNotFromTheRowsItSent() throws {
+        // A board with more tasks than the view carries: 30 rows of 128 In Progress, 30 of
+        // 64 In Review, and one access request.
+        var capped = view()
+        capped.counts = BoardView.Counts(triage: 61, todo: 402, inProgress: 128, inReview: 64, done: 845, canceled: 23)
+        capped.inProgress = BoardView.Rows(
+            rows: (0..<30).map { BoardView.InProgressTask(id: "CC-\(1_400 + $0)", title: "Task \($0)", grant: .noGrant) }, leftOut: 98)
+        capped.inReview = BoardView.Rows(
+            rows: (0..<30).map { BoardView.ReviewTask(id: "CC-\(1_300 + $0)", title: "Review \($0)", updatedAt: iso(Double(-($0 + 1) * 1_500))) },
+            leftOut: 34)
+        capped.requests = BoardView.Rows(rows: [try #require(view().requests?.rows.first)])
+
+        let row = StudioPresenter.boardRow(board, view: capped, isSelected: true, context: context)
+        #expect(row.voiceOver == "pow/cc-app, 65 waiting, 128 working")
+        #expect(row.waiting == "65 waiting")
+        let shown = room(capped)
+        #expect(shown.counts?.counts.map(\.value) == ["61", "402", "128", "64", "845"])
+        let working = try #require(shown.inProgress)
+        #expect(working.count == "128")
+        #expect(working.rows.count == 30)
+        #expect(working.more?.text == "98 more in the console")
+        let waiting = try #require(shown.waiting)
+        #expect(waiting.count == "65")
+        #expect(waiting.requests?.text == "1 access request · Decide in the console")
+        #expect(waiting.review.count == 30)
+        #expect(waiting.review.first?.detail == "Updated 25\(nb)min ago")
+        #expect(waiting.review.first?.voiceOver == "CC-1300, Review 0, In Review, Updated 25\(nb)min ago")
+        #expect(waiting.more?.text == "34 more in the console")
+        #expect(waiting.empty == nil)
+
+        // Only requests wait: the list says nothing of an empty review.
+        var onlyRequests = view()
+        onlyRequests.inReview = BoardView.Rows(rows: [])
+        onlyRequests.counts?.inReview = 0
+        let requests = try #require(room(onlyRequests).waiting)
+        #expect(requests.count == "2")
+        #expect(requests.review.isEmpty)
+        #expect(requests.empty == nil)
     }
 
     @Test func nothingWaitingLeavesTheBadgeOutAndANewBoardIsNotReadYet() {
@@ -301,6 +349,20 @@ private let nb = "\u{00A0}"
                 == "From before the core started again: these rows are from the last read, 1\(nb)min ago, and update at the board's next read.")
         #expect(stale.notice?.tone == .info)
         #expect(stale.inProgress?.rows.count == 2)
+    }
+
+    @Test func theCoreStoppedBeforeAnyReadSaysWhatToDo() {
+        let line = Notice(
+            tone: .warning, text: "The core stopped before it read pow/cc-app. Quit CC and open it again to start the core.", button: nil)
+        let none = StudioPresenter.room(board, held: nil, core: .stopped, context: context)
+        #expect(none.notice == line)
+        #expect(none.loading == RoomLoading(text: "Nothing has been read from pow/cc-app yet.", isBusy: false))
+        #expect(none.lastRead == "Not read yet")
+        // Its first read failed, then the core stopped: the same line.
+        let failed = StudioPresenter.room(
+            board, held: StudioState.Held(view: BoardView.Snapshot(board: "pow/cc-app", status: .unreachable, message: "Could not reach it.")),
+            core: .stopped, context: context)
+        #expect(failed.notice == line)
     }
 
     @Test func aBoardWithNothingReadYetSaysSo() {

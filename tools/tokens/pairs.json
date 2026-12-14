@@ -68,6 +68,22 @@
     {"color": "text-primary", "on": ["canvas", "primary-soft"], "use": "body", "note": "The onboarding (CC-15): the appearance chosen, a card on the brand's soft ground. Its name."},
     {"color": "text-secondary", "on": ["canvas", "primary-soft"], "use": "body", "note": "The onboarding (CC-15): the appearance chosen, a card on the brand's soft ground. What it does, under its name."},
     {"color": "text-primary", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "The onboarding (CC-15): an appearance card under the pointer or pressed, on bg-elev-2. Its name."},
-    {"color": "text-secondary", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "The onboarding (CC-15): an appearance card under the pointer or pressed, on bg-elev-2. What it does, under its name."}
+    {"color": "text-secondary", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "The onboarding (CC-15): an appearance card under the pointer or pressed, on bg-elev-2. What it does, under its name."},
+    {"color": "ink-50", "on": ["canvas", "primary"], "use": "body", "note": "Buttons (CC-14): the primary button at rest, on a page: the pairing view."},
+    {"color": "ink-50", "on": ["canvas", "primary-press"], "use": "body", "note": "Buttons (CC-14): the primary button under the pointer, on a page: the pairing view. primary-press, as primary-hover puts this label at 4.13:1 in dark."},
+    {"color": "primary-text", "on": ["canvas", "primary-soft"], "use": "non-essential", "note": "Buttons (CC-14): a disabled primary button's label, on a page: the pairing view. WCAG 1.4.3 exempts an inactive control; components.css keeps it readable."},
+    {"color": "text-primary", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "Buttons (CC-14): the outline or ghost button under the pointer, on a page: the pairing view."},
+    {"color": "text-muted", "on": ["canvas", "bg-elev-3"], "use": "non-essential", "note": "Buttons (CC-14): a disabled outline, ghost or danger button's label, on a page: the pairing view. WCAG 1.4.3 exempts an inactive control; components.css keeps it readable."},
+    {"color": "ink-50", "on": ["canvas", "bg-elev-1", "primary"], "use": "body", "note": "Buttons (CC-14): the primary button at rest, on a card or the Studio's panel: the empty room."},
+    {"color": "ink-50", "on": ["canvas", "bg-elev-1", "primary-press"], "use": "body", "note": "Buttons (CC-14): the primary button under the pointer, on a card or the Studio's panel: the empty room. primary-press, as primary-hover puts this label at 4.13:1 in dark."},
+    {"color": "primary-text", "on": ["canvas", "bg-elev-1", "primary-soft"], "use": "non-essential", "note": "Buttons (CC-14): a disabled primary button's label, on a card or the Studio's panel: the empty room. WCAG 1.4.3 exempts an inactive control; components.css keeps it readable."},
+    {"color": "text-muted", "on": ["canvas", "bg-elev-1", "bg-elev-3"], "use": "non-essential", "note": "Buttons (CC-14): a disabled outline button's label, on a card or the Studio's panel: This Mac, New task in the console. WCAG 1.4.3 exempts an inactive control; components.css keeps it readable."},
+    {"color": "text-secondary", "on": ["canvas", "bg-elev-1", "warning-soft"], "use": "body", "note": "Buttons (CC-14): the outline button at rest, on the room's warning line: Retry, Pair again."},
+    {"color": "text-primary", "on": ["canvas", "bg-elev-1", "warning-soft", "bg-elev-2"], "use": "body", "note": "Buttons (CC-14): the outline button under the pointer, on the room's warning line: Retry, Pair again."},
+    {"color": "text-muted", "on": ["canvas", "bg-elev-1", "warning-soft", "bg-elev-3"], "use": "non-essential", "note": "Buttons (CC-14): a disabled outline button's label, on the room's warning line: Retry, Pair again. WCAG 1.4.3 exempts an inactive control; components.css keeps it readable."},
+    {"color": "text-secondary", "on": ["canvas", "bg-elev-1", "danger-soft"], "use": "body", "note": "Buttons (CC-14): the outline button at rest, on the room's danger line: Pair again."},
+    {"color": "text-primary", "on": ["canvas", "bg-elev-1", "danger-soft", "bg-elev-2"], "use": "body", "note": "Buttons (CC-14): the outline button under the pointer, on the room's danger line: Pair again."},
+    {"color": "text-muted", "on": ["canvas", "bg-elev-1", "danger-soft", "bg-elev-3"], "use": "non-essential", "note": "Buttons (CC-14): a disabled outline button's label, on the room's danger line: Pair again. WCAG 1.4.3 exempts an inactive control; components.css keeps it readable."},
+    {"color": "text-secondary", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. The tenant under the board shown, in dark, whose row is raised to bg-elev-2."}
   ]
 }
