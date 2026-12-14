@@ -373,7 +373,10 @@ open, come forward and close, once each. `StudioLink` (CCPairing), which the app
 window tests both use, hands each to the reader in order, feeds the reader's views and
 the boards the core holds to the model, and asks the core to read a board for ⌘R and
 **Retry**: when the core answers that it read the board too recently, it asks again
-until the read starts. `CCStudioModel` holds the presenters, which make every row's
+until the read starts, and **Retry** works until a round of the reader finds the board's
+view no longer updating, whether the read changed it or not. A board being paired is not
+said unheld until the core has been handed the boards (`boards.set`) and said which it
+holds. `CCStudioModel` holds the presenters, which make every row's
 words, VoiceOver label and link from a view, at a clock, a locale and a time zone, and
 are tested on Linux.
 
