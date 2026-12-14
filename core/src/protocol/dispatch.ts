@@ -73,6 +73,7 @@ export class Core {
       "board.check": (params, signal) => this.checkBoard(params, signal),
       "service.health": (params, signal) => this.health(params, signal),
       "reader.visible": (params) => this.readerVisible(params),
+      "reader.follow": (params) => this.readerFollow(params),
       "board.view": (params) => this.boardView(params),
       "board.refresh": (params) => this.refreshBoard(params),
       "pair.start": (params, signal) => this.startPairing(params, signal),
@@ -233,6 +234,11 @@ export class Core {
     if (forward && !visible) throw new Refusal("invalid_params", "$.params.forward is true only with visible.");
     this.reader.setVisible(visible, forward);
     return { visible };
+  }
+
+  private readerFollow(params: Record<string, unknown>) {
+    this.reader.setFollow(params.follow as boolean);
+    return { follow: this.reader.following };
   }
 
   private boardView(params: Record<string, unknown>) {

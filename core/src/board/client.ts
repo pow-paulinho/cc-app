@@ -20,8 +20,12 @@ export const BOARD_PROTOCOL = 1;
 export type BoardCredential = { tenant: string; repo: string; base: string; key: string };
 
 export type GetResult =
-  /** A 2xx, or a 404 whose body is an answer rather than an error, such as {grant: null}. */
-  | { kind: "ok"; http: number; body: unknown }
+  /**
+   * A 2xx, or a 404 whose body is an answer rather than an error, such as {grant: null}.
+   * `date` is the answer's Date header, since the epoch, when it has one: the board's own
+   * clock, to the second, which the events feed's cursor reads (reader.ts).
+   */
+  | { kind: "ok"; http: number; body: unknown; date?: number }
   /** 401: the board no longer accepts this key. Not called again until the key changes. */
   | { kind: "not_paired"; message: string }
   /** 404 "No such board.": the key is for another board, or the board is gone. */
@@ -97,8 +101,11 @@ export const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
  * (pow/commitcycle apps/api/src/routes.ts). /health is not under /v1.
  */
 const RESERVED_TENANTS = new Set(["mcp", "auth", "me", "projects", "pair", "machines", "members", "github"]);
-/** A path under a board: segments of safe characters, and an optional plain query. */
-const BOARD_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*(\?[A-Za-z0-9._=&-]+)?$/;
+/**
+ * A path under a board: segments of safe characters, and an optional query of safe
+ * characters and percent escapes, as `events?since=<an encoded time>` needs.
+ */
+const BOARD_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*(\?([A-Za-z0-9._=&-]|%[0-9A-Fa-f]{2})+)?$/;
 
 export function isBoardName(tenant: string, repo: string): boolean {
   return NAME.test(tenant) && NAME.test(repo) && !RESERVED_TENANTS.has(tenant);
@@ -326,12 +333,13 @@ export class BoardClient {
     }
     const error = errorText(body);
     const status = response.status;
-    if (status >= 200 && status < 300) return { kind: "ok", http: status, body };
+    const date = dateOf(response);
+    if (status >= 200 && status < 300) return date === undefined ? { kind: "ok", http: status, body } : { kind: "ok", http: status, body, date };
     if (status === 401) return { kind: "not_paired", message: error ?? `${id} no longer accepts this Mac's key.` };
     if (status === 404) {
       if (error === "No such board.") return { kind: "wrong_board", message: `${id}: No such board.` };
       if (error !== null) return { kind: "not_found", message: error };
-      return { kind: "ok", http: status, body };
+      return date === undefined ? { kind: "ok", http: status, body } : { kind: "ok", http: status, body, date };
     }
     if (status === 426) return { kind: "too_old", message: error ?? `${id} no longer speaks this app's protocol.` };
     if (status === 429) {
@@ -413,6 +421,14 @@ export function outsidePerimeter(response: Response, host: string): { kind: "out
     return { kind: "outside_perimeter", message: `${host} answered ${response.status} without the cc-protocol header.` };
   }
   return null;
+}
+
+/** The answer's Date header, since the epoch: undefined when it has none, or one that is not a time. */
+function dateOf(response: Response): number | undefined {
+  const header = response.headers.get("date");
+  if (header === null) return undefined;
+  const ms = Date.parse(header);
+  return Number.isNaN(ms) ? undefined : ms;
 }
 
 /** The board's error text, from {"error": "..."}, with anything shaped like a key redacted. */

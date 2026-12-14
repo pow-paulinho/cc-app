@@ -127,6 +127,25 @@ export type StubPlan = {
   updated_at: string;
 };
 
+/**
+ * A row of the board's events, as GET events lists it: the nine columns of
+ * apps/api/src/d1.ts:788, absent ones null. The board writes the types of
+ * routes/tasks.ts:84 itself, with its own clock (gate.ts:732, :767, :885; escalation.ts:144,
+ * :270); any other row is a machine's, mirrored through POST tasks/<id>/events
+ * (routes/tasks.ts:549-580, store.ts:1204) with the `t` the machine gave it.
+ */
+export type StubEvent = {
+  task_id: string;
+  t: string;
+  type: string;
+  tool: string | null;
+  path: string | null;
+  zone: string | null;
+  result: string | null;
+  reason: string | null;
+  actor: string | null;
+};
+
 /** Everything the stub holds for one board, which a test changes between reads. */
 export type BoardFacts = {
   tasks: StubTask[];
@@ -135,6 +154,8 @@ export type BoardFacts = {
   requests: StubRequest[];
   zones: StubZone[];
   plans: StubPlan[];
+  /** In the order they were written: the board's autoincrement, which breaks ties in `t`. */
+  events: StubEvent[];
 };
 
 /** A pairing as the board's store holds it: apps/api/src/pairing.ts:82-91. */
@@ -247,6 +268,13 @@ export function stubRequest(
   };
 }
 
+export function stubEvent(fields: Partial<StubEvent> & { task_id: string; t: string; type: string }): StubEvent {
+  return { tool: null, path: null, zone: null, result: null, reason: null, actor: null, ...fields };
+}
+
+/** The most events one GET events answers: apps/api/src/routes/board-reads.ts:21. */
+export const EVENTS_PAGE = 1000;
+
 export function stubZone(fields: Partial<StubZone> & { zone_id: string; name: string }): StubZone {
   return { risk: "medium", owner: "owner@example.com", paths: [], default_policy: "open", secrets: false, ...fields };
 }
@@ -307,17 +335,18 @@ export function startStubBoard(
   const facts = (board: string): BoardFacts => {
     let found = held.get(board);
     if (!found) {
-      found = { tasks: [], grants: new Map(), requests: [], zones: [], plans: [] };
+      found = { tasks: [], grants: new Map(), requests: [], zones: [], plans: [], events: [] };
       held.set(board, found);
     }
     return found;
   };
 
   // Every answer the board writes goes through `json`, apps/api/src/routes/http.ts:47-55:
-  // pretty-printed, as application/json, with the cc-protocol header.
+  // pretty-printed, as application/json, with the cc-protocol header. Cloudflare, in front
+  // of the board, adds a Date header to every answer, on the stub's clock here.
   const reply = async (answer: Queued): Promise<Response> => {
     if (answer.delayMs) await Bun.sleep(answer.delayMs);
-    const headers: Record<string, string> = { ...(answer.headers ?? {}) };
+    const headers: Record<string, string> = { date: new Date(now()).toUTCString(), ...(answer.headers ?? {}) };
     if (!answer.noProtocolHeader) headers["cc-protocol"] = "1";
     if (answer.text !== undefined) {
       headers["content-type"] ??= "text/html";
@@ -332,7 +361,7 @@ export function startStubBoard(
 
   /** The answer of one board's routes, once the key has been checked. */
   const answerFor = (board: string, rest: string[], query: URLSearchParams): Queued => {
-    const facts = held.get(board) ?? { tasks: [], grants: new Map(), requests: [], zones: [], plans: [] };
+    const facts = held.get(board) ?? { tasks: [], grants: new Map(), requests: [], zones: [], plans: [], events: [] };
     const [first, second, third] = rest;
     if (first === "mode" && rest.length === 1) return { body: { mode: "memory", chosen: false } };
     // GET tasks: routes/tasks.ts:251, `json({ tasks: await store.listTasks(scope) })`, in the
@@ -340,6 +369,47 @@ export function startStubBoard(
     if (first === "tasks" && rest.length === 1) {
       const ordered = [...facts.tasks].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
       return { body: { tasks: ordered } };
+    }
+    // GET tasks/<id>: routes/tasks.ts:305-316, the task, or `bad('no such task', 404)`. No
+    // plan_context here: the core reads none of it.
+    if (first === "tasks" && second && rest.length === 2) {
+      const task = facts.tasks.find((candidate) => candidate.id === second);
+      return task ? { body: { task } } : { status: 404, body: { error: "no such task" } };
+    }
+    // GET events: routes/board-reads.ts:48-93. `since` is inclusive and compared as text,
+    // as D1 compares the column (d1.ts:807-812); rows in `t` order, ties in the order they
+    // were written (d1.ts:835); a page of at most 1000, and `next_since`, the last row's `t`,
+    // when there is more.
+    if (first === "events" && rest.length === 1) {
+      const since = query.get("since");
+      const zone = query.get("zone");
+      if (since !== null && Number.isNaN(Date.parse(since))) {
+        return {
+          status: 400,
+          body: { error: '"since" must be an ISO-8601 timestamp, as events carry in `t` — e.g. 2026-08-21T10:00:00.000Z' },
+        };
+      }
+      if (zone !== null && zone.trim() === "") {
+        return { status: 400, body: { error: '"zone" must name a zone — drop the parameter to read every zone' } };
+      }
+      const asked = query.get("limit");
+      const limit = asked === null ? EVENTS_PAGE : Number(asked);
+      if (!Number.isInteger(limit) || limit < 1) {
+        return {
+          status: 400,
+          body: { error: `"limit" must be a whole number from 1 to ${EVENTS_PAGE} — or leave it out for ${EVENTS_PAGE}` },
+        };
+      }
+      const page = Math.min(limit, EVENTS_PAGE);
+      const rows = facts.events
+        .map((event, id) => ({ event, id }))
+        .filter(({ event }) => (since === null || event.t >= since) && (zone === null || event.zone === zone))
+        .sort((a, b) => (a.event.t < b.event.t ? -1 : a.event.t > b.event.t ? 1 : a.id - b.id))
+        .slice(0, page + 1)
+        .map(({ event }) => event);
+      const more = rows.length > page;
+      const events = more ? rows.slice(0, page) : rows;
+      return { body: { events, ...(more ? { next_since: String(events[events.length - 1]?.t ?? "") } : {}) } };
     }
     // GET tasks/<id>/grant: routes/tasks.ts:491, the grant, or a 404 whose body is
     // {grant: null}, whether or not the task exists.

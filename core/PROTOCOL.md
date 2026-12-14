@@ -92,6 +92,8 @@ The message is plain English, fit to show a person.
 | `service.health.result` | core → app | no | What the board says of itself, or why it could not be read. |
 | `reader.visible.request` | app → core | no | Whether a window shows boards: `visible`, and `forward` when the window came forward. The core reads boards only while it is true. |
 | `reader.visible.result` | core → app | no | `visible`, as the core now holds it. |
+| `reader.follow.request` | app → core | no | Whether the core keeps boards current while no window shows them, as the menu needs: `follow`. |
+| `reader.follow.result` | core → app | no | `follow`, as the core now holds it. |
 | `board.view.request` | app → core | no | A board's view. `revision`, when given, is the one the app holds. |
 | `board.view.result` | core → app | no | The board's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `board.refresh.request` | app → core | no | Read a board now: ⌘R, or Retry. |
@@ -150,10 +152,16 @@ The message is plain English, fit to show a person.
 ## The board reader
 
 While the app says a window shows boards, the core reads each board it holds and
-keeps what it read, in memory only, as the board's view. Nothing it reads is written
-to disk or to its log: per full read, stderr gets one line with the board, the number
-of tasks, the bytes and the milliseconds (`read pow/cc-app: 1500 tasks, 812345 bytes,
-312 ms`), or what stopped the read instead of the number of tasks.
+keeps what it read, in memory only, as the board's view; while the app asks it to
+follow, it keeps that view current with no window too, from the board's events feed
+(below). There is one reader and one view per board: the window, the menu and anything
+else the app shows read the same one. Nothing it reads is written to disk or to its
+log: per full read, stderr gets one line with the board, the number of tasks, the bytes
+and the milliseconds (`read pow/cc-app: 1500 tasks, 812345 bytes, 312 ms`), or what
+stopped the read instead of the number of tasks; per refresh from the feed that found
+board events or failed, one line with the board, the number of events or what stopped
+it, the pages, the bytes and the milliseconds (`events pow/cc-app: 2 board events, 1
+pages, 41234 bytes, 12 ms`).
 
 - **`reader.visible`** states a fact only the app knows. `{"visible": true}` when a
   window that shows boards opens, and again at any time: the app repeats it before
@@ -161,7 +169,12 @@ of tasks, the bytes and the milliseconds (`read pow/cc-app: 1500 tasks, 812345 b
   `{"visible": true, "forward": true}` when that window comes forward.
   `{"visible": false}` when no window shows boards: every read under way is aborted,
   with any retry the client was waiting to send, and nothing is read until it is true
-  again. `forward` is true only with `visible`.
+  again, unless the core follows. `forward` is true only with `visible`.
+- **`reader.follow`** says whether the core keeps boards current while no window shows
+  them, as the menu needs. `{"follow": true}` while the app shows boards in its menu:
+  the app repeats it before each round of its poll, as `reader.visible`. It changes
+  nothing while a window shows boards; once none does, the core follows each board's
+  events feed as below. `{"follow": false}` with no window stops every read.
 - **A full read** is `GET tasks`, then `GET access-requests?state=pending`. It happens
   when the window opens, every 60 seconds while it stays open, when the window comes
   forward, and on `board.refresh`; but a full read of one board never starts within 20
@@ -189,7 +202,7 @@ of tasks, the bytes and the milliseconds (`read pow/cc-app: 1500 tasks, 812345 b
 - **The Mac's clock moves no read.** Every interval here, and a pause's minute, runs on
   a clock that only moves forward. The times a view shows follow the Mac's clock.
 - **No other reads.** Never `export`, `files`, `audit`, `related`, a task's events or its
-  dossier.
+  dossier. The board's events feed is read only while following, below.
 - **When a read fails**, the full read stops there, the board's status is what the
   client found, as for `board.check`, and the view keeps the lists of the last good
   read. A board `not_paired` is not read again until `boards.set` brings another key:
@@ -199,6 +212,61 @@ of tasks, the bytes and the milliseconds (`read pow/cc-app: 1500 tasks, 812345 b
 - **`boards.set`** that drops a board aborts its reads and drops its view. One that
   changes a board's key aborts the reads with the old key, and reads with the new one
   as soon as the 20 seconds allow; the view stays until then, unless the base changed.
+
+### Following the events feed
+
+While the core follows and no window shows boards, each board is read like this. Its
+counts, its pending requests and its lists In Progress, In Review and Todo stay as
+current as a window's reads keep them, for a few requests a minute however busy the
+board's feed is.
+
+- **A full read** (`GET tasks`, then `GET access-requests?state=pending`, without zones
+  or plans, which the menu does not show) when no full read of the board has worked
+  yet, and as a safety net every 15 minutes after the last that worked: an intake or a
+  patch changes a task and writes no event. One that fails is tried again 30 seconds
+  after it started. A window's full reads count: one that closes within 15 minutes of
+  its last full read goes on from it.
+- **The feed every 30 seconds** after the last full read or refresh started: `GET
+  events?since=<cursor>` (the board's `apps/api/src/routes/board-reads.ts`), then each
+  `next_since` it answers, up to 5 pages a refresh. `since` is inclusive, and each
+  `since` the core sends is a `t` or a `next_since` exactly as the board wrote it,
+  percent-encoded and nothing else; a row read before, the one the inclusive `since`
+  repeats among them, is dropped.
+- **Only the board's own events count**: `transition`, `gate_passed`, `close`,
+  `canceled`, `access_requested`, `access_approved` and `access_denied`, the types the
+  board refuses to take from a machine. A refresh that finds new ones reads, each at
+  most once: `GET tasks/<id>` for each task they name, replaced in the view or taken out
+  on a 404; `GET access-requests?state=pending` after any `access_*`; and `GET
+  tasks/<id>/grant` for a task a `gate_passed` or an `access_approved` names, while it
+  is In Progress. Every other row is a machine's hook log, mirrored with the time the
+  machine gave it, perhaps hours ahead: it is never read for what it says.
+- **The cursor** starts at the newest `updated_at` of a task, or `created_at` of a
+  pending request, that the full read found, and moves to the newest `t` a refresh
+  read, but only to a time in the board's own form (`2026-12-11T18:00:00.000Z`) that the
+  board's clock puts more than 60 seconds in the past. The board's clock is the latest
+  of its `Date` header and the times it wrote on its own events, tasks and requests,
+  each against the core's own clock when it arrived. So a machine's row dated ahead
+  never moves the cursor past an event the board writes later, and an event the board
+  dated when its act began, and committed a few seconds later, is still read. With no
+  `Date` header and no board event, the cursor stays where the full read put it.
+- **A refresh stops** at the board's present: the last page, or a `next_since` more
+  than a second after the board's `Date`, past which only rows dated ahead can follow.
+  A page whose `next_since` is the `since` it was asked for (a thousand rows that share
+  one `t`), or that the core could not send back as it is, stops the refresh where it
+  is: the safety net reads every task in time.
+- **The budget.** At most 2 full reads, 10 pages and 2 rounds of targeted reads in any
+  minute; with the limit of 19 above, which every read here counts against, nothing
+  more is sent. While nothing that counts changes, a board costs 2 requests a minute
+  and a full read every 15 minutes; a feed that takes a thousand mirrored rows a minute
+  costs 2 pages a refresh, so 4 (`test/board/feed.test.ts`).
+- **`last_ok_at`** moves on a full read that worked, and on a refresh that read the feed
+  to the board's present and every read it named. A refresh that fails leaves the
+  status as the client found it, as a full read does, and keeps the view; the next
+  refresh is due 30 seconds after the last started. `not_paired` stops every read, as
+  above.
+- **With a window open**, the reads above under "The board reader" go on unchanged,
+  and the feed is not read. When the window closes, following goes on from the window's
+  last full read.
 
 ## A board's view
 
@@ -212,7 +280,8 @@ The view is `{board, status, message?, until?, last_ok_at?, counts?, in_progress
 in_review?, todo?, requests?, zones?, plans?}`. `board` is `tenant/repo`, and no other
 name. `status` is one of a board's statuses above, or `updating` while a full read is
 under way, when `message` and `until` are left out. `last_ok_at` is when the last full
-read that worked ended: how old the lists are. Each list appears once it has been read,
+read that worked ended, or the last refresh from the events feed that read the board to
+its present: how old the lists are. Each list appears once it has been read,
 and keeps what the last good read found whatever the status. A list is
 `{rows, left_out}`: at most so many rows, and how many it left out.
 
@@ -255,7 +324,7 @@ bytes: under 256 KiB, a quarter of the app's 1 MiB line. A test builds it.
 | Too soon: `too_soon` | The board's last full read started within 20 seconds: nothing more is read. |
 | Paused: `paused` | The board is paused until the `until` of its view. |
 | Not paired: `not_paired` | The board no longer accepts the key: it is read again once `boards.set` brings another. |
-| Hidden: `hidden` | No window shows boards: nothing is read. |
+| Hidden: `hidden` | No window shows boards: nothing more is read than following does, if the core follows. |
 
 ## Pairing
 

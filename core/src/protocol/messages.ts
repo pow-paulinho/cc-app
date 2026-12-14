@@ -258,6 +258,7 @@ export const params = {
   "board.check": object({ board: boardId }),
   "service.health": object({ base: baseUrl }),
   "reader.visible": object({ visible: bool(), forward: bool() }, ["forward"]),
+  "reader.follow": object({ follow: bool() }),
   "board.view": object({ board: boardId, revision }, ["revision"]),
   "board.refresh": object({ board: boardId }),
   "pair.start": object({ base: baseUrl, label: str({ max: 80 }) }),
@@ -294,6 +295,7 @@ export const results = {
     ["message", "protocol", "min_protocol", "latest", "ref", "commit", "started_at"],
   ),
   "reader.visible": object({ visible: bool() }),
+  "reader.follow": object({ follow: bool() }),
   "board.view": anyOf(
     object({ board: boardId, revision, view: boardView }),
     object({ board: boardId, revision, unchanged: literal(true) }),
