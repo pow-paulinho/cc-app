@@ -31,17 +31,18 @@ import Testing
         #expect(OnboardingCopy.forbidden == ["Connected", "Guarded", "Installed", "Watch", "Approve", "Sign in", "CommitCycle"])
     }
 
-    /// Each word is found where it stands as a word, in its own case, and only there: this
-    /// app "never approves", and that is said.
-    @Test func theCheckFindsEachWordAsAWholeWordInItsCase() {
+    /// Each word is found where it stands as a word, in any case, and only there: this app
+    /// "never approves", and that is said.
+    @Test func theCheckFindsEachWordAsAWholeWordInAnyCase() {
         let planted = OnboardingCopy(words: [
             "a": "Connected to your board.", "b": "Guarded", "c": "Installed.", "d": "Watch this", "e": "Approve it",
-            "f": "Sign in first", "g": "CommitCycle's console", "h": "(Watch)",
+            "f": "Sign in first", "g": "CommitCycle's console", "h": "(Watch)", "i": "connected",
+            "j": "sign in", "k": "COMMITCYCLE",
         ])
-        #expect(planted.forbiddenWords.map(\.key) == ["a", "b", "c", "d", "e", "f", "g", "h"])
+        #expect(planted.forbiddenWords.map(\.key) == ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"])
         let allowed = OnboardingCopy(words: [
-            "a": "This app never approves, denies, starts or closes anything.", "b": "connected", "c": "Watches",
-            "d": "Unwatch", "e": "sign in", "f": "Approved", "g": "Reinstalled", "h": "CC for Mac",
+            "a": "This app never approves, denies, starts or closes anything.", "b": "Watches",
+            "c": "Unwatch", "d": "Approved", "e": "Reinstalled", "f": "CC for Mac",
         ])
         #expect(allowed.forbiddenWords.isEmpty, "\(allowed.forbiddenWords.map(\.key))")
     }

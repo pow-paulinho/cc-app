@@ -153,17 +153,18 @@ public struct OnboardingCopy: Equatable, Sendable {
     public static let forbidden = ["Connected", "Guarded", "Installed", "Watch", "Approve", "Sign in", "CommitCycle"]
 
     /// Each word of ``forbidden`` the copy holds, with the key it is under, as whole words
-    /// and in their own case: Approve is found in "Approve", never in "approves".
+    /// in any case: Approve is found in "Approve" and "approve", never in "approves".
     public var forbiddenWords: [(key: String, word: String)] {
         words.keys.sorted().flatMap { key in
             Self.forbidden.filter { Self.contains(words[key] ?? "", wholeWord: $0) }.map { (key: key, word: $0) }
         }
     }
 
-    /// Whether `text` holds `word` with no letter or digit right before or after it.
+    /// Whether `text` holds `word`, in any case, with no letter or digit right before or
+    /// after it.
     static func contains(_ text: String, wholeWord word: String) -> Bool {
         var start = text.startIndex
-        while let found = text.range(of: word, range: start..<text.endIndex) {
+        while let found = text.range(of: word, options: .caseInsensitive, range: start..<text.endIndex) {
             let before = found.lowerBound == text.startIndex ? nil : text[text.index(before: found.lowerBound)]
             let after = found.upperBound == text.endIndex ? nil : text[found.upperBound]
             if !(before?.isLetter ?? false) && !(before?.isNumber ?? false) && !(after?.isLetter ?? false) && !(after?.isNumber ?? false) {
