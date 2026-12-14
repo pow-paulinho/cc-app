@@ -191,7 +191,11 @@ extension WindowTests {
         let keys = WindowKeys(window: window)
         let isKey = await keys.makeKey()
         try #require(isKey, "the onboarding's window never became key: \(keys.diagnosis)")
-        await CCScreenRenderer.settle(for: .milliseconds(300))
+        // The app may still be giving up the keys as the last test's window closed and the
+        // app went back to the menu bar alone: once it has, the window is made key again.
+        await CCScreenRenderer.settle(for: .seconds(1))
+        let isStillKey = await keys.makeKey()
+        try #require(isStillKey, "the onboarding's window did not become key again: \(keys.diagnosis)")
         application.mainMenu = swiftUIMainMenu()
         #expect(!CCMainMenu.hasClose(application.mainMenu))
         let before = keys.diagnosis
