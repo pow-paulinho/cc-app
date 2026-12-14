@@ -40,6 +40,7 @@ import Testing
         // The core reads nothing more once the window has closed.
         #expect(visibles.last == "false", "\(visibles)")
         let calls = core.calls.count
+        // A fixed wait, for nothing to happen in it.
         try await Task.sleep(for: .milliseconds(100))
         #expect(core.calls.count == calls)
     }

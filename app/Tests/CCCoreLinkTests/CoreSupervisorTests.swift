@@ -188,7 +188,8 @@ final class StateLog: @unchecked Sendable {
         #expect(reason.contains("cc-core: something broke"))
         #expect(reason.contains("started again 3 times in a minute"))
         #expect(try core.launches == 4)
-        // Nothing starts it again on its own, and requests fail with the reason.
+        // Nothing starts it again on its own, and requests fail with the reason. A fixed wait,
+        // for nothing to happen in it.
         try await Task.sleep(for: .milliseconds(300))
         #expect(try core.launches == 4)
         await #expect(throws: CoreSupervisor.Failure.failed(reason)) {
@@ -231,6 +232,7 @@ final class StateLog: @unchecked Sendable {
         await supervisor.start()
         let reason = try await states.waitForFailure()
         #expect(reason == "The core refused this app: This core speaks protocol 2 and the app speaks 1: the app and its core come from different builds.")
+        // A fixed wait, for nothing to happen in it: no second launch.
         try await Task.sleep(for: .milliseconds(300))
         #expect(try core.launches == 1)
     }
@@ -242,6 +244,7 @@ final class StateLog: @unchecked Sendable {
         await supervisor.start()
         let reason = try await states.waitForFailure()
         #expect(reason == "The core speaks protocol 2 and this app 1: they come from different builds.")
+        // A fixed wait, for nothing to happen in it: no second launch.
         try await Task.sleep(for: .milliseconds(300))
         #expect(try core.launches == 1)
     }
@@ -272,6 +275,7 @@ final class StateLog: @unchecked Sendable {
             await supervisor.start()
             let reason = try await states.waitForFailure()
             #expect(reason == refusal.reason, "\(refusal.name), run \(run)")
+            // A fixed wait, for nothing to happen in it: no second launch.
             try await Task.sleep(for: .milliseconds(300))
             #expect(try core.launches == 1, "\(refusal.name), run \(run)")
             #expect(states.all.last == .failed(refusal.reason), "\(refusal.name), run \(run)")
@@ -340,6 +344,7 @@ final class StateLog: @unchecked Sendable {
         let started = ContinuousClock.now
         #expect(supervisor.stopAndWait(timeout: .seconds(1)))
         #expect(ContinuousClock.now - started < .seconds(1))
+        // A fixed wait, for nothing to happen in it: no second launch.
         try await Task.sleep(for: .milliseconds(300))
         #expect(try core.launches == 1)
         #expect(states.all.last == .stopped)

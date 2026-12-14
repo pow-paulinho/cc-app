@@ -257,6 +257,7 @@ import Testing
         #expect(pairing == "pairing-1")
         try await waitUntil(flow) { $0 == .empty }
         #expect(core.calls.contains("pair.cancel pairing-1"))
+        // A fixed wait, for nothing to happen in it: the field stays.
         try await Task.sleep(for: .milliseconds(100))
         #expect(flow.phase == .empty)
 
@@ -401,6 +402,7 @@ import Testing
         #expect(flow.screen.actions.map { "\($0.operation) \($0.label) busy \($0.busy)" } == ["cancelPairing Canceling… busy true"])
         #expect(flow.screen.code == nil)
         flow.perform(.cancelPairing)
+        // A fixed wait, for nothing to happen in it: the second press asks nothing.
         try await Task.sleep(for: .milliseconds(100))
         guard case .canceling = flow.phase else {
             Issue.record("Cancel left \(flow.phase)")
@@ -431,7 +433,8 @@ import Testing
         let loss: KeyLoss = unconfirmed == true ? .unconfirmed(message) : .answerLost(message)
         #expect(flow.phase == .lost(board, loss, label: Self.label))
         #expect(flow.screen.notices.first?.detail.contains("“\(Self.label)”") == true)
-        // It stays until the person acts on it: Cancel's answer does not take it away.
+        // It stays until the person acts on it: Cancel's answer does not take it away. A
+        // fixed wait, for nothing to happen in it.
         try await Task.sleep(for: .milliseconds(100))
         #expect(flow.phase == .lost(board, loss, label: Self.label))
     }
