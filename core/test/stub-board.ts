@@ -178,6 +178,12 @@ export type StubMachine = { key: string; tenant: string; repo: string; label: st
 export type StubOptions = {
   /** The stub's clock, since the epoch, for a pairing's 10 minutes and the door's minute. */
   now?: () => number;
+  /**
+   * Sees each request to a board's routes (/v1/<tenant>/<repo>/…) before the board does,
+   * as the network and the board's own state would: what it answers replaces the board's
+   * answer, undefined lets the board answer. It may wait first.
+   */
+  before?: (request: Request) => Promise<Queued | undefined>;
 };
 
 export type StubBoard = {
@@ -571,6 +577,8 @@ export function startStubBoard(
     const match = /^\/v1\/([^/]+)\/([^/]+)\/(.+)$/.exec(url.pathname);
     if (!match) return reply({ text: "<!doctype html><title>CC</title>", noProtocolHeader: true });
     const board = `${match[1]}/${match[2]}`;
+    const instead = options.before ? await options.before(request) : undefined;
+    if (instead) return reply(instead);
     // routes/identity.ts:50 without a key, :97 with one the board does not know, and :81
     // with the key of another board.
     if (key === null) return reply({ status: 401, body: { error: "Sign in first — this board is not public." } });

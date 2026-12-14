@@ -4,11 +4,13 @@ A macOS app for CC that lives in the menu bar. It shows your board, your agents 
 what they are waiting on, without opening a browser.
 
 This is the first skeleton (CC-1): the app starts its core, asks it who it is, and
-shows the answer as the first line of the menu, "cc-core 0.1.0". The menu bar item
-is the CC mark (CC-10). The menu lists the boards this Mac is paired with, each with
-Unpair…, and Pair a board… pairs another (CC-5, [Pair a board](#pair-a-board)). Open
-CC, the menu's first item, opens the Studio: a room for each paired board, read-only,
-where every row opens its page in the console (CC-14, [The Studio](#the-studio)).
+shows the answer in the menu, "cc-core 0.1.0". The menu bar item is the CC mark
+(CC-10). The menu shows each board this Mac is paired with, its parts of 'N waiting ·
+M working' and the requests and tasks that wait or are under way, each opening its
+page in the console (CC-6, [The menu](#the-menu)); Pair a board… pairs another, and
+Unpair… unpairs one (CC-5, [Pair a board](#pair-a-board)). Open CC, the menu's first
+item, opens the Studio: a room for each paired board, read-only, where every row opens
+its page in the console (CC-14, [The Studio](#the-studio)).
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and Set up CC for Mac… opens it again (CC-15,
 [The onboarding](#the-onboarding)). Everything else is on the board `pow/cc-app`, in the
@@ -21,9 +23,11 @@ plan P-1 "CC for Mac".
 - `core/` is the core: TypeScript, compiled by [bun](https://bun.sh) into one
   executable, `cc-core`. It is the app's only link to CC. It reads one JSON request
   per line on stdin, writes one answer per line on stdout, and exits when its stdin
-  closes, once its last answers are out, so it cannot outlive the app. While a window
-  shows boards, it reads each paired board on a budget and keeps one bounded view of
-  each, in memory only, for the app to ask for (`core/PROTOCOL.md`, "The board reader").
+  closes, once its last answers are out, so it cannot outlive the app. It reads each
+  paired board on a budget and keeps one bounded view of each, in memory only, for the
+  app to ask for: while a window shows boards, as the window needs, and while none does,
+  from the board's events feed, as the menu needs (`core/PROTOCOL.md`, "The board
+  reader" and "Following the events feed").
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
@@ -378,7 +382,8 @@ app again from Finder or the Dock and a launch while a board is paired: each thr
   built app as the window opens and as it closes.
 
 The Studio reads nothing itself. The board reader (`BoardViewPoller`, CC-13) asks the
-core for each board's view while the window is open; `CCStudioWindow` hears the window
+core for each board's view every 2 seconds while the window is open, and every 5 while it
+is not, for the menu (CC-6); `CCStudioWindow` hears the window
 open, come forward and close, once each. `StudioLink` (CCPairing), which the app and the
 window tests both use, hands each to the reader in order, feeds the reader's views and
 the boards the core holds to the model, and asks the core to read a board for ⌘R and
@@ -389,6 +394,37 @@ said unheld until the core has been handed the boards (`boards.set`) and said wh
 holds. `CCStudioModel` holds the presenters, which make every row's
 words, VoiceOver label and link from a view, at a clock, a locale and a time zone, and
 are tested on Linux.
+
+## The menu
+
+The menu bar item's menu shows the same state as the Studio, from the same reader
+(CC-6): **Open CC** first, then a section for each board the Studio lists.
+
+- The board's row, `tenant/repo`, opens the board at `<base>/board?board=<t>/<r>`.
+  VoiceOver reads it as '<tenant>/<repo>, N waiting, M working': N is its pending access
+  requests and its tasks In Review, M its tasks In Progress, whoever they are for.
+- Under it, its parts: '2 requests · 5 in review · 3 working', each left out at zero.
+  When the board is not current, one line says why, in a few words: 'Reading for the
+  first time…', 'Cannot be reached · last good read at 14:02' (the counts stay the last
+  good read's), 'Not paired any more · pair it again to read it' (with no counts), and so
+  on. Times are clock times: macOS does not draw a menu again while it is open.
+- Its rows: the pending requests as one row, which opens `<base>/requests?board=<t>/<r>`;
+  then its tasks In Review and In Progress, at most five, each opening its drawer at
+  `<base>/board?board=<t>/<r>#<id>` and read by VoiceOver as '<id>, <title>, <state>';
+  then **N more in the console**, which opens the board. Five keeps two boards' sections
+  under ten rows each, so the whole menu opens without scrolling on a 13-inch Mac.
+- **Pair a board…**, **Unpair**, the core's state, **Set up CC for Mac…**, **Appearance**
+  and **Quit CC** open no console page. The menu decides nothing on the board.
+
+Every page the menu opens goes through the Studio's own action, and that through
+`ConsolePage`, the one place that decides how a page of the console opens: today, in
+the default browser. `MenuPresenter` (CCStudioModel) makes every row's words, VoiceOver
+label and action, and is tested on Linux with each link checked exactly; macOS draws the
+menu. With no window open, the board reader polls the core every 5 seconds and the core
+follows each board's events feed every 30 seconds, so the menu is current within a
+refresh of a change on the board. `tools/capture-menu/capture.sh` captures the menu on
+CI, light and dark, while it loads, with counts, when the board cannot be reached and
+when it is not paired any more, into the `screens` artifact under `menu/`.
 
 ## The onboarding
 

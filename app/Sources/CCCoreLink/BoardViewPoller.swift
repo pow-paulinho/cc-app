@@ -23,6 +23,13 @@ extension CoreCalling {
         return try await call(ReaderVisible.self, params, timeout: timeout).visible
     }
 
+    /// Tells the core whether it keeps boards current while no window shows them, as the
+    /// menu needs. Answers what the core now holds.
+    @discardableResult
+    public func readerFollow(_ follow: Bool, timeout: Duration = .seconds(5)) async throws -> Bool {
+        try await call(ReaderFollow.self, ReaderFollow.Params(follow: follow), timeout: timeout).follow
+    }
+
     /// A board's view and its revision, or only the revision, with `unchanged`, when
     /// `revision` is the one the app holds.
     public func boardView(_ board: String, holding revision: String? = nil, timeout: Duration = .seconds(5)) async throws
@@ -45,7 +52,10 @@ extension CoreCalling {
 // MARK: - The poll
 
 /// While a window shows boards, asks the core for each board's view every 2 seconds, and
-/// publishes a board's view when its revision changes.
+/// publishes a board's view when its revision changes. While the app follows boards, for
+/// its menu, it does the same with no window open, every 5 seconds: the core keeps the
+/// views current from each board's events feed, and the window, the menu and anything else
+/// read the one model this feeds.
 ///
 /// Each round says first that the window is open, so that a core started again after a
 /// crash learns it, then asks which boards the core holds, and each one's view with the
@@ -53,9 +63,10 @@ extension CoreCalling {
 /// board's, and the poller publishes nothing for it. A round that fails, while the core
 /// starts again for instance, publishes nothing, and the next one asks again.
 ///
-/// Every `reader.visible` goes out one at a time, each once the one before it was
-/// answered, in the order the window's events came: the core never ends up reading for a
-/// window that closed, or not reading for one that is open.
+/// Every `reader.visible` and `reader.follow` goes out one at a time, each once the one
+/// before it was answered, in the order the window's events came: the core never ends up
+/// reading for a window that closed, or not reading for one that is open. While following,
+/// each round says `reader.follow` first, so that a core started again learns it too.
 ///
 /// The core is never asked to do anything else: the poll reads what the core holds,
 /// and only the core reads the board.
@@ -78,6 +89,11 @@ public actor BoardViewPoller {
     private let publishHoldings: AsyncStream<[String]>.Continuation
     private let core: any CoreCalling
     private let interval: Duration
+    private let followInterval: Duration
+    /// Whether a window that shows boards is open.
+    private var windowOpen = false
+    /// Whether the app follows boards with no window: ``follow(_:)``.
+    private var following = false
     /// The revision of each board's last published view, kept while no window is open, so
     /// a board unpaired meanwhile is reported removed when one opens again.
     private var revisions: [String: String] = [:]
@@ -90,12 +106,13 @@ public actor BoardViewPoller {
     /// Each board's waits for its read to end, each with the rounds started when it began.
     private var readWaits: [String: [(after: Int, done: CheckedContinuation<Void, Never>)]] = [:]
     private var polling: Task<Void, Never>?
-    /// The last `reader.visible` sent, which the next one waits for.
+    /// The last `reader.visible` or `reader.follow` sent, which the next one waits for.
     private var visibleSent: Task<Bool, Never>?
 
-    public init(core: any CoreCalling, interval: Duration = .seconds(2)) {
+    public init(core: any CoreCalling, interval: Duration = .seconds(2), followInterval: Duration = .seconds(5)) {
         self.core = core
         self.interval = interval
+        self.followInterval = followInterval
         let (changes, publish) = AsyncStream.makeStream(of: Change.self)
         self.changes = changes
         self.publish = publish
@@ -113,14 +130,45 @@ public actor BoardViewPoller {
     /// round publishes every board's view again, and reports removed the boards unpaired
     /// while no window was open.
     public func windowOpened() {
-        guard polling == nil else { return }
+        guard !windowOpen else { return }
+        windowOpen = true
         republish = Set(revisions.keys)
-        polling = Task { await self.run() }
+        // A poll that follows ends its round first, then the window's starts at once.
+        let previous = polling
+        previous?.cancel()
+        polling = Task {
+            await previous?.value
+            await self.run()
+        }
+    }
+
+    /// The app shows boards in its menu, or no more: while it does, the poll runs with no
+    /// window open too, and the core follows each board's events feed. Off, with no window
+    /// open, the poll stops and the core reads nothing.
+    public func follow(_ on: Bool) async {
+        guard on != following else { return }
+        following = on
+        guard !windowOpen else {
+            // The window's rounds say it from the next; off is said now, so the core does not
+            // follow once the window closes.
+            if !on { _ = await send { try await $0.readerFollow(false) }.value }
+            return
+        }
+        if on {
+            if polling == nil { polling = Task { await self.run() } }
+            return
+        }
+        guard let polling else { return }
+        self.polling = nil
+        polling.cancel()
+        let stopped = send { try await $0.readerFollow(false) }
+        await polling.value
+        _ = await stopped.value
     }
 
     /// The window came forward: the core reads each board it has not read in the last 20 seconds.
     public func windowCameForward() async {
-        guard polling != nil else { return }
+        guard windowOpen else { return }
         _ = await sendVisible(true, forward: true).value
     }
 
@@ -136,23 +184,27 @@ public actor BoardViewPoller {
     /// said updating: this is then the only word that it ended. Returns at once while no
     /// window is open, and as the window closes or the core stops holding the board.
     public func readEnded(_ board: String) async {
-        guard polling != nil else { return }
+        guard windowOpen else { return }
         let after = rounds
         await withCheckedContinuation { done in
             readWaits[board, default: []].append((after, done))
         }
     }
 
-    /// The window closed: the poll stops, its last round done, and the core stops reading.
+    /// The window closed: the poll stops, its last round done, and the core stops reading,
+    /// unless the app follows boards: then the poll goes on at the pace of following.
     public func windowClosed() async {
-        guard let polling else { return }
+        guard windowOpen else { return }
+        windowOpen = false
+        let polling = self.polling
         self.polling = nil
-        polling.cancel()
+        polling?.cancel()
         // In line before the poll's round can send anything more: it sends nothing once cancelled.
         let closed = sendVisible(false)
-        await polling.value
+        await polling?.value
         _ = await closed.value
         for board in readWaits.keys { endReads(of: board, before: .max) }
+        if following, !windowOpen, self.polling == nil { self.polling = Task { await self.run() } }
     }
 
     /// Ends the waits for a board's read that began before round `round` started.
@@ -166,12 +218,17 @@ public actor BoardViewPoller {
     /// Sends `reader.visible` once the one sent before it was answered, and answers whether
     /// the core took it.
     private func sendVisible(_ visible: Bool, forward: Bool = false) -> Task<Bool, Never> {
+        send { try await $0.readerVisible(visible, forward: forward) }
+    }
+
+    /// Sends a call once the one sent before it was answered, and answers whether the core took it.
+    private func send(_ call: @escaping @Sendable (any CoreCalling) async throws -> Void) -> Task<Bool, Never> {
         let previous = visibleSent
         let core = self.core
         let sent = Task<Bool, Never> {
             _ = await previous?.value
             do {
-                try await core.readerVisible(visible, forward: forward)
+                try await call(core)
                 return true
             } catch {
                 return false
@@ -184,14 +241,19 @@ public actor BoardViewPoller {
     private func run() async {
         while !Task.isCancelled {
             await round()
-            try? await Task.sleep(for: interval)
+            try? await Task.sleep(for: windowOpen ? interval : followInterval)
         }
     }
 
     private func round() async {
         // Checked with nothing in between: once the window closed, no true follows its false.
         guard !Task.isCancelled else { return }
-        guard await sendVisible(true).value, !Task.isCancelled else { return }
+        if following {
+            guard await send({ try await $0.readerFollow(true) }).value, !Task.isCancelled else { return }
+        }
+        if windowOpen {
+            guard await sendVisible(true).value, !Task.isCancelled else { return }
+        }
         rounds += 1
         let round = rounds
         do {

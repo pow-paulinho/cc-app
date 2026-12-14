@@ -38,7 +38,7 @@ final class AppPairing {
             core: core, store: keys, base: CCAddress.base,
             label: { MachineLabel.make(model: MacModel.current, date: Date()) })
         views = PairingViews(flow)
-        flow.openURL = { url in _ = NSWorkspace.shared.open(url) }
+        flow.openURL = { url in ConsolePage.open(url) }
         flow.close = { [weak windows] in windows?.close(CCPairingPage.screen) }
         flow.keysChanged = keysChanged
     }

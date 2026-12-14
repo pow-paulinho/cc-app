@@ -1,0 +1,239 @@
+import CCBoardView
+import Foundation
+
+/// CC's menu at one moment: every row it shows, what VoiceOver reads for it, and what it
+/// does. ``MenuPresenter`` makes it from the same ``StudioState`` the Studio draws, so the
+/// menu and the window show one state; the menu's view lays it out and decides nothing.
+public struct MenuScreen: Equatable, Sendable {
+    /// Open CC, first: the Studio.
+    public let openStudio: MenuRow
+    /// A section per board the Studio lists, in its order.
+    public let sections: [MenuSection]
+    /// What the menu says while no board is paired.
+    public let empty: String?
+    /// Pair a board…: the pairing window.
+    public let pairBoard: MenuRow
+    /// Unpair…, one row per board this Mac holds a key for.
+    public let unpair: [MenuRow]
+    /// The submenu that holds the Unpair rows.
+    public let unpairTitle: String
+    /// Quit CC.
+    public let quit: MenuRow
+}
+
+/// One board in the menu: the board's row, its parts, its state when it is not current,
+/// and its rows.
+public struct MenuSection: Equatable, Sendable, Identifiable {
+    public let board: BoardName
+    /// `tenant/repo`, which opens the board in the console. VoiceOver reads
+    /// '<tenant>/<repo>, N waiting, M working'.
+    public let header: MenuRow
+    /// What N and M are made of: '2 requests · 5 in review · 3 working', each part left out
+    /// at zero. Nil until the board has been read, and once its key stopped working.
+    public let parts: String?
+    /// Why the parts may not be current: 'Cannot be reached · last good read at 14:02', 'Not
+    /// paired any more', 'Reading for the first time…'. Nil while the board reads as it should.
+    public let status: String?
+    /// The pending access requests, as one row; the tasks In Review, then In Progress, at
+    /// most ``MenuPresenter/tasksPerBoard``; and 'N more in the console'.
+    public let rows: [MenuRow]
+
+    public var id: BoardName { board }
+}
+
+/// A row of the menu that does something.
+public struct MenuRow: Equatable, Sendable {
+    public let text: String
+    public let voiceOver: String
+    public let action: MenuAction
+}
+
+/// What a row of the menu does. Only ``openPage(_:)`` opens a page of the console, and it
+/// goes to the Studio's own ``StudioActions/openPage``: the one place that decides how a
+/// page of the console opens.
+public enum MenuAction: Equatable, Sendable {
+    /// Open CC: the Studio.
+    case openStudio
+    /// A page of the console.
+    case openPage(URL)
+    /// Pair a board…: the pairing window.
+    case showPairing
+    /// Unpair…: the pairing window, at the board's unpairing.
+    case unpair(BoardName)
+    /// Quit CC.
+    case quit
+
+    /// The console page the row opens, if it opens one.
+    public var page: URL? {
+        if case .openPage(let url) = self { return url }
+        return nil
+    }
+}
+
+/// CC's menu, from the Studio's state: per board 'N waiting · M working' as its parts, and
+/// the rows that wait on it or are under way, each opening its page of the console.
+public enum MenuPresenter {
+    /// The most task rows a board's section shows. Two boards' sections then take at most
+    /// ten rows each, and the whole menu stays under thirty: it opens whole, without
+    /// scrolling, on a 13-inch Mac at its default resolution. The rest is one row away, in
+    /// the console.
+    public static let tasksPerBoard = 5
+
+    /// The longest title a task row shows, in characters, ellipsis included: a menu is as wide
+    /// as its widest row.
+    public static let titleLength = 48
+
+    /// The whole menu. `keyed`: every board this Mac holds a key for, which Unpair… lists.
+    public static func screen(_ state: StudioState, keyed: [BoardName], context: StudioContext) -> MenuScreen {
+        let sections = state.boards.map { board in
+            section(
+                board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), context: context)
+        }
+        return MenuScreen(
+            openStudio: MenuRow(text: "Open CC", voiceOver: "Open CC", action: .openStudio),
+            sections: sections,
+            empty: sections.isEmpty ? StudioPresenter.emptyRoom.title : nil,
+            pairBoard: MenuRow(text: StudioPresenter.pairBoard, voiceOver: "Pair a board", action: .showPairing),
+            unpair: keyed.sorted().map { board in
+                MenuRow(text: "\(board.description)…", voiceOver: "Unpair \(board.description)", action: .unpair(board))
+            },
+            unpairTitle: "Unpair",
+            quit: MenuRow(text: "Quit CC", voiceOver: "Quit CC", action: .quit))
+    }
+
+    /// A board's section. `unheld`: the core holds no key for it, so nothing reads it.
+    public static func section(
+        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, context: StudioContext
+    ) -> MenuSection {
+        let name = board.description
+        let view = held?.view
+        let boardLink = MenuAction.openPage(context.links.board(board))
+        if view?.status == .notPaired, core.isRunning, !unheld {
+            // The board stopped taking the key: nothing it said before counts.
+            return MenuSection(
+                board: board,
+                header: MenuRow(text: name, voiceOver: "\(name), not paired any more", action: boardLink),
+                parts: nil, status: "Not paired any more · pair it again to read it", rows: [])
+        }
+        let status = Self.status(board, held: held, core: core, unheld: unheld, context: context)
+        guard let view, let waiting = StudioPresenter.waiting(in: view) else {
+            return MenuSection(
+                board: board, header: MenuRow(text: name, voiceOver: "\(name), not read yet", action: boardLink),
+                parts: nil, status: status, rows: [])
+        }
+        let requests = view.requests?.total ?? 0
+        let review = view.counts?.inReview ?? view.inReview?.total ?? 0
+        let working = view.counts?.inProgress ?? view.inProgress?.total ?? 0
+        let spoken = "\(name), \(number(waiting, context)) waiting, \(number(working, context)) working"
+        return MenuSection(
+            board: board,
+            header: MenuRow(text: name, voiceOver: status.map { "\(spoken), \($0)" } ?? spoken, action: boardLink),
+            parts: parts(requests: requests, review: review, working: working, context: context), status: status,
+            rows: rows(view, board: board, context: context))
+    }
+
+    /// '2 requests · 5 in review · 3 working', each part left out at zero, or 'Nothing
+    /// waiting or working' when all three are.
+    public static func parts(requests: Int, review: Int, working: Int, context: StudioContext) -> String {
+        var parts: [String] = []
+        if requests > 0 { parts.append("\(number(requests, context)) \(requests == 1 ? "request" : "requests")") }
+        if review > 0 { parts.append("\(number(review, context)) in review") }
+        if working > 0 { parts.append("\(number(working, context)) working") }
+        return parts.isEmpty ? "Nothing waiting or working" : parts.joined(separator: " · ")
+    }
+
+    /// The board's rows: its pending access requests as one row, then its tasks In Review and
+    /// In Progress, at most ``tasksPerBoard``, then 'N more in the console' for the rest.
+    static func rows(_ view: BoardView.Snapshot, board: BoardName, context: StudioContext) -> [MenuRow] {
+        var rows: [MenuRow] = []
+        if let requests = StudioPresenter.requestsRow(view, context: context) {
+            rows.append(MenuRow(text: requests.text, voiceOver: requests.voiceOver, action: .openPage(requests.url)))
+        }
+        let review = (view.inReview?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Review") }
+        let progress = (view.inProgress?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Progress") }
+        let tasks = review + progress
+        let shown = tasks.prefix(tasksPerBoard)
+        for task in shown {
+            rows.append(taskRow(id: task.id, title: task.title, state: task.state, board: board, context: context))
+        }
+        let total =
+            (view.counts?.inReview ?? view.inReview?.total ?? 0) + (view.counts?.inProgress ?? view.inProgress?.total ?? 0)
+        let more = max(total - shown.count, 0)
+        if more > 0 {
+            let count = number(more, context)
+            rows.append(
+                MenuRow(
+                    text: "\(count) more in the console", voiceOver: "\(count) more \(more == 1 ? "task" : "tasks"), in the console",
+                    action: .openPage(context.links.board(board))))
+        }
+        return rows
+    }
+
+    /// A task: 'CC-12 · Its title · In Review', which opens its drawer on the board. VoiceOver
+    /// reads '<id>, <title>, <state>'.
+    public static func taskRow(id: String, title: String, state: String, board: BoardName, context: StudioContext) -> MenuRow {
+        MenuRow(
+            text: "\(id) · \(cut(title)) · \(state)", voiceOver: "\(id), \(title), \(state)",
+            action: .openPage(context.links.task(id, on: board)))
+    }
+
+    /// Why the section's parts may not be current, in a few words, with the time of the last
+    /// good read when there was one. Nil while the board reads as it should.
+    static func status(
+        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool, context: StudioContext
+    ) -> String? {
+        let view = held?.view
+        let read = view?.lastOkAt.flatMap(PairingPresenter.date)
+        let last = read.map { "last good read at \(clockTime($0, context: context))" }
+        func with(_ text: String) -> String { [text, last].compactMap { $0 }.joined(separator: " · ") }
+        switch core {
+        case .stopped: return with("The core stopped")
+        case .starting: return read == nil ? "Starting the core…" : with("Not updating while the core starts")
+        case .running: break
+        }
+        if unheld { return "No key CC can use · pair it again to read it" }
+        if held?.isStale == true, read != nil { return with("From before the core started again") }
+        switch view?.status {
+        case nil, .unchecked, .updating, .ok:
+            return read == nil ? "Reading for the first time…" : nil
+        case .unreachable:
+            return with("Cannot be reached")
+        case .notPaired:
+            return with("Not paired any more")
+        case .paused:
+            let until = view?.until.flatMap(PairingPresenter.date).flatMap { $0 > context.now ? $0 : nil }
+            return with(until.map { "Asked this Mac to slow down · reads again at \(clockTime($0, context: context))" } ?? "Asked this Mac to slow down")
+        case .wrongBoard:
+            return with("Not a board at this address")
+        case .tooOld:
+            return with("Needs a newer CC")
+        case .outsidePerimeter:
+            return with("Something stands between this Mac and the board")
+        case .rejected:
+            return with("Refused this Mac's read")
+        }
+    }
+
+    /// A time of day in the context's locale and time zone: the day too, unless it is today.
+    /// A menu is not drawn again while it is open, so its times are clock times, never 'ago'.
+    public static func clockTime(_ date: Date, context: StudioContext) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = context.timeZone
+        let formatter = DateFormatter()
+        formatter.locale = context.locale
+        formatter.timeZone = context.timeZone
+        formatter.dateStyle = calendar.isDate(date, inSameDayAs: context.now) ? .none : .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    /// A title cut to ``titleLength`` characters, ellipsis included.
+    static func cut(_ title: String) -> String {
+        guard title.count > titleLength else { return title }
+        return String(title.prefix(titleLength - 1)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    static func number(_ value: Int, _ context: StudioContext) -> String {
+        StudioPresenter.number(value, context)
+    }
+}

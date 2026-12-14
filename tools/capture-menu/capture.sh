@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# Captures CC's menu in the built app (CC-6), light and dark, in four states: while it reads
+# a board for the first time, with the board's counts, when the board cannot be reached,
+# and once the board no longer takes the key. Each capture is the whole screen with the
+# menu open, beside the names System Events reads from the menu at that moment.
+#
+#   tools/capture-menu/capture.sh "<path to CC for Mac.app>" <stub board> <directory>
+#
+# It runs only on the CI runner (GITHUB_ACTIONS=true), against the app's own menu, with no
+# window open. The board is the stub board (core/test/stub-board-main.ts) on this machine's
+# loopback, whose commands hold its answers, answer 503 and stop taking its key. Its key is
+# the stub's own, never a real one: it goes into a keychain this script makes, which the
+# user's search list holds only while the script runs, and which it deletes at the end, with
+# the app, the stub and the Mac's appearance put back as they were.
+#
+# macOS may refuse this process what it needs: System Events (accessibility), the screen
+# (screen recording), or the stub's key to the app (the Keychain). The script then says
+# what was refused, in <directory>/refused.txt too, and exits 0: the hand-in shows the
+# refusal and a person captures the menu on a Mac. It fails when the app does not show a
+# state it should.
+set -euo pipefail
+
+app="${1:?usage: capture.sh <path to CC for Mac.app> <stub board> <directory>}"
+stub_bin="${2:?usage: capture.sh <path to CC for Mac.app> <stub board> <directory>}"
+out="${3:?usage: capture.sh <path to CC for Mac.app> <stub board> <directory>}"
+
+app="$(cd "$(dirname "$app")" && pwd)/$(basename "$app")"
+
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "capture-menu runs only on the CI runner: it puts a key in a keychain of its own and drives System Events." >&2
+  exit 2
+fi
+if pgrep -x CCForMac >/dev/null || pgrep -x cc-core >/dev/null; then
+  echo "A core or the app is already running. Quit CC for Mac first." >&2
+  exit 1
+fi
+
+service=com.commitcycle.mac.machine-key
+board=pow/cc-app
+work="$(mktemp -d)"
+keychain="$work/capture-menu.keychain-db"
+password="capture-menu"
+mkdir -p "$out"
+refused="$out/refused.txt"
+rm -f "$refused"
+app_pid=""
+stub_pid=""
+was_dark=""
+searched=()
+
+system_events() { osascript -e "tell application \"System Events\" to $1"; }
+app_log() {
+  [ -n "$app_pid" ] || return 0
+  log show --last 10m --style compact --predicate "subsystem == \"com.commitcycle.mac\" AND processID == $app_pid" 2>/dev/null |
+    tail -40 || true
+}
+
+cleanup() {
+  set +e
+  if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
+    kill -TERM "$app_pid"
+    for _ in $(seq 1 50); do kill -0 "$app_pid" 2>/dev/null || break; sleep 0.1; done
+  fi
+  # Its input closed, the stub ends.
+  if [ -n "$stub_pid" ]; then
+    exec 3>&-
+    wait "$stub_pid" 2>/dev/null
+  fi
+  if [ "${#searched[@]}" -gt 0 ]; then security list-keychains -d user -s "${searched[@]}"; fi
+  security delete-keychain "$keychain" >/dev/null 2>&1
+  [ -n "$was_dark" ] && system_events "tell appearance preferences to set dark mode to $was_dark" >/dev/null 2>&1
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+# refuse <what macOS refused>: says so, keeps it beside the captures, and ends without failing.
+refuse() {
+  echo "macOS refused this run: $1" | tee "$refused" >&2
+  echo "--- the app's log" >&2
+  app_log >&2
+  exit 0
+}
+
+fail() {
+  echo "$1" >&2
+  echo "--- the app's log" >&2
+  app_log >&2
+  exit 1
+}
+
+# System Events, which every capture needs: refused without accessibility.
+if ! was_dark="$(system_events 'tell appearance preferences to get dark mode' 2>"$work/err")"; then
+  was_dark=""
+  refuse "System Events, which opens the menu (accessibility): $(head -c 300 "$work/err")"
+fi
+
+# The stub board, through two pipes: its commands on 3, its answers on 4. Then its key, in a
+# keychain of this script's own, which any app may read.
+mkfifo "$work/stub.in" "$work/stub.out"
+"$stub_bin" <"$work/stub.in" >"$work/stub.out" &
+stub_pid=$!
+exec 3>"$work/stub.in"
+exec 4<"$work/stub.out"
+IFS= read -r -t 20 hello <&4 || fail "The stub board said nothing."
+printf '%s' "$hello" >"$work/hello.json"
+base="$(plutil -extract base raw -o - "$work/hello.json")"
+security create-keychain -p "$password" "$keychain"
+security set-keychain-settings "$keychain"
+security unlock-keychain -p "$password" "$keychain"
+security add-generic-password -s "$service" -a "$board" -j "$base" -l "CC: $board" -A -T "$app" \
+  -w "$(plutil -extract key raw -o - "$work/hello.json")" "$keychain"
+rm -f "$work/hello.json"
+# The app's ad hoc signature is its partition: without it, the Keychain would ask a person.
+cdhash="$(codesign -dvvv "$app" 2>&1 | sed -n 's/^CDHash=//p' | head -1)"
+security set-generic-password-partition-list -S "apple-tool:,apple:,unsigned:,cdhash:$cdhash" -s "$service" -a "$board" \
+  -k "$password" "$keychain" >/dev/null 2>"$work/err" || echo "The partition list was not set: $(head -c 200 "$work/err")"
+while IFS= read -r line; do
+  line="${line#"${line%%[![:space:]]*}"}"
+  line="${line//\"/}"
+  [ -n "$line" ] && searched+=("$line")
+done < <(security list-keychains -d user)
+security list-keychains -d user -s ${searched[@]+"${searched[@]}"} "$keychain"
+
+# stub <command>: one of the stub's commands; it answers {"ok":true}.
+stub() {
+  printf '%s\n' "$1" >&3
+  local answer
+  IFS= read -r -t 10 answer <&4 || fail "The stub board did not answer $1."
+  [ "$answer" = '{"ok":true}' ] || fail "The stub board answered $1 with $answer."
+}
+
+# board_reads: how many requests to the board's routes the stub has had.
+board_reads() {
+  printf '%s\n' '{"requests":true}' >&3
+  local answer
+  IFS= read -r -t 10 answer <&4 || fail "The stub board did not list its requests."
+  printf '%s' "$answer" | grep -o '"/v1/pow/cc-app/' | wc -l | tr -d ' '
+}
+
+# menu_names: the names of the menu's items, the menu opened and closed again. Clicking a
+# menu bar item through System Events can block while the menu is open, so the click runs
+# in the background and Escape closes the menu.
+menu_names() {
+  system_events 'tell process "CCForMac" to click menu bar item 1 of menu bar 2' >/dev/null 2>>"$work/err" &
+  local click=$!
+  sleep 1.5
+  system_events 'tell process "CCForMac" to get name of every menu item of menu 1 of menu bar item 1 of menu bar 2' 2>>"$work/err" || true
+  system_events 'key code 53' >/dev/null 2>>"$work/err" || true
+  wait "$click" || true
+}
+
+# shows <text>: the menu holds an item that starts with the text.
+shows() { menu_names | tr ',' '\n' | sed 's/^ *//' | grep -q -F -- "$1"; }
+
+# capture <state>: the menu open, light then dark, into <state>-light.png and
+# <state>-dark.png, with the names of its items beside them.
+capture() {
+  local appearance dark click
+  for appearance in light dark; do
+    if [ "$appearance" = dark ]; then dark=true; else dark=false; fi
+    system_events "tell appearance preferences to set dark mode to $dark" >/dev/null
+    sleep 1
+    system_events 'tell process "CCForMac" to click menu bar item 1 of menu bar 2' >/dev/null 2>>"$work/err" &
+    click=$!
+    sleep 1.5
+    system_events 'tell process "CCForMac" to get name of every menu item of menu 1 of menu bar item 1 of menu bar 2' \
+      >"$out/$1-$appearance.txt" 2>>"$work/err" || true
+    if ! screencapture -x "$out/$1-$appearance.png" 2>>"$work/err"; then
+      system_events 'key code 53' >/dev/null 2>&1 || true
+      refuse "a screen capture (screen recording): $(head -c 300 "$work/err")"
+    fi
+    system_events 'key code 53' >/dev/null 2>>"$work/err" || true
+    wait "$click" || true
+    echo "$1, $appearance: $(cat "$out/$1-$appearance.txt")"
+  done
+  system_events 'tell appearance preferences to set dark mode to false' >/dev/null
+}
+
+# wait_until <seconds> <text>: until the menu shows an item that starts with the text.
+wait_until() {
+  local end=$((SECONDS + $1))
+  while [ "$SECONDS" -lt "$end" ]; do
+    if shows "$2"; then return 0; fi
+    sleep 3
+  done
+  return 1
+}
+
+# Loading: the stub holds every answer, so the first read is under way when the menu opens.
+stub '{"hold":true}'
+open -n "$app"
+for _ in $(seq 1 200); do pgrep -x CCForMac >/dev/null && break; sleep 0.1; done
+app_pid="$(pgrep -x CCForMac || true)"
+[ -n "$app_pid" ] || fail "The app did not start."
+# The Studio opens at launch while a board is paired: close it, so the menu is read with no
+# window open.
+for _ in $(seq 1 30); do app_log | grep -q 'studio: opened at launch' && break; sleep 0.5; done
+app_log | grep 'studio: ' | tail -1 || true
+kill -USR2 "$app_pid"
+sleep 1
+if app_log | grep -q -e 'was left out' -e 'did not list the keys'; then
+  refuse "the stub's key to the app (the Keychain): $(app_log | grep -e 'was left out' -e 'did not list the keys' | tail -1)"
+fi
+shows "$board" || refuse "the menu's items to System Events (accessibility): $(head -c 300 "$work/err")"
+# The core reads the board only with the key: none read, the Keychain kept it from the app.
+[ "$(board_reads)" -gt 0 ] || refuse "the stub's key to the app (the Keychain): the core never read the board."
+shows "Reading for the first time" || fail "With the board's answers held, the menu did not say it reads the board for the first time."
+capture loading
+
+# Counts: the answers come; the core reads the board, then follows its events feed.
+stub '{"hold":false}'
+wait_until 30 "1 request · 1 in review · 2 working" || fail "The menu never showed the board's parts."
+capture counts
+
+# Cannot be reached: every answer is a 503 from now, and the next refresh fails.
+stub '{"down":true}'
+wait_until 75 "Cannot be reached · last good read at" || fail "The menu never said the board cannot be reached."
+shows "1 request · 1 in review · 2 working" || fail "The menu dropped the board's last counts once it could not reach it."
+capture unreachable
+
+# Not paired any more: the board stops taking the key.
+stub '{"revoke":true}'
+wait_until 75 "Not paired any more" || fail "The menu never said the board is not paired any more."
+capture not-paired
+
+if [ -s "$work/err" ]; then echo "System Events said: $(head -c 400 "$work/err")"; fi
+ls -l "$out"

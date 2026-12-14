@@ -22,8 +22,10 @@ private func catchSignal(_: Int32) {}
 ///
 /// It starts the core, hands it the key of every paired board, asks it who it is, and
 /// shows the answer. The menu opens the Studio, the window with a room for each paired
-/// board, and lists the paired boards, with Pair a board… and each board's Unpair…; Set up
-/// CC for Mac… opens the onboarding again, and Appearance sets how every window looks.
+/// board, and shows each paired board's parts, 'N waiting · M working', with the requests
+/// and tasks that wait or are under way, each opening its page of the console; then Pair a
+/// board… and Unpair; Set up CC for Mac… opens the onboarding again, and Appearance sets
+/// how every window looks.
 /// Quitting closes the core's input and waits for it to exit before the app goes.
 @main
 struct CCForMacApp: App {
@@ -32,8 +34,8 @@ struct CCForMacApp: App {
     var body: some Scene {
         MenuBarExtra {
             CoreMenu(
-                core: appDelegate.core, pairing: appDelegate.pairing, studio: appDelegate.studio,
-                onboarding: appDelegate.onboarding, appearance: appDelegate.appearance)
+                core: appDelegate.core, menu: appDelegate.menu, onboarding: appDelegate.onboarding,
+                appearance: appDelegate.appearance)
         } label: {
             MenuBarLabel(icon: MenuBarIcon.image)
         }
@@ -74,43 +76,6 @@ struct MenuBarLabel: View {
     }
 }
 
-struct CoreMenu: View {
-    @ObservedObject var core: CoreModel
-    let pairing: AppPairing
-    let studio: AppStudio
-    let onboarding: AppOnboarding
-    @ObservedObject var appearance: AppAppearance
-
-    var body: some View {
-        let copy = onboarding.model.copy
-        Button("Open CC") { studio.show() }
-        Divider()
-        Text(core.status)
-        Divider()
-        // The boards this Mac holds a key for, each with its Unpair….
-        ForEach(core.boards, id: \.self) { board in
-            Menu(board.description) {
-                Button("Unpair…") { pairing.showUnpair(board) }
-            }
-        }
-        Button("Pair a board…") { pairing.showPairing() }
-        Divider()
-        Button(copy[.menuSetUp]) { onboarding.showFromTheStart() }
-        // A submenu of the three appearances, the one chosen checked.
-        Picker(copy[.menuAppearance], selection: $appearance.choice) {
-            ForEach(Appearance.allCases, id: \.self) { choice in
-                Text(copy[OnboardingText.label(of: choice)]).tag(choice)
-            }
-        }
-        .pickerStyle(.menu)
-        Divider()
-        Button("Quit CC") {
-            NSApplication.shared.terminate(nil)
-        }
-        .keyboardShortcut("q")
-    }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Where the machine keys live: the login keychain, and nowhere else.
@@ -138,6 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     /// The onboarding's window: at launch while no board is paired, and from the menu's
     /// Set up CC for Mac…. Its Open CC opens the Studio.
+    /// CC's menu, from the Studio's model: one state for the window and the menu.
+    lazy var menu = AppMenu(core: core, studio: studio, pairing: pairing)
     lazy var onboarding = AppOnboarding(core: core, pairing: pairing, appearance: appearance, windows: windows) { [weak self] in
         self?.studio.show()
     }
@@ -164,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = appearance
         _ = pairing
         _ = studio
+        _ = menu
         _ = onboarding
         core.start()
         // A launch while a board is paired opens the Studio; one while none is, the

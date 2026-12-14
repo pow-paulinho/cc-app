@@ -255,6 +255,14 @@ jobs:
           path: capture/
           if-no-files-found: warn
           retention-days: 7
+      # CC's menu with a board paired (CC-6): the stub board, its key in a keychain the script
+      # makes and deletes, and the menu captured light and dark into screens/menu/. A refusal
+      # of System Events, the screen or the Keychain is said in the log and in
+      # screens/menu/refused.txt, and does not fail the job.
+      - name: Capture CC's menu, light and dark, while it loads, with counts, when the board cannot be reached, and when it is not paired any more
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: tools/capture-menu/capture.sh "build/CC for Mac.app" core/dist/stub-board-darwin-arm64 screens/menu
       # Keyboard navigation, as System Settings calls Full Keyboard Access: Tab reaches every
       # control, not only text, as the pairing view's Tab test needs. After the pictures, so
       # that they show what a person sees with the settings macOS starts with.
