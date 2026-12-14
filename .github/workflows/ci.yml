@@ -254,6 +254,23 @@ jobs:
       - name: Turn on keyboard navigation for the UI tests
         if: ${{ !cancelled() }}
         run: defaults write -g AppleKeyboardUIMode -int 2 && defaults read -g AppleKeyboardUIMode
+      # The pictures above show no focus: keyboard navigation was off. These do, with it on:
+      # the Studio as it opens, focus on its first board, and after each Tab to its first task row.
+      - name: Draw the Studio with keyboard focus, light and dark, into screens/focus/
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          "$(swift build --package-path app --show-bin-path)/RenderScreens" --focus screens/focus
+          ls -l screens/focus
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: screens
+          path: screens/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
       # In a test process of their own: these tests open windows and bring the app forward,
       # which nothing else in the job should wait on or share a process with. They come
       # before the zip, so a build that fails them is never uploaded.
