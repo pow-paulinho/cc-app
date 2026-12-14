@@ -122,7 +122,7 @@ public final class CCOnboardingWindow {
     private func key(_ event: NSEvent) -> NSEvent? {
         if event.type == .keyDown { keyPressedOnThisStep = true }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
+        if modifiers.subtracting(.capsLock) == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
             CCMainMenu.addCloseIfMissing(in: NSApplication.shared)
             return event
         }
