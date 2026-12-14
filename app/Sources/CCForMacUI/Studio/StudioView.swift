@@ -672,6 +672,9 @@ struct StudioEmptyRoom: View {
     let pair: () -> Void
 
     var body: some View {
+        // components.css .empty: a 1 px dashed border on radius-xl, round a centred column.
+        // Its bg-elev-1 is the panel's own here.
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
         VStack(spacing: 0) {
             CCIconView(.inbox)
                 .frame(width: CCStudioPage.emptyIcon, height: CCStudioPage.emptyIcon)
@@ -695,6 +698,9 @@ struct StudioEmptyRoom: View {
         .frame(maxWidth: CCStudioPage.emptyMeasure)
         .padding(.vertical, CCSpace.space10)
         .padding(.horizontal, CCSpace.space6)
+        .frame(maxWidth: .infinity)
+        .overlay { shape.strokeBorder(CCColor.border, style: CCStudioPage.emptyBorder) }
+        .padding(CCSpace.space6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -705,6 +711,8 @@ extension CCStudioPage {
     /// The empty state's tile, and the icon on it (components.css, `.empty__mark`).
     static let emptyMark: CGFloat = 44 // no-raw-values: components.css .empty__mark is 44px, no token
     static let emptyIcon: CGFloat = 21 // no-raw-values: components.css .empty__mark svg is 21px, no token
+    /// The empty state's border: `1px dashed`, in the dashes a browser draws for it.
+    static let emptyBorder = StrokeStyle(lineWidth: 1, dash: [3, 3]) // no-raw-values: components.css .empty 1px dashed border, no token
 
     /// The design system's measure for prose, `.measure { max-width: 78ch }`: 78 times the
     /// width of the body face's zero.
