@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The catalog's states of the onboarding: each step, the pair step in the pairing view's
 /// states, from an empty field to a key stored or a pairing stopped, and the appearance
-/// step with each choice. The pair step's view is the app's: the pairing view's fixture,
+/// step with each choice, and with a card under the pointer. The pair step's view is the app's: the pairing view's fixture,
 /// seen through the flow's views without Close, as the app shows it. Nothing is written,
 /// and the buttons go nowhere.
 enum CCOnboardingStates {
@@ -29,6 +29,11 @@ enum CCOnboardingStates {
         state("appearance-system", step: .appearance, appearance: .system),
         state("appearance-light", step: .appearance, appearance: .light),
         state("appearance-dark", step: .appearance, appearance: .dark),
+        // System chosen, and Dark under the pointer, as it is while pressed too.
+        CCCatalogState("appearance-hover") {
+            CCOnboardingView(model: model(step: .appearance, appearance: .system))
+                .environment(\.onboardingCardUnderPointer, .dark)
+        },
     ]
 
     /// An onboarding at a step, its pairing in a phase, holding an appearance.

@@ -315,3 +315,17 @@ struct OnboardingFooterBar: View {
         }
     }
 }
+
+/// The appearance whose card the catalog draws under the pointer: none in the app.
+private struct OnboardingCardUnderPointer: EnvironmentKey {
+    static let defaultValue: Appearance? = nil
+}
+
+extension EnvironmentValues {
+    /// The appearance whose card is drawn as it is under the pointer: the catalog's, for a
+    /// picture of that state.
+    var onboardingCardUnderPointer: Appearance? {
+        get { self[OnboardingCardUnderPointer.self] }
+        set { self[OnboardingCardUnderPointer.self] = newValue }
+    }
+}

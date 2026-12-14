@@ -163,6 +163,93 @@ extension WindowTests {
         }
         #expect(setUp.applied.list == [.dark, .light, .dark, .system])
     }
+
+    /// Caps Lock on, Return still presses Continue: the lock is no key a person holds down.
+    @Test func returnPressesContinueWithCapsLockOn() async throws {
+        let setUp = try OnboardingUnderTest()
+        defer { setUp.end() }
+        let keys = WindowKeys(window: setUp.window)
+        let isKey = await keys.makeKey()
+        try #require(isKey, "the onboarding's window never became key: \(keys.diagnosis)")
+        await CCScreenRenderer.settle(for: .milliseconds(300))
+        #expect(setUp.model.step == .welcome)
+        await keys.press(.return, modifiers: .capsLock)
+        #expect(setUp.model.step == .pair, "Return with Caps Lock on, on the welcome: \(keys.diagnosis)")
+    }
+
+    /// Caps Lock on, ⌘W still closes the onboarding, even as SwiftUI has just made its main
+    /// menu again without Close: the window's own handler puts Close back for the key.
+    @Test func commandWClosesTheOnboardingWithCapsLockOn() async throws {
+        let setUp = try OnboardingUnderTest()
+        let application = NSApplication.shared
+        let menu = application.mainMenu
+        defer {
+            application.mainMenu = menu
+            setUp.end()
+        }
+        let window = setUp.window
+        let keys = WindowKeys(window: window)
+        let isKey = await keys.makeKey()
+        try #require(isKey, "the onboarding's window never became key: \(keys.diagnosis)")
+        await CCScreenRenderer.settle(for: .milliseconds(300))
+        application.mainMenu = swiftUIMainMenu()
+        #expect(!CCMainMenu.hasClose(application.mainMenu))
+        await keys.press(.w, modifiers: [.command, .capsLock])
+        _ = await poll(within: .seconds(3)) { setUp.onboarding.window == nil }
+        #expect(
+            setUp.onboarding.window == nil && !window.isVisible,
+            "⌘W with Caps Lock on: \(keys.diagnosis); main menu \(CCMainMenu.describe(application.mainMenu))")
+    }
+
+    /// The appearance step with Dark under the pointer is drawn as the same step with nothing
+    /// under it, but for the Dark card, which is on bg-elev-2: in both themes, the card a
+    /// person points at shows it.
+    @Test func theCardUnderThePointerIsDrawnOnItsHoverGroundInBothThemes() async throws {
+        let entry = CCOnboardingPage.entry
+        let pointed = try #require(entry.state(named: "appearance-hover"))
+        let still = try #require(entry.state(named: "appearance-system"))
+        for theme in CCTheme.allCases {
+            let hover = try await pixels(of: pointed, in: theme)
+            let rest = try await pixels(of: still, in: theme)
+            try #require(hover.width == rest.width && hover.height == rest.height)
+            var changed: [CCRGBA: Int] = [:]
+            for y in 0..<hover.height {
+                for x in 0..<hover.width {
+                    let offset = (y * hover.width + x) * 4
+                    if (0..<4).contains(where: { hover.bytes[offset + $0] != rest.bytes[offset + $0] }) {
+                        changed[hover.color(x: x, y: y), default: 0] += 1
+                    }
+                }
+            }
+            let share = Double(changed.values.reduce(0, +)) / Double(hover.width * hover.height)
+            #expect(share > 0.005 && share < 0.1, "\(theme): \(share * 100)% of the picture changed with Dark under the pointer")
+            let ground = CCContrast.composite(CCColorToken.bgElev2.value[theme], over: CCColorToken.canvas.value[theme])
+            let most = changed.max { $0.value < $1.value }?.key
+            #expect(most.map { similar($0, ground) } == true, "\(theme): the card under the pointer is on \(String(describing: most)), not bg-elev-2, \(ground)")
+        }
+    }
+}
+
+/// A state of the onboarding as its window draws it, with cacheDisplay at the window's own
+/// scale, in sRGB. The window is closed once it is drawn.
+@MainActor
+private func pixels(of state: CCCatalogState, in theme: CCTheme) async throws -> CCPixels {
+    let size = CCOnboardingPage.screen.minimumSize
+    let window = CCScreenRenderer.window(CCOnboardingPage.screen, theme: theme, size: size, content: state.view())
+    defer { CCScreenRenderer.nested { window.close() } }
+    await CCScreenRenderer.settle(for: .milliseconds(400))
+    let view = try #require(window.contentView)
+    view.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    let scale = Int(window.backingScaleFactor)
+    let rep = try #require(
+        NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB))
+    rep.size = size
+    view.cacheDisplay(in: view.bounds, to: rep)
+    return try #require(CCPixels(try #require(rep.cgImage)))
 }
 
 /// The theme a window draws in for an appearance: System's is the Mac's.
@@ -402,7 +489,7 @@ final class PairingCoreThatPairs: PairingCore {
         #expect(
             CCOnboardingPage.entry.states.map(\.name) == [
                 "welcome", "pair-empty", "pair-asking", "pair-code", "pair-storing-the-key", "pair-paired", "pair-failed",
-                "decisions", "appearance-system", "appearance-light", "appearance-dark",
+                "decisions", "appearance-system", "appearance-light", "appearance-dark", "appearance-hover",
             ])
         let pictures = CCCatalog.pictures.filter { $0.screen == "onboarding" }
         #expect(pictures.count == CCOnboardingPage.entry.states.count * 2)
