@@ -48,7 +48,26 @@ stub_pid=""
 was_dark=""
 searched=()
 
-system_events() { osascript -e "tell application \"System Events\" to $1"; }
+# bounded <seconds> <command…>: the command, ended if it runs longer, so that nothing here
+# can hold the job up: System Events waits two minutes on an app that does not answer.
+bounded() {
+  local limit="$1" end pid
+  shift
+  "$@" &
+  pid=$!
+  end=$((SECONDS + limit))
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$end" ]; then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 124
+    fi
+    sleep 0.2
+  done
+  wait "$pid"
+}
+system_events() { bounded 20 osascript -e "tell application \"System Events\" to $1"; }
+step() { echo "$(date +%H:%M:%S) $*"; }
 app_log() {
   [ -n "$app_pid" ] || return 0
   log show --last 10m --style compact --predicate "subsystem == \"com.commitcycle.mac\" AND processID == $app_pid" 2>/dev/null |
@@ -57,19 +76,24 @@ app_log() {
 
 cleanup() {
   set +e
+  step "Putting everything back."
   if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
     kill -TERM "$app_pid"
     for _ in $(seq 1 50); do kill -0 "$app_pid" 2>/dev/null || break; sleep 0.1; done
+    kill -0 "$app_pid" 2>/dev/null && kill -KILL "$app_pid"
   fi
-  # Its input closed, the stub ends.
+  # The stub's pipes, which a process started since may hold open too: it is ended, not waited for.
+  exec 3>&- 4<&-
   if [ -n "$stub_pid" ]; then
-    exec 3>&-
-    wait "$stub_pid" 2>/dev/null
+    kill "$stub_pid" 2>/dev/null
+    for _ in $(seq 1 30); do kill -0 "$stub_pid" 2>/dev/null || break; sleep 0.1; done
+    kill -0 "$stub_pid" 2>/dev/null && kill -KILL "$stub_pid"
   fi
-  if [ "${#searched[@]}" -gt 0 ]; then security list-keychains -d user -s "${searched[@]}"; fi
-  security delete-keychain "$keychain" >/dev/null 2>&1
+  if [ "${#searched[@]}" -gt 0 ]; then bounded 20 security list-keychains -d user -s "${searched[@]}"; fi
+  bounded 20 security delete-keychain "$keychain" >/dev/null 2>&1
   [ -n "$was_dark" ] && system_events "tell appearance preferences to set dark mode to $was_dark" >/dev/null 2>&1
   rm -rf "$work"
+  step "Put back: the app and the stub ended, the keychain deleted, the Mac's appearance as it was."
 }
 trap cleanup EXIT
 
@@ -171,7 +195,7 @@ capture() {
     fi
     system_events 'key code 53' >/dev/null 2>>"$work/err" || true
     wait "$click" || true
-    echo "$1, $appearance: $(cat "$out/$1-$appearance.txt")"
+    step "$1, $appearance: $(cat "$out/$1-$appearance.txt")"
   done
   system_events 'tell appearance preferences to set dark mode to false' >/dev/null
 }
@@ -187,6 +211,7 @@ wait_until() {
 }
 
 # Loading: the stub holds every answer, so the first read is under way when the menu opens.
+step "Opening the app, the stub board holding its answers."
 stub '{"hold":true}'
 open -n "$app"
 for _ in $(seq 1 200); do pgrep -x CCForMac >/dev/null && break; sleep 0.1; done
@@ -208,17 +233,20 @@ shows "Reading for the first time" || fail "With the board's answers held, the m
 capture loading
 
 # Counts: the answers come; the core reads the board, then follows its events feed.
+step "The stub board answers."
 stub '{"hold":false}'
 wait_until 30 "1 request · 1 in review · 2 working" || fail "The menu never showed the board's parts."
 capture counts
 
 # Cannot be reached: every answer is a 503 from now, and the next refresh fails.
+step "The stub board answers 503."
 stub '{"down":true}'
 wait_until 75 "Cannot be reached · last good read at" || fail "The menu never said the board cannot be reached."
 shows "1 request · 1 in review · 2 working" || fail "The menu dropped the board's last counts once it could not reach it."
 capture unreachable
 
 # Not paired any more: the board stops taking the key.
+step "The stub board stops taking the key."
 stub '{"revoke":true}'
 wait_until 75 "Not paired any more" || fail "The menu never said the board is not paired any more."
 capture not-paired
