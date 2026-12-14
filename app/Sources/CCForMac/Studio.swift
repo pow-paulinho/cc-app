@@ -22,7 +22,7 @@ final class AppStudio {
         guard let links = StudioLinks(base: CCAddress.base) else {
             preconditionFailure("CC's address is not a web address: \(CCAddress.base)")
         }
-        let link = StudioLink(reader: core.supervisor.map { BoardViewPoller(core: $0) })
+        let link = StudioLink(reader: core.supervisor.map { BoardViewPoller(core: $0) }, handOvers: core.supervisor?.handOvers)
         self.link = link
         let appearance = AppearanceStore(defaults: .standard)
         appearance.appearance.apply(to: NSApplication.shared)

@@ -53,12 +53,19 @@ public actor CoreSupervisor {
     /// Every change of state, in order. One reader: the app's model.
     public nonisolated let states: AsyncStream<State>
     public private(set) var state: State = .notStarted
+    /// The end of each hand-over of the boards, a core's start or ``boardsChanged(timeout:)``:
+    /// the boards the core then holds, as its boards.set answered, or nil when it answered
+    /// nothing or the boards could not be listed. One reader: the Studio, which tells a
+    /// board still being handed over from one the core left out. A reader that falls
+    /// behind gets the newest only.
+    public nonisolated let handOvers: AsyncStream<[String]?>
 
     private let policy: Policy
     private let boards: @Sendable () async throws -> [BoardCredential]
     private let now: @Sendable () -> ContinuousClock.Instant
     private let makeCore: @Sendable () -> CoreProcess
     private let publish: AsyncStream<State>.Continuation
+    private let publishHandOver: AsyncStream<[String]?>.Continuation
     private nonisolated let shutdown = Shutdown()
 
     private var core: CoreProcess?
@@ -94,6 +101,9 @@ public actor CoreSupervisor {
         let (states, publish) = AsyncStream.makeStream(of: State.self)
         self.states = states
         self.publish = publish
+        let (handOvers, publishHandOver) = AsyncStream.makeStream(of: [String]?.self, bufferingPolicy: .bufferingNewest(1))
+        self.handOvers = handOvers
+        self.publishHandOver = publishHandOver
     }
 
     /// Starts a core, or starts again after the supervisor gave up. Does nothing while
@@ -126,8 +136,15 @@ public actor CoreSupervisor {
     /// Hands the core the boards again, after one is paired or removed. When they cannot be
     /// listed, throws that error and sends nothing: the core keeps the boards it holds.
     public func boardsChanged(timeout: Duration = .seconds(10)) async throws -> [BoardState] {
-        let list = try await boards()
-        return try await call(BoardsSet.self, BoardsSet.Params(boards: list), timeout: timeout).boards
+        do {
+            let list = try await boards()
+            let held = try await call(BoardsSet.self, BoardsSet.Params(boards: list), timeout: timeout).boards
+            publishHandOver.yield(held.map(\.board))
+            return held
+        } catch {
+            publishHandOver.yield(nil)
+            throw error
+        }
     }
 
     /// Stops the core for good, for the app's last moments: closes its input and blocks up
@@ -203,6 +220,7 @@ public actor CoreSupervisor {
         }
         // One that answered and then exited is not ready: its exit starts the next.
         guard self.core === core, !shutdown.isStopping, core.terminationStatus == nil else { return }
+        if case .success(let answer) = held { publishHandOver.yield(answer.boards.map(\.board)) }
         set(.ready(hello))
         let waiters = waiting.values
         waiting.removeAll()

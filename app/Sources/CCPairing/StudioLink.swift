@@ -10,17 +10,24 @@ import Foundation
 public final class StudioLink {
     /// The board reader, while the build has a core.
     public let reader: BoardViewPoller?
+    /// The end of each hand-over of the boards to the core: the supervisor's.
+    private let handOvers: AsyncStream<[String]?>?
     private weak var model: StudioModel?
     private let again: Duration
     private let tries: Int
     /// Each board's ask under way, until the core has answered it.
     private var asking: [BoardName: Task<Void, Never>] = [:]
 
-    /// A link through `reader`. An ask the core answers too_soon, its board's last read
-    /// having started within 20 seconds, is made again `again` later, at most `tries` times
-    /// in all: 6 times 5 seconds covers the 20.
-    public init(reader: BoardViewPoller?, askAgainAfter again: Duration = .seconds(5), tries: Int = 6) {
+    /// A link through `reader`, told by `handOvers` when the core was handed the boards. An
+    /// ask the core answers too_soon, its board's last read having started within 20
+    /// seconds, is made again `again` later, at most `tries` times in all: 6 times 5 seconds
+    /// covers the 20.
+    public init(
+        reader: BoardViewPoller?, handOvers: AsyncStream<[String]?>? = nil, askAgainAfter again: Duration = .seconds(5),
+        tries: Int = 6
+    ) {
         self.reader = reader
+        self.handOvers = handOvers
         self.again = again
         self.tries = max(tries, 1)
     }
@@ -45,10 +52,18 @@ public final class StudioLink {
             setAppearance: setAppearance)
     }
 
-    /// Hands the model every change the reader publishes, and the boards the core holds as
-    /// each of its rounds says them, from now on. Each stream ends with the reader.
+    /// Hands the model every change the reader publishes, the boards the core holds as each
+    /// of its rounds says them, and the end of each hand-over, from now on. Each stream ends
+    /// with what publishes it.
     public func feed(_ model: StudioModel) {
         self.model = model
+        if let handOvers {
+            Task { [weak model] in
+                for await boards in handOvers {
+                    model?.handedOver(boards)
+                }
+            }
+        }
         guard let reader else { return }
         let changes = reader.changes
         let holdings = reader.holdings

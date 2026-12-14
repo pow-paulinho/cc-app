@@ -237,6 +237,27 @@ import Testing
         #expect(try await rig.supervisor.boardsChanged().count == 20)
     }
 
+    /// Each hand-over of the boards, the core's start and a pairing's, says what the core then
+    /// holds, or that it said nothing: the Studio waits for it before it calls a board unheld.
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func eachHandOverOfTheBoardsSaysWhatTheCoreThenHolds() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        var handOvers = rig.supervisor.handOvers.makeAsyncIterator()
+        _ = try await rig.supervisor.call(Hello.self, Hello.Params(), timeout: .seconds(20))
+        // The core started holding what the store held: nothing.
+        let started = await handOvers.next()
+        #expect(started == .some(.some([])))
+        _ = try await pair(rig)
+        let paired = await handOvers.next()
+        #expect(paired == .some(.some(["pow/cc-app"])))
+        // A hand-over the Keychain could not list sends nothing, and says so.
+        rig.store.failListings([1])
+        await #expect(throws: MemoryKeyStore.ListingFailed.self) { try await rig.supervisor.boardsChanged() }
+        let failed = await handOvers.next()
+        #expect(failed == .some(.none))
+    }
+
     /// A Keychain item the core would refuse never stops it reading the others: one with no
     /// address, one whose host its URL parser refuses, one whose value is no machine key, and
     /// boards past the 20.

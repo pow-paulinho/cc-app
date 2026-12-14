@@ -45,12 +45,12 @@ public struct StudioState: Equatable, Sendable {
     public private(set) var core: StudioCore
     /// The board a person chose, if they chose one.
     public private(set) var selected: BoardName?
-    /// The boards the core holds a key for, as the board reader last said: nil until it has.
+    /// The boards the core holds a key for, as the board reader or the last hand-over said:
+    /// nil until one has.
     public private(set) var coreHolds: Set<BoardName>?
-    /// Boards paired since the reader last said what the core holds, each with how many
-    /// times more it must say so without them before they are called unheld.
-    private var unconfirmed: [BoardName: Int] = [:]
-    static let confirmations = 2
+    /// Boards listed since the core was last handed the boards: none is called unheld until
+    /// a hand-over is over, however long the boards.set waits, on a Keychain prompt say.
+    private var handing: Set<BoardName> = []
     /// The boards a person asked to read again, until the read the core started is over, or
     /// the core answered that it started none.
     public private(set) var asked: Set<BoardName> = []
@@ -76,14 +76,12 @@ public struct StudioState: Equatable, Sendable {
         return boards.first
     }
 
-    /// The boards with a key in use, read again from the Keychain after a pairing or an
-    /// unpairing. A board new to the list is handed to the core as it is paired, which the
-    /// reader may not have seen yet: it is not called unheld until the reader has said twice
-    /// more what the core holds.
+    /// The boards with a key in use, read from the Keychain at launch and again after a
+    /// pairing or an unpairing. A board new to the list is still to be handed to the core,
+    /// as it starts or as it is paired: it is not called unheld until that hand-over is over,
+    /// or the reader says the core holds it.
     public mutating func pair(_ boards: [BoardName]) {
-        for board in boards where !paired.contains(board) {
-            unconfirmed[board] = Self.confirmations
-        }
+        handing.formUnion(boards.filter { !paired.contains($0) })
         paired = boards.sorted()
     }
 
@@ -156,9 +154,16 @@ public struct StudioState: Equatable, Sendable {
     public mutating func coreHolds(_ boards: [String]) {
         let holds = Set(boards.compactMap { BoardName($0) })
         coreHolds = holds
-        for (board, left) in unconfirmed {
-            unconfirmed[board] = holds.contains(board) || left <= 1 ? nil : left - 1
-        }
+        handing.subtract(holds)
+    }
+
+    /// The core was handed the boards, as a core starts or after a pairing: `boards` is what
+    /// its boards.set answered it holds, or nil when it answered nothing, the Keychain not
+    /// listing the keys or the core not answering. Every board listed before it is now the
+    /// core's or not, as the answer, or failing one the reader, last said.
+    public mutating func handedOver(_ boards: [String]?) {
+        handing.removeAll()
+        if let boards { coreHolds = Set(boards.compactMap { BoardName($0) }) }
     }
 
     /// Whether nothing reads a board the Studio lists: a core runs and holds no key for it,
@@ -166,7 +171,7 @@ public struct StudioState: Equatable, Sendable {
     /// with a view is the core's, whatever the reader said of it first.
     public func isUnheld(_ board: BoardName) -> Bool {
         guard core.isRunning, views[board] == nil, let coreHolds else { return false }
-        return !coreHolds.contains(board) && unconfirmed[board] == nil
+        return !coreHolds.contains(board) && !handing.contains(board)
     }
 
     /// A person asked to read a board again: ⌘R or Retry.

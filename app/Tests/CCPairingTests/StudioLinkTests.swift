@@ -14,8 +14,12 @@ import Testing
 
     /// A link on a reader that polls `core` every 20 ms, asking again after a too_soon every
     /// 30 ms, and a model it feeds, holding `state`: a core that runs, unless given.
-    func linked(_ core: ReaderCore, state: StudioState = StudioState(core: .running(version: "0.1.0"))) -> (StudioLink, StudioModel) {
-        let link = StudioLink(reader: BoardViewPoller(core: core, interval: .milliseconds(20)), askAgainAfter: .milliseconds(30))
+    func linked(
+        _ core: ReaderCore, state: StudioState = StudioState(core: .running(version: "0.1.0")),
+        handOvers: AsyncStream<[String]?>? = nil
+    ) -> (StudioLink, StudioModel) {
+        let link = StudioLink(
+            reader: BoardViewPoller(core: core, interval: .milliseconds(20)), handOvers: handOvers, askAgainAfter: .milliseconds(30))
         let model = StudioModel(
             links: StudioLinks(base: "https://dash.commitcycle.com")!, appearance: AppearanceStore(holding: .system),
             actions: link.actions(openPage: { _ in }, showPairing: {}, setAppearance: { _ in }), state: state)
@@ -41,12 +45,20 @@ import Testing
     }
 
     @Test func theReadersViewsAndTheBoardsTheCoreHoldsReachTheModel() async throws {
-        // pow/other is listed, with a key in use the core was never handed.
+        // pow/other is listed, with a key in use the core did not take as it started.
         let core = ReaderCore(boards: ["pow/cc-app"])
-        let (link, model) = linked(core)
+        let (handOvers, handOver) = AsyncStream.makeStream(of: [String]?.self)
+        let (link, model) = linked(core, handOvers: handOvers)
         model.paired([ccApp, other])
         await link.events.opened()
-        try await until { model.state.views[ccApp] != nil && model.state.isUnheld(other) }
+        try await until { model.state.views[ccApp] != nil }
+        // Until the hand-over is over, pow/other is being handed to the core, however many
+        // rounds say the core does not hold it.
+        let asked = core.viewsAsked
+        try await until { core.viewsAsked >= asked + 5 }
+        #expect(!model.state.isUnheld(other))
+        handOver.yield(["pow/cc-app"])
+        try await until { model.state.isUnheld(other) }
         model.select(other)
         let room = try #require(model.screen.room)
         #expect(room.lastRead == "Not read yet")

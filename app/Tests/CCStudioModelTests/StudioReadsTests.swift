@@ -202,26 +202,46 @@ import Testing
         #expect(room(state).notice == nil)
     }
 
-    @Test func aBoardPairedSinceTheCoreLastSaidIsReadUntilItSaysAgain() {
-        var state = StudioState(paired: [], core: .running(version: "0.4.0"))
-        state.coreHolds([])
-        // Paired just now: the core is handed its key, and the reader has not said since.
+    @Test func aBoardListedIsTheCoresOrNotOnceTheHandOverIsOver() {
+        // At launch: the boards are handed over as the core starts, and its boards.set
+        // answered that it holds none, as when the Keychain would not give the key.
+        var state = StudioState(core: .running(version: "0.4.0"))
         state.pair([ccApp])
         #expect(!state.isUnheld(ccApp))
-        #expect(room(state).loading?.isBusy == true)
-        // The reader's next round may have asked before the core was handed the key.
-        state.coreHolds([])
-        #expect(!state.isUnheld(ccApp))
-        // The round after it says the core does not hold it after all.
-        state.coreHolds([])
+        state.handedOver([])
         #expect(state.isUnheld(ccApp))
-        // A board the reader names is confirmed at once.
+        // Paired after it: being handed over, then the core's, as its answer said.
         let commitcycle = BoardName(tenant: "pow", repo: "commitcycle")!
         state.pair([ccApp, commitcycle])
-        state.coreHolds(["pow/commitcycle"])
-        #expect(!state.isUnheld(commitcycle))
         state.coreHolds([])
-        #expect(state.isUnheld(commitcycle))
+        #expect(!state.isUnheld(commitcycle))
+        state.handedOver(["pow/commitcycle"])
+        #expect(!state.isUnheld(commitcycle))
+        #expect(state.isUnheld(ccApp))
+        // A boards.set that answered nothing: what the reader last said decides.
+        let other = BoardName(tenant: "pow", repo: "other")!
+        state.pair([ccApp, commitcycle, other])
+        state.handedOver(nil)
+        #expect(state.isUnheld(other))
+        #expect(!state.isUnheld(commitcycle))
+        // A board the reader names is the core's at once, and unheld once it says otherwise.
+        let fourth = BoardName(tenant: "pow", repo: "fourth")!
+        state.pair([ccApp, commitcycle, other, fourth])
+        state.coreHolds(["pow/commitcycle", "pow/fourth"])
+        #expect(!state.isUnheld(fourth))
+        state.coreHolds(["pow/commitcycle"])
+        #expect(state.isUnheld(fourth))
+    }
+
+    @Test func aBoardBeingPairedIsNotCalledUnheldHoweverManyRoundsGoBy() {
+        var state = StudioState(paired: [], core: .running(version: "0.4.0"))
+        state.coreHolds([])
+        // Paired just now: its key is in the Keychain, and the boards.set that hands it to
+        // the core can wait on a Keychain prompt while the reader's rounds go by.
+        state.pair([ccApp])
+        for _ in 1...10 { state.coreHolds([]) }
+        #expect(!state.isUnheld(ccApp))
+        #expect(room(state).loading?.isBusy == true)
     }
 
     @Test func aBoardWithAViewOrACoreNotRunningIsNeverCalledUnheld() {

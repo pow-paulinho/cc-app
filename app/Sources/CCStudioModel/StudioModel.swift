@@ -102,6 +102,12 @@ public final class StudioModel: StudioViewModel {
         state.coreHolds(boards)
     }
 
+    /// The core was handed the boards: what it answered it holds, or nil when it answered
+    /// nothing.
+    public func handedOver(_ boards: [String]?) {
+        state.handedOver(boards)
+    }
+
     /// A person asked to read a board again, and the core is being asked.
     public func asked(_ board: BoardName) {
         state.ask(board)
