@@ -349,27 +349,17 @@ struct OnboardingFooterBar: View {
                 }
                 if let label = footer.back {
                     Button(copy[label]) { back() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .buttonStyle(.cc(.outline))
                 }
-                nextButton
-                    .controlSize(.large)
+                // The design system's primary while it is the window's one primary button,
+                // its outline while the pairing view's own primary is.
+                Button(copy[footer.next]) { next() }
+                    .buttonStyle(.cc(footer.nextIsPrimary ? .primary : .outline))
                     .disabled(!footer.nextEnabled)
                     .accessibilityHint(footer.reason.map { copy[$0] } ?? "")
             }
             .padding(.horizontal, CCSpace.space8)
             .padding(.vertical, CCSpace.space4)
-        }
-    }
-
-    @ViewBuilder private var nextButton: some View {
-        if footer.nextIsPrimary {
-            Button(copy[footer.next]) { next() }
-                .buttonStyle(.borderedProminent)
-                .tint(CCColor.primary)
-        } else {
-            Button(copy[footer.next]) { next() }
-                .buttonStyle(.bordered)
         }
     }
 }
