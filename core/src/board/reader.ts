@@ -16,8 +16,10 @@
 // every retry the client was waiting to send. The same happens to one board when
 // boards.set drops it or changes its key. While no window shows boards, nothing is read,
 // unless the app asked the reader to follow (reader.follow), as the menu needs: then,
-// after a full read, the reader follows each board's events feed (feed.ts), reads again
-// only what the board's own events name, and reads every task again every 15 minutes.
+// after a full read, the reader follows each board's events feed (feed.ts) from two
+// positions, a head a minute behind the board's clock and a trail 15 minutes behind it,
+// reads again only what the board's own events name, and reads every task again every
+// 15 minutes.
 
 import { abortError, type Runtime } from "../runtime/index.ts";
 import type { REFRESH_OUTCOMES } from "../protocol/messages.ts";
@@ -26,6 +28,7 @@ import type { Registry } from "./registry.ts";
 import {
   boardTime,
   canonical,
+  type FeedRow,
   feedFrom,
   feedPath,
   followable,
@@ -77,13 +80,30 @@ export const READER = {
    * 60 seconds, so the menu is never more than a refresh behind the board.
    */
   feedEveryMs: 30_000,
-  /** Pages of the feed one refresh reads at most: 5,000 rows. */
-  feedPages: 5,
   /**
-   * The cursor stays this far behind the board's clock, so an event the board was still
-   * writing as the feed was read, dated when its act began, is read at the next refresh.
+   * Pages of the feed the head reads in one refresh at most: 4,000 rows, eight times what
+   * 1,000 rows a minute brings in 30 seconds, so a backlog is caught up within minutes. With
+   * the trail's page, a refresh reads at most 5 pages: three refreshes can share a minute
+   * when one's reads are retried, and with a full read that is 17, so the reader waits for
+   * its own limit only when what the board's events name, or retries, take the room.
+   */
+  feedPages: 4,
+  /**
+   * The head stays this far behind the board's clock, so an event the board dated when its
+   * act began, and wrote within this of that, is read at the next refresh. The board's own
+   * writes can land later than this: its scheduled work and its queue consumer date what
+   * they write when the run starts (pow/commitcycle apps/api/src/autopilot.ts pauseExpired,
+   * worker.ts), up to about 15 minutes before it lands. The trail reads those.
    */
   feedMarginMs: 60_000,
+  /**
+   * The trail: a second position in the same feed, this far behind the board's clock. An
+   * event the board wrote up to this long after the time it carries is read by the trail,
+   * at its pace; anything later only by the safety net, in the counts.
+   */
+  trailMs: 15 * 60_000,
+  /** Pages of the feed the trail reads in one refresh at most: 1,000 rows, twice what a 30-second refresh of 1,000 rows a minute brings. */
+  trailPages: 1,
   /** Following: every task is read again this often, as intake and a patch write no event. */
   safetyNetMs: 15 * 60_000,
 } as const;
@@ -131,18 +151,29 @@ type BoardRead = {
   /** When the last refresh from the events feed started, on the monotonic clock. */
   walkAt?: number;
   /**
-   * The events feed's cursor: the `since` of the next refresh, a time the board wrote,
-   * exactly as it wrote it. Undefined until a full read set it, or when the full read found
-   * no time to start from: the feed is then read from its first row.
+   * The events feed's cursor, its head: the `since` of the next refresh, in the board's own
+   * form. A full read sets it to the board's clock less a minute; a refresh moves it to a
+   * row's `t`, exactly as the board wrote it. Undefined while nothing has said what the
+   * board's clock reads: the feed is then read from its first row.
    */
-  cursor?: string;
-  /** The board-written rows acted on, from the cursor on, each with its `t`: a row read again is dropped. */
+  head?: string;
+  /** The trail: the `since` of the refresh's look back, 15 minutes behind the board's clock. */
+  trail?: string;
+  /**
+   * The board-written rows acted on, each with its `t`, kept from the earlier of the head
+   * and the trail on: a row read again by either is dropped. No other row is kept.
+   */
   seen: Map<string, string>;
   /**
    * The board's clock less the monotonic clock, at the most: a time the board wrote, or its
    * Date header, is never later than the board's clock when the answer arrived.
    */
   offset?: number;
+  /**
+   * Whether an answer of the board has carried its Date header. Until one has, only the
+   * board's own rows move the head and the trail: a machine's row may be dated anywhere.
+   */
+  dated: boolean;
   /** Bumped whenever anything the view shows changes. */
   version: number;
   memo?: { key: string; view: BoardView; revision: string };
@@ -334,6 +365,7 @@ export class Reader {
       grantTimes: [],
       fullFailed: false,
       seen: new Map(),
+      dated: false,
       version: 0,
       wake: null,
     };
@@ -492,7 +524,11 @@ export class Reader {
     return result;
   }
 
-  /** Reads a list, or records why it could not, as the board's status. Null when it could not. */
+  /**
+   * Reads a list, or records why it could not, as the board's status. With `hold`, an
+   * answer that worked is not recorded: it comes back as `answer`, for the caller to record
+   * once every read it owes has worked.
+   */
   private async list<T>(
     id: string,
     credential: BoardCredential,
@@ -500,22 +536,22 @@ export class Reader {
     parse: (body: unknown) => T | null,
     meter: Meter,
     signal: AbortSignal,
-    options: { route?: string; missing?: T } = {},
-  ): Promise<{ list: T; date?: number; at: number } | { failed: string }> {
+    options: { route?: string; missing?: T; hold?: boolean } = {},
+  ): Promise<{ list: T; date?: number; at: number; answer: GetResult } | { failed: string }> {
     const result = await this.get(id, credential, path, signal, meter);
     const at = this.runtime.monotonic();
     const route = options.route ?? path.split("?")[0] ?? path;
     let recorded: GetResult = result;
     if (result.kind === "not_found" && options.missing !== undefined) {
       // The board has no such thing, which is an answer: a task it does not know.
-      this.registry.record(id, result, credential);
-      return { list: options.missing, at };
+      if (!options.hold) this.registry.record(id, result, credential);
+      return { list: options.missing, at, answer: result };
     }
     if (result.kind === "ok") {
       const list = result.http >= 200 && result.http < 300 ? parse(result.body) : null;
       if (list) {
-        this.registry.record(id, result, credential);
-        return { list, date: result.date, at };
+        if (!options.hold) this.registry.record(id, result, credential);
+        return { list, date: result.date, at, answer: result };
       }
       recorded = { kind: "rejected", http: result.http, message: `${id} answered ${route} in a shape this app cannot read.` };
     } else if (result.kind === "not_found") {
@@ -553,13 +589,14 @@ export class Reader {
         return;
       }
       tasks = taskList.list.length;
-      // The board's clock: its Date header, and the times it wrote on its tasks and requests.
-      if (taskList.date !== undefined) this.observe(state, taskList.date, taskList.at);
-      const written = [
-        ...taskList.list.map((task) => task.updatedRaw),
-        ...requestList.list.map((request) => request.createdRaw ?? ""),
-      ].filter(canonical);
-      for (const t of written) this.observe(state, Date.parse(t), requestList.at);
+      // The board's clock: its Date header, and the times it wrote on its tasks and requests,
+      // each as of the answer that brought it.
+      this.dateHeader(state, taskList.date, taskList.at);
+      this.dateHeader(state, requestList.date, requestList.at);
+      for (const task of taskList.list) if (canonical(task.updatedRaw)) this.observe(state, Date.parse(task.updatedRaw), taskList.at);
+      for (const request of requestList.list) {
+        if (request.createdRaw !== undefined && canonical(request.createdRaw)) this.observe(state, Date.parse(request.createdRaw), requestList.at);
+      }
       state.tasks = taskList.list;
       state.inProgress = shownInProgress(taskList.list, Number.POSITIVE_INFINITY);
       state.requests = requestList.list;
@@ -604,11 +641,16 @@ export class Reader {
         state.version += 1;
       }
       state.lastOkAt = this.runtime.now();
-      // The feed takes over from this read: from the newest time it found that the board's
-      // clock puts a minute in the past, and a refresh 30 seconds after it started.
+      // The feed takes over from this read, a refresh 30 seconds after it started. The tasks
+      // answer holds everything the board wrote before it: the head starts a minute before
+      // the board's clock as of that answer, the trail 15 minutes before it, and neither goes
+      // back. Only the trail reads again what the board wrote before them, for an event the
+      // board dated earlier and wrote after this read.
       state.fullOkAt = start;
       state.walkAt = start;
-      this.moveCursor(state, written, this.threshold(state, requestList.at));
+      state.head = later(state.head, this.threshold(state, taskList.at, READER.feedMarginMs));
+      state.trail = later(state.trail, this.threshold(state, taskList.at, READER.trailMs));
+      this.prune(state);
     } catch (error) {
       outcome = signal.aborted ? "aborted" : "failed";
       if (!signal.aborted) throw error;
@@ -636,40 +678,54 @@ export class Reader {
     if (state.offset === undefined || offset > state.offset) state.offset = offset;
   }
 
+  /** An answer's Date header, when it had one: the board's clock, to the second. */
+  private dateHeader(state: BoardRead, date: number | undefined, at: number): void {
+    if (date === undefined) return;
+    state.dated = true;
+    this.observe(state, date, at);
+  }
+
   /**
-   * The latest time the cursor may move to, as the board writes a time: a minute before the
-   * least the board's clock can read at `at`. Undefined while nothing has said what the
+   * The latest time a position may move to, as the board writes a time: `behindMs` before
+   * the least the board's clock can read at `at`. Undefined while nothing has said what the
    * board's clock reads.
    */
-  private threshold(state: BoardRead, at: number): string | undefined {
-    return state.offset === undefined ? undefined : boardTime(at + state.offset - READER.feedMarginMs);
+  private threshold(state: BoardRead, at: number, behindMs: number): string | undefined {
+    return state.offset === undefined ? undefined : boardTime(at + state.offset - behindMs);
   }
 
   /**
-   * Moves the cursor to the latest of `times` (each exactly as the board wrote it) that is
-   * in the board's own form and not after `threshold`, if that is later than the cursor.
-   * Rows read before the new cursor are forgotten: no read from it can return them.
+   * Where a position moves to from `from` after reading `rows`: the latest of their times
+   * that is in the board's own form and not after `threshold`, exactly as the board wrote
+   * it, if that is later. Until an answer has carried the Date header, only the board's own
+   * rows count: a machine's row may be dated anywhere.
    */
-  private moveCursor(state: BoardRead, times: readonly string[], threshold: string | undefined): void {
-    if (threshold === undefined) {
-      // Nothing says what the board's clock reads: a cursor is set once, from the newest time
-      // the board wrote, and moves no further.
-      if (state.cursor !== undefined) return;
-      const newest = times.filter(canonical).reduce<string | undefined>((a, b) => (a === undefined || b > a ? b : a), undefined);
-      if (newest !== undefined) state.cursor = newest;
-      return;
+  private furthest(state: BoardRead, rows: readonly FeedRow[], threshold: string | undefined, from: string | undefined): string | undefined {
+    if (threshold === undefined) return from;
+    let best = from;
+    for (const row of rows) {
+      if (!canonical(row.t) || row.t > threshold) continue;
+      if (!state.dated && row.board === undefined) continue;
+      if (best === undefined || row.t > best) best = row.t;
     }
-    let best = state.cursor;
-    for (const t of times) if (canonical(t) && t <= threshold && (best === undefined || t > best)) best = t;
-    if (best === state.cursor || best === undefined) return;
-    state.cursor = best;
-    for (const [key, t] of state.seen) if (t < best) state.seen.delete(key);
+    return best;
+  }
+
+  /** Forgets the board's rows before both positions: no read from either can return them. */
+  private prune(state: BoardRead): void {
+    if (state.head === undefined) return;
+    const floor = state.trail !== undefined && state.trail < state.head ? state.trail : state.head;
+    for (const [key, t] of state.seen) if (t < floor) state.seen.delete(key);
   }
 
   /**
-   * One refresh from the events feed: the pages from the cursor, then what the new
+   * One refresh from the events feed: the head's pages, the trail's page, then what the new
    * board-written events name, each read once: the tasks, the pending list after a request
    * was made or decided, and the grant of a task the gate passed or an approval widened.
+   * The rows it found and where the head and the trail moved are kept only once every one
+   * of those reads has worked, and only then does the board's status say so: a refresh
+   * that fails or is aborted part-way leaves them as they were, and the next reads the same
+   * rows again.
    */
   private async feedRead(id: string, state: BoardRead, credential: BoardCredential, signal: AbortSignal): Promise<void> {
     const meter: Meter = { bytes: 0 };
@@ -677,79 +733,129 @@ export class Reader {
     let outcome = "ok";
     let pages = 0;
     const found = { events: 0, tasks: new Set<string>(), requests: false, grants: new Set<string>() };
+    /** The board-written rows this refresh found that no earlier one acted on. */
+    const fresh = new Map<string, string>();
+    /** The last answer that worked, recorded once nothing is owed. */
+    let answer: GetResult | undefined;
+    const take = (rows: readonly FeedRow[]) => {
+      for (const row of rows) {
+        // A row read before, the one the inclusive since repeats among them, is dropped.
+        if (row.key === undefined || row.board === undefined) continue;
+        if (state.seen.has(row.key) || fresh.has(row.key)) continue;
+        fresh.set(row.key, row.t);
+        found.events += 1;
+        if (row.task) found.tasks.add(row.task);
+        if (REQUEST_EVENTS.has(row.board)) found.requests = true;
+        if (row.task && GRANT_EVENTS.has(row.board)) found.grants.add(row.task);
+      }
+    };
+    /** One page of the feed from `since`: the board's clock observed, its new rows taken. */
+    const page = async (since: string | undefined) => {
+      const read = await this.list(id, credential, feedPath(since), feedFrom, meter, signal, { route: "events", hold: true });
+      pages += 1;
+      if ("failed" in read) return read;
+      answer = read.answer;
+      this.dateHeader(state, read.date, read.at);
+      for (const row of read.list.rows) if (row.board && canonical(row.t)) this.observe(state, Date.parse(row.t), read.at);
+      take(read.list.rows);
+      return { ...read.list, date: read.date, at: read.at };
+    };
     try {
       await this.headroom(id, signal);
       started = this.runtime.monotonic();
       state.walkAt = started;
-      let since = state.cursor;
-      let threshold: string | undefined;
-      const times: string[] = [];
+
+      // The head: from its since to the board's present, four pages at most.
+      let head = state.head;
+      let since = state.head;
+      let headThreshold: string | undefined;
       let present = false;
-      while (pages < READER.feedPages) {
-        const page = await this.list(id, credential, feedPath(since), feedFrom, meter, signal, { route: "events" });
-        pages += 1;
-        if ("failed" in page) {
-          outcome = page.failed;
-          state.healthy = false;
+      for (let read = 0; read < READER.feedPages; read++) {
+        const got = await page(since);
+        if ("failed" in got) {
+          outcome = got.failed;
           return;
         }
-        if (page.date !== undefined) this.observe(state, page.date, page.at);
-        for (const row of page.list.rows) if (row.board && canonical(row.t)) this.observe(state, Date.parse(row.t), page.at);
-        threshold ??= this.threshold(state, page.at);
-        for (const row of page.list.rows) {
-          times.push(row.t);
-          // A row read before, the one the inclusive since repeats among them, is dropped.
-          if (row.key === undefined || row.board === undefined || state.seen.has(row.key)) continue;
-          state.seen.set(row.key, row.t);
-          found.events += 1;
-          if (row.task) found.tasks.add(row.task);
-          if (REQUEST_EVENTS.has(row.board)) found.requests = true;
-          if (row.task && GRANT_EVENTS.has(row.board)) found.grants.add(row.task);
-        }
-        const next = page.list.nextSince;
+        headThreshold ??= this.threshold(state, got.at, READER.feedMarginMs);
+        head = this.furthest(state, got.rows, headThreshold, head);
+        const next = got.nextSince;
         if (next === undefined) {
           present = true;
           break;
         }
         // What follows is dated after the board's clock: machines' rows, dated ahead, which
         // no event the board has written yet can sit among.
-        if (page.date !== undefined && next > boardTime(page.date + 1_000)) {
+        if (got.date !== undefined && next > boardTime(got.date + 1_000)) {
           present = true;
           break;
         }
         // A page of rows that all share one time cannot be followed, nor a time the board
-        // would refuse: the cursor stays, and the safety net reads every task in time.
+        // would refuse: the head stays, and the safety net reads every task in time.
         if (next === since || !followable(next)) break;
         since = next;
       }
-      this.moveCursor(state, times, threshold);
+
+      // The trail: one page from its since, for an event the board dated before the head
+      // and wrote after the head passed it.
+      let trail = state.trail;
+      if (state.trail !== undefined) {
+        let trailSince = state.trail;
+        let trailThreshold: string | undefined;
+        for (let read = 0; read < READER.trailPages; read++) {
+          const got = await page(trailSince);
+          if ("failed" in got) {
+            outcome = got.failed;
+            return;
+          }
+          trailThreshold ??= this.threshold(state, got.at, READER.trailMs);
+          trail = this.furthest(state, got.rows, trailThreshold, trail);
+          const next = got.nextSince;
+          if (next === undefined || trailThreshold === undefined || next > trailThreshold) break;
+          if (next === trailSince || !followable(next)) break;
+          trailSince = next;
+        }
+      }
 
       for (const task of found.tasks) {
         const read = await this.list(id, credential, `tasks/${task}`, (body) => taskFrom(body, task), meter, signal, {
           route: "tasks/<id>",
           missing: null,
+          hold: true,
         });
         if ("failed" in read) {
           outcome = read.failed;
-          state.healthy = false;
           return;
         }
+        answer = read.answer;
         this.replaceTask(state, task, read.list);
       }
       if (found.requests) {
-        const requests = await this.list(id, credential, "access-requests?state=pending", requestsFrom, meter, signal);
+        const requests = await this.list(id, credential, "access-requests?state=pending", requestsFrom, meter, signal, { hold: true });
         if ("failed" in requests) {
           outcome = requests.failed;
-          state.healthy = false;
           return;
         }
+        answer = requests.answer;
         state.requests = requests.list;
         state.version += 1;
       }
       for (const task of found.grants) {
         const facts = state.inProgress.find((candidate) => candidate.id === task);
-        if (facts?.plain) await this.grantRead(id, state, credential, facts, signal);
+        if (!facts?.plain) continue;
+        const read = await this.grantRead(id, state, credential, facts, signal, true);
+        if (read.kind !== "ok" && read.kind !== "not_found") {
+          outcome = read.kind;
+          return;
+        }
+        answer = read;
       }
+
+      // Every read the new rows called for worked: they are acted on, and both positions move.
+      for (const [key, t] of fresh) state.seen.set(key, t);
+      state.head = head;
+      state.trail = trail;
+      this.prune(state);
+      if (answer) this.registry.record(id, answer, credential);
       if (present) {
         // The view is as current as a full read would make it.
         state.lastOkAt = this.runtime.now();
@@ -759,6 +865,7 @@ export class Reader {
       outcome = signal.aborted ? "aborted" : "failed";
       if (!signal.aborted) throw error;
     } finally {
+      if (outcome !== "ok" && outcome !== "aborted") state.healthy = false;
       if (started !== undefined && outcome !== "aborted" && (found.events > 0 || outcome !== "ok")) {
         const ms = Math.round(this.runtime.monotonic() - started);
         // The board and how much: never what was read.
@@ -782,13 +889,18 @@ export class Reader {
     state.version += 1;
   }
 
+  /**
+   * Reads a task's grant. With `hold`, an answer that worked is not recorded as the board's
+   * status but handed back, for the caller to record once every read it owes has worked.
+   */
   private async grantRead(
     id: string,
     state: BoardRead,
     credential: BoardCredential,
     task: TaskFacts,
     signal: AbortSignal,
-  ): Promise<void> {
+    hold = false,
+  ): Promise<GetResult | { kind: "aborted" }> {
     try {
       await this.headroom(id, signal);
       const sentAt = this.runtime.monotonic();
@@ -798,12 +910,12 @@ export class Reader {
       // A task the board does not know holds no grant.
       const grant = result.kind === "not_found" ? null : result.kind === "ok" ? grantFrom(result.body) : undefined;
       if (grant !== undefined) {
-        this.registry.record(id, result, credential);
+        if (!hold) this.registry.record(id, result, credential);
         // The board's expiry, a time since the epoch, as a time on the monotonic clock.
         const expiresAt = grant?.expires === undefined ? undefined : sentAt + (grant.expires - sentWall);
         state.grants.set(task.id, { readAt: sentAt, expiresAt, updatedRaw: task.updatedRaw, grant });
         state.version += 1;
-        return;
+        return result;
       }
       const recorded: GetResult =
         result.kind === "ok"
@@ -813,11 +925,19 @@ export class Reader {
       // Grants wait for the next full read that works.
       if (recorded.kind !== "over_budget") state.healthy = false;
       state.version += 1;
+      return recorded;
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted) return { kind: "aborted" };
       throw error;
     }
   }
+}
+
+/** The later of two times in the board's own form; either when the other is undefined. */
+function later(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return b > a ? b : a;
 }
 
 /** When a task's grant is due to be read: never read, the task changed, the grant expired, or ten minutes on. */

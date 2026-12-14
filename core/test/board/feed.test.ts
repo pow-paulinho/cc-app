@@ -53,6 +53,20 @@ function setup(options: { dateHeader?: boolean } = {}) {
       return new Response(answer.body, { status: answer.status, headers });
     };
   }
+  // What the board answered, and when: a read counts as made only once it worked.
+  const answered: { at: number; path: string; status: number }[] = [];
+  // While `down` is set, the board's routes answer 503, as a board that cannot be reached.
+  const outage = { down: false };
+  const handle = stub.handle;
+  stub.handle = async (request) => {
+    const url = new URL(request.url);
+    const answer =
+      outage.down && url.pathname.startsWith(PREFIX)
+        ? new Response(JSON.stringify({ error: "down" }), { status: 503, headers: { "content-type": "application/json" } })
+        : await handle(request);
+    answered.push({ at: clock.now, path: url.pathname + url.search, status: answer.status });
+    return answer;
+  };
   const { runtime, sent, logged, hold } = testRuntime(clock, stub);
   const client = new BoardClient(runtime);
   const registry = new Registry(client, runtime);
@@ -77,7 +91,7 @@ function setup(options: { dateHeader?: boolean } = {}) {
   const sinces = () => feeds().map((request) => new URL(`http://x${request.path}`).searchParams.get("since"));
   const at = (offsetMs: number) => new Date(clock.now + offsetMs).toISOString();
   const facts = stub.facts();
-  return { stub, facts, clock, sent, logged, hold, registry, reader, core, call, pair, view, reads, feeds, sinces, at };
+  return { stub, facts, clock, sent, answered, outage, logged, hold, client, registry, reader, core, call, pair, view, reads, feeds, sinces, at };
 }
 type Setup = ReturnType<typeof setup>;
 
@@ -99,6 +113,7 @@ function board(t: Setup) {
   return {
     write,
     task,
+    move,
     gatePassed: (id: string, flightMs = 0) => move(id, "In Progress", "gate_passed", flightMs),
     handIn: (id: string, flightMs = 0) => move(id, "In Review", "transition", flightMs),
     close: (id: string, flightMs = 0) => move(id, "Done", "close", flightMs),
@@ -380,6 +395,243 @@ describe("the feed's cursor", () => {
   });
 });
 
+/** `minutes` of hook log already mirrored before now, 1,000 rows a minute, oldest first. */
+function history(t: Setup, minutes: number) {
+  const start = t.clock.now - minutes * MINUTE;
+  for (let i = 0; i < minutes * 1_000; i++) {
+    t.facts.events.push(
+      stubEvent({ task_id: `CC-${1 + (i % 300)}`, t: new Date(start + i * 60).toISOString(), type: "mutation", tool: "Edit", path: `src/old-${i % 500}.ts`, actor: "agent" }),
+    );
+  }
+}
+
+/**
+ * Where each refresh after `from`, up to `to`, read from: the head's since, then the
+ * trail's. A refresh's reads go at one time on the test's clock, the board answering at once.
+ */
+function refreshSinces(t: Setup, from: number, to: number): (string | null)[] {
+  return refreshes(t)
+    .filter((refresh) => refresh.at > from && refresh.at <= to)
+    .flatMap((refresh) => (refresh.sinces.length > 1 ? [refresh.sinces[0]!, refresh.sinces.at(-1)!] : refresh.sinces));
+}
+
+/** Each refresh's reads of the feed, by when they went: the head's pages, then the trail's. */
+function refreshes(t: Setup): { at: number; sinces: (string | null)[] }[] {
+  const found: { at: number; sinces: (string | null)[] }[] = [];
+  for (const request of t.feeds()) {
+    const since = new URL(`http://x${request.path}`).searchParams.get("since");
+    const last = found.at(-1);
+    if (last && last.at === request.at) last.sinces.push(since);
+    else found.push({ at: request.at, sinces: [since] });
+  }
+  return found;
+}
+
+describe("a refresh that fails or stops part-way", () => {
+  test("a read the board's events call for that fails keeps neither the rows nor where the head and the trail moved: the next refresh reads them again", async () => {
+    const t = setup();
+    smallBoard(t);
+    const act = board(t);
+    const t0 = t.clock.now;
+    // A machine's rows that the head and the trail would each move to at the second refresh, not the first.
+    t.facts.events.push(stubEvent({ task_id: "CC-4", t: t.at(-20_000), type: "mutation", path: "head.ts" }));
+    t.facts.events.push(stubEvent({ task_id: "CC-4", t: t.at(-14 * MINUTE - 10_000), type: "mutation", path: "trail.ts" }));
+    await following(t);
+    await t.clock.advance(READER.feedEveryMs);
+    const good = await t.view();
+    expect(good.status).toBe("ok");
+    expect(refreshSinces(t, t0, t.clock.now)).toEqual([new Date(t0 - MINUTE).toISOString(), new Date(t0 - 15 * MINUTE).toISOString()]);
+
+    // CC-1 is handed in; its read answers 503 three times, which is the whole of one GET.
+    act.handIn("CC-1");
+    for (let i = 0; i < 3; i++) t.stub.next(`${PREFIX}tasks/CC-1`, { status: 503, body: { error: "down" } });
+    const failedAt = t.clock.now;
+    await t.clock.advance(READER.feedEveryMs + 2_000);
+    const failed = refreshSinces(t, failedAt, t.clock.now);
+    expect(failed).toEqual([new Date(t0 - MINUTE).toISOString(), new Date(t0 - 15 * MINUTE).toISOString()]);
+    const down = await t.view();
+    expect(down.status).toBe("unreachable");
+    expect(down.counts?.in_review).toBe(1);
+    expect(down.last_ok_at).toBe(good.last_ok_at!);
+
+    // The next refresh reads from the same places, and finds CC-1's event again. While its
+    // read is owed, the status does not say the board is current.
+    const release = t.hold(`${PREFIX}tasks/CC-1`);
+    const nextAt = t.clock.now;
+    await t.clock.advance(READER.feedEveryMs - 2_000);
+    expect(refreshSinces(t, nextAt, t.clock.now)).toEqual(failed);
+    const owed = await t.view();
+    expect(owed.status).toBe("unreachable");
+    expect(owed.counts?.in_review).toBe(1);
+    await release();
+    const back = await t.view();
+    expect(back.status).toBe("ok");
+    expect(back.counts?.in_review).toBe(2);
+    expect(Date.parse(back.last_ok_at!)).toBeGreaterThan(Date.parse(good.last_ok_at!));
+    // Only now do the head and the trail move on, and CC-1 is not read again.
+    const movedAt = t.clock.now;
+    await t.clock.advance(READER.feedEveryMs);
+    const handedIn = t.facts.events.find((event) => event.task_id === "CC-1")!.t;
+    expect(refreshSinces(t, movedAt, t.clock.now)).toEqual([handedIn, new Date(t0 - 14 * MINUTE - 10_000).toISOString()]);
+    await t.clock.advance(2 * READER.feedEveryMs);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-1`)).toHaveLength(4);
+  });
+
+  test("a refresh stopped part-way, by following stopping or a new key, keeps nothing either: the next reads the same rows again", async () => {
+    const t = setup();
+    smallBoard(t);
+    const act = board(t);
+    const t0 = t.clock.now;
+    t.facts.events.push(stubEvent({ task_id: "CC-4", t: t.at(-20_000), type: "mutation", path: "head.ts" }));
+    t.facts.events.push(stubEvent({ task_id: "CC-4", t: t.at(-14 * MINUTE - 10_000), type: "mutation", path: "trail.ts" }));
+    await following(t);
+    await t.clock.advance(READER.feedEveryMs);
+    let reviewed = 1;
+    for (const [task, stop] of [
+      ["CC-1", "follow"],
+      ["CC-2", "key"],
+    ] as const) {
+      act.handIn(task);
+      const release = t.hold(`${PREFIX}tasks/${task}`);
+      const from = t.clock.now;
+      await t.clock.advance(READER.feedEveryMs);
+      const stopped = refreshSinces(t, from, t.clock.now);
+      if (task === "CC-1") expect(stopped).toEqual([new Date(t0 - MINUTE).toISOString(), new Date(t0 - 15 * MINUTE).toISOString()]);
+      if (stop === "follow") {
+        await t.call("reader.follow", { follow: false });
+        await t.call("reader.follow", { follow: true });
+      } else {
+        // A new key for the same board: its loop starts again, with what was read of it.
+        const key = "ccm_feedfedcba9876543210";
+        t.stub.machines.push({ key, tenant: "pow", repo: "cc-app", label: "This Mac", revoked: false });
+        await t.pair(key);
+      }
+      await release();
+      expect((await t.view()).counts?.in_review).toBe(reviewed);
+      const again = t.clock.now;
+      await t.clock.advance(READER.feedEveryMs);
+      expect(refreshSinces(t, again, t.clock.now)).toEqual(stopped);
+      expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/${task}` && r.at > again)).toHaveLength(1);
+      reviewed += 1;
+      expect((await t.view()).counts?.in_review).toBe(reviewed);
+    }
+  });
+});
+
+describe("what the board writes late", () => {
+  test("the board's own writes, dated 90 seconds and 10 minutes before they land, are read by the trail before the safety net", async () => {
+    const t = setup();
+    smallBoard(t);
+    const act = board(t);
+    const random = seeded(5);
+    // Twenty minutes of the hook log already mirrored, and 1,000 rows a minute from now on:
+    // the trail moves through it a page a refresh.
+    history(t, 20);
+    await following(t);
+    const full = t.clock.now;
+    await t.clock.advance(READER.feedEveryMs);
+    // The board's janitor pauses CC-1 and its queue consumer CC-2, each dating the move when
+    // its run began (autopilot.ts pauseExpired, worker.ts): the head has passed both times.
+    act.move("CC-1", "Todo", "transition", 90_000);
+    act.move("CC-2", "Todo", "transition", 10 * MINUTE);
+    const landed = t.clock.now;
+    const read = (task: string) => t.answered.find((a) => a.path === `${PREFIX}tasks/${task}` && a.at > landed && a.status === 200);
+    for (let step = 0; step * 10_000 < READER.safetyNetMs - (landed - full) - 10_000; step++) {
+      mirror(t, step % 6 === 5 ? 165 : 167, random);
+      await t.clock.advance(10_000);
+    }
+    // Both read, one at a time, before the safety net reads every task again.
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks`)).toHaveLength(1);
+    expect(read("CC-2")).toBeDefined();
+    expect(read("CC-1")).toBeDefined();
+    // The ten-minute one first: the trail reaches its time sooner.
+    expect(read("CC-2")!.at).toBeLessThan(read("CC-1")!.at);
+    const view = await t.view();
+    expect(view.counts?.in_progress).toBe(0);
+    expect(view.counts).toEqual(countsOf(t.facts));
+    // Each refresh read from a minute behind the board's clock and from 15 minutes behind it.
+    for (const refresh of refreshes(t)) {
+      expect(Date.parse(refresh.sinces[0]!)).toBeLessThanOrEqual(refresh.at - READER.feedMarginMs);
+      expect(Date.parse(refresh.sinces.at(-1)!)).toBeLessThanOrEqual(refresh.at - READER.trailMs);
+    }
+  });
+
+  test("after a quiet stretch, the head starts at the board's clock and the trail 15 minutes before it: no backlog to page through", async () => {
+    const t = setup();
+    for (let i = 1; i <= 300; i++) {
+      const state = i <= 40 ? "In Progress" : i <= 100 ? "In Review" : "Todo";
+      t.facts.tasks.push(stubTask(BOARD, { id: `CC-${i}`, title: `Task ${i}`, state, created_at: t.at(-1e8 - i), updated_at: t.at(-61 * MINUTE - i * 1_000) }));
+    }
+    // An hour of the hook log behind the newest task: 60,000 rows.
+    history(t, 60);
+    const act = board(t);
+    const random = seeded(9);
+    await following(t);
+    const start = t.clock.now;
+    const flood = async (ms: number) => {
+      for (let step = 0; step * 10_000 < ms; step++) {
+        mirror(t, 167, random);
+        await t.clock.advance(10_000);
+      }
+    };
+    await flood(2 * MINUTE);
+    act.close("CC-50");
+    const landed = t.clock.now;
+    await flood(5 * MINUTE);
+    // The first refresh read from a minute and from 15 minutes before the full read.
+    expect(refreshSinces(t, start, start + READER.feedEveryMs)).toEqual([new Date(start - MINUTE).toISOString(), new Date(start - 15 * MINUTE).toISOString()]);
+    // The close is read at the next refresh.
+    const read = t.answered.find((a) => a.path === `${PREFIX}tasks/CC-50` && a.at > landed && a.status === 200);
+    expect(read!.at - landed).toBeLessThanOrEqual(READER.feedEveryMs);
+    expect((await t.view()).counts).toEqual(countsOf(t.facts));
+    // No backlog: two pages of the head and one of the trail a refresh, and the full read.
+    expect(mostInAMinute(t.reads().filter((r) => r.at >= start).map((r) => r.at))).toBeLessThanOrEqual(8);
+  });
+
+  test("the full read's clock is the tasks answer's: a pending list that waits does not move the head past an event dated before it", async () => {
+    const t = setup();
+    smallBoard(t);
+    const act = board(t);
+    await t.pair();
+    const credential = t.registry.credential(BOARD)!;
+    // Eighteen requests to this board in this second: the pending list must wait for room.
+    for (let i = 0; i < 18; i++) await t.client.get(credential, "mode", new AbortController().signal, {});
+    await t.clock.advance(2_000);
+    const tasksAt = t.clock.now;
+    await t.call("reader.follow", { follow: true });
+    await t.clock.advance(1_000);
+    // CC-1 is handed in, its event dated 3.5 seconds before it lands: after the tasks answer
+    // the full read holds, before the pending list's.
+    act.handIn("CC-1", 3_500);
+    await t.clock.advance(MINUTE + READER.feedEveryMs);
+    const pending = t.reads().find((r) => r.path === `${PREFIX}access-requests?state=pending`)!;
+    expect(pending.at - tasksAt).toBeGreaterThanOrEqual(55_000);
+    // The head starts a minute before the tasks answer, before the event.
+    expect(t.sinces()[0]).toBe(new Date(tasksAt - MINUTE).toISOString());
+    const first = t.feeds()[0]!.at;
+    expect(t.reads().some((r) => r.path === `${PREFIX}tasks/CC-1` && r.at >= first && r.at < first + 5_000)).toBe(true);
+    expect((await t.view()).counts?.in_review).toBe(2);
+  });
+
+  test("without the Date header, a machine's row never moves the head: on an empty board, one dated an hour ahead, then the gate passes", async () => {
+    const t = setup({ dateHeader: false });
+    const act = board(t);
+    t.facts.events.push(stubEvent({ task_id: "CC-1", t: t.at(-5_000), type: "mutation", path: "before.ts" }));
+    const ahead = t.at(3_600_000);
+    t.facts.events.push(stubEvent({ task_id: "CC-1", t: ahead, type: "mutation", path: "ahead.ts" }));
+    await following(t);
+    await t.clock.advance(READER.feedEveryMs);
+    t.facts.tasks.push(stubTask(BOARD, { id: "CC-1", title: "New", state: "Todo", created_at: t.at(0), updated_at: t.at(0) }));
+    await t.clock.advance(5_000);
+    act.gatePassed("CC-1");
+    await t.clock.advance(4 * READER.feedEveryMs);
+    expect(t.sinces()).not.toContain(ahead);
+    for (const since of t.sinces()) if (since !== null) expect(since < ahead).toBe(true);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}tasks/CC-1`)).toHaveLength(1);
+    expect((await t.view()).counts?.in_progress).toBe(1);
+  });
+});
+
 describe("the statuses while following", () => {
   test("cannot be reached: the last counts stay with the time of the last good read, and the board recovers on its own", async () => {
     const t = setup();
@@ -423,7 +675,7 @@ describe("the statuses while following", () => {
 });
 
 describe("the budget", () => {
-  test("1,500 tasks and 1,000 mirrored rows a minute, some dated an hour ahead: under 20 requests a minute with no window, with one open, and between, and no board-written event missed", async () => {
+  test("1,500 tasks and 1,000 mirrored rows a minute, some dated an hour ahead: under 20 requests a minute with no window and with one, and no board-written event missed", async () => {
     const t = setup();
     const random = seeded(42);
     const states: [string, number][] = [
@@ -438,107 +690,195 @@ describe("the budget", () => {
     for (const [state, count] of states) {
       for (let i = 0; i < count; i++) {
         n += 1;
+        // The newest task was last changed an hour ago: the feed starts at the board's clock all the same.
         t.facts.tasks.push(
-          stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state, created_at: t.at(-n * MINUTE), updated_at: t.at(-n * 60_000) }),
+          stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state, created_at: t.at(-1e8 - n), updated_at: t.at(-61 * MINUTE - n * 1_000) }),
         );
       }
     }
     for (let i = 1; i <= 30; i++) t.facts.requests.push(stubRequest({ id: `REQ-${i}`, task_id: `CC-${i}`, zone_id: "core", reason: `R${i}` }));
-    // An hour of the hook log already mirrored, before the core starts.
-    for (let minute = 0; minute < 60; minute++) mirror(t, 1_000, random);
-    for (const event of t.facts.events) event.t = new Date(Date.parse(event.t) - (60 - (n++ % 60)) * MINUTE).toISOString();
+    // An hour of the hook log already mirrored, behind the newest task: 60,000 rows.
+    history(t, 60);
     expect(t.facts.tasks).toHaveLength(1_500);
 
     const act = board(t);
     await following(t);
-    // Every board-written event, and when it landed.
-    const acts: { type: string; task: string; at: number }[] = [];
-    const record = (type: string, task: string) => acts.push({ type, task, at: t.clock.now });
+
+    /** Every board-written event: what it changed, when it landed, and the time it carries. */
+    type Act = { type: string; task: string; request?: string; landed: number; dated: number; window: boolean };
+    const acts: Act[] = [];
+    const checked = new Set<Act>();
+    /** When an act last changed each task and request. */
+    const changed = new Map<string, number>();
+    let windowOpen = false;
     let todo = 241; // CC-241 to CC-540 are Todo
     let review = 41; // CC-41 to CC-240 are In Review
     let requests = 30;
+    let failed = 0;
+    const record = (type: string, task: string, flight: number, request?: string) => {
+      const a: Act = { type, task, landed: t.clock.now, dated: t.clock.now - flight, window: windowOpen };
+      if (request) a.request = request;
+      acts.push(a);
+      changed.set(request ?? task, t.clock.now);
+    };
 
-    /** One phase: `minutes` of the flood, 1,000 rows a minute in steps of 10 seconds, with the board's acts mixed in. */
-    const run = async (minutes: number, quiet: boolean, window: boolean) => {
-      for (let step = 0; step < minutes * 6; step++) {
-        mirror(t, step % 6 === 5 ? 165 : 167, random);
-        if (window && step % 3 === 0) await t.call("reader.visible", { visible: true, forward: true });
-        if (!quiet && step % 5 === 2) {
-          // One of the seven, in turn, some dated up to 20 seconds before they land.
-          const flight = Math.floor(random() * 20_000);
-          switch (acts.length % 7) {
-            case 0:
-              act.gatePassed(`CC-${todo}`, flight);
-              record("gate_passed", `CC-${todo++}`);
-              break;
-            case 1:
-              act.handIn(`CC-${todo - 1}`, flight);
-              record("transition", `CC-${todo - 1}`);
-              break;
-            case 2:
-              act.close(`CC-${review}`, flight);
-              record("close", `CC-${review++}`);
-              break;
-            case 3:
-              act.cancel(`CC-${review}`, flight);
-              record("canceled", `CC-${review++}`);
-              break;
-            case 4:
-              act.request(`REQ-${++requests}`, "CC-1", flight);
-              record("access_requested", "CC-1");
-              break;
-            case 5:
-              act.decide(`REQ-${requests}`, "approved", flight);
-              record("access_approved", "CC-1");
-              break;
-            default:
-              act.decide(`REQ-${requests - 30}`, "denied", flight);
-              record("access_denied", `CC-${requests - 30}`);
-          }
+    /**
+     * When an act must show: with a window, at its next full reads; with none, within two
+     * refreshes; one the board dated more than the head's minute before it landed, once the
+     * trail has reached its time.
+     */
+    const deadline = (a: Act) =>
+      a.window
+        ? a.landed + 2 * MINUTE
+        : a.landed - a.dated > READER.feedMarginMs
+          ? Math.max(a.landed, a.dated + READER.trailMs) + 2 * READER.feedEveryMs + 5_000
+          : a.landed + 2 * READER.feedEveryMs + 5_000;
+    /**
+     * No board-written event missed: by its deadline the board answered a read of what it
+     * changed, sent after it landed (the task, or every task; the pending list), and the
+     * view shows the change, unless a later act changed the same task or request again.
+     */
+    const check = async () => {
+      const due = acts.filter((a) => !checked.has(a) && deadline(a) <= t.clock.now);
+      if (due.length === 0) return;
+      const view = await t.view();
+      for (const a of due) {
+        checked.add(a);
+        const paths = a.type.startsWith("access_") ? [`${PREFIX}access-requests?state=pending`] : [`${PREFIX}tasks/${a.task}`, `${PREFIX}tasks`];
+        const read = t.answered.some((r) => r.at > a.landed && r.at <= deadline(a) && r.status === 200 && paths.includes(r.path));
+        let shown = true;
+        if ((changed.get(a.request ?? a.task) ?? 0) <= a.landed) {
+          const listed = (rows: { id: string }[] | undefined, id: string | undefined) => (rows ?? []).some((row) => row.id === id);
+          if (a.type === "gate_passed") shown = listed(view.in_progress?.rows, a.task);
+          if (a.type === "transition") shown = listed(view.in_review?.rows, a.task);
+          if (a.type === "access_requested") shown = listed(view.requests?.rows, a.request);
+          if (a.type === "access_approved" || a.type === "access_denied") shown = !listed(view.requests?.rows, a.request);
         }
-        await t.clock.advance(10_000);
+        expect({ ...a, read, shown }).toEqual({ ...a, read: true, shown: true });
       }
     };
 
-    const phases: { from: number; to: number; window: boolean; quiet: boolean }[] = [];
-    const phase = async (minutes: number, quiet: boolean, window: boolean) => {
+    const phases = new Map<string, { from: number; to: number }>();
+    /**
+     * One phase: `minutes` of the flood, 1,000 rows a minute in steps of 10 seconds, with
+     * the board's acts mixed in when `acts`. With `late`, every fourth act is dated 90
+     * seconds or 10 minutes before it lands, as the board's scheduled work and queue
+     * consumer date theirs; with `fail`, each hand-in's first read answers 503 three times.
+     */
+    const run = async (name: string, minutes: number, options: { acts?: boolean; late?: boolean; fail?: boolean; forward?: boolean } = {}) => {
       const from = t.clock.now;
-      await run(minutes, quiet, window);
-      phases.push({ from, to: t.clock.now, window, quiet });
+      for (let step = 0; step < minutes * 6; step++) {
+        mirror(t, step % 6 === 5 ? 165 : 167, random);
+        if (options.forward && step % 3 === 0) await t.call("reader.visible", { visible: true, forward: true });
+        if (options.acts && step % 5 === 2) {
+          const late = options.late && acts.length % 4 === 3;
+          const flight = late ? (acts.length % 8 === 3 ? 90_000 : 10 * MINUTE) : Math.floor(random() * 20_000);
+          // One of the seven, in turn.
+          switch (acts.length % 7) {
+            case 0:
+              act.gatePassed(`CC-${todo}`, flight);
+              record("gate_passed", `CC-${todo++}`, flight);
+              break;
+            case 1: {
+              const task = `CC-${todo - 1}`;
+              if (options.fail && !late) {
+                failed += 1;
+                for (let i = 0; i < 3; i++) t.stub.next(`${PREFIX}tasks/${task}`, { status: 503, body: { error: "down" } });
+              }
+              act.handIn(task, flight);
+              record("transition", task, flight);
+              break;
+            }
+            case 2:
+              act.close(`CC-${review}`, flight);
+              record("close", `CC-${review++}`, flight);
+              break;
+            case 3:
+              act.cancel(`CC-${review}`, flight);
+              record("canceled", `CC-${review++}`, flight);
+              break;
+            case 4:
+              act.request(`REQ-${++requests}`, "CC-1", flight);
+              record("access_requested", "CC-1", flight, `REQ-${requests}`);
+              break;
+            case 5:
+              act.decide(`REQ-${requests}`, "approved", flight);
+              record("access_approved", "CC-1", flight, `REQ-${requests}`);
+              break;
+            default:
+              act.decide(`REQ-${requests - 30}`, "denied", flight);
+              record("access_denied", `CC-${requests - 30}`, flight, `REQ-${requests - 30}`);
+          }
+        }
+        await t.clock.advance(10_000);
+        await check();
+      }
+      phases.set(name, { from, to: t.clock.now });
     };
-    // Twenty quiet minutes with no window: nothing that counts changes.
-    await phase(20, true, false);
-    // Twenty minutes with the board's acts, with no window.
-    await phase(20, false, false);
+    const most = (name: string) => {
+      const phase = phases.get(name)!;
+      return mostInAMinute(t.reads().filter((r) => r.at >= phase.from && r.at < phase.to).map((r) => r.at));
+    };
+
+    // Twenty quiet minutes with no window, then ten with one open: nothing that counts changes.
+    await run("quiet", 20);
+    await t.call("reader.visible", { visible: true });
+    windowOpen = true;
+    await run("quiet window", 10);
+    await t.call("reader.visible", { visible: false });
+    windowOpen = false;
+    // Twenty minutes of the board's acts with no window, some dated late, some reads failing.
+    await run("acts", 20, { acts: true, late: true, fail: true });
     // A window, brought forward every 30 seconds, for ten minutes, the acts going on.
     await t.call("reader.visible", { visible: true });
-    await phase(10, false, true);
-    // It closes, and twenty more minutes go by, the last ten quiet.
+    windowOpen = true;
+    await run("acts window", 10, { acts: true, forward: true });
     await t.call("reader.visible", { visible: false });
-    await phase(10, false, false);
-    await phase(10, true, false);
+    windowOpen = false;
+    await run("acts closed", 10, { acts: true });
+    // A backlog: a minute after the safety net's next full read, the board cannot be reached
+    // for 11 minutes while machines go on writing; then one machine sends 20,000 rows it
+    // held, dated over the last 10 minutes.
+    const fulls = () => t.reads().filter((r) => r.path === `${PREFIX}tasks`).length;
+    const before = fulls();
+    while (fulls() === before) await run("before the outage", 1 / 6);
+    await run("before the outage", 1);
+    expect(checked.size).toBe(acts.length);
+    t.outage.down = true;
+    await run("outage", 11);
+    t.outage.down = false;
+    for (let i = 0; i < 20_000; i++) {
+      t.facts.events.push(stubEvent({ task_id: `CC-${1 + (i % 1_500)}`, t: t.at(-Math.floor(random() * 10 * MINUTE)), type: "mutation", path: `held-${i}.ts`, actor: "agent" }));
+    }
+    await run("backlog", 6);
+    await run("quiet again", 20);
 
     const reads = t.reads();
     for (const request of t.sent) expect(request.method).toBe("GET");
     // Under 20 in any 60 seconds, in every phase and across their edges.
     expect(mostInAMinute(reads.map((r) => r.at))).toBeLessThan(20);
-    // While nothing that counts changes, the feed costs a few requests a minute, and does not grow.
-    for (const quiet of phases.filter((p) => p.quiet && !p.window)) {
-      const last = reads.filter((r) => r.at >= quiet.to - 5 * MINUTE && r.at < quiet.to);
-      expect(last.length / 5).toBeLessThanOrEqual(6);
-    }
-    // No board-written event missed: with no window, each is acted on within two refreshes
-    // of landing (its task read, or the pending list); with one, the window's next full read covers it.
-    for (const done of acts) {
-      const inWindow = phases.some((p) => p.window && done.at >= p.from && done.at < p.to);
-      const within = done.at + (inWindow ? 2 * MINUTE : 2 * READER.feedEveryMs + 5_000);
-      const path = done.type.startsWith("access_") ? `${PREFIX}access-requests?state=pending` : `${PREFIX}tasks/${done.task}`;
-      const read = reads.some(
-        (r) => r.at > done.at && r.at <= within && (r.path === path || (inWindow && r.path === `${PREFIX}tasks`)),
-      );
-      expect({ ...done, read }).toEqual({ ...done, read: true });
-    }
-    expect(acts.length).toBeGreaterThanOrEqual(48);
+    // Where nothing the board's events name is owed, the reader never waits for the 19 it
+    // allows itself: no 60 seconds hold more than 18. Quiet with no window, on this board
+    // that answers at once: two refreshes a minute, each two pages of the head (the minute
+    // and a half since the last, then the rows dated ahead) and one of the trail, and a full
+    // read every 15 minutes: 8.
+    expect(most("quiet")).toBeLessThanOrEqual(8);
+    expect(most("quiet again")).toBeLessThanOrEqual(8);
+    // Quiet with a window: the window's own reads, at most 18 (PROTOCOL.md, "The board reader").
+    expect(most("quiet window")).toBeLessThanOrEqual(18);
+    // Catching up after the outage: four pages of the head and one of the trail a refresh;
+    // three refreshes share a minute when the first one's read was retried; and the full
+    // read the safety net calls for: 17. Reading more pages a refresh waits for the limit.
+    expect(most("backlog")).toBeLessThanOrEqual(18);
+
+    // Every act was checked, none missed, of all seven kinds, some late and some whose read failed.
+    expect(checked.size).toBe(acts.length);
+    expect(acts.length).toBe(48);
+    expect(new Set(acts.map((a) => a.type)).size).toBe(7);
+    expect(acts.filter((a) => a.landed - a.dated === 10 * MINUTE).length).toBeGreaterThanOrEqual(3);
+    expect(acts.filter((a) => a.landed - a.dated === 90_000).length).toBeGreaterThanOrEqual(3);
+    expect(failed).toBeGreaterThanOrEqual(3);
+    expect(t.answered.filter((a) => /\/tasks\/CC-\d+$/.test(a.path) && a.status === 503)).toHaveLength(3 * failed);
     // And the menu's numbers are the board's.
     const view = await t.view();
     expect(view.status).toBe("ok");
@@ -548,7 +888,7 @@ describe("the budget", () => {
     for (const message of t.logged.filter((line) => line.startsWith("events "))) {
       expect(message).toMatch(/^events pow\/cc-app: (\d+ board events|\w+), \d+ pages, \d+ bytes, \d+ ms$/);
     }
-  }, 120_000);
+  }, 300_000);
 });
 
 describe("the feed's pages", () => {

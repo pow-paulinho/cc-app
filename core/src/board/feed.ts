@@ -10,9 +10,11 @@
 // is a machine's: a hook's log mirrored with the `t` the machine gave it, which can be
 // dated ahead of the board's clock, by an hour or more.
 //
-// So the cursor trusts the board's clock only: a time moves it once the board's own clock
-// puts it more than a minute in the past. Nothing here reads a row's content beyond its
-// `t`, its type and the task it names, and nothing of it is logged.
+// So the reader's positions in the feed trust the board's clock only: a time moves the
+// head once the board's own clock puts it more than a minute in the past, and the trail
+// once it puts it more than 15 minutes in the past, for the board's own writes that land
+// late (reader.ts). Nothing here reads a row's content beyond its `t`, its type and the
+// task it names, and nothing of it is logged.
 
 import { redact } from "../runtime/index.ts";
 

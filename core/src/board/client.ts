@@ -24,7 +24,7 @@ export type GetResult =
   /**
    * A 2xx, or a 404 whose body is an answer rather than an error, such as {grant: null}.
    * `date` is the answer's Date header, since the epoch, when it has one: the board's own
-   * clock, to the second, which the events feed's cursor reads (reader.ts).
+   * clock, to the second, which places the reader's head and trail in the events feed (reader.ts).
    */
   | { kind: "ok"; http: number; body: unknown; date?: number }
   /** 401: the board no longer accepts this key. Not called again until the key changes. */

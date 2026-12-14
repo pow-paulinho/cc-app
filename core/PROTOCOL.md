@@ -226,12 +226,14 @@ board's feed is.
   patch changes a task and writes no event. One that fails is tried again 30 seconds
   after it started. A window's full reads count: one that closes within 15 minutes of
   its last full read goes on from it.
-- **The feed every 30 seconds** after the last full read or refresh started: `GET
-  events?since=<cursor>` (the board's `apps/api/src/routes/board-reads.ts`), then each
-  `next_since` it answers, up to 5 pages a refresh. `since` is inclusive, and each
-  `since` the core sends is a `t` or a `next_since` exactly as the board wrote it,
-  percent-encoded and nothing else; a row read before, the one the inclusive `since`
-  repeats among them, is dropped.
+- **The feed every 30 seconds** after the last full read or refresh started, from two
+  places in it, in one reader with one set of rows seen. **The head**: `GET
+  events?since=<head>` (the board's `apps/api/src/routes/board-reads.ts`), then each
+  `next_since` it answers, up to 4 pages a refresh. **The trail**: one page, `GET
+  events?since=<trail>`. `since` is inclusive, and each `since` the core sends is a
+  position below, or a `next_since` exactly as the board wrote it, percent-encoded and
+  nothing else; a row read before, by either, the one the inclusive `since` repeats
+  among them, is dropped.
 - **Only the board's own events count**: `transition`, `gate_passed`, `close`,
   `canceled`, `access_requested`, `access_approved` and `access_denied`, the types the
   board refuses to take from a machine. A refresh that finds new ones reads, each at
@@ -239,27 +241,54 @@ board's feed is.
   on a 404; `GET access-requests?state=pending` after any `access_*`; and `GET
   tasks/<id>/grant` for a task a `gate_passed` or an `access_approved` names, while it
   is In Progress. Every other row is a machine's hook log, mirrored with the time the
-  machine gave it, perhaps hours ahead: it is never read for what it says.
-- **The cursor** starts at the newest `updated_at` of a task, or `created_at` of a
-  pending request, that the full read found, and moves to the newest `t` a refresh
-  read, but only to a time in the board's own form (`2026-12-11T18:00:00.000Z`) that the
-  board's clock puts more than 60 seconds in the past. The board's clock is the latest
-  of its `Date` header and the times it wrote on its own events, tasks and requests,
-  each against the core's own clock when it arrived. So a machine's row dated ahead
-  never moves the cursor past an event the board writes later, and an event the board
-  dated when its act began, and committed a few seconds later, is still read. With no
-  `Date` header and no board event, the cursor stays where the full read put it.
+  machine gave it, perhaps hours ahead: it is never read for what it says. Of the rows,
+  the core keeps the board's own events it acted on, from the earlier of the two
+  positions on, and nothing else.
+- **A refresh keeps nothing until it is done.** The rows it found, and where the head
+  and the trail move, are kept only once every read those rows called for has worked;
+  until then the status says what the last read that failed met. A refresh that fails or
+  is stopped part-way (following turned off, a new key) leaves both positions and the
+  rows seen as they were, so the next refresh reads the same rows again.
+- **The board's clock** is the latest of its `Date` header and the times it wrote on its
+  own events, tasks and requests, each against the core's own clock when the answer
+  that brought it arrived.
+- **The head** starts, at each full read, at the board's clock as of the `GET tasks`
+  answer less 60 seconds: that answer holds everything the board wrote before it, so
+  nothing behind it is paged through, however long the board was quiet. A refresh moves
+  it to the newest `t` it read, exactly as the board wrote it, that is in the board's
+  own form (`2026-12-11T18:00:00.000Z`) and that the board's clock puts more than 60
+  seconds in the past. So a machine's row dated ahead never moves it past an event the
+  board writes later, and an event the board writes within 60 seconds of the time it
+  carries is read at the next refresh.
+- **The trail** starts, at each full read, 15 minutes before the board's clock as of
+  the same answer, and moves as the head does, but only to a time 15 minutes in the past.
+  Neither position goes back. The board's own writes can land long after the time they
+  carry: its scheduled work and its queue consumer date what they write when their run
+  begins, after calls to GitHub, up to about 15 minutes before it lands
+  (`apps/api/src/autopilot.ts` `pauseExpired`, `worker.ts`). The trail reads those, at
+  its pace of a page a refresh, which is twice what a thousand rows a minute bring;
+  anything the board writes more than 15 minutes after the time it carries shows only
+  in the counts, at the next safety net. After a full read with no refresh before it
+  (the first, or a window's last), the trail reads the tasks the board's events of the
+  15 minutes before it name again, once each: the core cannot tell an event the full
+  read already held from one written after it.
+- **Without a `Date` header**, only the board's own events move either position, as a
+  machine's row may be dated anywhere. Until a full read finds a time the board wrote,
+  there is no trail, and the head is the feed's first row until the board's own events
+  move it.
 - **A refresh stops** at the board's present: the last page, or a `next_since` more
   than a second after the board's `Date`, past which only rows dated ahead can follow.
   A page whose `next_since` is the `since` it was asked for (a thousand rows that share
   one `t`), or that the core could not send back as it is, stops the refresh where it
   is: the safety net reads every task in time.
-- **The budget.** At most 2 full reads, 10 pages and 2 rounds of targeted reads in any
-  minute; with the limit of 19 above, which every read here counts against, nothing
-  more is sent. While nothing that counts changes, a board costs 2 requests a minute
-  and a full read every 15 minutes; a feed that takes a thousand mirrored rows a minute
-  costs 2 pages a refresh, so 4 (`test/board/feed.test.ts`).
-- **`last_ok_at`** moves on a full read that worked, and on a refresh that read the feed
+- **The budget.** A refresh reads at most 5 pages, 4 of the head and 1 of the trail.
+  Three refreshes can share a minute when the first one's reads are retried, and with a
+  full read that is 17: the reader waits for the limit of 19 above, which every read here
+  counts against, only when what the board's events name, or retries, take the room.
+  While nothing that counts changes, a board costs 4 requests a minute and a full read
+  every 15 minutes; a feed that takes a thousand mirrored rows a minute costs 2 pages of
+  the head and 1 of the trail a refresh, so 6 (`test/board/feed.test.ts`).
+- **`last_ok_at`** moves on a full read that worked, and on a refresh that read the head
   to the board's present and every read it named. A refresh that fails leaves the
   status as the client found it, as a full read does, and keeps the view; the next
   refresh is due 30 seconds after the last started. `not_paired` stops every read, as

@@ -338,6 +338,46 @@ export function startStubBoard(
     return machine ? `${machine.tenant}/${machine.repo}` : null;
   };
   const held = new Map<string, BoardFacts>();
+  /**
+   * Each board's rows in the order the events route reads them: by `t` as text, ties in
+   * the order they were written. Rows written since the last read are sorted and merged in,
+   * so a log of a hundred thousand rows is not sorted again for every page; a row changed
+   * in place after it was read sorts the whole log again.
+   */
+  const orders = new WeakMap<StubEvent[], { rows: { event: StubEvent; id: number }[]; count: number }>();
+  const before = (a: { event: StubEvent; id: number }, b: { event: StubEvent; id: number }) =>
+    a.event.t < b.event.t ? -1 : a.event.t > b.event.t ? 1 : a.id - b.id;
+  const inOrder = (events: StubEvent[]) => {
+    let order = orders.get(events);
+    if (!order || events.length < order.count || order.rows.some((row, i) => events[row.id] !== row.event || (i > 0 && before(order!.rows[i - 1]!, row) > 0))) {
+      order = { rows: [], count: 0 };
+      orders.set(events, order);
+    }
+    if (events.length > order.count) {
+      const added = events.slice(order.count).map((event, i) => ({ event, id: order!.count + i })).sort(before);
+      const merged: { event: StubEvent; id: number }[] = [];
+      let i = 0;
+      let j = 0;
+      while (i < order.rows.length || j < added.length) {
+        if (j >= added.length || (i < order.rows.length && before(order.rows[i]!, added[j]!) <= 0)) merged.push(order.rows[i++]!);
+        else merged.push(added[j++]!);
+      }
+      order.rows = merged;
+      order.count = events.length;
+    }
+    return order.rows;
+  };
+  /** The first row whose `t` is at or after `since`, as text. */
+  const firstFrom = (rows: { event: StubEvent }[], since: string) => {
+    let low = 0;
+    let high = rows.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (rows[mid]!.event.t < since) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  };
   const facts = (board: string): BoardFacts => {
     let found = held.get(board);
     if (!found) {
@@ -407,12 +447,12 @@ export function startStubBoard(
         };
       }
       const page = Math.min(limit, EVENTS_PAGE);
-      const rows = facts.events
-        .map((event, id) => ({ event, id }))
-        .filter(({ event }) => (since === null || event.t >= since) && (zone === null || event.zone === zone))
-        .sort((a, b) => (a.event.t < b.event.t ? -1 : a.event.t > b.event.t ? 1 : a.id - b.id))
-        .slice(0, page + 1)
-        .map(({ event }) => event);
+      const ordered = inOrder(facts.events);
+      const rows: StubEvent[] = [];
+      for (let i = since === null ? 0 : firstFrom(ordered, since); i < ordered.length && rows.length <= page; i++) {
+        const event = ordered[i]!.event;
+        if (zone === null || event.zone === zone) rows.push(event);
+      }
       const more = rows.length > page;
       const events = more ? rows.slice(0, page) : rows;
       return { body: { events, ...(more ? { next_since: String(events[events.length - 1]?.t ?? "") } : {}) } };
