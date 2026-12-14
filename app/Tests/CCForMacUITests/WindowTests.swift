@@ -26,8 +26,7 @@ import os
         let specimen = try #require(show(CCSpecimen.entry, with: controller))
         #expect(application.activationPolicy() == .regular)
         #expect(specimen.isVisible)
-        // The screen's view, in a hosting view below the band at the window's top (CC-16).
-        #expect(specimen.contentView?.subviews.contains { $0 is NSHostingView<AnyView> } == true)
+        #expect(specimen.contentView is NSHostingView<AnyView>)
         // Laid out, as a window is once the run loop turns, it keeps the screen's minimum below
         // the band at its top: its content view is the whole window, band and all (CC-16).
         await CCScreenRenderer.settle(for: .milliseconds(300))

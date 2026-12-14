@@ -10,10 +10,9 @@ import SwiftUI
 /// the window's three buttons sit inside it, in a band as tall as the title bar was: the
 /// system's own buttons, in AppKit's own title bar, made transparent, with the title kept
 /// but not drawn, so that the Window menu, Mission Control and VoiceOver still name the
-/// window. The screen's view lies below the band, in the window's content layout guide, so
-/// nothing is drawn under the buttons, and keeps the whole of its size there. The band
-/// itself is a plain view of AppKit's, which lets a press there move the window, as a title
-/// bar does.
+/// window. SwiftUI lays the screen out below the band, so nothing is drawn under the
+/// buttons, and it keeps the whole of its size there. A press in the band goes past the
+/// screen's view to the window itself, which moves the window, as a title bar does.
 @MainActor
 public enum CCScreenWindow {
     /// A window for `screen`, titled, closable, miniaturizable and, unless the screen says
@@ -53,51 +52,20 @@ public enum CCScreenWindow {
         window.backgroundColor = CCNSColor.canvas
         let band = Self.band(of: window)
 
-        // The content view is a plain view, which draws nothing, so the band shows the
-        // window's canvas, and which lets a press in the band move the window, as a title
-        // bar does. SwiftUI's hosting view takes a press for itself wherever it lies, the band
-        // included: laid under the band, it kept the window from being dragged there.
-        let container = NSView(frame: CGRect(origin: .zero, size: CGSize(width: size.width, height: size.height + band)))
-        window.contentView = container
-        // The screen fills whatever size the window has below the band, down to its minimum.
-        // The hosting view holds the window to its content's minimum size, which is the
-        // screen's, and to no ideal size: the window's size is the screen's to set. Once the
-        // window is laid out, its minimum content size is what the hosting view's minimum
-        // and the band make, whatever was set before. Laid out in the content layout guide,
-        // the hosting view is never under the title bar, so SwiftUI finds no safe area to
-        // keep clear on any macOS, and the guide follows the band as AppKit lays it out, as
-        // it does in and out of full screen.
+        // The screen fills whatever size the window has, down to its minimum. The hosting
+        // view, under the band too, lays it out below the band, which is its safe area's top
+        // edge, as SwiftUI lays out anything clear of a window's title bar. It holds the
+        // window to its content's minimum size, which is the screen's, with the band over it,
+        // and to no ideal size: the window's size is the screen's to set. Once the window is
+        // laid out, its minimum content size is the hosting view's, whatever was set before:
+        // with no minimum in the hosting view, it was zero.
         let minimum = screen.minimumSize
-        let host = NSHostingView(
+        let host = CCScreenHostingView(
             rootView: AnyView(
                 content.frame(minWidth: minimum.width, maxWidth: .infinity, minHeight: minimum.height, maxHeight: .infinity)
             ))
         host.sizingOptions = [.minSize]
-        // At the screen's size from the start, below the band, as it was when it was the
-        // content view: the constraints keep it there, and a table lays its columns out at
-        // the width it has first.
-        host.frame = CGRect(origin: .zero, size: size)
-        host.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(host)
-        if let guide = window.contentLayoutGuide as? NSLayoutGuide {
-            NSLayoutConstraint.activate([
-                host.topAnchor.constraint(equalTo: guide.topAnchor),
-                host.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
-                host.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-                host.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            ])
-        } else {
-            NSLayoutConstraint.activate([
-                host.topAnchor.constraint(equalTo: container.topAnchor, constant: band),
-                host.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                host.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                host.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            ])
-        }
-        // The hosting view takes the keys when the window first opens, as it did when it was
-        // the content view: the plain view around it never does, and the window would keep
-        // them, so that SwiftUI would focus nothing and Tab would go nowhere.
-        window.initialFirstResponder = host
+        window.contentView = host
         window.contentMinSize = CGSize(width: minimum.width, height: minimum.height + band)
         window.setContentSize(CGSize(width: size.width, height: size.height + band))
         window.center()
@@ -123,9 +91,24 @@ public enum CCScreenWindow {
         }
     }
 
-    /// The hosting view that shows the screen's SwiftUI view, below the band.
+    /// The hosting view that shows the screen's SwiftUI view: the window's content view.
     public static func screenView(of window: NSWindow) -> NSView? {
-        window.contentView?.subviews.first { $0 is NSHostingView<AnyView> }
+        window.contentView as? NSHostingView<AnyView>
+    }
+}
+
+/// The hosting view of a screen's window: SwiftUI's own, but for a press in the band at the
+/// window's top, which it leaves to the window, as a title bar does. SwiftUI's hosting view
+/// takes a press for itself wherever it lies, and under the band it kept the window from
+/// being dragged there.
+final class CCScreenHostingView: NSHostingView<AnyView> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // `point` is in the superview's coordinates. Above the content's layout rect, in
+        // window coordinates, is the band: none in full screen.
+        if let window, let superview, superview.convert(point, to: nil).y > window.contentLayoutRect.maxY {
+            return nil
+        }
+        return super.hitTest(point)
     }
 }
 

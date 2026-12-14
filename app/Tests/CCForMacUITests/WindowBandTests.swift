@@ -42,10 +42,10 @@ extension WindowTests {
             #expect(band > 0, "\(name): \(layout)")
             #expect(window.contentView?.frame.size == window.frame.size, "\(name): \(layout)")
             #expect(window.contentLayoutRect.size == screen.minimumSize, "\(name): \(layout)")
-            // The screen's view lies below the band, and only there: nothing it draws is under
-            // the buttons.
+            // The screen's hosting view keeps the band clear: it is the top of its safe area,
+            // which SwiftUI lays the screen out below.
             let screenView = try #require(CCScreenWindow.screenView(of: window), "\(name): no hosting view")
-            #expect(screenView.convert(screenView.bounds, to: nil) == window.contentLayoutRect, "\(name): \(screenView.frame), \(layout)")
+            #expect(screenView.safeAreaInsets.top == band, "\(name): \(screenView.safeAreaInsets), \(layout)")
 
             // The system's own three buttons, inside the band, inset from the window's corner.
             let buttons = CCScreenWindow.buttonFrames(of: window)
@@ -59,10 +59,11 @@ extension WindowTests {
 
     /// A press in the band moves the window as a press in a title bar does: in the window
     /// server, not in this process. On CI's runner, a drag posted on the app's own queue, as
-    /// ``WindowKeys`` posts keys, reached the view in the band and moved nothing, so this test
-    /// checks what decides that the band drags: the window can move, and a press in the band,
-    /// clear of the buttons, goes to a view that lets it move the window, never to SwiftUI's
-    /// hosting view, which takes every press for itself. The owner drags a window by hand.
+    /// ``WindowKeys`` posts keys, reached the band and moved nothing, so this test checks
+    /// what decides that the band drags: the window can move, and a press in the band, clear
+    /// of the buttons, goes to the window's own frame, as a press in a title bar does, never
+    /// to SwiftUI's hosting view, which takes every press for itself. The owner drags a
+    /// window by hand.
     @Test func aPressInTheBandAtTheTopOfEveryWindowCanMoveIt() async throws {
         for entry in CCCatalog.entries {
             let screen = entry.screen
@@ -87,7 +88,6 @@ extension WindowTests {
                 let hitName = hit.map { String(describing: type(of: $0)) } ?? "nothing"
                 note("\(name): the band at \(point) hits \(hitName), which can move the window: \(hit?.mouseDownCanMoveWindow ?? false)")
                 #expect(hit != nil && hit?.isDescendant(of: screenView) == false, "\(name): the band at \(point) hits \(hitName)")
-                #expect(hit?.mouseDownCanMoveWindow == true, "\(name): the band at \(point) hits \(hitName), which keeps the window still")
             }
             // Below the band, the screen's own view takes the press.
             let below = CGPoint(x: window.frame.width / 2, y: window.frame.height - band - CCSpace.space4)

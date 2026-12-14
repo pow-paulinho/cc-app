@@ -168,14 +168,13 @@ Every screen opens in a window one way, and becomes a picture to review one way 
 - No window has a title bar of its own (CC-16). `CCScreenWindow.make`, which makes every
   window, gives it a full-size content view and a transparent title bar with a hidden
   title: the canvas runs to the window's top edge, and the system's own three buttons sit
-  inside it, in a band as tall as the title bar was (32 points on macOS 26). The screen's
-  hosting view lies below the band, in the window's `contentLayoutGuide`, so nothing is
-  drawn under the buttons and SwiftUI finds no safe area to keep clear, and keeps its
-  whole size there: the window is the band taller, as it was the title bar taller. The
-  band itself is the plain view the hosting view sits in, which lets a press there move
-  the window: SwiftUI's hosting view takes every press for itself, and laid under the
-  band it kept the window from being dragged there. The window keeps its title for the
-  Window menu, Mission Control and VoiceOver.
+  inside it, in a band as tall as the title bar was (32 points on macOS 26,
+  `CCScreenWindow.band(of:)`). The screen's hosting view is still the content view, under
+  the band too, and SwiftUI lays the screen out below the band, the top of its safe area,
+  so nothing is drawn under the buttons, at its whole size: the window is the band
+  taller, as it was the title bar taller. A press in the band goes past the hosting view,
+  which would take it for itself, to the window, which moves as it does by a title bar.
+  The window keeps its title for the Window menu, Mission Control and VoiceOver.
 - `CCCatalog` registers each screen with its states and the fixture data that puts it
   in each. A screen task adds its entry there. The first two are the token specimen,
   every colour, type style, spacing step, radius, shadow, gradient and icon and the
@@ -251,10 +250,10 @@ Every catalog screen's window, made through `CCScreenWindow.make`, has no title 
 its own (CC-16): a full-size content view, a transparent title bar and a hidden title,
 its title kept, closable, miniaturizable and, where the screen is, resizable, the
 screen's whole minimum size below the band and the three buttons inside the band. A
-press in the band, clear of the buttons, goes to a view that lets it move the window,
-never to SwiftUI's hosting view. The window server moves a window, and a drag posted on
-the app's own queue moved none on CI's runner, so the test checks what decides it, and
-the owner drags a window by hand.
+press in the band, clear of the buttons, goes to the window's own frame, as a press in a
+title bar does, never to SwiftUI's hosting view. The window server moves a window, and a
+drag posted on the app's own queue moved none on CI's runner, so the test checks what
+decides it, and the owner drags a window by hand.
 In the pairing view, with the app's own flow and a core that records what it is
 asked, ⌘V pastes a board's name, Return asks for a code, Escape takes the code back,
 and Tab moves through the view in order. In the Studio, in each of its catalog states,
