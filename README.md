@@ -9,7 +9,10 @@ is the CC mark (CC-10). The menu lists the boards this Mac is paired with, each 
 Unpair…, and Pair a board… pairs another (CC-5, [Pair a board](#pair-a-board)). Open
 CC, the menu's first item, opens the Studio: a room for each paired board, read-only,
 where every row opens its page in the console (CC-14, [The Studio](#the-studio)).
-Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
+While no board is paired, a launch opens the onboarding, four steps from opening the app
+to a board's room, and Set up CC for Mac… opens it again (CC-15,
+[The onboarding](#the-onboarding)). Everything else is on the board `pow/cc-app`, in the
+plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
 
@@ -168,7 +171,8 @@ Every screen opens in a window one way, and becomes a picture to review one way 
   logo, a page to a state; and the canary of standard controls: a focused text field,
   a default button, progress, a list, a table and a scroll view.
 - `RenderScreens` draws every entry and state, in light and in dark, at the screen's
-  minimum size and at 1440×960 points, into 2x sRGB PNGs, with an `index.json` that
+  minimum size and, if a person can resize its window, at 1440×960 points (the
+  onboarding's window has one size), into 2x sRGB PNGs, with an `index.json` that
   names each file's screen, state, theme, size and pixel dimensions, and how it was
   taken. Each picture is its window, opened through `NSHostingView` on a display of
   RenderScreens' own at 2x and captured live with `screencapture -l`, its title bar cut
@@ -242,6 +246,12 @@ page, or takes the code back. Tab reaches buttons only with keyboard navigation 
 (System Settings › Keyboard), which CI turns on, with
 `defaults write -g AppleKeyboardUIMode -int 2`, and requires, with
 `CC_FULL_KEYBOARD_ACCESS=1`; without it, the test says the Tab order was not checked.
+In the onboarding, with the app's own flow and a core that hands over a key once told
+the code was typed, the keys alone go from the welcome to Open CC: Tab through each
+step, ⌘V into the board's field, Return there asking for a code and, once the key is
+stored, pressing Continue, and Space picking each appearance, which the window draws at
+once. In its window the proxy does not always lie over the button that has focus, so
+its test tells each stop by what Space does there alone, from no control focused.
 The first window test waits until the test process's main run loop is held before it
 makes the shared application, so that no stop AppKit makes can end that loop. A test
 process whose run loop ends while a window test runs fails, naming the test, and one
@@ -333,7 +343,7 @@ a macOS runner, CI plants each kind in each place and checks that it names each 
 The Studio is the app's window: a room for each paired board, as the board holds it,
 read-only (CC-14). **Open CC**, the menu's first item, opens it, and so do opening the
 app again from Finder or the Dock and a launch while a board is paired: each through
-`AppStudio.show()`, the one call the onboarding will make too.
+`AppStudio.show()`, the one call the onboarding's Open CC makes too.
 
 - The sidebar holds the CC logo, the boards this Mac holds a key in use for (a board
   left with only an older key stays in the menu, to unpair), each its repo over its
@@ -379,6 +389,48 @@ said unheld until the core has been handed the boards (`boards.set`) and said wh
 holds. `CCStudioModel` holds the presenters, which make every row's
 words, VoiceOver label and link from a view, at a clock, a locale and a time zone, and
 are tested on Linux.
+
+## The onboarding
+
+At every launch while no board has a key in use, the first included, the app opens the
+onboarding: four steps from opening the app to a paired board's room in the Studio
+(CC-15). With a board paired, a launch opens the Studio instead. Paired means a key in
+use, as the Studio lists boards: a board with only an older key counts as none, there and
+on step 2. **Set up CC for Mac…**,
+in the menu, opens the onboarding again at its first step, whether or not it ran to its
+end before.
+
+1. **Welcome**: the logo, what this version does, the cycle in five words, and what is
+   not in this version yet.
+2. **Pair**: the view of **Pair a board…**, as it is, over the app's one pairing flow: a
+   pairing started in the menu's window shows here, and the other way round. **Continue**
+   waits until the board has handed over a key and the Keychain holds it, and says **Pair
+   a board to continue** until then. Nothing clicked here enables it.
+3. **How decisions work**, as text.
+4. **Appearance**: System, Light or Dark, System by default, applied to every window at
+   once. **Open CC** closes the onboarding and opens the Studio.
+
+- Keys, with keyboard navigation on: Tab moves through a step's controls, then Back and
+  Continue in the footer. Return presses Continue, or Open CC, wherever the focus is,
+  unless the pairing view offers a primary button of its own that can be pressed: with a
+  name in the board's field, Return asks for a code, as in the pairing window. The window
+  draws one primary button at a time. Space presses the control that has focus, and picks
+  an appearance. ⌘W closes the window.
+- **Appearance**, in the menu, changes the choice later, with a check on the one chosen.
+  The Studio's control, the onboarding and the menu share one choice.
+- The onboarding keeps two things, in the app's defaults: `onboardingFinished`, once Open
+  CC is pressed, and the appearance. It reads nothing itself, and pairs only through the
+  pairing view it hosts.
+- Every word it shows is in one file, `app/Sources/CCStudioModel/Resources/Onboarding.strings`,
+  which make-app.sh copies into the app's Resources. A test holds the file to the keys
+  the views ask for, and fails on Connected, Guarded, Installed, Watch, Approve, Sign in
+  or CommitCycle, as whole words in any case: "never approves" passes.
+- `app/scripts/appearance-smoke.sh` checks the appearance in the built app, through the
+  menu and System Events: a choice applies to the open window at once and survives a
+  restart, and System follows the Mac into dark mode and back.
+
+To see the onboarding from no board again, choose **Unpair…** under each board in the
+menu, then quit CC and open it again.
 
 ## Icons
 

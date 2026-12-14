@@ -1,0 +1,70 @@
+import AppKit
+import CCForMacUI
+import CCPairing
+import CCStudioModel
+import Combine
+import os
+
+/// What the app says of the onboarding: when it opens and finishes, and whether its copy
+/// came whole from the bundle. smoke.sh reads it.
+@MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "onboarding")
+
+/// The onboarding's window, and what feeds it: the app's one pairing flow, through a view
+/// of its own without Close, the boards with a key in use, as the Studio lists them, and
+/// the app's appearance. It opens at launch while no board has a key in use, and from CC's
+/// menu, Set up CC for Mac…, at its first step. Open CC, on its last step, opens the Studio
+/// and closes it.
+@MainActor
+final class AppOnboarding {
+    let model: OnboardingModel
+    private let window: CCOnboardingWindow
+    private var boards: AnyCancellable?
+
+    init(
+        core: CoreModel, pairing: AppPairing, appearance: AppAppearance, windows: CCWindowController,
+        openStudio: @escaping @MainActor @Sendable () -> Void
+    ) {
+        let flow = pairing.flow
+        let model = OnboardingModel(
+            pairing: pairing.views.view(leavingOut: [.close]), phase: flow.phase, boards: core.boardsInUse,
+            appearance: appearance.store, defaults: .standard,
+            actions: OnboardingActions(
+                finish: { [weak windows] in
+                    // The Studio first, so that the app keeps a window open, and its Dock icon.
+                    openStudio()
+                    windows?.close(CCOnboardingPage.screen)
+                    log.notice("onboarding: finished; the Studio opened")
+                },
+                setAppearance: { [weak appearance] in appearance?.applied($0, in: .onboarding) }))
+        self.model = model
+        window = CCOnboardingWindow(model: model, windows: windows)
+        pairing.views.listen { [weak model, weak flow] in
+            if let flow { model?.pairingChanged(flow.phase) }
+        }
+        appearance.listen(as: .onboarding) { [weak model] in model?.appearanceChanged() }
+        // CoreModel sets its boards on the main actor, and @Published hands each value on
+        // where it was set, before the property holds it.
+        boards = core.$boardsInUse.sink { [weak model] boards in
+            MainActor.assumeIsolated { model?.paired(boards) }
+        }
+        if !model.copy.isComplete {
+            let missing = OnboardingText.allCases.filter { model.copy.words[$0.rawValue] == nil }.map(\.rawValue)
+            log.error("onboarding: Onboarding.strings lacks \(missing.joined(separator: ", "), privacy: .public)")
+        }
+    }
+
+    /// At launch, with no board paired: the first step.
+    func showAtLaunch() {
+        window.show()
+        log.notice(
+            "onboarding: opened at launch, titled \(CCOnboardingPage.screen.title, privacy: .public), at step \(self.model.step.rawValue, privacy: .public) of \(OnboardingStep.allCases.count, privacy: .public), as no board is paired")
+    }
+
+    /// CC's menu, Set up CC for Mac…: the first step again, whether or not it ran to its end
+    /// before. The pairing step shows the flow as it stands.
+    func showFromTheStart() {
+        model.restart()
+        window.show()
+        log.notice("onboarding: opened from the menu, at step 1; finished before: \(self.model.isFinished, privacy: .public)")
+    }
+}

@@ -75,6 +75,12 @@ public final class StudioModel: StudioViewModel {
         state.select(board)
     }
 
+    /// The appearance was set elsewhere, in the onboarding or in CC's menu: the control
+    /// draws the choice again.
+    public func appearanceChanged() {
+        onChange?()
+    }
+
     // MARK: - What the app hands the Studio
 
     /// The boards the Keychain holds a key for.

@@ -29,7 +29,9 @@ var targets: [Target] = [
     .testTarget(name: "CCCoreLinkTests", dependencies: ["CCCoreLink"]),
     .target(name: "CCTokens"),
     .testTarget(name: "CCTokensTests", dependencies: ["CCTokens"]),
-    .target(name: "CCStudioModel", dependencies: ["CCBoardView"]),
+    // The onboarding's copy, Onboarding.strings, which OnboardingCopy reads. A bundled app
+    // reads the copy make-app.sh puts in its own Resources instead.
+    .target(name: "CCStudioModel", dependencies: ["CCBoardView"], resources: [.copy("Resources/Onboarding.strings")]),
     .testTarget(name: "CCStudioModelTests", dependencies: ["CCStudioModel", "CCBoardView"]),
     .target(name: "CCPairing", dependencies: ["CCCoreLink", "CCStudioModel"]),
     .testTarget(name: "CCPairingTests", dependencies: ["CCPairing", "CCStudioModel", "CCCoreLink"]),

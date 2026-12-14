@@ -32,7 +32,10 @@ resources="$app/Contents/Resources"
 mkdir -p "$resources"
 cp "$package/Resources/MenuBarIcon.png" "$package/Resources/MenuBarIcon@2x.png" "$resources/"
 iconutil --convert icns --output "$resources/AppIcon.icns" "$package/Resources/AppIcon.iconset"
-for file in AppIcon.icns MenuBarIcon.png MenuBarIcon@2x.png; do
+# The onboarding's words, its one strings file: the bundled app reads this copy, never the
+# resource bundle SwiftPM builds beside the binary, which is not in the app.
+cp "$package/Sources/CCStudioModel/Resources/Onboarding.strings" "$resources/Onboarding.strings"
+for file in AppIcon.icns MenuBarIcon.png MenuBarIcon@2x.png Onboarding.strings; do
   [ -s "$resources/$file" ] || { echo "make-app.sh: $file is missing from the bundle" >&2; exit 1; }
 done
 

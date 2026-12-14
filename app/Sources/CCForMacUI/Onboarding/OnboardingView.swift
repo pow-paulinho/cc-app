@@ -1,0 +1,365 @@
+import AppKit
+import CCDesign
+import CCStudioModel
+import CCTokens
+import SwiftUI
+
+/// The onboarding's window: four steps from opening the app to a paired board's room in the
+/// Studio. One size fits every step, the pairing view in its tallest state included, so a
+/// person cannot resize it.
+public enum CCOnboardingPage {
+    /// 720 points square: the pair step gives the pairing view at least the 600 points of
+    /// its own window's height, under the step's note and over the footer.
+    public static let screen = CCScreen(
+        id: "onboarding", title: OnboardingCopy.shared[.windowTitle], minimumSize: CGSize(width: 720, height: 720),
+        isResizable: false)
+
+    /// Every step, the pair step in the pairing view's states, and each appearance chosen,
+    /// with fixture data, for RenderScreens.
+    public static let entry = CCCatalogEntry(screen: screen, states: CCOnboardingStates.all, showsFocus: true)
+}
+
+/// The onboarding of a model, the app's or a fixture of the catalog's: the step the model
+/// shows, over the footer every step has. It draws them again each time the model says it
+/// changed. Every word comes from the model's copy, by key.
+public struct CCOnboardingView: View {
+    @StateObject private var observer: OnboardingObserver
+
+    public init(model: OnboardingModel) {
+        _observer = StateObject(wrappedValue: OnboardingObserver(model))
+    }
+
+    public var body: some View {
+        let model = observer.model
+        VStack(spacing: 0) {
+            step(of: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .focusSection()
+            OnboardingFooterBar(footer: model.footer, copy: model.copy, back: model.back, next: model.next)
+                .focusSection()
+        }
+        .font(CCTextStyle.body.font)
+        .foregroundStyle(CCColor.textPrimary)
+        .background(CCColor.canvas)
+    }
+
+    @ViewBuilder private func step(of model: OnboardingModel) -> some View {
+        switch model.step {
+        case .welcome:
+            OnboardingWelcome(copy: model.copy)
+        case .pair:
+            OnboardingPair(pairing: model.pairing, copy: model.copy)
+        case .decisions:
+            OnboardingDecisions(copy: model.copy)
+        case .appearance:
+            OnboardingAppearance(selected: model.appearance.appearance, copy: model.copy) { model.choose($0) }
+        }
+    }
+}
+
+/// Passes a model's changes on to SwiftUI.
+@MainActor
+final class OnboardingObserver: ObservableObject {
+    let model: OnboardingModel
+
+    init(_ model: OnboardingModel) {
+        self.model = model
+        model.onChange = { [weak self] in self?.objectWillChange.send() }
+    }
+}
+
+// MARK: - The steps
+
+/// A step's page: its title, and its lede if it has one, over its content, inside the
+/// window's margins, where the pairing view's page puts its own on the pair step.
+struct OnboardingPage<Content: View>: View {
+    let title: String
+    let lede: String?
+    let content: Content
+
+    init(_ title: String, lede: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.lede = lede
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space6) {
+            OnboardingHeading(title: title, lede: lede)
+            content
+        }
+        .padding(CCSpace.space8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// A step's title, and its lede, kept to the measure.
+struct OnboardingHeading: View {
+    let title: String
+    let lede: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space1) {
+            Text(title).ccTextStyle(.h2).accessibilityAddTraits(.isHeader)
+            if let lede {
+                Text(lede)
+                    .ccTextStyle(.body)
+                    .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Step 1: the logo, still, what this version does, the cycle's five words a line each,
+/// and what is not in this version yet.
+struct OnboardingWelcome: View {
+    let copy: OnboardingCopy
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space8) {
+            StudioLogo(height: CCSpace.space10)
+            OnboardingHeading(title: copy[.welcomeTitle], lede: copy[.welcomeLede])
+            HStack(alignment: .top, spacing: CCSpace.space16) {
+                OnboardingList(title: copy[.welcomeCycle], lines: OnboardingText.cycle.map { copy[$0] })
+                OnboardingList(
+                    title: copy[.welcomeNotYet], lines: OnboardingText.notYet.map { copy[$0] }, color: CCColor.textSecondary)
+            }
+        }
+        .padding(CCSpace.space8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// A titled list, a line to an item.
+struct OnboardingList: View {
+    let title: String
+    let lines: [String]
+    var color = CCColor.textPrimary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space3) {
+            CCSectionTitle(title).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: CCSpace.space1) {
+                ForEach(lines, id: \.self) { line in
+                    Text(line).ccTextStyle(.body, color: color)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Step 2: the pairing view, the menu's Pair a board… as it is, over where the keys are kept.
+struct OnboardingPair: View {
+    let pairing: any PairingViewModel
+    let copy: OnboardingCopy
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CCPairingView(model: pairing)
+            HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
+                CCIconView(.key01)
+                    .frame(width: CCSpace.space4, height: CCSpace.space4)
+                    .foregroundStyle(CCColor.textSecondary)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - CCSpace.space1 }
+                Text(copy[.pairKeychain]).ccTextStyle(.small, color: CCColor.textSecondary)
+            }
+            .accessibilityElement(children: .combine)
+            .padding(.horizontal, CCSpace.space8)
+            .padding(.bottom, CCSpace.space6)
+        }
+    }
+}
+
+/// Step 3: how decisions work, as text: the grant, the ask, the console, and what this app
+/// never does.
+struct OnboardingDecisions: View {
+    let copy: OnboardingCopy
+
+    var body: some View {
+        OnboardingPage(copy[.decisionsTitle]) {
+            VStack(alignment: .leading, spacing: CCSpace.space6) {
+                VStack(alignment: .leading, spacing: CCSpace.space3) {
+                    ForEach(Array(OnboardingText.decisions.dropLast().enumerated()), id: \.offset) { index, text in
+                        HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
+                            Text("\(index + 1).").ccTextStyle(.body, color: CCColor.textSecondary).monospacedDigit()
+                            Text(copy[text])
+                                .ccTextStyle(.body, color: CCColor.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                if let never = OnboardingText.decisions.last {
+                    Text(copy[never])
+                        .ccTextStyle(.body, color: CCColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
+        }
+    }
+}
+
+/// Step 4: the appearance, Light, Dark or System, each a card a person picks with a click
+/// or with Space, applied to every window at once.
+struct OnboardingAppearance: View {
+    let selected: Appearance
+    let copy: OnboardingCopy
+    let choose: @MainActor (Appearance) -> Void
+    @Environment(\.onboardingCardUnderPointer) private var underPointer
+
+    var body: some View {
+        OnboardingPage(copy[.appearanceTitle], lede: copy[.appearanceLede]) {
+            VStack(alignment: .leading, spacing: CCSpace.space6) {
+                HStack(spacing: CCSpace.space3) {
+                    ForEach(Appearance.allCases, id: \.self) { appearance in
+                        OnboardingAppearanceCard(
+                            label: copy[OnboardingText.label(of: appearance)], detail: copy[OnboardingText.detail(of: appearance)],
+                            isSelected: appearance == selected, showsHover: appearance == underPointer
+                        ) { choose(appearance) }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(copy[.appearanceTitle])
+                VStack(alignment: .leading, spacing: CCSpace.space1) {
+                    Text(copy[.appearanceLater]).ccTextStyle(.body, color: CCColor.textSecondary)
+                    Text(copy[.appearanceWorld]).ccTextStyle(.body, color: CCColor.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+/// An appearance to pick: its name and what it does. The one chosen is on the brand's soft
+/// ground, inside the brand's border, with a tick: colour, ground and a mark, never a
+/// heavier weight.
+struct OnboardingAppearanceCard: View {
+    let label: String
+    let detail: String
+    let isSelected: Bool
+    /// The catalog's: the card drawn as it is under the pointer.
+    let showsHover: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            VStack(alignment: .leading, spacing: CCSpace.space1) {
+                HStack(spacing: CCSpace.space2) {
+                    Text(label).ccTextStyle(.body, color: CCColor.textPrimary)
+                    Spacer(minLength: CCSpace.space2)
+                    if isSelected {
+                        CCIconView(.tick02)
+                            .frame(width: CCSpace.space4, height: CCSpace.space4)
+                            .foregroundStyle(CCColor.primaryText)
+                    }
+                }
+                Text(detail).ccTextStyle(.small, color: CCColor.textSecondary)
+            }
+            .padding(CCSpace.space4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(OnboardingCardStyle(isSelected: isSelected, showsHover: showsHover))
+        .accessibilityLabel(label)
+        .accessibilityHint(detail)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// An appearance card as a person points at it and presses it: on bg-elev-2, as the design
+/// system's bordered button is, inside border-strong, as its field is, under the pointer
+/// and while pressed, unless it is the one chosen, which keeps the brand's soft ground and
+/// border. The ground shows it in dark and the border in light, where bg-elev-2 is two
+/// levels off white. Not bg-hover, a row's: in dark it is the same wash as bg, the card's
+/// own ground. The keyboard's focus ring is the system's, drawn around the card's shape,
+/// as it is for every button.
+struct OnboardingCardStyle: ButtonStyle {
+    let isSelected: Bool
+    /// The catalog's: the card drawn as it is under the pointer.
+    let showsHover: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        OnboardingCardBody(configuration: configuration, isSelected: isSelected, showsHover: showsHover)
+    }
+
+    /// The card's ground: the brand's soft one when it is the one chosen, bg-elev-2 under
+    /// the pointer or pressed, and bg otherwise.
+    static func ground(isSelected: Bool, isHovered: Bool, isPressed: Bool) -> CCColorToken {
+        if isSelected { return .primarySoft }
+        return isHovered || isPressed ? .bgElev2 : .bg
+    }
+}
+
+private struct OnboardingCardBody: View {
+    let configuration: ButtonStyleConfiguration
+    let isSelected: Bool
+    let showsHover: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
+        let isPointedAt = isHovered || showsHover || configuration.isPressed
+        let ground = OnboardingCardStyle.ground(
+            isSelected: isSelected, isHovered: isHovered || showsHover, isPressed: configuration.isPressed)
+        configuration.label
+            .background(Color.cc(ground), in: shape)
+            .overlay {
+                shape.strokeBorder(isSelected ? CCColor.borderBrand : isPointedAt ? CCColor.borderStrong : CCColor.border)
+            }
+            .contentShape(shape)
+            .onHover { isHovered = $0 }
+    }
+}
+
+/// The appearance whose card the catalog draws under the pointer: none in the app.
+private struct OnboardingCardUnderPointer: EnvironmentKey {
+    static let defaultValue: Appearance? = nil
+}
+
+extension EnvironmentValues {
+    /// The appearance whose card is drawn as it is under the pointer: the catalog's, for a
+    /// picture of that state.
+    var onboardingCardUnderPointer: Appearance? {
+        get { self[OnboardingCardUnderPointer.self] }
+        set { self[OnboardingCardUnderPointer.self] = newValue }
+    }
+}
+
+// MARK: - The footer
+
+/// The footer of every step: Step N of 4, then why Continue cannot be pressed while it
+/// cannot, Back, and Continue or Open CC. Continue is drawn as the window's primary button
+/// unless the pairing view draws its own; Return presses the primary that can be pressed
+/// (CCOnboardingWindow).
+struct OnboardingFooterBar: View {
+    let footer: OnboardingFooter
+    let copy: OnboardingCopy
+    let back: @MainActor () -> Void
+    let next: @MainActor () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(CCColor.border).frame(height: 1)
+            HStack(spacing: CCSpace.space3) {
+                Text(copy.step(footer.step)).ccTextStyle(.small, color: CCColor.textSecondary)
+                Spacer(minLength: CCSpace.space4)
+                if let reason = footer.reason {
+                    Text(copy[reason]).ccTextStyle(.small, color: CCColor.textSecondary)
+                }
+                if let label = footer.back {
+                    Button(copy[label]) { back() }
+                        .buttonStyle(.cc(.outline))
+                }
+                // The design system's primary while it is the window's one primary button,
+                // its outline while the pairing view's own primary is.
+                Button(copy[footer.next]) { next() }
+                    .buttonStyle(.cc(footer.nextIsPrimary ? .primary : .outline))
+                    .disabled(!footer.nextEnabled)
+                    .accessibilityHint(footer.reason.map { copy[$0] } ?? "")
+            }
+            .padding(.horizontal, CCSpace.space8)
+            .padding(.vertical, CCSpace.space4)
+        }
+    }
+}

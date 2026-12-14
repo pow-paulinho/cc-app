@@ -149,13 +149,15 @@ public struct CCStudioContent: View {
     }
 }
 
-/// The CC logo, in the file for the theme the window is drawn in.
+/// The CC logo, in the file for the theme the window is drawn in, still: the Studio's
+/// sidebar shows it, and the onboarding's first step, taller.
 struct StudioLogo: View {
+    /// Its height, in points; its width keeps the art's proportions.
+    var height = CCSpace.space6
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let logo: CCLogo = colorScheme == .dark ? .logoOnDark : .logo
-        let height = CCSpace.space6
         let aspect = CGFloat(logo.art.width / logo.art.height)
         CCLogoView(logo).frame(width: height * aspect, height: height)
     }

@@ -142,8 +142,9 @@ public final class CCStudioWindow {
     static let spaceKey: UInt16 = 49
 }
 
-/// A key event on its way through the window's monitor, which AppKit runs on the main thread.
-private struct KeyEvent: @unchecked Sendable {
+/// A key event on its way through a window's monitor, the Studio's or the onboarding's,
+/// which AppKit runs on the main thread.
+struct KeyEvent: @unchecked Sendable {
     let event: NSEvent?
 
     init(_ event: NSEvent?) {
