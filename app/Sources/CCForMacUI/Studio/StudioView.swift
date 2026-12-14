@@ -63,10 +63,14 @@ final class StudioObserver: ObservableObject {
 /// the This Mac card and the appearance control at its foot, then the room from its top bar
 /// down. Without them SwiftUI orders the window's keys by position across both columns, and
 /// the sidebar's foot fell among the room's rows.
+///
+/// With keyboard navigation on, the window opens with focus on the first board, the first
+/// stop in that order: not on This Mac's Pair a board…, which Return would have pressed.
 public struct CCStudioContent: View {
     let screen: StudioScreen
     let actions: StudioActions
     let select: @MainActor (BoardName) -> Void
+    @FocusState private var focusedBoard: BoardName?
 
     public init(screen: StudioScreen, actions: StudioActions, select: @escaping @MainActor (BoardName) -> Void) {
         self.screen = screen
@@ -83,6 +87,8 @@ public struct CCStudioContent: View {
         .foregroundStyle(CCColor.textPrimary)
         .font(CCTextStyle.body.font)
         .background(CCColor.canvas)
+        .defaultFocus($focusedBoard, screen.boards.first?.board)
+        .onAppear { focusedBoard = screen.boards.first?.board }
     }
 
     /// The canvas, with no background of its own: the logo, the boards, and at its foot the
@@ -103,6 +109,7 @@ public struct CCStudioContent: View {
                 VStack(spacing: CCSpace.space1) {
                     ForEach(screen.boards) { row in
                         StudioBoardButton(row: row) { select(row.board) }
+                            .focused($focusedBoard, equals: row.board)
                     }
                 }
                 .padding(.horizontal, CCSpace.space2)
@@ -158,8 +165,10 @@ struct StudioLogo: View {
 
 /// A paired board: pressed, the window shows its room. The board shown is raised onto a
 /// card of its own, in the primary text colour, as the console's sidebar marks its page.
-/// 'N waiting' sits under the name, so that the name keeps the row's whole width: beside
-/// it, a name as short as pow/commitcycle was cut.
+/// The repo is the line, and the tenant sits under it, each cut at its end, as the
+/// console's sidebar sets a board (app.css, `.sb-board-repo` and `.sb-board-project`): a
+/// long name keeps the start of each half, and the whole name shows under the pointer.
+/// 'N waiting' sits beside the tenant, so that the repo keeps the row's whole width.
 struct StudioBoardButton: View {
     let row: BoardRow
     let press: () -> Void
@@ -167,16 +176,23 @@ struct StudioBoardButton: View {
     var body: some View {
         Button(action: press) {
             VStack(alignment: .leading, spacing: CCSpace.space1) {
-                Text(row.text)
+                Text(row.board.repo)
                     .lineLimit(1)
-                    .truncationMode(.middle)
-                if let waiting = row.waiting {
-                    Text(waiting)
-                        .ccTextStyle(.small, color: CCColor.primaryText)
+                    .truncationMode(.tail)
+                HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
+                    Text(row.board.tenant)
+                        .ccTextStyle(.small, color: CCColor.textSecondary)
                         .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, CCSpace.space2)
-                        .background(CCColor.primarySoft, in: Capsule())
+                        .truncationMode(.tail)
+                    if let waiting = row.waiting {
+                        Text(waiting)
+                            .ccTextStyle(.small, color: CCColor.primaryText)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, CCSpace.space2)
+                            .background(CCColor.primarySoft, in: Capsule())
+                            .layoutPriority(1)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,6 +201,7 @@ struct StudioBoardButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StudioBoardStyle(isSelected: row.isSelected))
+        .help(row.text)
         .accessibilityLabel(row.voiceOver)
         .accessibilityAddTraits(row.isSelected ? .isSelected : [])
     }
@@ -329,8 +346,8 @@ struct StudioRoom: View {
                     }
                     if let list = room.inProgress {
                         StudioSection(title: list.title, count: list.count) {
-                            ForEach(Array(list.rows.enumerated()), id: \.offset) { index, row in
-                                StudioTaskButton(row: row, isFirst: index == 0) { actions.openPage(row.url) }
+                            ForEach(list.rows.keyed) { keyed in
+                                StudioTaskButton(row: keyed.row, isFirst: keyed.offset == 0) { actions.openPage(keyed.row.url) }
                             }
                             if let empty = list.empty {
                                 StudioEmptyLine(text: empty)
@@ -345,9 +362,9 @@ struct StudioRoom: View {
                             if let requests = waiting.requests {
                                 StudioLinkButton(row: requests, icon: .key01, isFirst: true) { actions.openPage(requests.url) }
                             }
-                            ForEach(Array(waiting.review.enumerated()), id: \.offset) { index, row in
-                                StudioTaskButton(row: row, isFirst: index == 0 && waiting.requests == nil) {
-                                    actions.openPage(row.url)
+                            ForEach(waiting.review.keyed) { keyed in
+                                StudioTaskButton(row: keyed.row, isFirst: keyed.offset == 0 && waiting.requests == nil) {
+                                    actions.openPage(keyed.row.url)
                                 }
                             }
                             if let empty = waiting.empty {
@@ -377,6 +394,7 @@ struct StudioRoom: View {
                 .ccTextStyle(.h4)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(room.title)
                 .accessibilityAddTraits(.isHeader)
             Text(room.lastRead)
                 .ccTextStyle(.small, color: CCColor.textSecondary)
@@ -495,13 +513,13 @@ struct StudioSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: CCSpace.space3) {
-            HStack(spacing: CCSpace.space2) {
+            HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
                 Text(title).ccTextStyle(.h4)
                 Text(count)
                     .ccTextStyle(.small, color: CCColor.textSecondary)
                     .monospacedDigit()
                     .padding(.horizontal, CCSpace.space2)
-                    .background(CCColor.bgElev2, in: Capsule())
+                    .background(CCColor.bgElev3, in: Capsule())
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -644,35 +662,49 @@ private struct StudioRowBody: View {
     }
 }
 
-/// The window while no board is paired: what will be here, and Pair a board….
+/// The window while no board is paired, as the design system's empty state draws a page
+/// with nothing in it (components.css, `.empty`): a centred column, the inbox on a tinted
+/// tile, which a lone glyph on a wide panel is not, the title, the hint under it, and Pair a
+/// board…. The hint is in text-secondary, not the state's text-tertiary: it is the one
+/// line that says what to do, and text-tertiary is for large text only.
 struct StudioEmptyRoom: View {
     let empty: EmptyRoom
     let pair: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CCSpace.space4) {
+        VStack(spacing: 0) {
             CCIconView(.inbox)
-                .frame(width: CCSpace.space8, height: CCSpace.space8)
-                .foregroundStyle(CCColor.textSecondary)
-            VStack(alignment: .leading, spacing: CCSpace.space2) {
-                Text(empty.title).ccTextStyle(.h3)
-                Text(empty.text)
-                    .ccTextStyle(.body, color: CCColor.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                .frame(width: CCStudioPage.emptyIcon, height: CCStudioPage.emptyIcon)
+                .foregroundStyle(CCColor.primaryText)
+                .frame(width: CCStudioPage.emptyMark, height: CCStudioPage.emptyMark)
+                .background(CCColor.primarySoft, in: RoundedRectangle(cornerRadius: CCRadius.radiusLg))
+                .padding(.bottom, CCSpace.space3)
+                .accessibilityHidden(true)
+            Text(empty.title)
+                .ccTextStyle(.h4)
+                .accessibilityAddTraits(.isHeader)
+            Text(empty.text)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, CCSpace.space2)
             Button(empty.button, action: pair)
-                .buttonStyle(.borderedProminent)
-                .tint(CCColor.primary)
-                .controlSize(.large)
+                .buttonStyle(.cc(.primary))
+                .padding(.top, CCSpace.space4)
         }
-        .frame(maxWidth: CCStudioPage.emptyMeasure, alignment: .leading)
-        .padding(CCSpace.space8)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: CCStudioPage.emptyMeasure)
+        .padding(.vertical, CCSpace.space10)
+        .padding(.horizontal, CCSpace.space6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 extension CCStudioPage {
     /// The empty room's measure: a short column, so its lines stay short in a wide window.
     static let emptyMeasure: CGFloat = 480
+    /// The empty state's tile, and the icon on it (components.css, `.empty__mark`).
+    static let emptyMark: CGFloat = 44 // no-raw-values: components.css .empty__mark is 44px, no token
+    static let emptyIcon: CGFloat = 21 // no-raw-values: components.css .empty__mark svg is 21px, no token
 
     /// The design system's measure for prose, `.measure { max-width: 78ch }`: 78 times the
     /// width of the body face's zero.
