@@ -241,7 +241,7 @@ struct StudioThisMac: View {
             }
             .accessibilityElement(children: .combine)
             Button(card.pair, action: pair)
-                .buttonStyle(.bordered)
+                .buttonStyle(.cc(.outline, size: .small))
         }
         .padding(CCSpace.space4)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -391,7 +391,7 @@ struct StudioRoom: View {
                     Text(room.newTask.text)
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.cc(.outline))
             .fixedSize()
             .accessibilityLabel(room.newTask.voiceOver)
         }
@@ -424,9 +424,22 @@ struct StudioNotice: View {
             .accessibilityElement(children: .combine)
             Spacer(minLength: CCSpace.space3)
             if let button = notice.button {
-                Button(button.label) { actions.perform(button.action) }
-                    .buttonStyle(.bordered)
-                    .fixedSize()
+                // Outlined, so the line's soft ground shows through. Busy while the core is
+                // asked or reads: it keeps its look, with a spinner, and takes no second press.
+                Button {
+                    actions.perform(button.action)
+                } label: {
+                    HStack(spacing: CCSpace.space2) {
+                        if button.isBusy {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(button.label)
+                    }
+                }
+                .buttonStyle(CCButtonStyle(.outline, isBusy: button.isBusy))
+                .disabled(button.isBusy)
+                .fixedSize()
+                .accessibilityLabel(button.label)
             }
         }
         .padding(CCSpace.space3)
