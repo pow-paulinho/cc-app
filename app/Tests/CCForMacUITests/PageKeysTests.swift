@@ -33,7 +33,13 @@ extension WindowTests {
             _ = await poll(within: .seconds(2)) { studio.model.state.page != nil }
             #expect(studio.model.state.page == opened, "Return on the row opened \(String(describing: studio.model.state.page)): \(keys.diagnosis)")
             let page = try #require(studio.screen.page)
-            await CCScreenRenderer.settle(for: .milliseconds(300))
+            // Where focus is as the page settles, every 50 ms, for the record of a run that fails.
+            var settling: [String] = []
+            for _ in 0..<6 {
+                settling.append(describe(stop(keys.focus)))
+                await CCScreenRenderer.settle(for: .milliseconds(50))
+            }
+            report("after Return, focus every 50 ms: \(settling.joined(separator: ", ")), then \(keys.focus)")
             // Focus is on the title: the next Tab reaches the first control after it, the plan.
             let order = pageOrder(of: studio.screen)
             let title = try #require(order.firstIndex(of: nil))

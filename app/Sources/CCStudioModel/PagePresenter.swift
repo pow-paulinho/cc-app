@@ -212,7 +212,7 @@ public enum PagePresenter {
         case .refused:
             return Notice(
                 tone: .danger,
-                text: "CC cannot read this page with this Mac's key: \(message ?? "\(board) refused the read.") \(last)",
+                text: "CC cannot read this page: \(message ?? "\(board) refused the read.") \(last)",
                 button: retry)
         }
     }

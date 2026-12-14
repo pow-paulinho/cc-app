@@ -174,7 +174,9 @@ import Testing
             #expect(unreachable.sections == content.sections, "\(kind): an unreachable page keeps what was read")
             let refused = try screen(kind, "refused")
             #expect(refused.notice?.tone == .danger && refused.notice?.button?.label == "Retry", "\(kind)")
-            #expect(refused.notice?.text.hasPrefix("CC cannot read this page with this Mac's key: ") == true, "\(kind)")
+            // The refusal in the words it came in: a shape this app cannot read is not the key's fault.
+            #expect(refused.notice?.text.hasPrefix("CC cannot read this page: ") == true, "\(kind)")
+            #expect(refused.notice?.text.contains("key") == false, "\(kind): \(refused.notice?.text ?? "")")
             #expect(refused.notice?.text.contains("answered in a shape this app cannot read.") == true, "\(kind)")
             #expect(refused.notice?.text.contains("Showing the last good read, from 4\(StudioPresenter.noBreak)min ago.") == true, "\(kind)")
             #expect(refused.sections == content.sections, "\(kind): a refused page keeps what was read")

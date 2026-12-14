@@ -29,6 +29,17 @@ public enum CCStudioPage {
     static let focusRetry: Duration = .milliseconds(50)
 }
 
+/// What has keyboard focus in the Studio's window, one value for the whole window: a board
+/// of the sidebar, the title of the page shown, or a row of the room that opens a page. One
+/// value, so that the window's default focus can be the page's title while a page shows,
+/// and the row that opened the page once Back closes it, wherever focus went as the control
+/// that had it left the window.
+enum StudioFocus: Hashable {
+    case board(BoardName)
+    case title(Place)
+    case row(Place)
+}
+
 /// The Studio of a model: the app's, or a fixture of the catalog. It draws the model's
 /// screen again each time the model says it changed, and each second, so that the times it
 /// shows count on while the window is open.
@@ -85,7 +96,7 @@ public struct CCStudioContent: View {
     let select: @MainActor (BoardName) -> Void
     let showMore: @MainActor (MoreRow) -> Void
     let back: @MainActor () -> Void
-    @FocusState private var focusedBoard: BoardName?
+    @FocusState private var focus: StudioFocus?
     /// Raised each time a board of the sidebar takes focus while a page shows: the page goes
     /// back to its top, so that Tab comes back to it at Back, then its title, in reading order.
     @State private var sidebarTookFocus = 0
@@ -112,12 +123,24 @@ public struct CCStudioContent: View {
         .background(CCColor.canvas)
         // A page gives focus to its title, and the room after Back to the row that opened
         // the page: neither starts again on the first board.
-        .defaultFocus($focusedBoard, screen.page == nil && screen.focusOnReturn == nil ? screen.boards.first?.board : nil)
+        .defaultFocus($focus, defaultFocus)
         // A window that opens on a page gives focus to its title, as the page does.
-        .onAppear { if screen.page == nil { focusedBoard = screen.boards.first?.board } }
-        .onChange(of: focusedBoard) { board in
-            if board != nil, screen.page != nil { sidebarTookFocus &+= 1 }
+        .onAppear { if screen.page == nil { focus = defaultFocus } }
+        // As the page opens, in the same pass as the room's row that opened it leaves.
+        .onChange(of: screen.page?.place) { place in
+            if let place, NSApplication.shared.isFullKeyboardAccessEnabled { focus = .title(place) }
         }
+        .onChange(of: focus) { focus in
+            if case .board? = focus, screen.page != nil { sidebarTookFocus &+= 1 }
+        }
+    }
+
+    /// Where focus goes when nothing has it: the page's title, the row that opened the page
+    /// Back closed, or the first board.
+    private var defaultFocus: StudioFocus? {
+        if let page = screen.page { return StudioFocus.title(page.place) }
+        if let row = screen.focusOnReturn { return StudioFocus.row(row) }
+        return screen.boards.first.map { StudioFocus.board($0.board) }
     }
 
     /// The canvas, with no background of its own: the logo, the boards, and at its foot the
@@ -137,8 +160,8 @@ public struct CCStudioContent: View {
             ScrollView {
                 VStack(spacing: CCSpace.space1) {
                     ForEach(screen.boards) { row in
-                        StudioBoardButton(row: row, isFocused: focusedBoard == row.board) { select(row.board) }
-                            .focused($focusedBoard, equals: row.board)
+                        StudioBoardButton(row: row, isFocused: focus == .board(row.board)) { select(row.board) }
+                            .focused($focus, equals: .board(row.board))
                     }
                 }
                 .padding(.horizontal, CCSpace.space2)
@@ -168,9 +191,9 @@ public struct CCStudioContent: View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
         return Group {
             if let page = screen.page {
-                StudioPage(page: page, actions: actions, back: back, toTop: sidebarTookFocus)
+                StudioPage(page: page, actions: actions, back: back, focus: $focus, toTop: sidebarTookFocus)
             } else if let room = screen.room {
-                StudioRoom(room: room, actions: actions, showMore: showMore, returnTo: screen.focusOnReturn)
+                StudioRoom(room: room, actions: actions, showMore: showMore, focus: $focus, returnTo: screen.focusOnReturn)
             } else if let empty = screen.empty {
                 StudioEmptyRoom(empty: empty) { actions.showPairing() }
             }
@@ -377,11 +400,11 @@ struct StudioRoom: View {
     let room: Room
     let actions: StudioActions
     let showMore: @MainActor (MoreRow) -> Void
+    /// The window's focus: the row that opens a page with keyboard focus is one value of it.
+    @FocusState.Binding var focus: StudioFocus?
     /// The place of the row that opened the page Back closed: it takes focus as the room
     /// shows again, so that the keyboard goes on from where it was.
     var returnTo: Place? = nil
-    /// The row that opens a page with keyboard focus.
-    @FocusState private var focusedRow: Place?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -407,10 +430,10 @@ struct StudioRoom: View {
                     if let list = room.inProgress {
                         StudioSection(title: list.title, count: list.count) {
                             ForEach(list.rows.keyed) { keyed in
-                                StudioTaskButton(row: keyed.row, isFirst: keyed.offset == 0, isFocused: focusedRow == keyed.row.place) {
+                                StudioTaskButton(row: keyed.row, isFirst: keyed.offset == 0, isFocused: focus == .row(keyed.row.place)) {
                                     actions.open(keyed.row.place)
                                 }
-                                .focused($focusedRow, equals: keyed.row.place)
+                                .focused($focus, equals: .row(keyed.row.place))
                             }
                             if let empty = list.empty {
                                 StudioEmptyLine(text: empty)
@@ -423,19 +446,19 @@ struct StudioRoom: View {
                     if let waiting = room.waiting {
                         StudioSection(title: waiting.title, count: waiting.count) {
                             if let requests = waiting.requests {
-                                StudioLinkButton(row: requests, icon: .key01, isFirst: true, isFocused: focusedRow == requests.place) {
+                                StudioLinkButton(row: requests, icon: .key01, isFirst: true, isFocused: focus == .row(requests.place)) {
                                     actions.open(requests.place)
                                 }
-                                .focused($focusedRow, equals: requests.place)
+                                .focused($focus, equals: .row(requests.place))
                             }
                             ForEach(waiting.review.keyed) { keyed in
                                 StudioTaskButton(
                                     row: keyed.row, isFirst: keyed.offset == 0 && waiting.requests == nil,
-                                    isFocused: focusedRow == keyed.row.place
+                                    isFocused: focus == .row(keyed.row.place)
                                 ) {
                                     actions.open(keyed.row.place)
                                 }
-                                .focused($focusedRow, equals: keyed.row.place)
+                                .focused($focus, equals: .row(keyed.row.place))
                             }
                             if let empty = waiting.empty {
                                 StudioEmptyLine(text: empty)
@@ -448,18 +471,18 @@ struct StudioRoom: View {
                     if room.zones != nil || room.plans != nil {
                         StudioCard {
                             if let zones = room.zones {
-                                StudioLinkButton(row: zones, icon: .shield01, isFirst: true, isFocused: focusedRow == zones.place) {
+                                StudioLinkButton(row: zones, icon: .shield01, isFirst: true, isFocused: focus == .row(zones.place)) {
                                     actions.open(zones.place)
                                 }
-                                .focused($focusedRow, equals: zones.place)
+                                .focused($focus, equals: .row(zones.place))
                             }
                             if let plans = room.plans {
                                 StudioLinkButton(
-                                    row: plans, icon: .queue01, isFirst: room.zones == nil, isFocused: focusedRow == plans.place
+                                    row: plans, icon: .queue01, isFirst: room.zones == nil, isFocused: focus == .row(plans.place)
                                 ) {
                                     actions.open(plans.place)
                                 }
-                                .focused($focusedRow, equals: plans.place)
+                                .focused($focus, equals: .row(plans.place))
                             }
                         }
                     }
@@ -475,7 +498,7 @@ struct StudioRoom: View {
             for attempt in 0..<CCStudioPage.focusAttempts {
                 if attempt > 0 { try? await Task.sleep(for: CCStudioPage.focusRetry) }
                 guard !Task.isCancelled else { return }
-                if focusedRow != returnTo { focusedRow = returnTo }
+                if focus != .row(returnTo) { focus = .row(returnTo) }
             }
         }
     }

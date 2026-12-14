@@ -22,9 +22,13 @@ struct StudioPage: View {
     let page: PageScreen
     let actions: StudioActions
     let back: @MainActor () -> Void
+    /// The window's focus: the page's title is one value of it, the window's default focus
+    /// while the page shows.
+    @FocusState.Binding var focus: StudioFocus?
     /// Raised as a board of the sidebar takes focus: the page goes back to its top.
     var toTop = 0
-    @FocusState private var titleFocused: Bool
+
+    private var titleFocused: Bool { focus == .title(page.place) }
 
     /// The page's content, which the page scrolls back to the top of.
     private static let top = "top"
@@ -36,8 +40,8 @@ struct StudioPage: View {
             ScrollViewReader { scroller in
                 content
                     // The title takes focus as the page's first stop: the page shows its head.
-                    .onChange(of: titleFocused) { focused in
-                        if focused { showTop(scroller) }
+                    .onChange(of: focus) { focus in
+                        if focus == .title(page.place) { showTop(scroller) }
                     }
                     .onChange(of: toTop) { _ in showTop(scroller) }
             }
@@ -45,10 +49,11 @@ struct StudioPage: View {
         .task(id: page.place) {
             // The control that had focus, the row pressed or Back, leaves the window as the
             // page opens, and AppKit gives focus out again as it goes, maybe after this.
+            guard NSApplication.shared.isFullKeyboardAccessEnabled else { return }
             for attempt in 0..<CCStudioPage.focusAttempts {
                 if attempt > 0 { try? await Task.sleep(for: CCStudioPage.focusRetry) }
                 guard !Task.isCancelled else { return }
-                if !titleFocused { titleFocused = true }
+                if !titleFocused { focus = .title(page.place) }
             }
         }
     }
@@ -136,7 +141,7 @@ struct StudioPage: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
                 .focusable(NSApplication.shared.isFullKeyboardAccessEnabled)
-                .focused($titleFocused)
+                .focused($focus, equals: .title(page.place))
                 .ccFocusRing(cornerRadius: CCRadius.radiusSm, isFocused: titleFocused)
                 .accessibilityLabel(page.voiceOver)
                 .accessibilityAddTraits(.isHeader)
