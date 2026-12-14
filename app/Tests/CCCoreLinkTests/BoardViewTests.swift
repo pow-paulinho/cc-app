@@ -607,6 +607,9 @@ extension BoardView.Snapshot {
         // It ends as the last one did: the view, and its revision, are those before it.
         core.set(revision: "0000000000000001", status: "ok")
         await wait.value
+        // The round published the view before it ended the wait; the log reads what is
+        // published on a task of its own.
+        try await log.waitUntil(within: .seconds(5)) { $0.count == 3 }
         #expect(log.views.map(\.revision) == ["0000000000000001", "0000000000000002", "0000000000000001"])
 
         // A read over before any round saw it under way: nothing is published, and the next
