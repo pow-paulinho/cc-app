@@ -16,8 +16,10 @@
 # macOS may refuse this process what it needs: System Events (accessibility), the screen
 # (screen recording), or the stub's key to the app (the Keychain). The script then says
 # what was refused, in <directory>/refused.txt too, and exits 0: the hand-in shows the
-# refusal and a person captures the menu on a Mac. It fails when the app does not show a
-# state it should.
+# refusal and a person captures the menu on a Mac. It says so only when macOS did: when
+# osascript wrote that it was not allowed, screencapture failed, or the app logged that the
+# Keychain kept the key from it. Anything else that goes wrong is the app's, and fails:
+# the menu with no section for the board, a core that never read it, a state not shown.
 set -euo pipefail
 
 app="${1:?usage: capture.sh <path to CC for Mac.app> <stub board> <directory>}"
@@ -97,6 +99,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# What osascript wrote when System Events did not do what it was asked, from the last check.
+osa_err() { head -c 300 "$work/osa.err" 2>/dev/null || true; }
+# Whether osascript wrote that macOS does not allow this process to drive the app: no
+# assistive access (-1719, -25211) or no automation of System Events (-1743).
+osa_refused() { grep -q -i -E 'assistive access|not allowed|not authori[sz]ed|-1719|-1743|-25211' "$work/osa.err" 2>/dev/null; }
+# Whether the app logged that the Keychain kept the stub's key from it.
+keychain_refused() { app_log | grep -q -e 'was left out' -e 'did not list the keys'; }
+
 # refuse <what macOS refused>: says so, keeps it beside the captures, and ends without failing.
 refuse() {
   echo "macOS refused this run: $1" | tee "$refused" >&2
@@ -165,11 +175,11 @@ board_reads() {
 # menu bar item through System Events can block while the menu is open, so the click runs
 # in the background and Escape closes the menu.
 menu_names() {
-  system_events 'tell process "CCForMac" to click menu bar item 1 of menu bar 2' >/dev/null 2>>"$work/err" &
+  system_events 'tell process "CCForMac" to click menu bar item 1 of menu bar 2' >/dev/null 2>>"$work/osa.err" &
   local click=$!
   sleep 1.5
-  system_events 'tell process "CCForMac" to get name of every menu item of menu 1 of menu bar item 1 of menu bar 2' 2>>"$work/err" || true
-  system_events 'key code 53' >/dev/null 2>>"$work/err" || true
+  system_events 'tell process "CCForMac" to get name of every menu item of menu 1 of menu bar item 1 of menu bar 2' 2>>"$work/osa.err" || true
+  system_events 'key code 53' >/dev/null 2>>"$work/osa.err" || true
   wait "$click" || true
 }
 
@@ -184,16 +194,16 @@ capture() {
     if [ "$appearance" = dark ]; then dark=true; else dark=false; fi
     system_events "tell appearance preferences to set dark mode to $dark" >/dev/null
     sleep 1
-    system_events 'tell process "CCForMac" to click menu bar item 1 of menu bar 2' >/dev/null 2>>"$work/err" &
+    system_events 'tell process "CCForMac" to click menu bar item 1 of menu bar 2' >/dev/null 2>>"$work/osa.err" &
     click=$!
     sleep 1.5
     system_events 'tell process "CCForMac" to get name of every menu item of menu 1 of menu bar item 1 of menu bar 2' \
-      >"$out/$1-$appearance.txt" 2>>"$work/err" || true
-    if ! screencapture -x "$out/$1-$appearance.png" 2>>"$work/err"; then
+      >"$out/$1-$appearance.txt" 2>>"$work/osa.err" || true
+    if ! screencapture -x "$out/$1-$appearance.png" 2>"$work/capture.err"; then
       system_events 'key code 53' >/dev/null 2>&1 || true
-      refuse "a screen capture (screen recording): $(head -c 300 "$work/err")"
+      refuse "a screen capture (screen recording): $(head -c 300 "$work/capture.err")"
     fi
-    system_events 'key code 53' >/dev/null 2>>"$work/err" || true
+    system_events 'key code 53' >/dev/null 2>>"$work/osa.err" || true
     wait "$click" || true
     step "$1, $appearance: $(cat "$out/$1-$appearance.txt")"
   done
@@ -223,12 +233,27 @@ for _ in $(seq 1 30); do app_log | grep -q 'studio: opened at launch' && break; 
 app_log | grep 'studio: ' | tail -1 || true
 kill -USR2 "$app_pid"
 sleep 1
-if app_log | grep -q -e 'was left out' -e 'did not list the keys'; then
+if keychain_refused; then
   refuse "the stub's key to the app (the Keychain): $(app_log | grep -e 'was left out' -e 'did not list the keys' | tail -1)"
 fi
-shows "$board" || refuse "the menu's items to System Events (accessibility): $(head -c 300 "$work/err")"
-# The core reads the board only with the key: none read, the Keychain kept it from the app.
-[ "$(board_reads)" -gt 0 ] || refuse "the stub's key to the app (the Keychain): the core never read the board."
+: >"$work/osa.err"
+if ! shows "$board"; then
+  if osa_refused; then refuse "the menu's items to System Events (accessibility): $(osa_err)"; fi
+  fail "The menu has no section for $board.$([ -s "$work/osa.err" ] && echo " System Events said: $(osa_err)")"
+fi
+# The core reads the board with the key the app hands it, at once.
+reads=0
+for _ in $(seq 1 20); do
+  reads="$(board_reads)"
+  [ "${reads:-0}" -gt 0 ] && break
+  sleep 0.5
+done
+if [ "${reads:-0}" -eq 0 ]; then
+  if keychain_refused; then
+    refuse "the stub's key to the app (the Keychain): $(app_log | grep -e 'was left out' -e 'did not list the keys' | tail -1)"
+  fi
+  fail "The core never read the board, and the app logged no refusal of the Keychain."
+fi
 shows "Reading for the first time" || fail "With the board's answers held, the menu did not say it reads the board for the first time."
 capture loading
 
@@ -251,5 +276,5 @@ stub '{"revoke":true}'
 wait_until 75 "Not paired any more" || fail "The menu never said the board is not paired any more."
 capture not-paired
 
-if [ -s "$work/err" ]; then echo "System Events said: $(head -c 400 "$work/err")"; fi
+if [ -s "$work/osa.err" ]; then echo "System Events said: $(head -c 400 "$work/osa.err")"; fi
 ls -l "$out"
