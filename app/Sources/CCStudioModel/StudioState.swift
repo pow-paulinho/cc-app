@@ -51,7 +51,8 @@ public struct StudioState: Equatable, Sendable {
     /// times more it must say so without them before they are called unheld.
     private var unconfirmed: [BoardName: Int] = [:]
     static let confirmations = 2
-    /// The boards a person asked to read again, until the core answers with a read.
+    /// The boards a person asked to read again, until the read the core started is over, or
+    /// the core answered that it started none.
     public private(set) var asked: Set<BoardName> = []
     /// How many times a core has answered: from the second, a core started again.
     private var coreRuns = 0
@@ -170,7 +171,7 @@ public struct StudioState: Equatable, Sendable {
         asked.insert(board)
     }
 
-    /// The core answered the ask without a read to show for it.
+    /// The ask is done: the read it started is over, or the core started none.
     public mutating func answered(_ board: BoardName) {
         asked.remove(board)
     }

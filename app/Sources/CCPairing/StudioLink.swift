@@ -68,10 +68,10 @@ public final class StudioLink {
     }
 
     /// ⌘R or Retry: the core reads the board now. Retry shows it is working from the press
-    /// until the core answers: with a read, whose views then say how it goes, or without one,
-    /// paused, not paired, hidden or a board it does not hold, and Retry is as it was. An ask
-    /// the core answers too_soon is made again until a read starts. A press while an ask is
-    /// under way asks nothing more.
+    /// until the read the core started is over, as the poll finds it, or until the core
+    /// answers without one, paused, not paired, hidden or a board it does not hold, and Retry
+    /// is as it was. An ask the core answers too_soon is made again until a read starts. A
+    /// press while an ask is under way asks nothing more.
     public func readAgain(_ board: BoardName) {
         guard let reader, asking[board] == nil else { return }
         model?.asked(board)
@@ -84,17 +84,19 @@ public final class StudioLink {
                 guard outcome == .tooSoon, ask < tries else { break }
                 try? await Task.sleep(for: again)
             }
-            self?.answered(board, outcome)
+            // The read's views, if any come, show it under way and how it went; one that ends
+            // as the last one did sends none, so the poll says when it is over.
+            if outcome == .reading { await reader.readEnded(board.description) }
+            self?.answered(board)
         }
     }
 
-    private func answered(_ board: BoardName, _ outcome: BoardRefresh.Outcome?) {
+    private func answered(_ board: BoardName) {
         asking[board] = nil
-        // A read under way: the board's next view clears the ask, and shows the read.
-        if outcome != .reading { model?.answered(board) }
+        model?.answered(board)
     }
 
-    /// Waits until the core has answered every ask under way.
+    /// Waits until the core has answered every ask under way, and each read it started is over.
     public func asksAnswered() async {
         while let ask = asking.values.first {
             await ask.value

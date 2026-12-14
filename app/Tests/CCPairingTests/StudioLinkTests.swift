@@ -60,7 +60,7 @@ import Testing
 
     @Test func retryAsksAgainOnceTheFloorHasPassedAndShowsItIsWorking() async throws {
         // Within 20 seconds of the last read's start, the core reads nothing: too_soon.
-        let core = ReaderCore(refreshes: [.tooSoon, .tooSoon, .reading])
+        let core = ReaderCore(refreshes: [.tooSoon, .tooSoon, .reading], readStartsOnRefresh: true)
         let (link, model) = linked(core)
         model.paired([ccApp])
         await link.events.opened()
@@ -71,15 +71,51 @@ import Testing
         #expect(model.screen.room?.notice?.button?.isBusy == true)
         // A second press while the core is asked asks nothing more.
         model.actions.readAgain(ccApp)
-        await link.asksAnswered()
-        #expect(core.refreshed == ["pow/cc-app", "pow/cc-app", "pow/cc-app"])
-        // The core reads it: Retry stays busy until its view comes.
-        #expect(model.screen.room?.notice?.button?.isBusy == true)
-        core.read(status: "updating")
-        try await until { model.state.asked.isEmpty }
+        try await until { core.refreshed.count == 3 }
+        // The core reads it: Retry stays busy while the read runs, and once it ends is Retry again.
+        try await until { model.state.views[ccApp]?.isReading == true }
         #expect(model.screen.room?.notice?.button?.isBusy == true)
         core.read(status: "unreachable")
         try await until { model.screen.room?.notice?.button?.isBusy == false }
+        await link.asksAnswered()
+        #expect(core.refreshed == ["pow/cc-app", "pow/cc-app", "pow/cc-app"])
+        await link.events.closed()
+    }
+
+    @Test func retryStopsWorkingOnceTheReadEndsThoughItEndsAsTheLastOneDid() async throws {
+        // The core starts the read as it answers, and the read fails at once, as a board on
+        // a port that refuses does, meeting what the last one met: the view, and so its
+        // revision, is the one the poll holds, and no round sees the read under way.
+        let core = ReaderCore(refreshes: [.reading])
+        let (link, model) = linked(core)
+        model.paired([ccApp])
+        await link.events.opened()
+        try await until { model.screen.room?.notice?.button?.label == "Retry" }
+        model.actions.readAgain(ccApp)
+        #expect(model.screen.room?.notice?.button?.isBusy == true)
+        try await until { model.screen.room?.notice?.button?.isBusy == false }
+        #expect(model.state.asked.isEmpty)
+        #expect(model.screen.room?.notice?.text.hasPrefix("Could not reach dash.commitcycle.com.") == true)
+        await link.events.closed()
+    }
+
+    @Test func retryKeepsWorkingWhileTheReadIsUnderWay() async throws {
+        // The core starts the read as it answers, and it runs: rounds of the poll go by.
+        let core = ReaderCore(refreshes: [.reading], readStartsOnRefresh: true)
+        let (link, model) = linked(core)
+        model.paired([ccApp])
+        await link.events.opened()
+        try await until { model.screen.room?.notice?.button?.label == "Retry" }
+        model.actions.readAgain(ccApp)
+        try await until { core.refreshed.count == 1 }
+        let asked = core.viewsAsked
+        try await until { core.viewsAsked >= asked + 5 }
+        #expect(model.screen.room?.notice?.button?.isBusy == true)
+        #expect(model.screen.room?.notice?.text.hasPrefix("Could not reach dash.commitcycle.com.") == true)
+        // The read ends, meeting what the last one met.
+        core.read(status: "unreachable")
+        try await until { model.screen.room?.notice?.button?.isBusy == false }
+        #expect(model.state.asked.isEmpty)
         await link.events.closed()
     }
 
@@ -120,7 +156,8 @@ import Testing
 
 /// A core with a board reader, from a script: pow/cc-app, which could not be reached in
 /// its last read, its answers to board.refresh in order, the last one again and again, and
-/// a note of every call.
+/// a note of every call. As the core's, a view's revision is its content's: a read that
+/// ends as the last one did leaves it where it was.
 final class ReaderCore: CoreCalling, @unchecked Sendable {
     enum Refresh: Sendable, CustomStringConvertible {
         case reading, tooSoon, paused, notPaired, hidden, unknownBoard
@@ -140,22 +177,37 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
     private let lock = NSLock()
     private let boards: [String]
     private var refreshes: [Refresh]
-    private var revision = 1
+    private let readStartsOnRefresh: Bool
     private var status = "unreachable"
+    /// Each content's revision, in the order they were first shown.
+    private var revisions: [String: Int] = [:]
     private var taken: [String] = []
     private var asked: [String] = []
 
-    init(boards: [String] = ["pow/cc-app"], refreshes: [Refresh] = [.reading]) {
+    /// With `readStartsOnRefresh`, a board.refresh answered `reading` starts a read that
+    /// runs until ``read(status:)`` ends it; without, the read is over as the core answers.
+    init(boards: [String] = ["pow/cc-app"], refreshes: [Refresh] = [.reading], readStartsOnRefresh: Bool = false) {
         self.boards = boards
         self.refreshes = refreshes
+        self.readStartsOnRefresh = readStartsOnRefresh
     }
 
-    /// The core's view of pow/cc-app from now on: a new revision in `status`.
+    /// The core's view of pow/cc-app from now on: in `status`, at its content's revision.
     func read(status: String) {
         lock.lock()
         defer { lock.unlock() }
         self.status = status
-        revision += 1
+    }
+
+    /// How many board.view calls the core has answered.
+    var viewsAsked: Int {
+        calls.filter { $0 == BoardView.name }.count
+    }
+
+    private func revision(of status: String) -> Int {
+        if let revision = revisions[status] { return revision }
+        revisions[status] = revisions.count + 1
+        return revisions.count
     }
 
     /// Every call, in order: its method, and for reader.visible what it said.
@@ -203,13 +255,14 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
             if case .unknownBoard = next {
                 throw CoreError(code: .unknownBoard, message: "The core holds no key for \(board).")
             }
+            if case .reading = next, readStartsOnRefresh { status = "updating" }
             return #"{"board":"\#(board)","outcome":"\#(next)"}"#
         default:
             taken.append(method)
             let board = try JSONDecoder().decode(BoardView.Params.self, from: params).board
             let message = status == "unreachable" ? #","message":"Could not reach dash.commitcycle.com.""# : ""
             return #"""
-                {"board":"\#(board)","revision":"\#(String(format: "%016d", revision))","view":{"board":"\#(board)","status":"\#(status)"\#(message),"last_ok_at":"2026-12-12T09:55:00.000Z"}}
+                {"board":"\#(board)","revision":"\#(String(format: "%016d", revision(of: status)))","view":{"board":"\#(board)","status":"\#(status)"\#(message),"last_ok_at":"2026-12-12T09:55:00.000Z"}}
                 """#
         }
     }

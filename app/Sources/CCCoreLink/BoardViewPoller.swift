@@ -83,6 +83,12 @@ public actor BoardViewPoller {
     private var revisions: [String: String] = [:]
     /// The boards whose view the first rounds since a window opened publish again.
     private var republish: Set<String> = []
+    /// The boards whose last published view says a read is under way.
+    private var updating: Set<String> = []
+    /// How many rounds have started.
+    private var rounds = 0
+    /// Each board's waits for its read to end, each with the rounds started when it began.
+    private var readWaits: [String: [(after: Int, done: CheckedContinuation<Void, Never>)]] = [:]
     private var polling: Task<Void, Never>?
     /// The last `reader.visible` sent, which the next one waits for.
     private var visibleSent: Task<Bool, Never>?
@@ -123,6 +129,20 @@ public actor BoardViewPoller {
         try await core.refreshBoard(board)
     }
 
+    /// Returns once a round that starts after this call finds the board's read over: its
+    /// view, changed or not, does not say updating. A read that ends as the last one did,
+    /// an unreachable board's that fails again in a moment, leaves the view and its revision
+    /// where they were, so nothing is published for it, and a round can miss the moment it
+    /// said updating: this is then the only word that it ended. Returns at once while no
+    /// window is open, and as the window closes or the core stops holding the board.
+    public func readEnded(_ board: String) async {
+        guard polling != nil else { return }
+        let after = rounds
+        await withCheckedContinuation { done in
+            readWaits[board, default: []].append((after, done))
+        }
+    }
+
     /// The window closed: the poll stops, its last round done, and the core stops reading.
     public func windowClosed() async {
         guard let polling else { return }
@@ -132,6 +152,15 @@ public actor BoardViewPoller {
         let closed = sendVisible(false)
         await polling.value
         _ = await closed.value
+        for board in readWaits.keys { endReads(of: board, before: .max) }
+    }
+
+    /// Ends the waits for a board's read that began before round `round` started.
+    private func endReads(of board: String, before round: Int) {
+        guard let waits = readWaits[board] else { return }
+        for wait in waits where wait.after < round { wait.done.resume() }
+        let left = waits.filter { $0.after >= round }
+        readWaits[board] = left.isEmpty ? nil : left
     }
 
     /// Sends `reader.visible` once the one sent before it was answered, and answers whether
@@ -163,6 +192,8 @@ public actor BoardViewPoller {
         // Checked with nothing in between: once the window closed, no true follows its false.
         guard !Task.isCancelled else { return }
         guard await sendVisible(true).value, !Task.isCancelled else { return }
+        rounds += 1
+        let round = rounds
         do {
             let boards = try await core.boardsStatus().map(\.board)
             publishHoldings.yield(boards)
@@ -170,15 +201,22 @@ public actor BoardViewPoller {
                 guard !Task.isCancelled else { return }
                 let again = republish.contains(board)
                 let answer = try await core.boardView(board, holding: again ? nil : revisions[board])
-                guard let view = answer.view, again || answer.revision != revisions[board] else { continue }
-                revisions[board] = answer.revision
-                republish.remove(board)
-                publish.yield(.view(view, revision: answer.revision))
+                if let view = answer.view, again || answer.revision != revisions[board] {
+                    revisions[board] = answer.revision
+                    republish.remove(board)
+                    if view.status == .updating { updating.insert(board) } else { updating.remove(board) }
+                    publish.yield(.view(view, revision: answer.revision))
+                }
+                if !updating.contains(board) { endReads(of: board, before: round) }
             }
             for board in revisions.keys.sorted() where !boards.contains(board) {
                 revisions[board] = nil
                 republish.remove(board)
+                updating.remove(board)
                 publish.yield(.removed(board: board))
+            }
+            for board in readWaits.keys where !boards.contains(board) {
+                endReads(of: board, before: .max)
             }
         } catch {
             // The next round asks again.
