@@ -29,8 +29,13 @@ public enum CCStudioStates {
         (
             "cannot-be-reached",
             read(
-                [commitcycleView(status: .unreachable, message: "Could not reach dash.commitcycle.com.", read: -4 * 60), ccAppView()],
-                showing: commitcycle)
+                [
+                    // What the core says with this Mac offline.
+                    commitcycleView(
+                        status: .unreachable, message: "Could not reach dash.commitcycle.com: this Mac could not look up its address.",
+                        read: -4 * 60),
+                    ccAppView(),
+                ], showing: commitcycle)
         ),
         (
             "not-paired",
@@ -130,7 +135,8 @@ public enum CCStudioStates {
     // MARK: - Views
 
     /// pow/commitcycle, read `read` seconds before the fixtures' clock: what waits, its
-    /// zones, and three tasks In Progress, with a grant, an expired one and none.
+    /// zones, and three tasks In Progress, with a grant, an expired one and none. No task
+    /// was updated after the read that carried it.
     static func commitcycleView(
         status: BoardView.Status = .ok, message: String? = nil, until: String? = nil, read: TimeInterval = -12
     ) -> BoardView.Snapshot {
@@ -149,8 +155,9 @@ public enum CCStudioStates {
                 BoardView.InProgressTask(id: "CC-1440", title: "The gate's refusal names the field it checked", grant: .noGrant),
             ]),
             inReview: BoardView.Rows(rows: [
-                BoardView.ReviewTask(id: "CC-1419", title: "Keep the board's filters in the address", updatedAt: iso(-2 * 3600)),
-                BoardView.ReviewTask(id: "CC-1425", title: "Hand-in notes keep their headings in review", updatedAt: iso(-26 * 60)),
+                BoardView.ReviewTask(id: "CC-1419", title: "Keep the board's filters in the address", updatedAt: iso(min(read, -2 * 3600))),
+                BoardView.ReviewTask(
+                    id: "CC-1425", title: "Hand-in notes keep their headings in review", updatedAt: iso(min(read, -26 * 60))),
             ]),
             requests: BoardView.Rows(rows: [
                 request("REQ-88", task: "CC-1431", zone: "schema"), request("REQ-91", task: "CC-1428", zone: "contracts"),

@@ -251,6 +251,21 @@ extension WindowTests {
         // The console's frame: a 250-point sidebar, in a window wider than 880 points.
         #expect(CCStudioPage.screen.minimumSize.width > 880)
     }
+
+    @Test func noFixtureShowsATaskUpdatedAfterTheReadThatCarriedIt() {
+        var checked = 0
+        for (name, state) in CCStudioStates.named {
+            for held in state.views.values {
+                guard let read = held.view.lastOkAt.flatMap(PairingPresenter.date) else { continue }
+                for task in held.view.inReview?.rows ?? [] {
+                    guard let updated = task.updatedAt.flatMap(PairingPresenter.date) else { continue }
+                    checked += 1
+                    #expect(updated <= read, "\(name): \(task.id) was updated after the read of \(held.view.board) that carried it")
+                }
+            }
+        }
+        #expect(checked > 30)
+    }
 }
 
 // MARK: - What a press did
