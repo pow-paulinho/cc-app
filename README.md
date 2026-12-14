@@ -402,14 +402,16 @@ are tested on Linux.
 The menu bar item's menu shows the same state as the Studio, from the same reader
 (CC-6): **Open CC** first, then a section for each board the Studio lists.
 
-- The board's row, `tenant/repo`, opens the board at `<base>/board?board=<t>/<r>`.
-  VoiceOver reads it as '<tenant>/<repo>, N waiting, M working': N is its pending access
-  requests and its tasks In Review, M its tasks In Progress, whoever they are for.
+- The board's row, '<tenant>/<repo> · N waiting · M working', opens the board at
+  `<base>/board?board=<t>/<r>`: N is its pending access requests and its tasks In Review,
+  M its tasks In Progress, whoever they are for. Until the counts are known, the row is
+  the board's name alone. VoiceOver reads it as '<tenant>/<repo>, N waiting, M working'.
 - Under it, its parts: '2 requests · 5 in review · 3 working', each left out at zero.
   When the board is not current, one line says why, in a few words: 'Reading for the
   first time…', 'Cannot be reached · last good read at 14:02' (the counts stay the last
-  good read's), 'Not paired any more · pair it again to read it' (with no counts), and so
-  on. Times are clock times: macOS does not draw a menu again while it is open.
+  good read's), 'Not paired any more · pair it again to read it' (with no counts, until a
+  read with a key works, the core started again or not), and so on. Times are clock
+  times: macOS does not draw a menu again while it is open.
 - Its rows: the pending requests as one row, which opens `<base>/requests?board=<t>/<r>`;
   then its tasks In Review and In Progress, at most five, each opening its drawer at
   `<base>/board?board=<t>/<r>#<id>` and read by VoiceOver as '<id>, <title>, <state>';
@@ -424,7 +426,9 @@ the default browser. `MenuPresenter` (CCStudioModel) makes every row's words, Vo
 label and action, and is tested on Linux with each link checked exactly; macOS draws the
 menu. With no window open, the board reader polls the core every 5 seconds and the core
 follows each board's events feed every 30 seconds, so the menu is current within a
-refresh of a change on the board. `tools/capture-menu/capture.sh` captures the menu on
+refresh of a change on the board. What the board itself writes late, dated up to 15
+minutes before it lands, its scheduled work's and its queue's, is read by the feed's
+trail, at its pace; every task is read again every 15 minutes. `tools/capture-menu/capture.sh` captures the menu on
 CI, light and dark, while it loads, with counts, when the board cannot be reached and
 when it is not paired any more, into the `screens` artifact under `menu/`.
 

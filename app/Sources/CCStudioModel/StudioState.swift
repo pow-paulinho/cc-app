@@ -30,11 +30,16 @@ public struct StudioState: Equatable, Sendable {
         /// The core is reading the board again, and the view keeps the status of the read
         /// before, a failure, until this read settles.
         public var isReading: Bool
+        /// The board stopped taking this Mac's key, and no read with a key has worked since.
+        /// It stays so when the core starts again: a new core's first views know nothing of it,
+        /// and its rows are from before the key stopped working. Nil takes it from the view.
+        public var isNotPaired: Bool
 
-        public init(view: BoardView.Snapshot, isStale: Bool = false, isReading: Bool = false) {
+        public init(view: BoardView.Snapshot, isStale: Bool = false, isReading: Bool = false, isNotPaired: Bool? = nil) {
             self.view = view
             self.isStale = isStale
             self.isReading = isReading
+            self.isNotPaired = isNotPaired ?? (view.status == .notPaired)
         }
     }
 
@@ -92,7 +97,8 @@ public struct StudioState: Equatable, Sendable {
     /// for keeps that status, its message and its time, which the core leaves out while it
     /// reads, until the read settles: all but a key the board no longer takes, which the
     /// core never reads again, so that a read over it is one with the new key a pairing
-    /// again brought. Any view answers a person's ask to read the board.
+    /// again brought. A board whose key stopped working stays so, whatever a core says next,
+    /// until a read of it works. Any view answers a person's ask to read the board.
     public mutating func receive(_ view: BoardView.Snapshot) {
         guard let board = BoardName(view.board) else { return }
         var incoming = view
@@ -115,7 +121,9 @@ public struct StudioState: Equatable, Sendable {
             incoming.plans = old.plans
         }
         let saidNothing = [.unchecked, .updating].contains(view.status)
-        views[board] = Held(view: incoming, isStale: (held?.isStale ?? false) && saidNothing, isReading: isReading)
+        let isNotPaired = view.status == .notPaired || (held?.isNotPaired == true && view.status != .ok)
+        views[board] = Held(
+            view: incoming, isStale: (held?.isStale ?? false) && saidNothing, isReading: isReading, isNotPaired: isNotPaired)
     }
 
     /// Whether a read again keeps a status's line until it settles: every status the room

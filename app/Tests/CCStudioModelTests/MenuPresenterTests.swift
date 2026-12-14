@@ -61,7 +61,7 @@ import Testing
 
     @Test func everyBoardRequestAndTaskRowOpensExactlyItsConsolePage() throws {
         let shown = section(view())
-        #expect(shown.header.text == "pow/cc-app")
+        #expect(shown.header.text == "pow/cc-app · 7 waiting · 3 working")
         #expect(shown.header.action == .openPage(URL(string: "https://dash.commitcycle.com/board?board=pow/cc-app")!))
         #expect(shown.rows.map(\.text) == [
             "2 access requests · Decide in the console",
@@ -108,8 +108,9 @@ import Testing
                 #expect(page?.query == "board=\(section.board.description)")
             }
         }
-        // A section per board the Studio lists, in its order, each opening its own board.
-        #expect(menu.sections.map(\.header.text) == ["pow/cc-app", "pow/commitcycle"])
+        // A section per board the Studio lists, in its order, each opening its own board: the
+        // name alone until the board has been read.
+        #expect(menu.sections.map(\.header.text) == ["pow/cc-app · 7 waiting · 3 working", "pow/commitcycle"])
         #expect(menu.sections.last?.header.action == .openPage(URL(string: "https://dash.commitcycle.com/board?board=pow/commitcycle")!))
         #expect(menu.empty == nil)
     }
@@ -122,6 +123,22 @@ import Testing
     }
 
     // MARK: - N waiting · M working
+
+    @Test func theBoardRowSaysNWaitingMWorkingAndThePartsLineUnderItWhatTheyAreMadeOf() {
+        // N: the pending requests and the tasks In Review. M: the tasks In Progress.
+        #expect(section(view()).header.text == "pow/cc-app · 7 waiting · 3 working")
+        #expect(section(view()).parts == "2 requests · 5 in review · 3 working")
+        var many = view()
+        many.requests?.leftOut = 18
+        many.counts?.inReview = 34
+        many.counts?.inProgress = 1_470
+        #expect(section(many).header.text == "pow/cc-app · 54 waiting · 1,470 working")
+        // Kept while the board cannot be reached, with the time of the last good read.
+        #expect(section(view(status: .unreachable)).header.text == "pow/cc-app · 7 waiting · 3 working")
+        // The name alone while the counts are not known: loading, or not paired any more.
+        #expect(section(nil).header.text == "pow/cc-app")
+        #expect(section(view(status: .notPaired)).header.text == "pow/cc-app")
+    }
 
     @Test func aSectionShowsItsPartsAndLeavesOutThoseAtZero() {
         #expect(section(view()).parts == "2 requests · 5 in review · 3 working")
@@ -173,6 +190,7 @@ import Testing
         quiet.counts = BoardView.Counts(triage: 0, todo: 2, inProgress: 0, inReview: 0, done: 9, canceled: 0)
         #expect(section(quiet).rows.isEmpty)
         #expect(section(quiet).parts == "Nothing waiting or working")
+        #expect(section(quiet).header.text == "pow/cc-app · 0 waiting · 0 working")
         #expect(section(quiet).header.voiceOver == "pow/cc-app, 0 waiting, 0 working")
     }
 
@@ -226,6 +244,41 @@ import Testing
         #expect(gone.rows.isEmpty)
         #expect(gone.header.voiceOver == "pow/cc-app, not paired any more")
         #expect(gone.header.action.page?.absoluteString == "https://dash.commitcycle.com/board?board=pow/cc-app")
+    }
+
+    @Test func aBoardWhoseKeyStoppedWorkingStaysNotPairedWithNoCountsWhileTheCoreStartsAgain() {
+        var state = StudioState(core: .running(version: "0.4.0"))
+        state.pair([app])
+        state.receive(view())
+        state.receive(view(status: .notPaired))
+        func shown() -> MenuSection { MenuPresenter.screen(state, keyed: [app], context: context).sections[0] }
+        let gone = shown()
+        #expect(gone.status == "Not paired any more · pair it again to read it")
+        #expect(gone.parts == nil && gone.rows.isEmpty && gone.header.text == "pow/cc-app")
+        // The core starts again: its rows are from before the key stopped working.
+        state.coreChanged(.starting)
+        #expect(shown() == gone)
+        // The new core answers, and its first view of the board knows nothing yet.
+        state.coreChanged(.running(version: "0.4.0"))
+        var unchecked = view(status: .unchecked, lastOkAt: nil)
+        unchecked.counts = nil
+        unchecked.inProgress = nil
+        unchecked.inReview = nil
+        unchecked.requests = nil
+        state.receive(unchecked)
+        #expect(shown() == gone)
+        // Nor while it reads, nor when the board refuses the key again.
+        var updating = unchecked
+        updating.status = .updating
+        state.receive(updating)
+        #expect(shown() == gone)
+        state.receive(view(status: .notPaired))
+        #expect(shown() == gone)
+        // A read with a key works, as after pairing it again: the counts are back.
+        state.receive(view())
+        #expect(shown().parts == "2 requests · 5 in review · 3 working")
+        #expect(shown().status == nil)
+        #expect(shown().header.text == "pow/cc-app · 7 waiting · 3 working")
     }
 
     @Test func everyOtherStateSaysWhyInAFewWordsAndKeepsTheCounts() {

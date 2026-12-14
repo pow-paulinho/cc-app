@@ -25,7 +25,8 @@ public struct MenuScreen: Equatable, Sendable {
 /// and its rows.
 public struct MenuSection: Equatable, Sendable, Identifiable {
     public let board: BoardName
-    /// `tenant/repo`, which opens the board in the console. VoiceOver reads
+    /// '<tenant>/<repo> · N waiting · M working', or `tenant/repo` alone until the counts are
+    /// known, which opens the board in the console. VoiceOver reads
     /// '<tenant>/<repo>, N waiting, M working'.
     public let header: MenuRow
     /// What N and M are made of: '2 requests · 5 in review · 3 working', each part left out
@@ -70,8 +71,8 @@ public enum MenuAction: Equatable, Sendable {
     }
 }
 
-/// CC's menu, from the Studio's state: per board 'N waiting · M working' as its parts, and
-/// the rows that wait on it or are under way, each opening its page of the console.
+/// CC's menu, from the Studio's state: per board 'N waiting · M working', what they are made
+/// of, and the rows that wait on it or are under way, each opening its page of the console.
 public enum MenuPresenter {
     /// The most task rows a board's section shows. Two boards' sections then take at most
     /// ten rows each, and the whole menu stays under thirty: it opens whole, without
@@ -108,8 +109,9 @@ public enum MenuPresenter {
         let name = board.description
         let view = held?.view
         let boardLink = MenuAction.openPage(context.links.board(board))
-        if view?.status == .notPaired, core.isRunning, !unheld {
-            // The board stopped taking the key: nothing it said before counts.
+        if held?.isNotPaired == true, !unheld {
+            // The board stopped taking the key: nothing it said before counts, not even
+            // while a core starts again, until a read with a key works.
             return MenuSection(
                 board: board,
                 header: MenuRow(text: name, voiceOver: "\(name), not paired any more", action: boardLink),
@@ -125,9 +127,10 @@ public enum MenuPresenter {
         let review = view.counts?.inReview ?? view.inReview?.total ?? 0
         let working = view.counts?.inProgress ?? view.inProgress?.total ?? 0
         let spoken = "\(name), \(number(waiting, context)) waiting, \(number(working, context)) working"
+        let shown = "\(name) · \(number(waiting, context)) waiting · \(number(working, context)) working"
         return MenuSection(
             board: board,
-            header: MenuRow(text: name, voiceOver: status.map { "\(spoken), \($0)" } ?? spoken, action: boardLink),
+            header: MenuRow(text: shown, voiceOver: status.map { "\(spoken), \($0)" } ?? spoken, action: boardLink),
             parts: parts(requests: requests, review: review, working: working, context: context), status: status,
             rows: rows(view, board: board, context: context))
     }
