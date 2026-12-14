@@ -218,9 +218,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
-    /// Opening the app again, from Finder or the Dock, opens the Studio.
+    /// Opening the app again, from Finder or the Dock, opens the Studio while a board is
+    /// paired, and the onboarding while none is (CC-18).
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        studio.show()
+        let choice = ReopenWindow(boards: core.boardsInUse, onboardingFinished: onboarding.model.isFinished)
+        log.notice("reopen: \(choice.name, privacy: .public); boards paired: \(self.core.boardsInUse.count, privacy: .public)")
+        switch choice {
+        case .studio: studio.show()
+        case .onboarding(let step): onboarding.showOnReopen(at: step)
+        }
         return false
     }
 

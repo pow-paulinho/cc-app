@@ -115,6 +115,47 @@ import Testing
         try await waitUntil(flow) { $0 == .empty }
     }
 
+    /// The pair step with a board's key in use already (CC-18), as Set up CC for Mac… opens it:
+    /// it names the board, Continue can be pressed, and the step's view still pairs another.
+    @Test func thePairStepNamesTheBoardTheKeychainHoldsAndStillPairsAnother() async throws {
+        let store = MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_old")])
+        let (flow, _, onboarding) = wire(store)
+        onboarding.next()
+        #expect(onboarding.step == .pair)
+        #expect(onboarding.boardsLine == .pairedWith([board]))
+        #expect(onboarding.canContinue && onboarding.footer.reason == nil)
+        #expect(onboarding.pairing.screen.field != nil)
+        onboarding.pairing.boardText = "pow/commitcycle"
+        onboarding.pairing.perform(.askForCode)
+        try await waitUntil(flow) { if case .waiting = $0 { true } else { false } }
+        #expect(onboarding.boardsLine == .pairedWith([board]) && onboarding.canContinue)
+        onboarding.pairing.perform(.cancelPairing)
+        try await waitUntil(flow) { $0 == .empty }
+    }
+
+    /// Every board unpaired in CC's menu past the pair step (CC-18): Continue goes back to the
+    /// step, which says why, and waits for a key again.
+    @Test func continueAfterTheMenuUnpairedEveryBoardGoesBackToThePairStep() async throws {
+        let store = MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_old")])
+        let (flow, menu, onboarding) = wire(store)
+        onboarding.next()
+        onboarding.next()
+        #expect(onboarding.step == .decisions)
+        // CC's menu, Unpair… for pow/cc-app: the board revokes the key, and the Keychain
+        // deletes it.
+        flow.showUnpair(board)
+        menu.perform(.unpair)
+        try await waitUntil(flow) { $0 == .unpaired(board) }
+        #expect(store.values.isEmpty)
+        #expect(onboarding.boards.isEmpty && onboarding.step == .decisions && onboarding.canContinue)
+        onboarding.next()
+        #expect(onboarding.step == .pair)
+        #expect(!onboarding.canContinue && onboarding.footer.reason == .footerPairFirst)
+        #expect(onboarding.boardsLine == .noLongerPaired)
+        // The step's view, as the menu's Unpair… left it, offers Pair a board, and no Close.
+        #expect(onboarding.pairing.screen.actions.map(\.operation) == [.pairAnother])
+    }
+
     /// Waits until the core was called with this method.
     func waitUntilCalled(_ method: String, within limit: Duration = .seconds(5)) async throws {
         let deadline = ContinuousClock.now + limit
