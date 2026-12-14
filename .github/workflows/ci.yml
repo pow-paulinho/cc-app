@@ -262,11 +262,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: defaults write -g AppleKeyboardUIMode -int 2 && defaults read -g AppleKeyboardUIMode
       # The pictures above show no focus: keyboard navigation was off. These do, with it on:
-      # the Studio as it opens, focus on its first board, and after each Tab to its first task row.
-      - name: Draw the Studio with keyboard focus, light and dark, into screens/focus/
+      # the Studio, the pairing view and the onboarding as each opens, and after each Tab, round
+      # their controls, each stop drawing the design system's focus outline (CC-20).
+      - name: Draw the Studio, the pairing view and the onboarding with keyboard focus, light and dark, into screens/focus/
         if: ${{ !cancelled() }}
         shell: bash
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           "$(swift build --package-path app --show-bin-path)/RenderScreens" --focus screens/focus
           ls -l screens/focus

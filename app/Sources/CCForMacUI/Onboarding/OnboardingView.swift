@@ -261,6 +261,7 @@ struct OnboardingAppearanceCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(OnboardingCardStyle(isSelected: isSelected, showsHover: showsHover))
+        .ccFocusRing(cornerRadius: CCRadius.radiusLg)
         .accessibilityLabel(label)
         .accessibilityHint(detail)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -272,8 +273,8 @@ struct OnboardingAppearanceCard: View {
 /// and while pressed, unless it is the one chosen, which keeps the brand's soft ground and
 /// border. The ground shows it in dark and the border in light, where bg-elev-2 is two
 /// levels off white. Not bg-hover, a row's: in dark it is the same wash as bg, the card's
-/// own ground. The keyboard's focus ring is the system's, drawn around the card's shape,
-/// as it is for every button.
+/// own ground. The keyboard's focus is the design system's outline round the card's shape
+/// (`ccFocusRing`), as it is for every button.
 struct OnboardingCardStyle: ButtonStyle {
     let isSelected: Bool
     /// The catalog's: the card drawn as it is under the pointer.

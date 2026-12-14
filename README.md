@@ -39,7 +39,8 @@ plan P-1 "CC for Mac".
   and SwiftUI: colours that follow the appearance, the bundled Plus Jakarta Sans,
   spacing, radii, shadows, gradients, the one motion helper, the design system's
   button (`.buttonStyle(.cc(.primary))`, `.outline`, `.ghost` or `.danger`, regular or
-  `.small`), and the icons and logos as shapes. See [Design tokens](#design-tokens).
+  `.small`), the design system's keyboard focus (`.ccFocusRing`), and the icons and logos
+  as shapes. See [Design tokens](#design-tokens) and [Keyboard focus](#keyboard-focus).
 - `CCForMacUI`, on macOS, opens the app's screens in windows, and keeps the catalog of
   screens that `RenderScreens` draws to PNGs in CI. See
   [Windows and pictures](#windows-and-pictures).
@@ -221,12 +222,16 @@ with `cacheDisplay`, which draws only the screen below the band, so that what on
 and the other misses shows. The script needs
 `jq`, which macOS includes from 15; on 13 and 14, `brew install jq`.
 
-With `--focus <folder>` it draws the Studio with keyboard focus instead: a board with
-counts at the minimum size, in light and in dark, as the window opens and after each of
-eight presses of Tab, logging where focus is in each. It fails unless the window is key
-and each Tab moves focus, and it needs keyboard navigation on (System Settings ›
-Keyboard › Keyboard navigation), so CI runs it after it turns that on, into
-`screens/focus/`.
+With `--focus <folder>` it draws keyboard focus instead, walking it through states of the
+Studio, the pairing view and the onboarding (`focusWalks` in RenderScreens), each at its
+minimum size, in light and in dark: the window as it opens, then after each press of Tab,
+round the window's controls once, until focus is back on the first, or, for the Studio's
+warning line, as far as its Retry. Each picture is `<screen>-<state>-<theme>-focus-<n>.png`,
+n the Tabs pressed, and the log says where focus is in each. Every stop shows the design
+system's focus outline ([Keyboard focus](#keyboard-focus)). It fails unless the window is
+key, each Tab moves focus, and each round comes back to its first stop, and it needs
+keyboard navigation on (System Settings › Keyboard › Keyboard navigation), so CI runs it
+after it turns that on, into `screens/focus/`.
 
 ```bash
 tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
@@ -284,6 +289,33 @@ zips the app:
 ```bash
 swift test --package-path app --filter CCForMacUITests
 ```
+
+## Keyboard focus
+
+Every control that takes focus draws the design system's focus when it has it, from macOS
+14: the 2-point `primary` outline, 2 points out from the control, its corners the control's
+grown by as much (ui-craft.md, The craft floor; app.css `:focus-visible`), in the place of
+the system's ring, which measures 2.15:1 in light, under the 3:1 focus needs (CC-20). It is
+an outline, never `shadow-glow`.
+
+- One modifier draws it, in CCDesign: `.ccFocusRing(cornerRadius:)` on the control itself,
+  which follows its focus, or `.ccFocusRing(cornerRadius:isFocused:)` where the view already
+  binds it, as the pairing view's field and the Studio's boards do. It turns the system's
+  ring off on that control only, with `.focusEffectDisabled()`, which macOS 13 does not
+  have: **on macOS 13 the modifier draws nothing, and the system's ring stays.** It changes
+  neither which controls take focus nor their order.
+- The design system's buttons draw it themselves: `.cc(...)` is a primitive style, which
+  draws the button it is given as a button of its own, so it can turn that button's ring
+  off. The Studio's boards, rows and appearance options, the onboarding's appearance cards
+  and the pairing view's field take the modifier where they are built.
+- The outline lies outside the control, so whatever holds a control gives it room: the
+  Studio's cards keep their rows `space-2` inside their edge, the sidebar's list of boards
+  `space-1` from the top and bottom of its scroll view, and the appearance control its
+  options `space-2` apart. A focused control draws over its neighbours.
+- `tools/tokens/pairs.json` measures the outline on every ground it is drawn on, at 3:1 in
+  both themes. On the Studio's warning and danger lines `primary` measures 2.29:1 and 2.58:1
+  in dark, so their button draws it in `primary-text` (`.ccFocusRingColor`), 4.03:1 and
+  4.54:1 there.
 
 ## Pair a board
 
