@@ -32,9 +32,7 @@ enum CCOnboardingStates {
         // pow/cc-app unpaired in CC's menu on the last step, then Open CC: back at the pair
         // step, which says why, the flow as the menu's Unpair… left it.
         CCCatalogState("pair-no-board-any-more") {
-            let onboarding = model(step: .appearance, phase: .unpaired(board))
-            onboarding.next()
-            return CCOnboardingView(model: onboarding)
+            CCOnboardingView(model: openCCWithNoBoard())
         },
         state("decisions", step: .decisions),
         state("appearance-system", step: .appearance, appearance: .system),
@@ -57,6 +55,14 @@ enum CCOnboardingStates {
         return OnboardingModel(
             pairing: views.view(leavingOut: [.close]), phase: phase, boards: boards, appearance: AppearanceStore(holding: appearance),
             defaults: nil, actions: .none, step: step)
+    }
+
+    /// The last step after pow/cc-app was unpaired in CC's menu, and Open CC pressed: the
+    /// machine itself takes it back to the pair step.
+    @MainActor static func openCCWithNoBoard() -> OnboardingModel {
+        let onboarding = model(step: .appearance, phase: .unpaired(board))
+        onboarding.next()
+        return onboarding
     }
 
     private static func state(
