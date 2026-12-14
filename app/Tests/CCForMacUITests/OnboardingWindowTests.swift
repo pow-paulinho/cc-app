@@ -249,7 +249,8 @@ private func pixels(of state: CCCatalogState, in theme: CCTheme) async throws ->
             bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB))
     rep.size = size
     view.cacheDisplay(in: view.bounds, to: rep)
-    return try #require(CCPixels(try #require(rep.cgImage)))
+    let image = try #require(rep.cgImage)
+    return try #require(CCPixels(image))
 }
 
 /// The theme a window draws in for an appearance: System's is the Mac's.
