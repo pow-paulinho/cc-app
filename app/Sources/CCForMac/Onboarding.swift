@@ -10,9 +10,10 @@ import os
 @MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "onboarding")
 
 /// The onboarding's window, and what feeds it: the app's one pairing flow, through a view
-/// of its own without Close, the boards the Keychain holds, and the app's appearance. It
-/// opens at launch while the Keychain holds no board, and from CC's menu, Set up CC for
-/// Mac…, at its first step. Open CC, on its last step, opens the Studio and closes it.
+/// of its own without Close, the boards with a key in use, as the Studio lists them, and
+/// the app's appearance. It opens at launch while no board has a key in use, and from CC's
+/// menu, Set up CC for Mac…, at its first step. Open CC, on its last step, opens the Studio
+/// and closes it.
 @MainActor
 final class AppOnboarding {
     let model: OnboardingModel
@@ -25,7 +26,7 @@ final class AppOnboarding {
     ) {
         let flow = pairing.flow
         let model = OnboardingModel(
-            pairing: pairing.views.view(leavingOut: [.close]), phase: flow.phase, boards: core.boards,
+            pairing: pairing.views.view(leavingOut: [.close]), phase: flow.phase, boards: core.boardsInUse,
             appearance: appearance.store, defaults: .standard,
             actions: OnboardingActions(
                 finish: { [weak windows] in
@@ -43,7 +44,7 @@ final class AppOnboarding {
         appearance.listen(as: .onboarding) { [weak model] in model?.appearanceChanged() }
         // CoreModel sets its boards on the main actor, and @Published hands each value on
         // where it was set, before the property holds it.
-        boards = core.$boards.sink { [weak model] boards in
+        boards = core.$boardsInUse.sink { [weak model] boards in
             MainActor.assumeIsolated { model?.paired(boards) }
         }
         if !model.copy.isComplete {

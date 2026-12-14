@@ -303,8 +303,9 @@ final class CoreModel: ObservableObject {
         didSet { if boards != oldValue { boardsChanged?(boards) } }
     }
     var boardsChanged: (@MainActor ([BoardName]) -> Void)?
-    /// Every board with a key in use, in order: what the core is handed, and the Studio lists.
-    private(set) var boardsInUse: [BoardName] = [] {
+    /// Every board with a key in use, in order: what the core is handed, the Studio lists,
+    /// and the onboarding counts as paired.
+    @Published private(set) var boardsInUse: [BoardName] = [] {
         didSet { if boardsInUse != oldValue { boardsInUseChanged?(boardsInUse) } }
     }
     var boardsInUseChanged: (@MainActor ([BoardName]) -> Void)?

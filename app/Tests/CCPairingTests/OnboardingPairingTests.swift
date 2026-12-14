@@ -18,10 +18,10 @@ import Testing
         let flow = PairingFlow(core: core, store: store, base: Self.base, label: { Self.label })
         let views = PairingViews(flow)
         let onboarding = OnboardingModel(
-            pairing: views.view(leavingOut: [.close]), phase: flow.phase, boards: PairedBoards.boards(in: store),
+            pairing: views.view(leavingOut: [.close]), phase: flow.phase, boards: PairedBoards.inUse(in: store),
             appearance: AppearanceStore(holding: .system), copy: OnboardingCopy(words: [:]), defaults: nil, actions: .none)
         views.listen { [weak onboarding] in onboarding?.pairingChanged(flow.phase) }
-        flow.keysChanged = { [weak onboarding] in onboarding?.paired(PairedBoards.boards(in: store)) }
+        flow.keysChanged = { [weak onboarding] in onboarding?.paired(PairedBoards.inUse(in: store)) }
         return (flow, views.view(), onboarding)
     }
 
@@ -59,6 +59,22 @@ import Testing
         #expect(onboarding.pairing.screen.actions.map(\.operation) == [.pairAnother])
         onboarding.next()
         #expect(onboarding.step == .decisions)
+    }
+
+    /// A board with only an older key, its key in use gone, is no board paired: the core
+    /// reads it with none and the Studio lists none. A launch opens the onboarding, and its
+    /// step 2 waits for a pairing, as from an empty Keychain. A key in use opens the Studio.
+    @Test func aBoardWithOnlyAnOlderKeyIsNoBoardPaired() {
+        let older = MemoryKeyStore([(KeyEntry(board: board, generation: 1, base: Self.base), "ccm_old")])
+        #expect(PairedBoards.boards(in: older) == [board], "the menu still lists it, to unpair")
+        #expect(LaunchWindow(boards: PairedBoards.inUse(in: older)) == .onboarding)
+        let (_, _, onboarding) = wire(older)
+        onboarding.next()
+        #expect(onboarding.step == .pair)
+        #expect(onboarding.boards.isEmpty)
+        #expect(!onboarding.canContinue)
+        let inUse = MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_new")])
+        #expect(LaunchWindow(boards: PairedBoards.inUse(in: inUse)) == .studio)
     }
 
     @Test func aPairingStartedInTheMenusWindowShowsInTheStep() async throws {

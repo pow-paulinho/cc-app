@@ -339,7 +339,7 @@ final class OnboardingUnderTest {
         let flow = PairingFlow(core: core, store: store, base: "https://dash.commitcycle.com", label: { RecordingCore.label })
         let views = PairingViews(flow)
         let model = OnboardingModel(
-            pairing: views.view(leavingOut: [.close]), phase: flow.phase, boards: PairedBoards.boards(in: store),
+            pairing: views.view(leavingOut: [.close]), phase: flow.phase, boards: PairedBoards.inUse(in: store),
             appearance: AppearanceStore(holding: .system), defaults: defaults,
             actions: OnboardingActions(
                 finish: {
@@ -353,7 +353,7 @@ final class OnboardingUnderTest {
             step: step)
         flow.openURL = { opened.urls.append($0) }
         views.listen { [weak model] in model?.pairingChanged(flow.phase) }
-        flow.keysChanged = { [weak model] in model?.paired(PairedBoards.boards(in: store)) }
+        flow.keysChanged = { [weak model] in model?.paired(PairedBoards.inUse(in: store)) }
         let onboarding = CCOnboardingWindow(model: model, windows: controller)
         window = CCScreenRenderer.nested { onboarding.show() }
         self.suite = suite

@@ -74,7 +74,7 @@ public struct OnboardingFooter: Equatable, Sendable {
 
 /// The onboarding's step machine: the step shown, what was entered, whether Continue can
 /// be pressed and why not, and what Back and Continue do. The views lay it out and hand
-/// every press here; the app hands it the pairing's phase and the boards the Keychain holds.
+/// every press here; the app hands it the pairing's phase and the boards with a key in use.
 ///
 /// What a person enters stays as they go back and forth: the board's name is the pairing
 /// flow's, which neither Back nor Continue touches, and the appearance is the app's one
@@ -105,7 +105,8 @@ public final class OnboardingModel {
 
     /// Where the pairing stands, as its flow said last.
     public private(set) var pairingPhase: PairingPhase
-    /// The boards the Keychain holds a key for, as the app said last.
+    /// The boards the Keychain holds a key in use for, as the app said last: those the core
+    /// reads and the Studio lists. A board with only an older key is not one of them.
     public private(set) var boards: [BoardName]
 
     private let defaults: UserDefaults?
@@ -225,7 +226,7 @@ public final class OnboardingModel {
         onChange?()
     }
 
-    /// The boards the Keychain holds a key for.
+    /// The boards the Keychain holds a key in use for.
     public func paired(_ boards: [BoardName]) {
         guard boards != self.boards else { return }
         self.boards = boards

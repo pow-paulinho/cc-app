@@ -392,9 +392,11 @@ are tested on Linux.
 
 ## The onboarding
 
-At every launch while the Keychain holds no board, the first included, the app opens the
+At every launch while no board has a key in use, the first included, the app opens the
 onboarding: four steps from opening the app to a paired board's room in the Studio
-(CC-15). With a board paired, a launch opens the Studio instead. **Set up CC for Mac…**,
+(CC-15). With a board paired, a launch opens the Studio instead. Paired means a key in
+use, as the Studio lists boards: a board with only an older key counts as none, there and
+on step 2. **Set up CC for Mac…**,
 in the menu, opens the onboarding again at its first step, whether or not it ran to its
 end before.
 
@@ -422,7 +424,7 @@ end before.
 - Every word it shows is in one file, `app/Sources/CCStudioModel/Resources/Onboarding.strings`,
   which make-app.sh copies into the app's Resources. A test holds the file to the keys
   the views ask for, and fails on Connected, Guarded, Installed, Watch, Approve, Sign in
-  or CommitCycle, as whole words in that case: "never approves" passes.
+  or CommitCycle, as whole words in any case: "never approves" passes.
 - `app/scripts/appearance-smoke.sh` checks the appearance in the built app, through the
   menu and System Events: a choice applies to the open window at once and survives a
   restart, and System follows the Mac into dark mode and back.
