@@ -72,6 +72,7 @@ The message is plain English, fit to show a person.
 | `protocol_mismatch` | `hello` named a protocol this core does not speak: the app and the core come from different builds. |
 | `unknown_board` | The core holds no key for the board named. |
 | `unknown_pairing` | The core holds no pairing of that id: its outcome was answered already, or the core started again since. |
+| `unknown_page` | The core holds no page of that id: it was closed, a window closing closed it, or the core started again since. The app opens it again. |
 | `over_budget` | The core's own budget for the board is spent (60 requests in any minute, retries included). Nothing was sent. |
 | `timeout` | The work outlasted `timeout_ms`. |
 | `internal` | A bug in the core. |
@@ -94,10 +95,16 @@ The message is plain English, fit to show a person.
 | `reader.visible.result` | core → app | no | `visible`, as the core now holds it. |
 | `reader.follow.request` | app → core | no | Whether the core keeps boards current while no window shows them, as the menu needs: `follow`. |
 | `reader.follow.result` | core → app | no | `follow`, as the core now holds it. |
-| `board.view.request` | app → core | no | A board's view. `revision`, when given, is the one the app holds. |
+| `board.view.request` | app → core | no | A board's view. `revision`, when given, is the one the app holds; `rows`, when given, how many tasks In Progress and In Review its lists hold, 30 to 150. |
 | `board.view.result` | core → app | no | The board's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `board.refresh.request` | app → core | no | Read a board now: ⌘R, or Retry. |
 | `board.refresh.result` | core → app | no | What the core did, as `outcome`. |
+| `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones` or `plans`. |
+| `page.open.result` | core → app | no | The core's name for the `page`. |
+| `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
+| `page.view.result` | core → app | no | The page's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
+| `page.close.request` | app → core | no | Let go of a page. |
+| `page.close.result` | core → app | no | `closed`: whether the core held the page. |
 | `pair.start.request` | app → core | no | Ask the board at `base` for a code (`POST /v1/pair`), with this Mac's `label`. |
 | `pair.start.result` | core → app | no | `waiting`, with the core's name for the `pairing`, the `code` as the board wrote it and when it `expires_at`; or `failed`, with the `message`. |
 | `pair.wait.request` | app → core | no | Wait for a pairing to end, within `timeout_ms`. |
@@ -194,15 +201,17 @@ pages, 41234 bytes, 12 ms`).
 - **Under 20 requests a minute.** Those reads need at most 18 requests to one board in
   any minute: three full reads, zones, plans and ten grants. The reader sends a board
   nothing more once the board has had 19 from this Mac in the last minute, retries,
-  `board.check` and an earlier key's requests included: the read waits, and a retry
-  that would pass 19 is not sent.
+  `board.check`, the app's pages and an earlier key's requests included: the read waits,
+  and a retry that would pass 19 is not sent. A page's reads stop at 15 (see "Pages").
 - **Ten seconds a try.** A try of any of these reads with no whole answer within 10
   seconds counts as no answer: it is tried again, and after the third the read is
   `unreachable`, as after a 5xx. No request can hold up a board's other reads.
 - **The Mac's clock moves no read.** Every interval here, and a pause's minute, runs on
   a clock that only moves forward. The times a view shows follow the Mac's clock.
-- **No other reads.** Never `export`, `files`, `audit`, `related`, a task's events or its
-  dossier. The board's events feed is read only while following, below.
+- **No other reads.** The reader never reads `export`, `files`, `audit`, `related`, a
+  task's events or its dossier. The board's events feed is read only while following,
+  below. A page the app opens reads a task's dossier, files and newest events, a plan,
+  and every access request (see "Pages"); nothing else does.
 - **When a read fails**, the full read stops there, the board's status is what the
   client found, as for `board.check`, and the view keeps the lists of the last good
   read. A board `not_paired` is not read again until `boards.set` brings another key:
@@ -328,7 +337,9 @@ board's feed is.
 ## A board's view
 
 `board.view` answers `{board, revision, view}`, or `{board, revision, unchanged: true}`
-when the request's `revision` is the board's current one. A board the core does not
+when the request's `revision` is the board's current one. With `rows`, from 30 to 150,
+the lists of tasks In Progress and In Review hold that many rows at most rather than 30:
+the room's "Show 30 more". A board the core does not
 hold is `unknown_board`. The revision is the first 16 hex digits of the SHA-256 of the
 view's JSON, as the core writes it: it changes when the view changes, and only then,
 across restarts of the core too.
@@ -371,7 +382,8 @@ the board's is not a time. A priority, risk or policy the core does not know rea
 
 So no character takes more than 3 bytes of JSON, and the largest `board.view` answer,
 every list full and every text at its length in three-byte characters, is 210,675
-bytes: under 256 KiB, a quarter of the app's 1 MiB line. A test builds it.
+bytes: under 256 KiB, a quarter of the app's 1 MiB line. Asked for 150 rows, it is
+468,676 bytes: under 512 KiB, half the line. Tests build both.
 
 `board.refresh` answers `{board, outcome}`:
 
@@ -382,6 +394,86 @@ bytes: under 256 KiB, a quarter of the app's 1 MiB line. A test builds it.
 | Paused: `paused` | The board is paused until the `until` of its view. |
 | Not paired: `not_paired` | The board no longer accepts the key: it is read again once `boards.set` brings another. |
 | Hidden: `hidden` | No window shows boards: nothing more is read than following does, if the core follows. |
+
+## Pages
+
+The app shows a task, a board's access requests, its zones, its plans and a plan as pages
+of its own, read-only: what the console shows of them, read through the core. A page reads
+the board with the board's key, through the same client and the same budget as the
+reader, with `GET` only, and keeps what it read in memory while it is open, and only
+there: nothing goes to disk, and per page read stderr gets one line with the board, the
+kind of page, how it went, the requests and the milliseconds (`page pow/cc-app task: ok, 4
+of 4 reads, 41 ms`), never what it brought.
+
+- **`page.open`** `{board, place}` answers `{page}`, the core's name for it, `page-` and a
+  number. `place` is `{"kind": "task", "id"}`, `{"kind": "plan", "id"}`, or
+  `{"kind": "requests"}`, `{"kind": "zones"}` or `{"kind": "plans"}`. A board the core
+  holds no key for is `unknown_board`; an id that is not a plain path segment, or is
+  shaped like a key, is `invalid_params`. Opening a place already open holds the same page
+  again. The core holds 16 pages at most: opening one more closes the one opened longest
+  ago.
+- **`page.view`** `{page, revision?}` answers `{page, revision, view}`, or `{page,
+  revision, unchanged: true}`, as `board.view` does. A page the core does not hold is
+  `unknown_page`: the app opens it again.
+- **`page.close`** `{page}` lets go of it, and answers whether the core held it. Once
+  nothing holds a page, its read under way is aborted and what it read is forgotten.
+  `reader.visible` false closes every page, and so does the end of stdin.
+
+What a page reads:
+
+| Page | Reads |
+| --- | --- |
+| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. |
+| Access requests | `GET access-requests`: every request the board keeps, decided ones too. |
+| Zones | `GET zones` |
+| Plans | `GET plans` |
+| A plan | `GET plans/<id>` |
+
+**When.** A page is read once when it opens, and then only when the reader's own reads
+show its thing changed: a task whose `updated_at` moved, the pending requests, the zones,
+the plans (a plan's page too), or a task of the plan. A page whose last read met no
+answer, or a refusal, is read again after the next read of the board that works; one the
+board stopped taking the key for, once `boards.set` brings another. No page has a timer of
+its own: with no window, nothing reads it.
+
+**The budget.** A page's request goes only while the board has had fewer than 15 requests
+from this Mac in the last minute, everything included, and is sent with 15 as its limit:
+the reader's own reads always find their room under its 19, and happen when they would
+with no page open. Page reads wait their turn, one at a time per board, the page opened
+last first; a page closed before its turn is never read. A task's page costs four
+requests, any other one.
+
+The view is `{page, board, place, state, updating, message?, last_ok_at?}` and what the
+page shows: one of `task`, `requests`, `zones`, `plans` or `plan`. `updating` is true while
+a read of it is under way; `last_ok_at` is when the last read that worked ended.
+
+| State | Meaning |
+| --- | --- |
+| `loading` | Not read yet. |
+| `content` | The last read worked. |
+| `not_found` | The board has no such task or plan: a 404 for it. The page holds nothing. |
+| `unreachable` | The last read met no answer, a 5xx after the retries, or something in front of the board; `message` says which. The page keeps what the last good read found. |
+| `not_paired` | The board no longer accepts this Mac's key, or the core holds none for the board any more. The page holds nothing. |
+| `refused` | The board refused the read (a 4xx, a 426), or answered in a shape this app cannot read; `message` says which. The page keeps what the last good read found. |
+
+What each holds, each list `{rows, left_out}` as in a view:
+
+| Page | Holds |
+| --- | --- |
+| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?}`: who checked it, and what the hand-in note said of it; `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. |
+| `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
+| `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. |
+| `plans` (50) | `id`, `title`, `state`, `outcome?`, `counts`, `current_phase?`, `updated_at?`. Active, draft, closed; then by id. |
+| `plan` | `id`, `title`, `state`, `outcome?`, `goal?`, `owner?`, `current_phase?`, `counts`, `phases` (12) `{key, heading, goal?, complete, items}`, 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current}`; `unplanned` (30) `{task_id, title, state}`. |
+
+Text is cut and cleaned as in a view: ids 40; titles, headings and items' text 300 (a
+plan's tasks' titles 120); goals and non-goals 3,000; criteria and their evidence, a
+note's items, reasons and alternatives, lines of history, a phase's goal and why an
+item is in its state 500; a note shown whole 8,000; a file's path 300; a zone's path 120;
+people 100; names, topics and states 100. Goals, non-goals, reasons, alternatives and a
+note shown whole keep their line breaks. The largest task page, every list full and every
+text at its length in three-byte characters, is 474,316 bytes: under 512 KiB, half the
+app's 1 MiB line. A test builds it, and the largest plan and list of requests.
 
 ## Pairing
 

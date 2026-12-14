@@ -2,7 +2,7 @@
 // not installed: CI compiles it next to the core (`bun run build:stub`).
 //
 // It serves one board, pow/cc-app, on this machine's loopback, with a few of every
-// fact the reader reads, and writes one line to stdout: where it listens, the board, and
+// fact the reader reads, and what the app's pages read of CC-4 and P-1, and writes one line to stdout: where it listens, the board, and
 // the key it accepts. Then it reads commands from stdin, one JSON object a line, and
 // answers each with one line:
 //
@@ -30,7 +30,7 @@
 //
 // It exits when its stdin closes.
 
-import { startStubBoard, stubEvent, stubGrant, stubPlan, stubRequest, stubTask, stubZone } from "./stub-board.ts";
+import { startStubBoard, stubEvent, stubGrant, stubNote, stubPlan, stubPr, stubRequest, stubTask, stubZone } from "./stub-board.ts";
 
 const BOARD = "pow/cc-app";
 const KEY = "ccm_stubboard0123456789abcdef";
@@ -57,13 +57,64 @@ facts.tasks.push(
   stubTask(BOARD, { id: "CC-1", title: "The zones", state: "Done", created_at: at(-9e6), updated_at: at(-9e6) }),
   stubTask(BOARD, { id: "CC-2", title: "The core", state: "In Progress", created_at: at(-8e6), updated_at: at(-2e6) }),
   stubTask(BOARD, { id: "CC-3", title: "The reader", state: "In Progress", created_at: at(-7e6), updated_at: at(-1e6) }),
-  stubTask(BOARD, { id: "CC-4", title: "The window", state: "In Review", created_at: at(-6e6), updated_at: at(-5e5) }),
+  stubTask(BOARD, {
+    id: "CC-4",
+    title: "The window",
+    state: "In Review",
+    goal: "A window that shows the board.",
+    acceptance_criteria: ["It shows the board.", "It reads nothing it does not show."],
+    affected_zones: [{ id: "core", mode: "read" }],
+    topics: ["swiftui"],
+    priority: "medium",
+    plan_id: "P-1",
+    plan_item: "window",
+    created_at: at(-6e6),
+    updated_at: at(-5e5),
+  }),
   stubTask(BOARD, { id: "CC-5", title: "The menu", state: "Todo", priority: "high", created_at: at(-5e6), updated_at: at(-5e6) }),
 );
 facts.grants.set("CC-2", stubGrant(BOARD, { task_id: "CC-2", expires: at(8 * 3_600_000), zones: [{ id: "core", mode: "write" }] }));
 facts.requests.push(stubRequest({ id: "REQ-1", task_id: "CC-3", zone_id: "core", reason: "It reads the board." }));
 facts.zones.push(stubZone({ zone_id: "core", name: "The core", paths: ["core/**"] }));
 facts.plans.push(stubPlan({ id: "P-1", title: "CC for Mac", current_phase: "The reader" }));
+// What the pages of CC-4 and P-1 read.
+facts.notes.push(
+  stubNote({
+    task_id: "CC-4",
+    body: "## Done\n- The window.\n\n## Verification\n- swift test",
+    summary: { done: ["The window."], extra: [], different: [], verification: ["swift test"] },
+    criteria: { 0: "The Studio shows it." },
+    at: at(-5e5),
+    author: "agent",
+  }),
+);
+facts.checks.push({ task_id: "CC-4", idx: 1, checked_by: "owner@example.com", checked_at: at(-4e5), text_hash: null });
+facts.files.push({ task_id: "CC-4", path: "app/Sources/Studio.swift", status: "added", source: "diff", recorded_at: at(-5e5) });
+facts.prs.push(stubPr({ task_id: "CC-4", number: 4, title: "CC-4: The window", state: "OPEN" }));
+facts.events.push(stubEvent({ task_id: "CC-4", t: at(-5e5), type: "transition", reason: "In Progress → In Review — handed in", actor: "agent" }));
+facts.planViews.set("P-1", {
+  id: "P-1",
+  title: "CC for Mac",
+  state: "active",
+  goal: "All of CC in the menu bar.",
+  current_phase: "two",
+  counts: facts.plans[0]!.counts,
+  phases: [
+    {
+      key: "one",
+      heading: "Phase 1 · The reader",
+      complete: true,
+      items: [{ key: "reader", text: "The reader", state: "proved", tasks: [{ task_id: "CC-3", title: "The reader", state: "In Progress", current: true }] }],
+    },
+    {
+      key: "two",
+      heading: "Phase 2 · The window",
+      complete: false,
+      items: [{ key: "window", text: "The window", state: "in_review", tasks: [{ task_id: "CC-4", title: "The window", state: "In Review", current: true }] }],
+    },
+  ],
+  unplanned: [],
+});
 
 const write = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
 write({ base: stub.base, board: BOARD, key: KEY });

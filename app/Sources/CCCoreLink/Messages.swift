@@ -292,6 +292,7 @@ public struct CoreError: Codable, Sendable, Equatable, Error {
         case protocolMismatch = "protocol_mismatch"
         case unknownBoard = "unknown_board"
         case unknownPairing = "unknown_pairing"
+        case unknownPage = "unknown_page"
         case overBudget = "over_budget"
         case timeout
         case `internal`
@@ -374,6 +375,7 @@ public enum CoreMessages {
     static let methods: [any CoreMethod.Type] = [
         Hello.self, BoardsSet.self, BoardsStatus.self, BoardCheck.self, ServiceHealth.self,
         ReaderVisible.self, ReaderFollow.self, BoardView.self, BoardRefresh.self,
+        PageOpen.self, PageView.self, PageClose.self,
         PairStart.self, PairWait.self, PairCancel.self, PairRevoke.self,
     ]
 

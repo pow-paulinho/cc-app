@@ -90,6 +90,9 @@ public enum ConsoleLink: Hashable, Sendable {
 
     /// The line on or under its button, which says what pressing it does before it does it:
     /// 'Opens dash.commitcycle.com in your browser'.
+    /// What a console button's line says where there is no room for ``opens(_:)``.
+    public static let opensShort = "Opens your browser"
+
     public static func opens(_ links: StudioLinks) -> String {
         "Opens \(links.host) in your browser"
     }

@@ -1,13 +1,14 @@
 // The reader in the real core, as the app runs it: the compiled executable when
 // CC_CORE_BIN names one, or the source with bun. It reads the stub board over the
 // loopback with HOME, TMPDIR and its working directory new and empty, and leaves all
-// three empty: nothing it reads is written to disk, and none of it reaches stderr.
+// three empty: nothing it reads is written to disk, and none of it reaches stderr. The
+// app's pages (CC-21) the same: a task, the access requests, the zones, the plans and a plan.
 
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startStubBoard, stubGrant, stubPlan, stubRequest, stubTask, stubZone } from "../stub-board.ts";
+import { startStubBoard, stubEvent, stubGrant, stubNote, stubPlan, stubPr, stubRequest, stubTask, stubZone } from "../stub-board.ts";
 
 const CORE_DIR = join(import.meta.dir, "..", "..");
 const COMPILED = process.env.CC_CORE_BIN;
@@ -30,6 +31,13 @@ const MARKERS = {
   alternative: "MARKER-ALTERNATIVE-e94c05",
   zone: "MARKER-ZONE-71f3d8",
   plan: "MARKER-PLAN-2a9b6c",
+  goal: "MARKER-GOAL-6d0e2b",
+  criterion: "MARKER-CRITERION-9f4a17",
+  note: "MARKER-NOTE-c27b58",
+  file: "MARKER-FILE-41e8d0",
+  event: "MARKER-EVENT-b5c3f9",
+  pr: "MARKER-PR-0a7d62",
+  phase: "MARKER-PHASE-e81c4a",
 };
 
 type Answer = { id: number; result?: any; error?: { code: string; message: string } };
@@ -58,6 +66,27 @@ test(
     );
     facts.zones.push(stubZone({ zone_id: "core", name: MARKERS.zone }));
     facts.plans.push(stubPlan({ id: "P-1", title: MARKERS.plan }));
+    // What a task's page reads of CC-1, and the plan's page of P-1.
+    Object.assign(facts.tasks[0]!, { goal: MARKERS.goal, acceptance_criteria: [MARKERS.criterion] });
+    facts.notes.push(
+      stubNote({
+        task_id: "CC-1",
+        body: `## Done\n- ${MARKERS.note}`,
+        summary: { done: [MARKERS.note], extra: [], different: [], verification: [] },
+        criteria: { 0: MARKERS.note },
+      }),
+    );
+    facts.files.push({ task_id: "CC-1", path: `core/${MARKERS.file}.ts`, status: "added", source: "diff", recorded_at: at(0) });
+    facts.events.push(stubEvent({ task_id: "CC-1", t: at(-5_000), type: "transition", reason: `Todo → In Progress — ${MARKERS.event}` }));
+    facts.prs.push(stubPr({ task_id: "CC-1", number: 7, title: MARKERS.pr }));
+    facts.planViews.set("P-1", {
+      id: "P-1",
+      title: MARKERS.plan,
+      state: "active",
+      counts: {},
+      phases: [{ key: "one", heading: MARKERS.phase, items: [{ key: "a", text: MARKERS.phase, state: "open", tasks: [] }], complete: false }],
+      unplanned: [],
+    });
 
     const [home, tmp, work] = dirs as [string, string, string];
     const proc = Bun.spawn(CORE_COMMAND, {
@@ -132,13 +161,48 @@ test(
     expect(first.plans.rows[0].title).toBe(MARKERS.plan);
     expect((await call("board.refresh", { board: BOARD })).result.outcome).toBe("too_soon");
 
+    // Pages: each reads what it shows, and holds it in memory only. The first read and its
+    // grants took 7 requests; the pages' 8 fit under the pages' 15.
+    const pages: Record<string, string> = {};
+    for (const place of [
+      { kind: "task", id: "CC-1" },
+      { kind: "requests" },
+      { kind: "zones" },
+      { kind: "plans" },
+      { kind: "plan", id: "P-1" },
+    ]) {
+      const answer = await call("page.open", { board: BOARD, place });
+      expect(answer.result.page).toMatch(/^page-\d+$/);
+      pages[place.kind] = answer.result.page;
+    }
+    const page = async (kind: string, ms = 10_000) => {
+      const deadline = performance.now() + ms;
+      for (;;) {
+        const answer = await call("page.view", { page: pages[kind] });
+        if (answer.result?.view?.state === "content") return answer.result.view;
+        if (performance.now() > deadline) throw new Error(`the ${kind} page never showed: ${JSON.stringify(answer)}`);
+        await Bun.sleep(100);
+      }
+    };
+    const task = await page("task");
+    expect(task.task).toMatchObject({ goal: MARKERS.goal, criteria: { rows: [{ text: MARKERS.criterion, evidence: MARKERS.note }] } });
+    expect(task.task.files.rows[0].path).toContain(MARKERS.file);
+    expect(task.task.history.rows[0].note).toBe(MARKERS.event);
+    expect(task.task.prs.rows[0].title).toBe(MARKERS.pr);
+    expect((await page("requests")).requests.rows[0]).toMatchObject({ reason: MARKERS.reason, alternative: MARKERS.alternative });
+    expect((await page("zones")).zones.rows[0].name).toBe(MARKERS.zone);
+    expect((await page("plans")).plans.rows[0].title).toBe(MARKERS.plan);
+    expect((await page("plan")).plan.phases.rows[0].heading).toBe(MARKERS.phase);
+    expect(await call("page.close", { page: pages.zones })).toMatchObject({ result: { closed: true } });
+
     // A refresh, once 20 seconds have passed since the first read started.
     await Bun.sleep(Math.max(0, 20_500 - (performance.now() - opened)));
     expect((await call("board.refresh", { board: BOARD })).result).toEqual({ board: BOARD, outcome: "reading" });
     await until((view) => view.status === "ok" && view.last_ok_at !== first.last_ok_at);
 
-    // A stop: the window closes, then the app goes.
+    // A stop: the window closes, which closes every page, then the app goes.
     expect(await call("reader.visible", { visible: false })).toMatchObject({ result: { visible: false } });
+    expect(await call("page.view", { page: pages.task })).toMatchObject({ error: { code: "unknown_page" } });
     await proc.stdin.end();
     await reading;
     expect(await proc.exited).toBe(0);
@@ -148,6 +212,7 @@ test(
     for (const dir of dirs) expect(readdirSync(dir)).toEqual([]);
     const log = await stderr;
     expect(log.match(/^cc-core: read pow\/cc-app: 12 tasks, \d+ bytes, \d+ ms$/gm)).toHaveLength(2);
+    expect(log.match(/^cc-core: page pow\/cc-app (task: ok, 4|requests: ok, 1|zones: ok, 1|plans: ok, 1|plan: ok, 1) of [14] reads, \d+ ms$/gm)).toHaveLength(5);
     for (const marker of Object.values(MARKERS)) expect(log).not.toContain(marker);
     expect(log).not.toContain(KEY);
     for (const request of stub.requests) expect(request.method).toBe("GET");

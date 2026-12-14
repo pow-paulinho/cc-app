@@ -444,11 +444,16 @@ struct StudioRoom: View {
                 .fixedSize()
             Spacer(minLength: CCSpace.space4)
             if let hint = room.newTask.hint {
-                Text(hint)
-                    .ccTextStyle(.small, color: CCColor.textSecondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .accessibilityHidden(true)
+                // Whole where it fits, shorter where it does not, and gone at the narrowest:
+                // the button's own words still say it goes to the console.
+                ViewThatFits(in: .horizontal) {
+                    Text(hint).fixedSize()
+                    Text(ConsoleLink.opensShort).fixedSize()
+                    EmptyView()
+                }
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .lineLimit(1)
+                .accessibilityHidden(true)
             }
             Button {
                 actions.open(room.newTask.place)

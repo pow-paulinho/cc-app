@@ -8,6 +8,7 @@
 // request states has passed; the core never sends anything unasked.
 
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
+import { Pages, type PlaceParam, validPlace } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
 import { Pairings } from "../pairing/pairing.ts";
@@ -65,6 +66,7 @@ export class Core {
     private readonly registry: Registry,
     private readonly reader: Reader = new Reader(runtime, client, registry),
     private readonly pairings: Pairings = new Pairings(runtime),
+    private readonly pages: Pages = new Pages(runtime, client, registry, reader),
   ) {
     this.handlers = {
       hello: (params) => this.hello(params),
@@ -76,6 +78,9 @@ export class Core {
       "reader.follow": (params) => this.readerFollow(params),
       "board.view": (params) => this.boardView(params),
       "board.refresh": (params) => this.refreshBoard(params),
+      "page.open": (params) => this.openPage(params),
+      "page.view": (params) => this.pageView(params),
+      "page.close": (params) => this.closePage(params),
       "pair.start": (params, signal) => this.startPairing(params, signal),
       "pair.wait": (params, signal) => this.waitForPairing(params, signal),
       "pair.cancel": (params, signal) => this.cancelPairing(params, signal),
@@ -86,6 +91,7 @@ export class Core {
   /** Ends every request still running, and every read: the app has gone, and nobody reads their answers. */
   abortAll(): void {
     this.reader.stop();
+    this.pages.closeAll();
     this.pairings.stop();
     for (const controller of this.inFlight) controller.abort();
   }
@@ -174,6 +180,7 @@ export class Core {
     if (invalid) throw new Refusal("invalid_params", `${invalid}.`);
     this.registry.set(boards);
     this.reader.boardsChanged();
+    this.pages.boardsChanged();
     for (const base of this.registry.origins()) {
       if (this.servicesChecked.has(base)) continue;
       this.servicesChecked.add(base);
@@ -233,6 +240,8 @@ export class Core {
     const forward = params.forward === true;
     if (forward && !visible) throw new Refusal("invalid_params", "$.params.forward is true only with visible.");
     this.reader.setVisible(visible, forward);
+    // No window shows a page any more: every page closes, and its reads stop.
+    if (!visible) this.pages.closeAll();
     return { visible };
   }
 
@@ -243,7 +252,7 @@ export class Core {
 
   private boardView(params: Record<string, unknown>) {
     const id = params.board as string;
-    const held = this.reader.view(id);
+    const held = this.reader.view(id, params.rows as number | undefined);
     if (!held) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     if (params.revision === held.revision) return { board: id, revision: held.revision, unchanged: true };
     return { board: id, revision: held.revision, view: held.view };
@@ -254,6 +263,28 @@ export class Core {
     const outcome = this.reader.refresh(id);
     if (!outcome) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     return { board: id, outcome };
+  }
+
+  private openPage(params: Record<string, unknown>) {
+    const id = params.board as string;
+    const place = params.place as PlaceParam;
+    if (!validPlace(place)) throw new Refusal("invalid_params", "$.params.place.id is not an id the core can read.");
+    const page = this.pages.open(id, place);
+    if (!page) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    return { page };
+  }
+
+  private pageView(params: Record<string, unknown>) {
+    const id = params.page as string;
+    const held = this.pages.view(id);
+    if (!held) throw new Refusal("unknown_page", `This core holds no page ${id}: it was closed.`);
+    if (params.revision === held.revision) return { page: id, revision: held.revision, unchanged: true };
+    return { page: id, revision: held.revision, view: held.view };
+  }
+
+  private closePage(params: Record<string, unknown>) {
+    const id = params.page as string;
+    return { page: id, closed: this.pages.close(id) };
   }
 
   private async startPairing(params: Record<string, unknown>, signal: AbortSignal) {

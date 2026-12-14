@@ -78,7 +78,7 @@ public struct StudioState: Equatable, Sendable {
     /// The rows of each list a view holds unless the room asks for more: the core's 30.
     public static let rowsAtFirst = 30
     /// The most rows of each list a room asks for: the core's most, so that one board's view
-    /// stays well under a quarter of the app's 1 MiB line.
+    /// stays under half of the app's 1 MiB line.
     public static let rowsAtMost = 150
 
     public init(paired: [BoardName] = [], views: [BoardName: Held] = [:], core: StudioCore = .starting, selected: BoardName? = nil) {

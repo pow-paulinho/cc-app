@@ -8,6 +8,9 @@
 // gets, and lets a test queue the answer to the next request on a path: any status,
 // any body, HTML, a redirect, a missing header or a delay.
 //
+// And the reads of the app's pages (CC-21): a task, its dossier, its files and the newest
+// page of its events; every access request; a plan's computed view.
+//
 // It also answers pairing's three routes: POST /v1/pair, GET /v1/pair/<poll token> and
 // DELETE /v1/pair, with the door's ten a minute for POST and DELETE. A test does what
 // the person does in the console with `approve`, makes a code expire with `expire` or
@@ -146,6 +149,47 @@ export type StubEvent = {
   actor: string | null;
 };
 
+/**
+ * A note on a task as the dossier gives it: apps/api/src/store.ts:814, `TaskNote`, with
+ * what handin.ts:98 `parseHandIn` makes of its body, which a test writes here itself.
+ */
+export type StubNote = {
+  task_id: string;
+  kind: "hand_in" | "reply";
+  at: string;
+  author: string;
+  body: string;
+  /** handin.ts:34, `HandInSummary`; null when the body carries none of its headings. */
+  summary: {
+    done: string[];
+    extra: string[];
+    different: string[];
+    verification: string[];
+    review?: string[];
+    danger?: string[];
+  } | null;
+  /** Evidence by criterion, zero-based (handin.ts:48). */
+  criteria: Record<number, string>;
+};
+
+/** A criterion a person checked: apps/api/src/store.ts:827, `TaskCheck`. */
+export type StubCheck = { task_id: string; idx: number; checked_by: string; checked_at: string; text_hash: string | null };
+
+/** A task's pull request: apps/api/src/store.ts:850, `TaskPr`. */
+export type StubPr = {
+  task_id: string;
+  number: number;
+  title: string;
+  state: "OPEN" | "DRAFT" | "MERGED" | "CLOSED";
+  url: string;
+  head: string;
+  head_sha: string;
+  updated_at: string;
+};
+
+/** A file a task touched: apps/api/src/store.ts:921, `TaskFile`. */
+export type StubFile = { task_id: string; path: string; status: string; source: string; recorded_at: string };
+
 /** Everything the stub holds for one board, which a test changes between reads. */
 export type BoardFacts = {
   tasks: StubTask[];
@@ -156,6 +200,13 @@ export type BoardFacts = {
   plans: StubPlan[];
   /** In the order they were written: the board's autoincrement, which breaks ties in `t`. */
   events: StubEvent[];
+  /** Hand-in notes and replies, oldest first: the dossier gives each kind's latest. */
+  notes: StubNote[];
+  checks: StubCheck[];
+  prs: StubPr[];
+  files: StubFile[];
+  /** A plan's computed view as GET plans/<id> gives it (plans.ts:316-324, `viewOf`), by plan id. */
+  planViews: Map<string, Record<string, unknown>>;
 };
 
 /** A pairing as the board's store holds it: apps/api/src/pairing.ts:82-91. */
@@ -281,6 +332,38 @@ export function stubEvent(fields: Partial<StubEvent> & { task_id: string; t: str
 /** The most events one GET events answers: apps/api/src/routes/board-reads.ts:21. */
 export const EVENTS_PAGE = 1000;
 
+export function stubNote(fields: Partial<StubNote> & { task_id: string; body: string }): StubNote {
+  return { kind: "hand_in", at: AT, author: "agent", summary: null, criteria: {}, ...fields };
+}
+
+export function stubPr(fields: Partial<StubPr> & { task_id: string; number: number; title: string }): StubPr {
+  return {
+    state: "OPEN",
+    url: `https://github.com/pow/cc-app/pull/${fields.number}`,
+    head: `task/${fields.task_id}`,
+    head_sha: "0".repeat(40),
+    updated_at: AT,
+    ...fields,
+  };
+}
+
+/** The most events one page of a task's events holds: audit-page.ts:122, `LIMIT_MAX`. */
+export const TASK_EVENTS_PAGE = 100;
+
+const emptyFacts = (): BoardFacts => ({
+  tasks: [],
+  grants: new Map(),
+  requests: [],
+  zones: [],
+  plans: [],
+  events: [],
+  notes: [],
+  checks: [],
+  prs: [],
+  files: [],
+  planViews: new Map(),
+});
+
 export function stubZone(fields: Partial<StubZone> & { zone_id: string; name: string }): StubZone {
   return { risk: "medium", owner: "owner@example.com", paths: [], default_policy: "open", secrets: false, ...fields };
 }
@@ -381,7 +464,7 @@ export function startStubBoard(
   const facts = (board: string): BoardFacts => {
     let found = held.get(board);
     if (!found) {
-      found = { tasks: [], grants: new Map(), requests: [], zones: [], plans: [], events: [] };
+      found = emptyFacts();
       held.set(board, found);
     }
     return found;
@@ -407,7 +490,7 @@ export function startStubBoard(
 
   /** The answer of one board's routes, once the key has been checked. */
   const answerFor = (board: string, rest: string[], query: URLSearchParams): Queued => {
-    const facts = held.get(board) ?? { tasks: [], grants: new Map(), requests: [], zones: [], plans: [], events: [] };
+    const facts = held.get(board) ?? emptyFacts();
     const [first, second, third] = rest;
     if (first === "mode" && rest.length === 1) return { body: { mode: "memory", chosen: false } };
     // GET tasks: routes/tasks.ts:251, `json({ tasks: await store.listTasks(scope) })`, in the
@@ -463,6 +546,40 @@ export function startStubBoard(
       const grant = facts.grants.get(second);
       return grant ? { body: { grant } } : { status: 404, body: { grant: null } };
     }
+    // GET tasks/<id>/dossier: routes/tasks.ts:622-639, a 404 for a task the board has not,
+    // else each kind's latest note, the checks, the pull requests, its meta and its proof.
+    if (first === "tasks" && second && third === "dossier" && rest.length === 3) {
+      if (!facts.tasks.some((task) => task.id === second)) return { status: 404, body: { error: "no such task" } };
+      const latest = (kind: StubNote["kind"]) => facts.notes.filter((note) => note.task_id === second && note.kind === kind).pop() ?? null;
+      return {
+        body: {
+          hand_in: latest("hand_in"),
+          reply: latest("reply"),
+          checks: facts.checks.filter((check) => check.task_id === second),
+          prs: facts.prs.filter((pr) => pr.task_id === second),
+          meta: null,
+          proof: null,
+        },
+      };
+    }
+    // GET tasks/<id>/files: routes/tasks.ts:609-615, whether or not the task exists.
+    if (first === "tasks" && second && third === "files" && rest.length === 3) {
+      return { body: { files: facts.files.filter((file) => file.task_id === second) } };
+    }
+    // GET tasks/<id>/events with paging asked for: routes/tasks.ts:583-593 and
+    // audit-page.ts:111-122, newest first, 25 unless `limit` says up to 100, and `next`, a
+    // cursor, while there is more; whether or not the task exists.
+    if (first === "tasks" && second && third === "events" && rest.length === 3 && query.has("limit")) {
+      if ((query.get("order") ?? "newest") !== "newest") return { status: 400, body: { error: "the stub pages newest first only" } };
+      const limit = Math.min(Math.max(Math.floor(Number(query.get("limit")) || 25), 1), TASK_EVENTS_PAGE);
+      const rows = inOrder(facts.events)
+        .filter((row) => row.event.task_id === second)
+        .reverse();
+      const events = rows.slice(0, limit).map((row) => row.event);
+      const last = events[events.length - 1];
+      const next = rows.length > limit && last ? btoa(JSON.stringify([last.t, 1])).replace(/=+$/, "") : null;
+      return { body: { events, next, limit } };
+    }
     // GET access-requests?state=pending: routes/access.ts:16-19, every request in that state.
     if (first === "access-requests" && rest.length === 1) {
       const state = query.get("state");
@@ -472,6 +589,12 @@ export function startStubBoard(
     if (first === "zones" && rest.length === 1) return { body: { zones: facts.zones } };
     // GET plans: routes/plans.ts:310, each plan's summary from plan-read.ts:35-41.
     if (first === "plans" && rest.length === 1) return { body: { plans: facts.plans } };
+    // GET plans/<id>: routes/plans.ts:316-324, the computed view and its revisions, or
+    // plans.ts:42, a 404 for a plan the board has not.
+    if (first === "plans" && second && rest.length === 2) {
+      const plan = facts.planViews.get(second);
+      return plan ? { body: { plan, revisions: [] } } : { status: 404, body: { error: `no plan ${second} on this board` } };
+    }
     // Any other path: routes.ts:629, `bad('not found', 404)`.
     return { status: 404, body: { error: "not found" } };
   };

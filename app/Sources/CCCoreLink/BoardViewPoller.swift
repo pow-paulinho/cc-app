@@ -31,11 +31,31 @@ extension CoreCalling {
     }
 
     /// A board's view and its revision, or only the revision, with `unchanged`, when
-    /// `revision` is the one the app holds.
-    public func boardView(_ board: String, holding revision: String? = nil, timeout: Duration = .seconds(5)) async throws
-        -> BoardView.Result
+    /// `revision` is the one the app holds. `rows`: how many tasks In Progress and In Review
+    /// it lists, when the room asked for more than 30.
+    public func boardView(
+        _ board: String, holding revision: String? = nil, rows: Int? = nil, timeout: Duration = .seconds(5)
+    ) async throws -> BoardView.Result {
+        try await call(BoardView.self, BoardView.Params(board: board, revision: revision, rows: rows), timeout: timeout)
+    }
+
+    /// Opens a page of a board, and answers the core's name for it.
+    public func openPage(_ place: PageView.Place, on board: String, timeout: Duration = .seconds(5)) async throws -> String {
+        try await call(PageOpen.self, PageOpen.Params(board: board, place: place), timeout: timeout).page
+    }
+
+    /// A page and its revision, or only the revision, with `unchanged`, when `revision` is
+    /// the one the app holds. A page the core no longer holds throws `unknown_page`.
+    public func pageView(_ page: String, holding revision: String? = nil, timeout: Duration = .seconds(5)) async throws
+        -> PageView.Result
     {
-        try await call(BoardView.self, BoardView.Params(board: board, revision: revision), timeout: timeout)
+        try await call(PageView.self, PageView.Params(page: page, revision: revision), timeout: timeout)
+    }
+
+    /// Lets go of a page, and answers whether the core held it.
+    @discardableResult
+    public func closePage(_ page: String, timeout: Duration = .seconds(5)) async throws -> Bool {
+        try await call(PageClose.self, PageClose.Params(page: page), timeout: timeout).closed
     }
 
     /// Asks the core to read a board now, and answers what it did.
