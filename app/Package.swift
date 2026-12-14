@@ -1,10 +1,11 @@
 // swift-tools-version: 6.0
 //
-// CC for Mac. The libraries CCBoardView, CCCoreLink, CCTokens, CCStudioModel and CCPairing
-// are Foundation only, so their tests run on macOS and on Linux: CCBoardView holds a
-// board's view as the core gives it, data only; CCStudioModel holds the screens' states
-// and the words they show, and links no core; CCPairing pairs this Mac with a board
-// through the core, and links the Studio to the core's board reader. CCDesign, which
+// CC for Mac. The libraries CCBoardView, CCCoreLink, CCTokens, CCStudioModel, CCFixtures
+// and CCPairing are Foundation only, so their tests run on macOS and on Linux: CCBoardView
+// holds a board's view and a page's as the core gives them, data only; CCStudioModel holds
+// the screens' states and the words they show, and links no core; CCFixtures holds the
+// catalog's fixture data; CCPairing pairs this Mac with a board through the core, and links
+// the Studio to the core's board reader. CCDesign, which
 // turns the tokens into AppKit and SwiftUI,
 // CCForMacUI, which opens screens in windows and keeps the catalog of screens, the menu
 // bar app and RenderScreens, which draws the catalog to PNGs, need Apple's frameworks, so
@@ -32,7 +33,10 @@ var targets: [Target] = [
     // The onboarding's copy, Onboarding.strings, which OnboardingCopy reads. A bundled app
     // reads the copy make-app.sh puts in its own Resources instead.
     .target(name: "CCStudioModel", dependencies: ["CCBoardView"], resources: [.copy("Resources/Onboarding.strings")]),
-    .testTarget(name: "CCStudioModelTests", dependencies: ["CCStudioModel", "CCBoardView"]),
+    // The catalog's fixture data, Foundation only: the pictures draw it on macOS, and the
+    // link test runs every presenter over it on Linux.
+    .target(name: "CCFixtures", dependencies: ["CCStudioModel", "CCBoardView"]),
+    .testTarget(name: "CCStudioModelTests", dependencies: ["CCStudioModel", "CCBoardView", "CCFixtures"]),
     .target(name: "CCPairing", dependencies: ["CCCoreLink", "CCStudioModel"]),
     .testTarget(name: "CCPairingTests", dependencies: ["CCPairing", "CCStudioModel", "CCCoreLink"]),
 ]
@@ -44,7 +48,7 @@ products.append(.executable(name: "CCForMac", targets: ["CCForMac"]))
 products.append(.executable(name: "RenderScreens", targets: ["RenderScreens"]))
 targets.append(.target(name: "CCDesign", dependencies: ["CCTokens"]))
 targets.append(.testTarget(name: "CCDesignTests", dependencies: ["CCDesign", "CCTokens"]))
-targets.append(.target(name: "CCForMacUI", dependencies: ["CCDesign", "CCTokens", "CCStudioModel", "CCBoardView"]))
+targets.append(.target(name: "CCForMacUI", dependencies: ["CCDesign", "CCTokens", "CCStudioModel", "CCBoardView", "CCFixtures"]))
 targets.append(
     .testTarget(
         name: "CCForMacUITests",

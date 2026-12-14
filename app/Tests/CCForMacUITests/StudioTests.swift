@@ -188,9 +188,12 @@ extension WindowTests {
         // appearance, opens a page, and closes the window.
         let store = AppearanceStore(defaults: defaults)
         let opened = OpenedPages()
+        let links = try #require(StudioLinks(base: CCStudioStates.base))
         for (name, state) in CCStudioStates.named {
             let actions = StudioActions(
-                openPage: { opened.urls.append($0) }, readAgain: { _ in }, showPairing: {},
+                open: { place in
+                    if case .console(let link) = place { opened.urls.append(links.url(link)) }
+                }, readAgain: { _ in }, showPairing: {},
                 setAppearance: { $0.apply(to: NSApplication.shared) })
             let model = CCStudioStates.model(state, actions: actions, appearance: store)
             try await withStudio(model, named: name) { keys in
@@ -199,8 +202,8 @@ extension WindowTests {
                     CCScreenRenderer.nested { model.actions.setAppearance(appearance) }
                     await CCScreenRenderer.settle(for: .milliseconds(100))
                 }
-                if let url = model.screen.room?.newTask.url {
-                    model.actions.openPage(url)
+                if let place = model.screen.room?.newTask.place {
+                    model.actions.open(place)
                 }
                 await keys.press(.w, modifiers: .command)
             }
@@ -270,18 +273,21 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its four actions, or a board's room asked for.
+/// What one press in the Studio did: one of its four actions, a board's room asked for, or
+/// more of a room's lists.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
     case select(BoardName)
+    case showMore(BoardName)
 
     var description: String {
         switch self {
-        case .action(.openPage(let url)): "open \(url.absoluteString)"
+        case .action(.open(let place)): "open \(place)"
         case .action(.readAgain(let board)): "read \(board) again"
         case .action(.showPairing): "open the pairing window"
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
         case .select(let board): "show \(board)'s room"
+        case .showMore(let board): "show more of \(board)'s room"
         }
     }
 }
@@ -293,7 +299,7 @@ final class RecordedActions {
 
     var actions: StudioActions {
         StudioActions(
-            openPage: { [weak self] in self?.presses.append(.action(.openPage($0))) },
+            open: { [weak self] in self?.presses.append(.action(.open($0))) },
             readAgain: { [weak self] in self?.presses.append(.action(.readAgain($0))) },
             showPairing: { [weak self] in self?.presses.append(.action(.showPairing)) },
             setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) })
@@ -323,11 +329,15 @@ final class RecordedStudio: StudioViewModel {
     func select(_ board: BoardName) {
         recorded.presses.append(.select(board))
     }
+
+    func showMore(of board: BoardName) {
+        recorded.presses.append(.showMore(board))
+    }
 }
 
 /// Every control of a screen, in reading order, by what pressing it does: a column at a
 /// time, the sidebar's boards, then the This Mac card and the appearance control at its
-/// foot, then the room's top bar, its line and its rows from the top. The URLs are the
+/// foot, then the room's top bar, its line and its rows from the top. The places are the
 /// presenters'.
 @MainActor
 func readingOrder(of screen: StudioScreen) -> [StudioPress] {
@@ -335,30 +345,30 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
     stops.append(.action(.showPairing))
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     if let room = screen.room {
-        stops.append(.action(.openPage(room.newTask.url)))
+        stops.append(.action(.open(room.newTask.place)))
         if let button = room.notice?.button {
             stops.append(.action(button.action))
         }
-        if let counts = room.counts {
-            stops.append(.action(.openPage(counts.url)))
-        }
         if let list = room.inProgress {
-            stops += list.rows.map { StudioPress.action(.openPage($0.url)) }
-            if let more = list.more {
-                stops.append(.action(.openPage(more.url)))
+            stops += list.rows.map { StudioPress.action(.open($0.place)) }
+            if let more = list.more, more.canShowMore {
+                stops.append(.showMore(more.board))
             }
         }
         if let waiting = room.waiting {
             if let requests = waiting.requests {
-                stops.append(.action(.openPage(requests.url)))
+                stops.append(.action(.open(requests.place)))
             }
-            stops += waiting.review.map { StudioPress.action(.openPage($0.url)) }
-            if let more = waiting.more {
-                stops.append(.action(.openPage(more.url)))
+            stops += waiting.review.map { StudioPress.action(.open($0.place)) }
+            if let more = waiting.more, more.canShowMore {
+                stops.append(.showMore(more.board))
             }
         }
         if let zones = room.zones {
-            stops.append(.action(.openPage(zones.url)))
+            stops.append(.action(.open(zones.place)))
+        }
+        if let plans = room.plans {
+            stops.append(.action(.open(plans.place)))
         }
     } else if screen.empty != nil {
         stops.append(.action(.showPairing))

@@ -71,6 +71,15 @@ public struct StudioState: Equatable, Sendable {
     public private(set) var asked: Set<BoardName> = []
     /// How many times a core has answered: from the second, a core started again.
     private var coreRuns = 0
+    /// How many rows of each list a board's room asks the core for, once a person asked for
+    /// more than the view's first ``StudioState/rowsAtFirst``.
+    public private(set) var rows: [BoardName: Int] = [:]
+
+    /// The rows of each list a view holds unless the room asks for more: the core's 30.
+    public static let rowsAtFirst = 30
+    /// The most rows of each list a room asks for: the core's most, so that one board's view
+    /// stays well under a quarter of the app's 1 MiB line.
+    public static let rowsAtMost = 150
 
     public init(paired: [BoardName] = [], views: [BoardName: Held] = [:], core: StudioCore = .starting, selected: BoardName? = nil) {
         self.paired = paired
@@ -208,6 +217,16 @@ public struct StudioState: Equatable, Sendable {
     public func isUnheld(_ board: BoardName) -> Bool {
         guard core.isRunning, views[board] == nil, let coreHolds else { return false }
         return !coreHolds.contains(board) && !handing.contains(board)
+    }
+
+    /// How many rows of each list the board's room asks the core for.
+    public func rows(of board: BoardName) -> Int {
+        rows[board] ?? Self.rowsAtFirst
+    }
+
+    /// A person asked for more of a board's lists: 'Show 30 more'. Up to ``rowsAtMost``.
+    public mutating func showMore(of board: BoardName) {
+        rows[board] = min(rows(of: board) + Self.rowsAtFirst, Self.rowsAtMost)
     }
 
     /// A person asked to read a board again: ⌘R or Retry.

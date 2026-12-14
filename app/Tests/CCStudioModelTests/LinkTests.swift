@@ -1,0 +1,130 @@
+import CCBoardView
+import CCFixtures
+import CCStudioModel
+import Foundation
+import Testing
+
+/// Every link the presenters make (CC-21, criterion 1). Each presenter runs over every
+/// state the catalog draws, and every value it returns is walked to its leaves: each
+/// ``Place`` found is collected, and nothing else may lead anywhere. A place opens a page
+/// inside the app, or it is a ``ConsoleLink`` of one of the three named kinds, the things
+/// that write: deciding, pairing's Connect a machine, and New task. A URL anywhere in a
+/// screen, a fourth kind of console link, or a new kind of place fails the test, and so
+/// does a presenter that yields no place at all: the test cannot pass by seeing nothing.
+@Suite @MainActor struct LinkTests {
+    /// The console links the app keeps, by kind: exactly these three, until their server
+    /// tasks land (CC-1486, CC-1487).
+    static let consoleKinds: [ConsoleLink.Kind] = [.decide, .connectMachine, .newTask]
+
+    @Test func theConsoleLinksAreExactlyTheThreeNamedKinds() {
+        #expect(ConsoleLink.Kind.allCases == Self.consoleKinds)
+    }
+
+    @Test func everyLinkOpensAPageInTheAppOrIsANamedConsoleLink() {
+        var found = Found()
+
+        // The Studio: every state, with each of its boards shown.
+        let context = StudioFixtures.model(StudioState()).context
+        for (name, state) in StudioFixtures.named {
+            for board in [nil] + state.boards.map(Optional.some) {
+                var shown = state
+                if let board { shown.select(board) }
+                let screen = StudioPresenter.screen(shown, appearance: .system, context: context)
+                found.walk(screen, from: "Studio, \(name), \(board?.description ?? "first board")")
+            }
+        }
+
+        // The menu: every state, every board paired.
+        for (name, state) in StudioFixtures.named {
+            found.walk(MenuPresenter.screen(state, keyed: state.boards, context: context), from: "menu, \(name)")
+        }
+
+        // Pairing: every phase the catalog draws.
+        for state in PairingFixtures.all {
+            let screen = PairingPresenter.screen(
+                phase: state.phase, boardText: state.boardText, core: state.core, now: PairingFixtures.now,
+                console: PairingFixtures.console)
+            found.walk(screen, from: "pairing, \(state.name)")
+        }
+
+        // Each presenter yielded places: a presenter the test did not reach would yield none.
+        for source in ["Studio", "menu", "pairing"] {
+            #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
+        }
+        #expect(found.places.count > 100, "only \(found.places.count) places")
+        // Nothing but a place leads anywhere: no URL, and no address written out as text.
+        #expect(found.strays.isEmpty, "\(found.strays.prefix(10))")
+
+        // Each place is a page in the app, or a console link of a named kind.
+        var kinds: Set<String> = []
+        for (source, place) in found.places {
+            switch place {
+            case .room: kinds.insert("room")
+            case .task(_, let id):
+                kinds.insert("task")
+                #expect(!id.isEmpty, "\(source): a task with no id")
+            case .requests: kinds.insert("requests")
+            case .zones: kinds.insert("zones")
+            case .plans: kinds.insert("plans")
+            case .plan(_, let id):
+                kinds.insert("plan")
+                #expect(!id.isEmpty, "\(source): a plan with no id")
+            case .console(let link):
+                kinds.insert("console \(link.kind)")
+                #expect(Self.consoleKinds.contains(link.kind), "\(source): \(link) is not a named console link")
+            }
+            #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
+        }
+        // Every kind of place is reached from somewhere, and every named console link is used.
+        for kind in ["room", "task", "requests", "zones", "plans", "console newTask", "console connectMachine"] {
+            #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
+        }
+    }
+
+    @Test func aWalkThatFindsAURLOrAnAddressFailsIt() {
+        struct Smuggled { let row: LinkRow; let url: URL; let text: String }
+        var found = Found()
+        found.walk(
+            Smuggled(
+                row: LinkRow(text: "x", voiceOver: "x", place: .zones(StudioFixtures.ccApp)),
+                url: URL(string: "https://dash.commitcycle.com/zones")!, text: "see https://dash.commitcycle.com"),
+            from: "test")
+        #expect(found.places.map(\.place) == [.zones(StudioFixtures.ccApp)])
+        #expect(found.strays.count == 2)
+    }
+}
+
+extension Place {
+    /// The console link, when the place is one.
+    var console: ConsoleLink? {
+        if case .console(let link) = self { return link }
+        return nil
+    }
+}
+
+/// What a walk of the presenters' values found: every place, and anything else that leads
+/// somewhere.
+struct Found {
+    var places: [(source: String, place: Place)] = []
+    var strays: [String] = []
+
+    /// Walks a value to its leaves: the fields of a struct, the payload of an enum's case,
+    /// the members of a collection.
+    mutating func walk(_ value: Any, from source: String) {
+        if let place = value as? Place {
+            places.append((source, place))
+            return
+        }
+        if let url = value as? URL {
+            strays.append("\(source): a URL, \(url.absoluteString)")
+            return
+        }
+        if let text = value as? String {
+            if text.contains("://") { strays.append("\(source): an address in \"\(text)\"") }
+            return
+        }
+        for child in Mirror(reflecting: value).children {
+            walk(child.value, from: source)
+        }
+    }
+}

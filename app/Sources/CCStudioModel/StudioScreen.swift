@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Studio's content at one moment: every word it shows, every row and what each opens.
+/// The Studio's content at one moment: every word it shows, every row and the place each opens.
 /// ``StudioPresenter`` makes it from what the Studio holds; the view lays it out and decides
 /// nothing: no date, count or link is formatted there.
 public struct StudioScreen: Equatable, Sendable {
@@ -25,11 +25,31 @@ public enum StudioTone: String, Sendable {
     case info, warning, danger
 }
 
-/// A row that opens a page of the console.
+/// A row or a button that opens a place: a page inside the app, or the console.
 public struct LinkRow: Equatable, Sendable {
     public let text: String
     public let voiceOver: String
-    public let url: URL
+    public let place: Place
+    /// What it does before it does it, on or under it, for one that leaves the app: 'Opens
+    /// dash.commitcycle.com in your browser'.
+    public let hint: String?
+
+    public init(text: String, voiceOver: String, place: Place, hint: String? = nil) {
+        self.text = text
+        self.voiceOver = voiceOver
+        self.place = place
+        self.hint = hint
+    }
+}
+
+/// The row a capped list ends with: 'Show 30 more', which lists more of it in place.
+public struct MoreRow: Equatable, Sendable {
+    public let text: String
+    public let voiceOver: String
+    public let board: BoardName
+    /// False once the room lists as many rows as it can: the row then only says how many
+    /// it leaves out.
+    public let canShowMore: Bool
 }
 
 /// A paired board in the sidebar: pressed, the window shows its room.
@@ -55,7 +75,7 @@ public struct Room: Equatable, Sendable {
     public let title: String
     /// 'Updated 12 s ago', 'Updating…' or 'Not read yet'.
     public let lastRead: String
-    /// New task in the console, which opens the board's intake.
+    /// New task in the console, which opens the board's intake in the browser.
     public let newTask: LinkRow
     /// One line at the top of the room, when the board or the core is not as it should be.
     public let notice: Notice?
@@ -64,8 +84,10 @@ public struct Room: Equatable, Sendable {
     public let counts: CountsRow?
     public let inProgress: TaskList?
     public let waiting: WaitingList?
-    /// '4 zones · Zone map', or 'No zones agreed yet'.
+    /// '4 zones · Zone map', or 'No zones agreed yet': the zones page.
     public let zones: LinkRow?
+    /// '2 plans · Plans', or 'No plans yet': the plans page.
+    public let plans: LinkRow?
 }
 
 /// A room with nothing read yet: what it waits for, and whether a read is under way.
@@ -97,7 +119,7 @@ public struct NoticeButton: Equatable, Sendable {
     }
 }
 
-/// The counts of a board's tasks, which open the board.
+/// The counts of a board's tasks.
 public struct CountsRow: Equatable, Sendable {
     public struct Count: Equatable, Sendable, Identifiable {
         public let label: String
@@ -108,10 +130,9 @@ public struct CountsRow: Equatable, Sendable {
     /// Triage, Todo, In Progress, In Review and Done, in that order.
     public let counts: [Count]
     public let voiceOver: String
-    public let url: URL
 }
 
-/// A task: pressed, it opens in the console.
+/// A task: pressed, its page opens.
 public struct TaskRow: Equatable, Sendable, Identifiable {
     /// The task's id, such as CC-14.
     public let id: String
@@ -123,7 +144,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     /// The detail's colour, when it needs one: an expired grant.
     public let detailTone: StudioTone?
     public let voiceOver: String
-    public let url: URL
+    public let place: Place
 }
 
 /// The tasks In Progress.
@@ -132,8 +153,8 @@ public struct TaskList: Equatable, Sendable {
     /// How many, as the counts have it.
     public let count: String
     public let rows: [TaskRow]
-    /// 'N more in the console', when the view left some out.
-    public let more: LinkRow?
+    /// 'Show 30 more', when the view left some out.
+    public let more: MoreRow?
     /// What the list says when it is empty.
     public let empty: String?
 }
@@ -143,11 +164,11 @@ public struct WaitingList: Equatable, Sendable {
     public let title: String
     /// How many: requests and tasks In Review together.
     public let count: String
-    /// '2 access requests · Decide in the console', when there are any.
+    /// '2 access requests', when there are any: the requests page.
     public let requests: LinkRow?
     public let review: [TaskRow]
-    /// 'N more in the console', when the view left some tasks In Review out.
-    public let more: LinkRow?
+    /// 'Show 30 more', when the view left some tasks In Review out.
+    public let more: MoreRow?
     /// What the list says when nothing waits.
     public let empty: String?
 }

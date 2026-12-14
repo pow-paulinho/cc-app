@@ -22,7 +22,7 @@ import Testing
             reader: BoardViewPoller(core: core, interval: .milliseconds(20)), handOvers: handOvers, askAgainAfter: .milliseconds(30))
         let model = StudioModel(
             links: StudioLinks(base: "https://dash.commitcycle.com")!, appearance: AppearanceStore(holding: .system),
-            actions: link.actions(openPage: { _ in }, showPairing: {}, setAppearance: { _ in }), state: state)
+            actions: link.actions(open: { _ in }, showPairing: {}, setAppearance: { _ in }), state: state)
         link.feed(model)
         return (link, model)
     }

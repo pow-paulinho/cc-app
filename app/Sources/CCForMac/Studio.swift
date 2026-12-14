@@ -29,15 +29,28 @@ final class AppStudio {
         }
         let link = StudioLink(reader: core.supervisor.map { BoardViewPoller(core: $0) }, handOvers: core.supervisor?.handOvers)
         self.link = link
+        // Every place opens here: a console link in the browser, any other in this window.
+        let inApp = InAppPlaces()
         let actions = link.actions(
-            openPage: { url in ConsolePage.open(url) },
+            open: { place in
+                if case .console(let console) = place {
+                    ConsolePage.open(console, on: links)
+                } else {
+                    inApp.show?(place)
+                }
+            },
             showPairing: showPairing,
             setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) })
         let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
         // The window's events go to the reader one at a time, in the order they came.
-        window = CCStudioWindow(model: model, windows: windows, events: link.events)
+        let window = CCStudioWindow(model: model, windows: windows, events: link.events)
+        self.window = window
+        inApp.show = { [weak model, weak window] place in
+            if let board = place.board { model?.select(board) }
+            window?.show()
+        }
 
         // The boards with a key in use: those the core is handed, and reads.
         model.paired(core.boardsInUse)
@@ -50,14 +63,20 @@ final class AppStudio {
         if let reader = link.reader { Task { await reader.follow(true) } }
     }
 
-    /// Opens a page of the console through the Studio's own action, as its rows do: the
-    /// menu's rows come here.
-    func openPage(_ url: URL) {
-        model.actions.openPage(url)
+    /// Opens a place through the Studio's own action, as its rows do: the menu's rows come
+    /// here, and the Studio comes forward at the place's page.
+    func open(_ place: Place) {
+        model.actions.open(place)
     }
 
     /// Opens the window, or brings it forward.
     func show() {
         window.show()
     }
+}
+
+/// Where the Studio's action sends a place inside the app: set once the window exists.
+@MainActor
+private final class InAppPlaces {
+    var show: ((Place) -> Void)?
 }

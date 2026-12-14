@@ -66,7 +66,7 @@ public final class PairingFlow: PairingViewModel {
 
     /// The screen to draw now.
     public var screen: PairingScreen {
-        PairingPresenter.screen(phase: phase, boardText: boardText, core: core, now: now())
+        PairingPresenter.screen(phase: phase, boardText: boardText, core: core, now: now(), console: StudioLinks(base: base))
     }
 
     /// The page of the console where the person types the code, or removes a machine.

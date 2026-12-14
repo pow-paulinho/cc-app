@@ -1,0 +1,142 @@
+import Foundation
+
+/// Where a click in the app goes: a read-only page inside the app, or, for what writes, the
+/// console. Every row and button of the Studio, the menu and the pages opens one of these,
+/// through one action, ``StudioActions/open``: the Studio shows an in-app place, and only a
+/// ``ConsoleLink`` leaves the app, for the browser.
+public enum Place: Hashable, Sendable {
+    /// A board's room in the Studio: its counts, its tasks In Progress and what waits.
+    case room(BoardName)
+    /// A task's page: its spec, grant, files, hand-in and history.
+    case task(BoardName, String)
+    /// The board's access requests.
+    case requests(BoardName)
+    /// The board's zone map.
+    case zones(BoardName)
+    /// The board's plans.
+    case plans(BoardName)
+    /// One plan: its phases, items and their tasks.
+    case plan(BoardName, String)
+    /// The console, for one of the few things that write.
+    case console(ConsoleLink)
+
+    /// The board the place belongs to. Nil only for Connect a machine with no board named.
+    public var board: BoardName? {
+        switch self {
+        case .room(let board), .task(let board, _), .requests(let board), .zones(let board), .plans(let board),
+            .plan(let board, _):
+            board
+        case .console(let link): link.board
+        }
+    }
+
+    /// Whether the place is a page inside the app: everything but the console.
+    public var isInApp: Bool {
+        if case .console = self { return false }
+        return true
+    }
+}
+
+/// The console's pages the app still opens, each for something that writes, until its
+/// server task lands on the board: deciding (CC-1486), pairing's Connect a machine
+/// (CC-1487), and New task. A closed list: the link test pins its kinds, so a fourth fails
+/// it. Only a console link makes a URL, through ``StudioLinks/url(_:)``.
+public enum ConsoleLink: Hashable, Sendable {
+    /// What a decision is about: an access request, or a task in review.
+    public enum Decision: Hashable, Sendable {
+        /// Approve or deny an access request.
+        case request(String)
+        /// Close, send back or renew a task.
+        case task(String)
+    }
+
+    /// The three kinds of console link.
+    public enum Kind: String, CaseIterable, Sendable {
+        case decide
+        case connectMachine
+        case newTask
+    }
+
+    /// Deciding on the board: approve or deny a request; close, send back or renew a task.
+    case decide(BoardName, Decision)
+    /// Pairing's Connect a machine, for a board, or for the one the console last showed.
+    case connectMachine(BoardName?)
+    /// New task: the board's intake.
+    case newTask(BoardName)
+
+    public var kind: Kind {
+        switch self {
+        case .decide: .decide
+        case .connectMachine: .connectMachine
+        case .newTask: .newTask
+        }
+    }
+
+    public var board: BoardName? {
+        switch self {
+        case .decide(let board, _), .newTask(let board): board
+        case .connectMachine(let board): board
+        }
+    }
+
+    /// What the button that opens it says.
+    public var label: String {
+        switch self {
+        case .decide: "Decide in the console"
+        case .connectMachine: "Open Connect a machine"
+        case .newTask: "New task in the console"
+        }
+    }
+
+    /// The line on or under its button, which says what pressing it does before it does it:
+    /// 'Opens dash.commitcycle.com in your browser'.
+    public static func opens(_ links: StudioLinks) -> String {
+        "Opens \(links.host) in your browser"
+    }
+}
+
+/// The console the app was built for, such as https://dash.commitcycle.com: the address its
+/// ``ConsoleLink``s open. Nothing else in the app makes a URL.
+public struct StudioLinks: Sendable, Equatable {
+    /// The console's address.
+    public let base: String
+    /// Its host, as the console buttons' line names it: dash.commitcycle.com.
+    public let host: String
+    private let parts: URLComponents
+
+    /// The console at `base`: nil unless it is an http or https address with a host.
+    public init?(base: String) {
+        guard let parts = URLComponents(string: base), let scheme = parts.scheme?.lowercased(),
+            scheme == "https" || scheme == "http", let host = parts.host, !host.isEmpty
+        else { return nil }
+        self.base = base
+        self.host = host
+        self.parts = parts
+    }
+
+    /// The console's page for a link. `?board=` holds `tenant/repo` with its slash, as the
+    /// console's `boardFromLink` reads it.
+    /// - deciding on a request: `<base>/requests?board=<t>/<r>`;
+    /// - deciding on a task: its drawer on the board, `<base>/board?board=<t>/<r>#<id>`;
+    /// - Connect a machine: `<base>/settings?board=<t>/<r>#connect`, or `<base>/settings#connect`;
+    /// - New task: the board's intake, `<base>/board?board=<t>/<r>#new`.
+    public func url(_ link: ConsoleLink) -> URL {
+        switch link {
+        case .decide(let board, .request): page("/requests", board)
+        case .decide(let board, .task(let id)): page("/board", board, fragment: id)
+        case .connectMachine(let board): page("/settings", board, fragment: "connect")
+        case .newTask(let board): page("/board", board, fragment: "new")
+        }
+    }
+
+    private func page(_ path: String, _ board: BoardName?, fragment: String? = nil) -> URL {
+        var link = parts
+        link.path = path
+        link.queryItems = board.map { [URLQueryItem(name: "board", value: $0.description)] }
+        link.fragment = fragment
+        // A path that starts with a slash, on an address with a host, always makes a URL:
+        // URLComponents encodes whatever the query and the fragment hold.
+        guard let url = link.url else { preconditionFailure("no link to \(path) on \(base)") }
+        return url
+    }
+}

@@ -12,6 +12,8 @@ public protocol StudioViewModel: AnyObject {
     /// Shows a board's room: the window's own way between its boards, which leaves it for
     /// nothing.
     func select(_ board: BoardName)
+    /// Lists more of a board's room's lists, in place: 'Show 30 more'.
+    func showMore(of board: BoardName)
     /// Called after every change of the screen: the view's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
 }
@@ -81,7 +83,7 @@ public final class StudioModel: StudioViewModel {
     public var actions: StudioActions {
         let app = app
         return StudioActions(
-            openPage: app.openPage, readAgain: app.readAgain, showPairing: app.showPairing,
+            open: app.open, readAgain: app.readAgain, showPairing: app.showPairing,
             setAppearance: { [weak self] appearance in
                 self?.appearance.appearance = appearance
                 app.setAppearance(appearance)
@@ -91,6 +93,10 @@ public final class StudioModel: StudioViewModel {
 
     public func select(_ board: BoardName) {
         state.select(board)
+    }
+
+    public func showMore(of board: BoardName) {
+        state.showMore(of: board)
     }
 
     /// The appearance was set elsewhere, in the onboarding or in CC's menu: the control

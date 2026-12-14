@@ -5,7 +5,7 @@ import CCTokens
 import SwiftUI
 
 /// The Studio's window: one room for each paired board, read-only, where every row opens
-/// its page in the console.
+/// its page inside the app, and only what writes opens the console.
 public enum CCStudioPage {
     /// The console's frame: a 250-point sidebar beside the room, wide enough that every row
     /// of the room reads whole. The console folds its sidebar away under 880 points; the
@@ -35,9 +35,10 @@ public struct CCStudioView: View {
 
     public var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            CCStudioContent(screen: observer.model.screen, actions: observer.model.actions) { board in
-                observer.model.select(board)
-            }
+            CCStudioContent(
+                screen: observer.model.screen, actions: observer.model.actions,
+                select: { board in observer.model.select(board) },
+                showMore: { board in observer.model.showMore(of: board) })
         }
     }
 }
@@ -75,12 +76,17 @@ public struct CCStudioContent: View {
     let screen: StudioScreen
     let actions: StudioActions
     let select: @MainActor (BoardName) -> Void
+    let showMore: @MainActor (BoardName) -> Void
     @FocusState private var focusedBoard: BoardName?
 
-    public init(screen: StudioScreen, actions: StudioActions, select: @escaping @MainActor (BoardName) -> Void) {
+    public init(
+        screen: StudioScreen, actions: StudioActions, select: @escaping @MainActor (BoardName) -> Void,
+        showMore: @escaping @MainActor (BoardName) -> Void = { _ in }
+    ) {
         self.screen = screen
         self.actions = actions
         self.select = select
+        self.showMore = showMore
     }
 
     public var body: some View {
@@ -143,7 +149,7 @@ public struct CCStudioContent: View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
         return Group {
             if let room = screen.room {
-                StudioRoom(room: room, actions: actions)
+                StudioRoom(room: room, actions: actions, showMore: showMore)
             } else if let empty = screen.empty {
                 StudioEmptyRoom(empty: empty) { actions.showPairing() }
             }
@@ -345,10 +351,11 @@ struct StudioAppearanceButton: View {
 
 /// A board's room: the top bar with its name, its last read and New task in the console,
 /// then the line about its state, its counts, its tasks In Progress, what waits, and its
-/// zones.
+/// zones and plans.
 struct StudioRoom: View {
     let room: Room
     let actions: StudioActions
+    let showMore: @MainActor (BoardName) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -369,42 +376,47 @@ struct StudioRoom: View {
                         .accessibilityElement(children: .combine)
                     }
                     if let counts = room.counts {
-                        StudioCounts(counts: counts) { actions.openPage(counts.url) }
+                        StudioCounts(counts: counts)
                     }
                     if let list = room.inProgress {
                         StudioSection(title: list.title, count: list.count) {
                             ForEach(list.rows.keyed) { keyed in
-                                StudioTaskButton(row: keyed.row, isFirst: keyed.offset == 0) { actions.openPage(keyed.row.url) }
+                                StudioTaskButton(row: keyed.row, isFirst: keyed.offset == 0) { actions.open(keyed.row.place) }
                             }
                             if let empty = list.empty {
                                 StudioEmptyLine(text: empty)
                             }
                             if let more = list.more {
-                                StudioLinkButton(row: more, icon: nil, isFirst: list.rows.isEmpty) { actions.openPage(more.url) }
+                                StudioMoreButton(row: more, isFirst: list.rows.isEmpty) { showMore(more.board) }
                             }
                         }
                     }
                     if let waiting = room.waiting {
                         StudioSection(title: waiting.title, count: waiting.count) {
                             if let requests = waiting.requests {
-                                StudioLinkButton(row: requests, icon: .key01, isFirst: true) { actions.openPage(requests.url) }
+                                StudioLinkButton(row: requests, icon: .key01, isFirst: true) { actions.open(requests.place) }
                             }
                             ForEach(waiting.review.keyed) { keyed in
                                 StudioTaskButton(row: keyed.row, isFirst: keyed.offset == 0 && waiting.requests == nil) {
-                                    actions.openPage(keyed.row.url)
+                                    actions.open(keyed.row.place)
                                 }
                             }
                             if let empty = waiting.empty {
                                 StudioEmptyLine(text: empty)
                             }
                             if let more = waiting.more {
-                                StudioLinkButton(row: more, icon: nil, isFirst: false) { actions.openPage(more.url) }
+                                StudioMoreButton(row: more, isFirst: false) { showMore(more.board) }
                             }
                         }
                     }
-                    if let zones = room.zones {
+                    if room.zones != nil || room.plans != nil {
                         StudioCard {
-                            StudioLinkButton(row: zones, icon: .shield01, isFirst: true) { actions.openPage(zones.url) }
+                            if let zones = room.zones {
+                                StudioLinkButton(row: zones, icon: .shield01, isFirst: true) { actions.open(zones.place) }
+                            }
+                            if let plans = room.plans {
+                                StudioLinkButton(row: plans, icon: .queue01, isFirst: room.zones == nil) { actions.open(plans.place) }
+                            }
                         }
                     }
                 }
@@ -416,7 +428,8 @@ struct StudioRoom: View {
         }
     }
 
-    /// The board's name and its last read, and New task in the console.
+    /// The board's name and its last read, and New task in the console, with the line that
+    /// says it opens the browser.
     private var topBar: some View {
         HStack(spacing: CCSpace.space3) {
             Text(room.title)
@@ -430,8 +443,15 @@ struct StudioRoom: View {
                 .lineLimit(1)
                 .fixedSize()
             Spacer(minLength: CCSpace.space4)
+            if let hint = room.newTask.hint {
+                Text(hint)
+                    .ccTextStyle(.small, color: CCColor.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+            }
             Button {
-                actions.openPage(room.newTask.url)
+                actions.open(room.newTask.place)
             } label: {
                 HStack(spacing: CCSpace.space2) {
                     CCIconView(.plusSign).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
@@ -502,15 +522,14 @@ struct StudioNotice: View {
     }
 }
 
-/// Triage, Todo, In Progress, In Review and Done, in one card that opens the board.
+/// Triage, Todo, In Progress, In Review and Done, in one card: what the board holds, read
+/// as one line.
 struct StudioCounts: View {
     let counts: CountsRow
-    let open: () -> Void
 
     var body: some View {
         StudioCard {
-            Button(action: open) {
-                HStack(spacing: 0) {
+            HStack(spacing: 0) {
                     ForEach(Array(counts.counts.enumerated()), id: \.offset) { index, count in
                         VStack(alignment: .leading, spacing: CCSpace.space1) {
                             Text(count.value).ccTextStyle(.h3).monospacedDigit()
@@ -525,11 +544,8 @@ struct StudioCounts: View {
                             }
                         }
                     }
-                }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(StudioRowStyle())
-            .ccFocusRing(cornerRadius: CCRadius.radiusMd)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(counts.voiceOver)
         }
     }
@@ -586,7 +602,7 @@ struct StudioCard<Content: View>: View {
 }
 
 /// A task: its id and plan chip over its title, and its grant or its last update. Pressed,
-/// it opens in the console.
+/// its page opens.
 struct StudioTaskButton: View {
     let row: TaskRow
     let isFirst: Bool
@@ -628,8 +644,7 @@ struct StudioTaskButton: View {
     }
 }
 
-/// A row that opens a page of the console: the requests, the zone map, or what a capped
-/// list left out.
+/// A row that opens a page: the requests, the zone map, the plans.
 struct StudioLinkButton: View {
     let row: LinkRow
     let icon: CCIcon?
@@ -659,6 +674,40 @@ struct StudioLinkButton: View {
         .accessibilityLabel(row.voiceOver)
         .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
         .ccFocusRing(cornerRadius: CCRadius.radiusMd)
+    }
+}
+
+/// The row a capped list ends with: 'Show 30 more', which lists more in place; once the
+/// room lists all it can, only how many it leaves out.
+struct StudioMoreButton: View {
+    let row: MoreRow
+    let isFirst: Bool
+    let showMore: () -> Void
+
+    var body: some View {
+        if row.canShowMore {
+            Button(action: showMore) {
+                HStack(spacing: CCSpace.space3) {
+                    Text(row.text)
+                        .ccTextStyle(.body, color: CCColor.primaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    CCIconView(.arrowDown01)
+                        .frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                        .foregroundStyle(CCColor.textTertiary)
+                }
+                .padding(.horizontal, CCSpace.space4)
+                .padding(.vertical, CCSpace.space3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(StudioRowStyle())
+            .accessibilityLabel(row.voiceOver)
+            .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
+            .ccFocusRing(cornerRadius: CCRadius.radiusMd)
+        } else {
+            StudioEmptyLine(text: row.text)
+                .accessibilityLabel(row.voiceOver)
+                .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
+        }
     }
 }
 

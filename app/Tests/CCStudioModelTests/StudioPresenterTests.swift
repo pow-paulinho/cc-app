@@ -55,40 +55,65 @@ private let nb = "\u{00A0}"
 
     // MARK: - Links
 
-    @Test func everyLinkIsExactlyTheOneNamedForItsRow() throws {
+    @Test func everyRowOpensItsPageInTheAppAndNewTaskTheConsole() throws {
         let shown = room(view())
         let inProgress = try #require(shown.inProgress)
         let waiting = try #require(shown.waiting)
 
-        #expect(inProgress.rows.map(\.url.absoluteString) == [
-            "https://dash.commitcycle.com/board?board=pow/cc-app#CC-14",
-            "https://dash.commitcycle.com/board?board=pow/cc-app#CC-15",
-        ])
-        #expect(shown.counts?.url.absoluteString == "https://dash.commitcycle.com/board?board=pow/cc-app")
-        #expect(waiting.requests?.url.absoluteString == "https://dash.commitcycle.com/requests?board=pow/cc-app")
-        #expect(waiting.review.map(\.url.absoluteString) == ["https://dash.commitcycle.com/board?board=pow/cc-app#CC-5"])
-        #expect(shown.zones?.url.absoluteString == "https://dash.commitcycle.com/zones?board=pow/cc-app")
-        #expect(shown.newTask.url.absoluteString == "https://dash.commitcycle.com/board?board=pow/cc-app#new")
+        #expect(inProgress.rows.map(\.place) == [.task(board, "CC-14"), .task(board, "CC-15")])
+        #expect(waiting.requests?.place == .requests(board))
+        #expect(waiting.requests?.text == "2 access requests")
+        #expect(waiting.review.map(\.place) == [.task(board, "CC-5")])
+        #expect(shown.zones?.place == .zones(board))
+        // New task writes: it is the room's one console link, and says it opens the browser.
+        #expect(shown.newTask.place == .console(.newTask(board)))
         #expect(shown.newTask.text == "New task in the console")
+        #expect(shown.newTask.hint == "Opens dash.commitcycle.com in your browser")
+        #expect(shown.newTask.voiceOver == "New task in the console. Opens dash.commitcycle.com in your browser")
+        // The counts are read, not pressed.
+        #expect(shown.counts?.voiceOver == "Triage 3, Todo 12, In Progress 2, In Review 1, Done 40")
 
-        // A capped list ends with 'N more in the console', which opens the board.
+        // A capped list ends with 'Show 30 more', which lists more in place.
         var capped = view()
         capped.inProgress?.leftOut = 1_470
         capped.inReview?.leftOut = 34
         let more = self.room(capped)
-        #expect(more.inProgress?.more?.text == "1,470 more in the console")
-        #expect(more.inProgress?.more?.url.absoluteString == "https://dash.commitcycle.com/board?board=pow/cc-app")
-        #expect(more.waiting?.more?.text == "34 more in the console")
-        #expect(more.waiting?.more?.url.absoluteString == "https://dash.commitcycle.com/board?board=pow/cc-app")
+        #expect(more.inProgress?.more == MoreRow(
+            text: "Show 30 more", voiceOver: "Show 30 more In Progress, of 1,470 not shown", board: board, canShowMore: true))
+        #expect(more.waiting?.more?.text == "Show 30 more")
+        var few = view()
+        few.inReview?.leftOut = 4
+        #expect(self.room(few).waiting?.more?.text == "Show 4 more")
         #expect(self.room(view()).inProgress?.more == nil)
+        // At the most a room lists, the row only says how many it leaves out.
+        let most = StudioPresenter.room(
+            board, held: StudioState.Held(view: capped), core: .running(version: "0.4.0"), rows: StudioState.rowsAtMost,
+            context: context)
+        #expect(most.inProgress?.more == MoreRow(
+            text: "1,470 more not listed here", voiceOver: "1,470 more In Progress, not listed here", board: board,
+            canShowMore: false))
     }
 
-    @Test func aBoardsNameKeepsItsSlashAndATasksIdIsTheFragment() {
+    @Test func showMoreAsksForThirtyRowsMoreUpToTheMost() {
+        var state = StudioState(paired: [board])
+        #expect(state.rows(of: board) == 30)
+        state.showMore(of: board)
+        #expect(state.rows(of: board) == 60)
+        for _ in 0..<10 { state.showMore(of: board) }
+        #expect(state.rows(of: board) == StudioState.rowsAtMost)
+    }
+
+    @Test func aConsoleLinksURLKeepsTheBoardsSlashAndATasksIdIsTheFragment() {
         let links = StudioLinks(base: Self.base)!
         let other = BoardName(tenant: "pow-paulinho", repo: "cc.app_2")!
-        #expect(links.board(other).absoluteString == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2")
-        #expect(links.task("P-1#10", on: other).absoluteString == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2#P-1%2310")
-        #expect(links.requests(other).query == "board=pow-paulinho/cc.app_2")
+        #expect(links.host == "dash.commitcycle.com")
+        #expect(links.url(.newTask(other)).absoluteString == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2#new")
+        #expect(
+            links.url(.decide(other, .task("P-1#10"))).absoluteString
+                == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2#P-1%2310")
+        #expect(links.url(.decide(other, .request("REQ-4"))).absoluteString == "https://dash.commitcycle.com/requests?board=pow-paulinho/cc.app_2")
+        #expect(links.url(.connectMachine(other)).absoluteString == "https://dash.commitcycle.com/settings?board=pow-paulinho/cc.app_2#connect")
+        #expect(links.url(.connectMachine(nil)).absoluteString == "https://dash.commitcycle.com/settings#connect")
         #expect(StudioLinks(base: "dash.commitcycle.com") == nil)
         #expect(StudioLinks(base: "ftp://dash.commitcycle.com") == nil)
     }
@@ -235,14 +260,14 @@ private let nb = "\u{00A0}"
         let working = try #require(shown.inProgress)
         #expect(working.count == "128")
         #expect(working.rows.count == 30)
-        #expect(working.more?.text == "98 more in the console")
+        #expect(working.more?.text == "Show 30 more")
         let waiting = try #require(shown.waiting)
         #expect(waiting.count == "65")
-        #expect(waiting.requests?.text == "1 access request · Decide in the console")
+        #expect(waiting.requests?.text == "1 access request")
         #expect(waiting.review.count == 30)
         #expect(waiting.review.first?.detail == "Updated 25\(nb)min ago")
         #expect(waiting.review.first?.voiceOver == "CC-1300, Review 0, In Review, Updated 25\(nb)min ago")
-        #expect(waiting.more?.text == "34 more in the console")
+        #expect(waiting.more?.text == "Show 30 more")
         #expect(waiting.empty == nil)
 
         // Only requests wait: the list says nothing of an empty review.
@@ -275,7 +300,7 @@ private let nb = "\u{00A0}"
         #expect(counts.counts.map(\.label) == ["Triage", "Todo", "In Progress", "In Review", "Done"])
         #expect(counts.counts.map(\.value) == ["3", "12", "2", "1", "40"])
         #expect(!counts.voiceOver.contains("Canceled"))
-        #expect(shown.waiting?.requests?.text == "2 access requests · Decide in the console")
+        #expect(shown.waiting?.requests?.text == "2 access requests")
         #expect(shown.waiting?.count == "3")
         #expect(shown.zones?.text == "4 zones · Zone map")
         #expect(shown.lastRead == "Updated 1\(nb)min ago")
@@ -287,7 +312,7 @@ private let nb = "\u{00A0}"
         bare.requests = BoardView.Rows(rows: [])
         let empty = self.room(bare)
         #expect(empty.zones?.text == "No zones agreed yet")
-        #expect(empty.zones?.url.absoluteString == "https://dash.commitcycle.com/zones?board=pow/cc-app")
+        #expect(empty.zones?.place == .zones(board))
         #expect(empty.waiting?.requests == nil)
         bare.inReview = BoardView.Rows(rows: [])
         bare.counts?.inReview = 0
@@ -460,7 +485,7 @@ private let nb = "\u{00A0}"
 @Suite @MainActor struct StudioActionsTests {
     @Test func theActionsValueHasExactlyFourMembers() {
         let labels = Mirror(reflecting: StudioActions.none).children.compactMap(\.label)
-        #expect(labels == ["openPage", "readAgain", "showPairing", "setAppearance"])
+        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance"])
     }
 
     @Test func theAppearanceIsKeptUnderOneKeyAndOnlyThere() throws {
@@ -482,7 +507,7 @@ private let nb = "\u{00A0}"
 
     @Test func theModelKeepsTheChoiceThenHandsItToTheApp() {
         let applied = Applied()
-        let actions = StudioActions(openPage: { _ in }, readAgain: { _ in }, showPairing: {}, setAppearance: { applied.list.append($0) })
+        let actions = StudioActions(open: { _ in }, readAgain: { _ in }, showPairing: {}, setAppearance: { applied.list.append($0) })
         let store = AppearanceStore(holding: .system)
         let model = StudioModel(links: StudioLinks(base: "https://dash.commitcycle.com")!, appearance: store, actions: actions)
         var changes = 0

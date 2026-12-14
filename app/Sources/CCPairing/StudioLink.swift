@@ -41,14 +41,14 @@ public final class StudioLink {
             closed: { await reader?.windowClosed() })
     }
 
-    /// The Studio's four actions: pages, the pairing window and the appearance as the app
+    /// The Studio's four actions: places, the pairing window and the appearance as the app
     /// gives them, and reading a board again through this link.
     public func actions(
-        openPage: @escaping @MainActor @Sendable (URL) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
+        open: @escaping @MainActor @Sendable (Place) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void
     ) -> StudioActions {
         StudioActions(
-            openPage: openPage, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
+            open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
             setAppearance: setAppearance)
     }
 
