@@ -37,8 +37,11 @@ public struct BoardRow: Equatable, Sendable, Identifiable {
     public let board: BoardName
     /// `tenant/repo`.
     public let text: String
-    /// 'N waiting': pending access requests and tasks In Review. Nil at 0.
+    /// 'N waiting': pending access requests and tasks In Review. Nil at 0, and once the
+    /// board's key stopped working.
     public let waiting: String?
+    /// 'Not paired any more' once the board's key stopped working, where 'N waiting' was.
+    public let notPaired: String?
     public let voiceOver: String
     public let isSelected: Bool
 

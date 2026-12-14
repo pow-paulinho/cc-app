@@ -85,10 +85,14 @@ beforeEach(() => {
 const requestsTo = (path: string) => stub.requests.filter((r) => r.path === path).length;
 
 describe("each answer the board gives maps to a typed result", () => {
-  test("200 is ok, with the body", async () => {
-    expect(await client.get(board, "mode", signal())).toEqual({
+  test("200 is ok, with the body, and the answer's Date header, the board's clock to the second", async () => {
+    const before = Math.floor(Date.now() / 1000) * 1000;
+    const answer = await client.get(board, "mode", signal());
+    expect(answer.kind === "ok" && answer.date !== undefined && answer.date >= before && answer.date <= Date.now()).toBe(true);
+    expect(answer).toEqual({
       kind: "ok",
       http: 200,
+      date: expect.any(Number),
       body: { mode: "memory", chosen: false },
     });
   });
@@ -119,7 +123,12 @@ describe("each answer the board gives maps to a typed result", () => {
 
   test("404 {grant: null} is a normal answer, not an error", async () => {
     stub.next("/v1/pow/cc-app/tasks/CC-9/grant", { status: 404, body: { grant: null } });
-    expect(await client.get(board, "tasks/CC-9/grant", signal())).toEqual({ kind: "ok", http: 404, body: { grant: null } });
+    expect(await client.get(board, "tasks/CC-9/grant", signal())).toEqual({
+      kind: "ok",
+      http: 404,
+      body: { grant: null },
+      date: expect.any(Number),
+    });
   });
 
   test("another 404 is not found", async () => {
@@ -159,6 +168,20 @@ describe("each answer the board gives maps to a typed result", () => {
     });
     expect(requestsTo("/v1/pow/cc-app/zones") - before).toBe(3);
     // With backoff: 250 ms before the first retry, 1 s before the second.
+    expect(clock.slept).toEqual([250, 1000]);
+  });
+
+  test("with tries: 1, a 5xx is tried once and reported unreachable, with no retry and no wait", async () => {
+    for (let i = 0; i < 3; i++) stub.next("/v1/pow/cc-app/plans", { status: 500, body: { error: "It threw." } });
+    const before = requestsTo("/v1/pow/cc-app/plans");
+    const meter = { bytes: 0, answers: 0 };
+    expect((await client.get(board, "plans", signal(), { tries: 1, meter })).kind).toBe("unreachable");
+    expect(requestsTo("/v1/pow/cc-app/plans") - before).toBe(1);
+    expect(meter.answers).toBe(1);
+    expect(clock.slept).toEqual([]);
+    // The two answers left: the next read without tries gets the client's own retries.
+    expect((await client.get(board, "plans", signal())).kind).toBe("ok");
+    expect(requestsTo("/v1/pow/cc-app/plans") - before).toBe(4);
     expect(clock.slept).toEqual([250, 1000]);
   });
 
@@ -311,6 +334,13 @@ describe("the client only reads", () => {
     expect(() => boardUrl(board, ".?x=1")).toThrow();
     expect(() => boardUrl(board, "tasks/..?state=open")).toThrow();
     expect(boardUrl(board, "access-requests?state=pending")).toBe(`${stub.base}/v1/pow/cc-app/access-requests?state=pending`);
+    // The events feed's cursor, percent-escaped; a query never carries a raw ':' or '/'.
+    expect(boardUrl(board, "events?since=2026-12-14T10%3A00%3A00.000Z")).toBe(
+      `${stub.base}/v1/pow/cc-app/events?since=2026-12-14T10%3A00%3A00.000Z`,
+    );
+    expect(() => boardUrl(board, "events?since=2026-12-14T10:00:00.000Z")).toThrow();
+    expect(() => boardUrl(board, "events?since=%2")).toThrow();
+    expect(() => boardUrl(board, "..%2F..?since=x")).toThrow();
     // The board's identity routes, which it serves under /v1 before any board.
     for (const tenant of ["auth", "me", "projects", "pair", "machines", "members", "github"]) {
       expect(isBoardName(tenant, "x")).toBe(false);

@@ -1,7 +1,7 @@
 @_exported import CCBoardView
 import Foundation
 
-// The board reader's three methods, and a board's view, as core/PROTOCOL.md describes
+// The board reader's four methods, and a board's view, as core/PROTOCOL.md describes
 // them under "The board reader" and "A board's view". The view's data is CCBoardView's,
 // which links no core, so that CCStudioModel's presenters can draw it; it is exported
 // here, so that every target that links CCCoreLink sees it as before.
@@ -30,6 +30,28 @@ public enum ReaderVisible: CoreMethod {
     }
 }
 
+/// Whether the core keeps boards current while no window shows them, as the menu needs:
+/// it follows each board's events feed. While a window shows boards it changes nothing.
+public enum ReaderFollow: CoreMethod {
+    public static let name = "reader.follow"
+
+    public struct Params: Codable, Sendable, Equatable {
+        public var follow: Bool
+
+        public init(follow: Bool) {
+            self.follow = follow
+        }
+    }
+
+    public struct Result: Codable, Sendable, Equatable {
+        public var follow: Bool
+
+        public init(follow: Bool) {
+            self.follow = follow
+        }
+    }
+}
+
 /// Read a board now: ⌘R, or Retry. Never twice within 20 seconds for one board.
 public enum BoardRefresh: CoreMethod {
     public static let name = "board.refresh"
@@ -52,7 +74,7 @@ public enum BoardRefresh: CoreMethod {
         case paused
         /// The board no longer accepts the key, and is read again once it is paired again.
         case notPaired = "not_paired"
-        /// No window shows boards: nothing is read.
+        /// No window shows boards: nothing more is read than following does.
         case hidden
     }
 

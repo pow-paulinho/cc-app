@@ -22,11 +22,18 @@ public protocol StudioViewModel: AnyObject {
 @MainActor
 public final class StudioModel: StudioViewModel {
     public private(set) var state: StudioState {
-        didSet { if state != oldValue { onChange?() } }
+        didSet {
+            guard state != oldValue else { return }
+            onChange?()
+            for observer in observers { observer() }
+        }
     }
     /// The appearance chosen, which the appearance control sets.
     public let appearance: AppearanceStore
     public var onChange: (@MainActor () -> Void)?
+    /// Called after every change of the state, as ``onChange`` is: the menu's, which shows
+    /// the same state as the window.
+    private var observers: [@MainActor () -> Void] = []
 
     private let links: StudioLinks
     private let app: StudioActions
@@ -57,6 +64,17 @@ public final class StudioModel: StudioViewModel {
 
     public var screen: StudioScreen {
         StudioPresenter.screen(state, appearance: appearance.appearance, context: context)
+    }
+
+    /// CC's menu, from the same state as the window. `keyed`: every board this Mac holds a
+    /// key for, which Unpair… lists.
+    public func menu(keyed: [BoardName]) -> MenuScreen {
+        MenuPresenter.screen(state, keyed: keyed, context: context)
+    }
+
+    /// Calls `observer` after every change of the state, from now on.
+    public func observe(_ observer: @escaping @MainActor () -> Void) {
+        observers.append(observer)
     }
 
     /// The app's actions, with the appearance kept in the store before the app applies it.
@@ -96,6 +114,11 @@ public final class StudioModel: StudioViewModel {
     /// The core holds a board no more.
     public func removed(_ board: String) {
         state.remove(board)
+    }
+
+    /// A pairing again stored a new key for a board, which the core is being handed.
+    public func keyStored(_ board: BoardName) {
+        state.keyStored(board)
     }
 
     /// The core's state, from its supervisor.

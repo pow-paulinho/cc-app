@@ -71,6 +71,18 @@ struct StubBoard {
         #expect(String(decoding: answer, as: UTF8.self) == #"{"ok":true}"#)
     }
 
+    /// Moves a task on the board, which writes its transition event.
+    func move(task: String, to state: String) async throws {
+        let answer = try await send(#"{"move":{"task":"\#(task)","state":"\#(state)"}}"#)
+        #expect(String(decoding: answer, as: UTF8.self) == #"{"ok":true}"#)
+    }
+
+    /// `down`: every answer is a 503 until it is false again. `revoke`: the key stops working.
+    func set(_ command: String, _ on: Bool) async throws {
+        let answer = try await send(#"{"\#(command)":\#(on)}"#)
+        #expect(String(decoding: answer, as: UTF8.self) == #"{"ok":true}"#)
+    }
+
     /// Closes its input, which ends it.
     func stop() {
         try? input.fileHandleForWriting.close()
@@ -195,7 +207,8 @@ final class ScriptedCore: CoreCalling, @unchecked Sendable {
     }
 
     /// Every call taken, in order: `reader.visible true`, `reader.visible true forward`,
-    /// `reader.visible false`, `boards.status`, or `board.view` and the board.
+    /// `reader.visible false`, `reader.follow true` or `false`, `boards.status`, or
+    /// `board.view` and the board.
     var calls: [String] {
         lock.lock()
         defer { lock.unlock() }
@@ -252,6 +265,10 @@ final class ScriptedCore: CoreCalling, @unchecked Sendable {
             let said = (try? JSONDecoder().decode(ReaderVisible.Params.self, from: params)) ?? ReaderVisible.Params(visible: false)
             taken.append("\(method) \(said.visible)" + (said.forward == true ? " forward" : ""))
             return #"{"visible":\#(said.visible)}"#
+        case ReaderFollow.name:
+            let said = (try? JSONDecoder().decode(ReaderFollow.Params.self, from: params)) ?? ReaderFollow.Params(follow: false)
+            taken.append("\(method) \(said.follow)")
+            return #"{"follow":\#(said.follow)}"#
         case BoardsStatus.name:
             taken.append(method)
             // A board's state has no updating, which only its view says while a read runs.
@@ -461,6 +478,67 @@ extension BoardView.Snapshot {
         #expect(core.visibles.dropLast().allSatisfy { $0 })
     }
 
+    @Test func followingPollsWithNoWindowAndSaysSoBeforeEachRound() async throws {
+        let core = ScriptedCore()
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20), followInterval: .milliseconds(20))
+        let log = ChangeLog(poller)
+        await poller.follow(true)
+        try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
+        let rounds = ContinuousClock.now + .seconds(5)
+        while core.calls.filter({ $0 == BoardsStatus.name }).count < 3 {
+            try #require(ContinuousClock.now < rounds, "the rounds stopped: \(core.calls)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // Each round says first that the app follows, and never that a window is open.
+        var saidFollow = false
+        for call in core.calls {
+            if call == "\(ReaderFollow.name) true" { saidFollow = true }
+            if call == BoardsStatus.name {
+                #expect(saidFollow, "a round asked before it said the app follows: \(core.calls)")
+                saidFollow = false
+            }
+        }
+        #expect(core.visibles.isEmpty)
+
+        // A window opens and closes: its rounds say both, and following goes on after it.
+        await poller.windowOpened()
+        try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
+        await poller.windowClosed()
+        #expect(core.visibles.first == true && core.visibles.last == false, "\(core.calls)")
+        let close = try #require(core.calls.lastIndex(of: "\(ReaderVisible.name) false"))
+        // Following goes on: it says so again, then a round asks.
+        let after = ContinuousClock.now + .seconds(5)
+        while true {
+            let since = Array(core.calls[(close + 1)...])
+            if let said = since.firstIndex(of: "\(ReaderFollow.name) true"), since[(said + 1)...].contains(BoardsStatus.name) { break }
+            try #require(ContinuousClock.now < after, "following stopped with the window: \(core.calls)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        // Off: the poll stops, and the core is told last.
+        await poller.follow(false)
+        let stopped = core.calls.count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(core.calls.count == stopped)
+        #expect(core.calls.last { $0.hasPrefix("reader.") } == "\(ReaderFollow.name) false")
+    }
+
+    @Test func followingOffWhileAWindowIsOpenIsSaidAtOnce() async throws {
+        let core = ScriptedCore()
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20), followInterval: .milliseconds(20))
+        let log = ChangeLog(poller)
+        await poller.follow(true)
+        await poller.windowOpened()
+        try await log.waitUntil(within: .seconds(5)) { !$0.isEmpty }
+        await poller.follow(false)
+        #expect(core.calls.contains("\(ReaderFollow.name) false"))
+        await poller.windowClosed()
+        let closed = core.calls.count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(core.calls.count == closed, "\(core.calls)")
+        #expect(core.calls.last { $0.hasPrefix("reader.") } == "\(ReaderVisible.name) false")
+    }
+
     @Test func aWindowOpenedAgainPublishesEveryViewAgain() async throws {
         let core = ScriptedCore()
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
@@ -623,6 +701,70 @@ extension BoardView.Snapshot {
         let requests = try await stub.requests()
         #expect(!requests.isEmpty)
         #expect(requests.allSatisfy { $0.method == "GET" })
+        #expect(supervisor.stopAndWait(timeout: .seconds(1)))
+    }
+
+    /// Following with no window (CC-6): the core reads the board once, then its events feed
+    /// every 30 seconds, and reads again only the task a board-written event names.
+    @Test(
+        .enabled(
+            if: Fixtures.realCore != nil && StubBoard.executable != nil,
+            "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func followingWithNoWindowReadsTheFeedAndTheTaskAnEventNames() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let supervisor = try makeSupervisor(stub)
+        await supervisor.start()
+
+        #expect(try await supervisor.readerFollow(true) == true)
+        let (first, _) = try await waitForView(supervisor, stub.board) { $0.status == .ok && $0.lastOkAt != nil }
+        #expect(first.counts == BoardView.Counts(triage: 0, todo: 1, inProgress: 2, inReview: 1, done: 1, canceled: 0))
+        #expect(first.requests?.total == 1)
+        #expect(try await supervisor.refreshBoard(stub.board) == .hidden)
+
+        try await stub.move(task: "CC-5", to: "In Review")
+        let (moved, _) = try await waitForView(supervisor, stub.board, within: .seconds(45)) { $0.counts?.inReview == 2 }
+        #expect(moved.counts?.todo == 0)
+        #expect(moved.inReview?.rows.map(\.id).contains("CC-5") == true)
+        let paths = try await stub.requests().map(\.path)
+        #expect(paths.contains { $0.hasPrefix("/v1/pow/cc-app/events") })
+        #expect(paths.filter { $0 == "/v1/pow/cc-app/tasks/CC-5" }.count == 1)
+        #expect(paths.filter { $0 == "/v1/pow/cc-app/tasks" }.count == 1)
+        #expect(!paths.contains { $0.hasSuffix("/zones") || $0.hasSuffix("/plans") })
+
+        // The key stops working: not paired any more, and nothing more is read.
+        try await stub.set("revoke", true)
+        let (gone, _) = try await waitForView(supervisor, stub.board, within: .seconds(45)) { $0.status == .notPaired }
+        #expect(gone.counts == moved.counts)
+        let sent = try await stub.requests().count
+        try await Task.sleep(for: .seconds(2))
+        #expect(try await stub.requests().count == sent)
+        #expect(try await stub.requests().allSatisfy { $0.method == "GET" })
+        #expect(supervisor.stopAndWait(timeout: .seconds(1)))
+    }
+
+    /// A board that cannot be reached while the core follows keeps its last counts and the
+    /// time of its last good read, and recovers on its own.
+    @Test(
+        .enabled(
+            if: Fixtures.realCore != nil && StubBoard.executable != nil,
+            "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func followingABoardThatCannotBeReachedKeepsItsCountsAndRecovers() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let supervisor = try makeSupervisor(stub)
+        await supervisor.start()
+
+        #expect(try await supervisor.readerFollow(true) == true)
+        let (good, _) = try await waitForView(supervisor, stub.board) { $0.status == .ok && $0.lastOkAt != nil }
+        try await stub.set("down", true)
+        let (down, _) = try await waitForView(supervisor, stub.board, within: .seconds(45)) { $0.status == .unreachable }
+        #expect(down.counts == good.counts)
+        #expect(down.lastOkAt == good.lastOkAt)
+        try await stub.set("down", false)
+        let (back, _) = try await waitForView(supervisor, stub.board, within: .seconds(45)) { $0.status == .ok }
+        #expect(back.counts == good.counts)
+        #expect(back.lastOkAt != good.lastOkAt)
         #expect(supervisor.stopAndWait(timeout: .seconds(1)))
     }
 

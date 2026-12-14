@@ -13,13 +13,29 @@
 // logs the board, the number of tasks, the bytes and the milliseconds.
 //
 // When the window goes, every loop is aborted, and with it every request in flight and
-// every retry the client was waiting to send: nothing is read while no window shows
-// boards. The same happens to one board when boards.set drops it or changes its key.
+// every retry the client was waiting to send. The same happens to one board when
+// boards.set drops it or changes its key. While no window shows boards, nothing is read,
+// unless the app asked the reader to follow (reader.follow), as the menu needs: then,
+// after a full read, the reader follows each board's events feed (feed.ts) from two
+// positions, a head a minute behind the board's clock and a trail 15 minutes behind it,
+// reads again only what the board's own events name, keeping each such read owed until
+// it works, and trying one the board keeps failing less and less often, and reads every
+// task again every 15 minutes.
 
 import { abortError, type Runtime } from "../runtime/index.ts";
 import type { REFRESH_OUTCOMES } from "../protocol/messages.ts";
 import type { BoardClient, BoardCredential, GetResult, Meter } from "./client.ts";
 import type { Registry } from "./registry.ts";
+import {
+  boardTime,
+  canonical,
+  type FeedRow,
+  feedFrom,
+  feedPath,
+  followable,
+  GRANT_EVENTS,
+  REQUEST_EVENTS,
+} from "./feed.ts";
 import {
   type BoardView,
   buildView,
@@ -32,6 +48,7 @@ import {
   revisionOf,
   shownInProgress,
   type TaskFacts,
+  taskFrom,
   tasksFrom,
   type ZoneFacts,
   zonesFrom,
@@ -59,6 +76,37 @@ export const READER = {
    * grants), so this waits only when retries took the room.
    */
   perMinute: 19,
+  /**
+   * Following, while no window shows boards: the events feed is read this often. At most
+   * 60 seconds, so the menu is never more than a refresh behind the board.
+   */
+  feedEveryMs: 30_000,
+  /**
+   * Pages of the feed the head reads in one refresh at most: 4,000 rows, eight times what
+   * 1,000 rows a minute brings in 30 seconds, so a backlog is caught up within minutes. With
+   * the trail's page, a refresh reads at most 5 pages: three refreshes can share a minute
+   * when one's reads are retried, and with a full read that is 17, so the reader waits for
+   * its own limit only when what the board's events name, or retries, take the room.
+   */
+  feedPages: 4,
+  /**
+   * The head stays this far behind the board's clock, so an event the board dated when its
+   * act began, and wrote within this of that, is read at the next refresh. The board's own
+   * writes can land later than this: its scheduled work and its queue consumer date what
+   * they write when the run starts (pow/commitcycle apps/api/src/autopilot.ts pauseExpired,
+   * worker.ts), up to about 15 minutes before it lands. The trail reads those.
+   */
+  feedMarginMs: 60_000,
+  /**
+   * The trail: a second position in the same feed, this far behind the board's clock. An
+   * event the board wrote up to this long after the time it carries is read by the trail,
+   * at its pace; anything later only by the safety net, in the counts.
+   */
+  trailMs: 15 * 60_000,
+  /** Pages of the feed the trail reads in one refresh at most: 1,000 rows, twice what a 30-second refresh of 1,000 rows a minute brings. */
+  trailPages: 1,
+  /** Following: every task is read again this often, as intake and a patch write no event. */
+  safetyNetMs: 15 * 60_000,
 } as const;
 
 export type RefreshOutcome = (typeof REFRESH_OUTCOMES)[number];
@@ -73,6 +121,25 @@ type GrantMemo = {
   grant: GrantFacts | null;
 };
 
+/**
+ * The reads the board's own events called for that have not worked yet: the tasks, the
+ * pending list, and the grants. Each stays until a read of it works, or a full read reads
+ * it with everything else (tasks and the pending list; a full read reads no grant).
+ */
+type Owed = { tasks: ReadonlySet<string>; requests: boolean; grants: ReadonlySet<string> };
+
+/**
+ * An owed read that failed. `times`: how often in a row the board answered it with a
+ * failure of its own. `waitMs`: the wait that gave it, which doubles with each, from the
+ * feed's 30 seconds to the safety net's 15 minutes. `dueAt`: when it is tried again, on the
+ * monotonic clock. `answered`: whether its last try met an answer; one that met none holds
+ * the time of the last good read, as the board could not be reached.
+ */
+type Failing = { times: number; waitMs: number; dueAt: number; answered: boolean };
+
+/** The pending list's path, as the reader reads it. */
+const PENDING = "access-requests?state=pending";
+
 /** What the reader holds of one board: its last good read, and when to read it next. */
 type BoardRead = {
   credential: BoardCredential;
@@ -83,7 +150,11 @@ type BoardRead = {
   zones?: ZoneFacts[];
   plans?: PlanFacts[];
   grants: Map<string, GrantMemo>;
-  /** When the last full read that worked ended. */
+  /**
+   * When the last read ended that left the view as current as a full read leaves it: a full
+   * read that worked, or a refresh that reached the board's present, and that no read the
+   * board did not answer at all held up.
+   */
   lastOkAt?: number;
   /** When zones and plans were last read, as the start of the full read that read them. */
   zonesAt?: number;
@@ -97,6 +168,40 @@ type BoardRead = {
   /** The full read under way, if any: the view says updating meanwhile. */
   reading: object | null;
   grantTimes: number[];
+  /** When the last full read that worked started, on the monotonic clock. */
+  fullOkAt?: number;
+  /** Whether the last full read that was not aborted failed: the next waits for the feed's pace. */
+  fullFailed: boolean;
+  /** When the last refresh from the events feed started, on the monotonic clock. */
+  walkAt?: number;
+  /**
+   * The events feed's cursor, its head: the `since` of the next refresh, in the board's own
+   * form. A full read sets it to the board's clock less a minute; a refresh moves it to a
+   * row's `t`, exactly as the board wrote it. Undefined while nothing has said what the
+   * board's clock reads: the feed is then read from its first row.
+   */
+  head?: string;
+  /** The trail: the `since` of the refresh's look back, 15 minutes behind the board's clock. */
+  trail?: string;
+  /**
+   * The board-written rows acted on, each with its `t`, kept from the earlier of the head
+   * and the trail on: a row read again by either is dropped. No other row is kept.
+   */
+  seen: Map<string, string>;
+  /**
+   * The board's clock less the monotonic clock, at the most: a time the board wrote, or its
+   * Date header, is never later than the board's clock when the answer arrived.
+   */
+  offset?: number;
+  /**
+   * Whether an answer of the board has carried its Date header. Until one has, only the
+   * board's own rows move the head and the trail: a machine's row may be dated anywhere.
+   */
+  dated: boolean;
+  /** The reads the feed's rows called for that have not worked yet: each refresh tries them again. */
+  owed: Owed;
+  /** Each owed read that failed, by its path: when it is tried again, and why. */
+  failing: Map<string, Failing>;
   /** Bumped whenever anything the view shows changes. */
   version: number;
   memo?: { key: string; view: BoardView; revision: string };
@@ -106,10 +211,12 @@ type BoardRead = {
 
 type Loop = { controller: AbortController; credential: BoardCredential };
 
-type Step = { kind: "full" } | { kind: "grant"; task: TaskFacts } | { kind: "wait"; at?: number };
+type Step = { kind: "full" } | { kind: "feed" } | { kind: "grant"; task: TaskFacts } | { kind: "wait"; at?: number };
 
 export class Reader {
   private visible = false;
+  /** The app asked the reader to keep boards current while no window shows them: reader.follow. */
+  private follow = false;
   private readonly boards = new Map<string, BoardRead>();
   private readonly loops = new Map<string, Loop>();
   /** When each board's last full read started, kept across boards.set so the floor holds. */
@@ -132,6 +239,8 @@ export class Reader {
     if (!visible) {
       this.visible = false;
       this.stopLoops();
+      // Following: the loops start again, on the feed's schedule.
+      this.startLoops();
       return;
     }
     const opened = !this.visible;
@@ -144,6 +253,29 @@ export class Reader {
     }
     this.startLoops();
     if (opened || forward) for (const state of this.boards.values()) state.wake?.();
+  }
+
+  /**
+   * The app says whether the reader keeps boards current while no window shows them, as
+   * the menu needs. While a window shows boards it changes nothing: the window's reads go
+   * on, and following starts when the window closes. Turned off with no window, every
+   * read stops.
+   */
+  setFollow(follow: boolean): void {
+    if (follow === this.follow) return;
+    this.follow = follow;
+    if (this.visible) return;
+    if (!follow) {
+      this.stopLoops();
+      return;
+    }
+    this.startLoops();
+    for (const state of this.boards.values()) state.wake?.();
+  }
+
+  /** Whether the reader follows boards while no window shows them. */
+  get following(): boolean {
+    return this.follow;
   }
 
   /** boards.set changed the boards held: stop reading those gone or rekeyed, start the new ones. */
@@ -177,7 +309,7 @@ export class Reader {
       fresh.version = state.version + 1;
       this.boards.set(id, fresh);
     }
-    if (this.visible) this.startLoops();
+    this.startLoops();
   }
 
   /** The app asks for a board to be read now: ⌘R, or Retry. */
@@ -232,6 +364,7 @@ export class Reader {
   /** Stops every read for good: the core is exiting. */
   stop(): void {
     this.visible = false;
+    this.follow = false;
     this.stopLoops();
   }
 
@@ -258,6 +391,11 @@ export class Reader {
       refresh: false,
       reading: null,
       grantTimes: [],
+      fullFailed: false,
+      seen: new Map(),
+      dated: false,
+      owed: { tasks: new Set(), requests: false, grants: new Set() },
+      failing: new Map(),
       version: 0,
       wake: null,
     };
@@ -283,7 +421,9 @@ export class Reader {
     return last === undefined || this.runtime.monotonic() - last > READER.floorMs;
   }
 
+  /** Starts a loop for each board held that has none, while a window shows boards or the reader follows. */
   private startLoops(): void {
+    if (!this.visible && !this.follow) return;
     for (const id of this.registry.ids()) {
       if (this.loops.has(id)) continue;
       const credential = this.registry.credential(id);
@@ -309,6 +449,8 @@ export class Reader {
         await this.nap(state, step.at === undefined ? undefined : step.at - now, signal);
       } else if (step.kind === "full") {
         await this.fullRead(id, state, loop.credential, signal);
+      } else if (step.kind === "feed") {
+        await this.feedRead(id, state, loop.credential, signal);
       } else {
         await this.grantRead(id, state, loop.credential, step.task, signal);
       }
@@ -321,12 +463,33 @@ export class Reader {
     // Not paired any more: nothing is read until boards.set brings another key.
     if (blocked?.kind === "not_paired") return { kind: "wait" };
     if (blocked?.kind === "paused") return { kind: "wait", at: blocked.resumeAt };
+    if (!this.visible) return this.nextFollowing(id, state, now);
     const last = this.starts.get(id);
     const fullAt = last === undefined ? now : last + (state.soon ? READER.floorMs + 1 : READER.everyMs);
     if (fullAt <= now) return { kind: "full" };
     const grant = state.healthy ? this.nextGrant(state, now) : null;
     if (grant && grant.at <= now) return { kind: "grant", task: grant.task };
     return { kind: "wait", at: Math.min(fullAt, grant?.at ?? Number.POSITIVE_INFINITY) };
+  }
+
+  /**
+   * Following, with no window: a full read when none has worked yet, or every task's last
+   * read is 15 minutes old; the events feed every 30 seconds after it. A full read never
+   * starts within the floor of the last one, and one that failed is tried again at the
+   * feed's pace.
+   */
+  private nextFollowing(id: string, state: BoardRead, now: number): Step {
+    const last = this.starts.get(id);
+    const fullDue = state.fullOkAt === undefined || now - state.fullOkAt >= READER.safetyNetMs;
+    if (fullDue) {
+      let at = state.fullOkAt === undefined ? now : state.fullOkAt + READER.safetyNetMs;
+      if (last !== undefined) at = Math.max(at, last + (state.fullFailed ? READER.feedEveryMs : READER.floorMs + 1));
+      if (at <= now) return { kind: "full" };
+      return { kind: "wait", at };
+    }
+    const feedAt = state.walkAt === undefined ? now : state.walkAt + READER.feedEveryMs;
+    if (feedAt <= now) return { kind: "feed" };
+    return { kind: "wait", at: Math.min(feedAt, (state.fullOkAt ?? now) + READER.safetyNetMs) };
   }
 
   /**
@@ -379,42 +542,58 @@ export class Reader {
     }
   }
 
-  /** One GET of the reader, its retries within the reader's limit; aborts throw. */
-  private async get(id: string, credential: BoardCredential, path: string, signal: AbortSignal, meter?: Meter) {
+  /** One GET of the reader, its retries within the reader's limit, or `tries` at most; aborts throw. */
+  private async get(id: string, credential: BoardCredential, path: string, signal: AbortSignal, meter?: Meter, tries?: number) {
     await this.headroom(id, signal);
     const result = await this.client.get(credential, path, signal, {
       meter,
       limit: READER.perMinute,
       timeoutMs: READER.requestTimeoutMs,
+      tries,
     });
     if (signal.aborted) throw abortError();
     return result;
   }
 
-  /** Reads a list, or records why it could not, as the board's status. Null when it could not. */
+  /**
+   * Reads a list, and records what it met as the board's status. With `hold`, nothing is
+   * recorded: what it met comes back, as `answer` or `result`, for the caller to record,
+   * with whether the board answered at all when `meter` counts answers. `tries` bounds the
+   * GET's tries, the client's own retries when unset.
+   */
   private async list<T>(
     id: string,
     credential: BoardCredential,
     path: string,
-    parse: (body: unknown) => T[] | null,
+    parse: (body: unknown) => T | null,
     meter: Meter,
     signal: AbortSignal,
-  ): Promise<{ list: T[] } | { failed: string }> {
-    const result = await this.get(id, credential, path, signal, meter);
-    const route = path.split("?")[0] ?? path;
+    options: { route?: string; missing?: T; hold?: boolean; tries?: number } = {},
+  ): Promise<
+    { list: T; date?: number; at: number; answer: GetResult } | { failed: GetResult["kind"]; result: GetResult; answered: boolean }
+  > {
+    const answers = meter.answers ?? 0;
+    const result = await this.get(id, credential, path, signal, meter, options.tries);
+    const at = this.runtime.monotonic();
+    const route = options.route ?? path.split("?")[0] ?? path;
     let recorded: GetResult = result;
+    if (result.kind === "not_found" && options.missing !== undefined) {
+      // The board has no such thing, which is an answer: a task it does not know.
+      if (!options.hold) this.registry.record(id, result, credential);
+      return { list: options.missing, at, answer: result };
+    }
     if (result.kind === "ok") {
       const list = result.http >= 200 && result.http < 300 ? parse(result.body) : null;
       if (list) {
-        this.registry.record(id, result, credential);
-        return { list };
+        if (!options.hold) this.registry.record(id, result, credential);
+        return { list, date: result.date, at, answer: result };
       }
       recorded = { kind: "rejected", http: result.http, message: `${id} answered ${route} in a shape this app cannot read.` };
     } else if (result.kind === "not_found") {
       recorded = { kind: "rejected", http: 404, message: `${id} has no ${route} to read.` };
     }
-    this.registry.record(id, recorded, credential);
-    return { failed: recorded.kind };
+    if (!options.hold) this.registry.record(id, recorded, credential);
+    return { failed: recorded.kind, result: recorded, answered: (meter.answers ?? 0) > answers };
   }
 
   private async fullRead(id: string, state: BoardRead, credential: BoardCredential, signal: AbortSignal): Promise<void> {
@@ -438,16 +617,28 @@ export class Reader {
         state.healthy = false;
         return;
       }
-      const requestList = await this.list(id, credential, "access-requests?state=pending", requestsFrom, meter, signal);
+      const requestList = await this.list(id, credential, PENDING, requestsFrom, meter, signal);
       if ("failed" in requestList) {
         outcome = requestList.failed;
         state.healthy = false;
         return;
       }
       tasks = taskList.list.length;
+      // The board's clock: its Date header, and the times it wrote on its tasks and requests,
+      // each as of the answer that brought it.
+      this.dateHeader(state, taskList.date, taskList.at);
+      this.dateHeader(state, requestList.date, requestList.at);
+      for (const task of taskList.list) if (canonical(task.updatedRaw)) this.observe(state, Date.parse(task.updatedRaw), taskList.at);
+      for (const request of requestList.list) {
+        if (request.createdRaw !== undefined && canonical(request.createdRaw)) this.observe(state, Date.parse(request.createdRaw), requestList.at);
+      }
       state.tasks = taskList.list;
       state.inProgress = shownInProgress(taskList.list, Number.POSITIVE_INFINITY);
       state.requests = requestList.list;
+      // Every task and the pending list, read after the rows that called for them: nothing
+      // the feed owed of them is owed any more. Its grants are, as a full read reads none.
+      state.owed = { tasks: new Set(), requests: false, grants: state.owed.grants };
+      forgetPaid(state);
       // A grant is kept while its task is In Progress, listed or not.
       const inProgress = new Set(state.inProgress.map((task) => task.id));
       for (const task of state.grants.keys()) if (!inProgress.has(task)) state.grants.delete(task);
@@ -455,13 +646,15 @@ export class Reader {
       state.version += 1;
 
       // Zones and plans: every 5 minutes, or older than a minute when the app asked for a
-      // refresh, before this read or while it read the lists.
+      // refresh, before this read or while it read the lists. Only for a window: following
+      // with none, the menu shows neither.
       const refresh = state.refresh;
       state.refresh = false;
       const due = (at: number | undefined) =>
-        at === undefined ||
-        start - at >= READER.configEveryMs ||
-        (refresh && start - at > READER.configRefreshMs);
+        this.visible &&
+        (at === undefined ||
+          start - at >= READER.configEveryMs ||
+          (refresh && start - at > READER.configRefreshMs));
       const readZones = due(state.zonesAt);
       const readPlans = due(state.plansAt);
       if (readZones) {
@@ -487,10 +680,21 @@ export class Reader {
         state.version += 1;
       }
       state.lastOkAt = this.runtime.now();
+      // The feed takes over from this read, a refresh 30 seconds after it started. The tasks
+      // answer holds everything the board wrote before it: the head starts a minute before
+      // the board's clock as of that answer, the trail 15 minutes before it, and neither goes
+      // back. Only the trail reads again what the board wrote before them, for an event the
+      // board dated earlier and wrote after this read.
+      state.fullOkAt = start;
+      state.walkAt = start;
+      state.head = later(state.head, this.threshold(state, taskList.at, READER.feedMarginMs));
+      state.trail = later(state.trail, this.threshold(state, taskList.at, READER.trailMs));
+      this.prune(state);
     } catch (error) {
       outcome = signal.aborted ? "aborted" : "failed";
       if (!signal.aborted) throw error;
     } finally {
+      if (outcome !== "aborted" && started !== undefined) state.fullFailed = outcome !== "ok";
       if (state.reading === token) {
         state.reading = null;
         state.version += 1;
@@ -507,42 +711,386 @@ export class Reader {
     }
   }
 
+  /** The board's clock was at least `boardMs` when the monotonic clock read `at`. */
+  private observe(state: BoardRead, boardMs: number, at: number): void {
+    const offset = boardMs - at;
+    if (state.offset === undefined || offset > state.offset) state.offset = offset;
+  }
+
+  /** An answer's Date header, when it had one: the board's clock, to the second. */
+  private dateHeader(state: BoardRead, date: number | undefined, at: number): void {
+    if (date === undefined) return;
+    state.dated = true;
+    this.observe(state, date, at);
+  }
+
+  /**
+   * The latest time a position may move to, as the board writes a time: `behindMs` before
+   * the least the board's clock can read at `at`. Undefined while nothing has said what the
+   * board's clock reads.
+   */
+  private threshold(state: BoardRead, at: number, behindMs: number): string | undefined {
+    return state.offset === undefined ? undefined : boardTime(at + state.offset - behindMs);
+  }
+
+  /**
+   * Where a position moves to from `from` after reading `rows`: the latest of their times
+   * that is in the board's own form and not after `threshold`, exactly as the board wrote
+   * it, if that is later. Until an answer has carried the Date header, only the board's own
+   * rows count: a machine's row may be dated anywhere.
+   */
+  private furthest(state: BoardRead, rows: readonly FeedRow[], threshold: string | undefined, from: string | undefined): string | undefined {
+    if (threshold === undefined) return from;
+    let best = from;
+    for (const row of rows) {
+      if (!canonical(row.t) || row.t > threshold) continue;
+      if (!state.dated && row.board === undefined) continue;
+      if (best === undefined || row.t > best) best = row.t;
+    }
+    return best;
+  }
+
+  /** Forgets the board's rows before both positions: no read from either can return them. */
+  private prune(state: BoardRead): void {
+    if (state.head === undefined) return;
+    const floor = state.trail !== undefined && state.trail < state.head ? state.trail : state.head;
+    for (const [key, t] of state.seen) if (t < floor) state.seen.delete(key);
+  }
+
+  /**
+   * One refresh from the events feed: the head's pages, the trail's page, then the reads the
+   * board's own events call for, each once: the tasks they name, the pending list after a
+   * request was made or decided, and the grant of a task the gate passed or an approval
+   * widened. The reads still owed from earlier refreshes are tried again with them.
+   *
+   * A read that fails stays owed, and the refresh goes on: when the board answered it with
+   * a failure of that one thing (a 5xx after the retries, an answer this app cannot read),
+   * the other reads go on too, and the board's status stays as the feed found it; when it
+   * says the board as a whole cannot be read now (no answer at all, the key refused, a
+   * pause), the rest wait for the next refresh, and the status says why. Either way the
+   * rows found and where the head and the trail moved are kept, as their reads are owed. A
+   * refresh whose feed reads fail, or that is aborted part-way, keeps nothing: the next
+   * reads the same rows again.
+   *
+   * An owed read is tried again with one try, no retries. One the board keeps failing on
+   * its own waits longer each time: the next refresh, then a minute, two, four, eight, and
+   * at most the safety net's 15 minutes. The log says when it first failed and each time its
+   * wait grows, never what the board answered.
+   */
+  private async feedRead(id: string, state: BoardRead, credential: BoardCredential, signal: AbortSignal): Promise<void> {
+    const meter: Meter = { bytes: 0, answers: 0 };
+    let started: number | undefined;
+    let outcome = "ok";
+    let pages = 0;
+    let events = 0;
+    /** The board-written rows this refresh found that no earlier one acted on. */
+    const fresh = new Map<string, string>();
+    /** What this refresh owes: what earlier ones still owed, and what its new rows call for. */
+    const tasks = new Set(state.owed.tasks);
+    let requests = state.owed.requests;
+    const grants = new Set(state.owed.grants);
+    /** The last answer that worked, recorded as the board's status at the end. */
+    let answer: GetResult | undefined;
+    /** What an owed read met that says the board as a whole cannot be read now. */
+    let stopped: GetResult | undefined;
+    const take = (rows: readonly FeedRow[]) => {
+      for (const row of rows) {
+        // A row read before, the one the inclusive since repeats among them, is dropped.
+        if (row.key === undefined || row.board === undefined) continue;
+        if (state.seen.has(row.key) || fresh.has(row.key)) continue;
+        fresh.set(row.key, row.t);
+        events += 1;
+        if (row.task) tasks.add(row.task);
+        if (REQUEST_EVENTS.has(row.board)) requests = true;
+        if (row.task && GRANT_EVENTS.has(row.board)) grants.add(row.task);
+      }
+    };
+    /** One page of the feed from `since`: the board's clock observed, its new rows taken. */
+    const page = async (since: string | undefined) => {
+      const read = await this.list(id, credential, feedPath(since), feedFrom, meter, signal, { route: "events", hold: true });
+      pages += 1;
+      if ("failed" in read) {
+        // The feed is how the board is followed: when it cannot be read, the board cannot.
+        this.registry.record(id, read.result, credential);
+        return read;
+      }
+      answer = read.answer;
+      this.dateHeader(state, read.date, read.at);
+      for (const row of read.list.rows) if (row.board && canonical(row.t)) this.observe(state, Date.parse(row.t), read.at);
+      take(read.list.rows);
+      return { ...read.list, date: read.date, at: read.at };
+    };
+    /**
+     * What an owed read met, by its path: whether the owed reads go on. One that worked is
+     * done. One the board failed on its own stays owed, is logged, and the others go on.
+     * Anything else says the board as a whole cannot be read now: the others wait.
+     */
+    const met = (path: string, result: GetResult, done: boolean, answered: boolean): boolean => {
+      const now = started ?? this.runtime.monotonic();
+      const before = state.failing.get(path);
+      if (done) {
+        answer = result;
+        state.failing.delete(path);
+        return true;
+      }
+      if (result.kind === "rejected" || (result.kind === "unreachable" && answered)) {
+        const times = (before?.times ?? 0) + 1;
+        const waitMs = Math.min(READER.feedEveryMs * 2 ** (times - 1), READER.safetyNetMs);
+        state.failing.set(path, { times, waitMs, dueAt: now + waitMs, answered: true });
+        // The board, the read, how often and when next, once each time the wait changes:
+        // never what the board answered.
+        if (waitMs !== before?.waitMs) {
+          const next = waitMs <= READER.feedEveryMs ? "at the next refresh" : `in ${Math.round(waitMs / 60_000)} min`;
+          this.runtime.log(`owed ${id}: ${path} failed (${result.kind}), ${times} in a row; read again ${next}`);
+        }
+        return true;
+      }
+      // No answer at all: tried again at the next refresh, its wait as it was.
+      if (result.kind === "unreachable") {
+        state.failing.set(path, { times: before?.times ?? 0, waitMs: before?.waitMs ?? 0, dueAt: now, answered: false });
+      }
+      stopped = result;
+      return false;
+    };
+    /** Whether an owed read is due this refresh: never failed, or its wait is over. */
+    const due = (path: string) => (state.failing.get(path)?.dueAt ?? Number.NEGATIVE_INFINITY) <= (started ?? 0);
+    /** An owed read that failed before is tried once: its wait between refreshes is its backoff. */
+    const tries = (path: string) => (state.failing.has(path) ? 1 : undefined);
+    try {
+      await this.headroom(id, signal);
+      started = this.runtime.monotonic();
+      state.walkAt = started;
+
+      // The head: from its since to the board's present, four pages at most.
+      let head = state.head;
+      let since = state.head;
+      let headThreshold: string | undefined;
+      let present = false;
+      for (let read = 0; read < READER.feedPages; read++) {
+        const got = await page(since);
+        if ("failed" in got) {
+          outcome = got.failed;
+          return;
+        }
+        headThreshold ??= this.threshold(state, got.at, READER.feedMarginMs);
+        head = this.furthest(state, got.rows, headThreshold, head);
+        const next = got.nextSince;
+        if (next === undefined) {
+          present = true;
+          break;
+        }
+        // What follows is dated after the board's clock: machines' rows, dated ahead, which
+        // no event the board has written yet can sit among.
+        if (got.date !== undefined && next > boardTime(got.date + 1_000)) {
+          present = true;
+          break;
+        }
+        // A page of rows that all share one time cannot be followed, nor a time the board
+        // would refuse: the head stays, and the safety net reads every task in time.
+        if (next === since || !followable(next)) break;
+        since = next;
+      }
+
+      // The trail: one page from its since, for an event the board dated before the head
+      // and wrote after the head passed it.
+      let trail = state.trail;
+      if (state.trail !== undefined) {
+        let trailSince = state.trail;
+        let trailThreshold: string | undefined;
+        for (let read = 0; read < READER.trailPages; read++) {
+          const got = await page(trailSince);
+          if ("failed" in got) {
+            outcome = got.failed;
+            return;
+          }
+          trailThreshold ??= this.threshold(state, got.at, READER.trailMs);
+          trail = this.furthest(state, got.rows, trailThreshold, trail);
+          const next = got.nextSince;
+          if (next === undefined || trailThreshold === undefined || next > trailThreshold) break;
+          if (next === trailSince || !followable(next)) break;
+          trailSince = next;
+        }
+      }
+
+      // What the rows call for, and what earlier refreshes still owe: each read once.
+      let going = true;
+      for (const task of [...tasks]) {
+        if (!due(`tasks/${task}`)) continue;
+        const read = await this.list(id, credential, `tasks/${task}`, (body) => taskFrom(body, task), meter, signal, {
+          route: "tasks/<id>",
+          missing: null,
+          hold: true,
+          tries: tries(`tasks/${task}`),
+        });
+        if ("failed" in read) {
+          going = met(`tasks/${task}`, read.result, false, read.answered);
+          if (!going) break;
+          continue;
+        }
+        met(`tasks/${task}`, read.answer, true, true);
+        tasks.delete(task);
+        this.replaceTask(state, task, read.list);
+      }
+      if (going && requests && due(PENDING)) {
+        const read = await this.list(id, credential, PENDING, requestsFrom, meter, signal, { hold: true, tries: tries(PENDING) });
+        if ("failed" in read) {
+          going = met(PENDING, read.result, false, read.answered);
+        } else {
+          met(PENDING, read.answer, true, true);
+          requests = false;
+          state.requests = read.list;
+          state.version += 1;
+        }
+      }
+      for (const task of going ? [...grants] : []) {
+        // A task whose own read is still owed: its grant waits for it.
+        if (tasks.has(task)) continue;
+        const facts = state.inProgress.find((candidate) => candidate.id === task);
+        // Not In Progress any more, or not a task of the board's own: no grant to read.
+        if (!facts?.plain) {
+          grants.delete(task);
+          continue;
+        }
+        const path = `tasks/${task}/grant`;
+        if (!due(path)) continue;
+        const read = await this.grantRead(id, state, credential, facts, signal, meter, tries(path));
+        if (read === undefined) throw abortError();
+        if (read.done) grants.delete(task);
+        if (!met(path, read.result, read.done, read.answered)) break;
+      }
+
+      // The rows found are acted on, or what they call for is owed: both positions move.
+      for (const [key, t] of fresh) state.seen.set(key, t);
+      state.head = head;
+      state.trail = trail;
+      this.prune(state);
+      state.owed = { tasks, requests, grants };
+      forgetPaid(state);
+      const failure: GetResult | undefined = stopped;
+      if (failure) {
+        outcome = failure.kind;
+        this.registry.record(id, failure, credential);
+      } else if (answer) {
+        this.registry.record(id, answer, credential);
+      }
+      // A read still owed that the board answered with a failure of its own holds up nothing
+      // else: the board is current, as its status says. One that met no answer holds it.
+      const unanswered = owedPaths(state.owed).some((path) => state.failing.get(path)?.answered === false);
+      if (present && !failure && !unanswered) {
+        // The view is as current as a full read would make it, but for what is owed.
+        state.lastOkAt = this.runtime.now();
+        state.version += 1;
+      }
+    } catch (error) {
+      outcome = signal.aborted ? "aborted" : "failed";
+      if (!signal.aborted) throw error;
+    } finally {
+      // A pause or a spent budget keeps the grants' own reads as they were.
+      if (outcome !== "ok" && outcome !== "aborted" && outcome !== "over_budget") state.healthy = false;
+      if (started !== undefined && outcome !== "aborted" && (events > 0 || outcome !== "ok")) {
+        const ms = Math.round(this.runtime.monotonic() - started);
+        // The board and how much: never what was read.
+        this.runtime.log(
+          outcome === "ok"
+            ? `events ${id}: ${events} board events, ${pages} pages, ${meter.bytes} bytes, ${ms} ms`
+            : `events ${id}: ${outcome}, ${pages} pages, ${meter.bytes} bytes, ${ms} ms`,
+        );
+      }
+    }
+  }
+
+  /** A task read again: replaced, added when it is new, or taken out when the board no longer has it. */
+  private replaceTask(state: BoardRead, id: string, task: TaskFacts | null): void {
+    const tasks = (state.tasks ?? []).filter((candidate) => candidate.id !== id);
+    if (task) tasks.push(task);
+    state.tasks = tasks;
+    state.inProgress = shownInProgress(tasks, Number.POSITIVE_INFINITY);
+    const inProgress = new Set(state.inProgress.map((candidate) => candidate.id));
+    for (const held of state.grants.keys()) if (!inProgress.has(held)) state.grants.delete(held);
+    state.version += 1;
+  }
+
+  /**
+   * Reads a task's grant. What it met comes back, whether it is `done` (a grant, or none),
+   * and whether the board answered at all; undefined when aborted. With `owed`, the meter
+   * of the refresh that owes it, nothing is recorded as the board's status and the grants'
+   * own reads go on: the refresh decides what the read met says of the board. `tries`
+   * bounds the GET's tries.
+   */
   private async grantRead(
     id: string,
     state: BoardRead,
     credential: BoardCredential,
     task: TaskFacts,
     signal: AbortSignal,
-  ): Promise<void> {
+    owed?: Meter,
+    tries?: number,
+  ): Promise<{ result: GetResult; done: boolean; answered: boolean } | undefined> {
     try {
       await this.headroom(id, signal);
       const sentAt = this.runtime.monotonic();
       const sentWall = this.runtime.now();
       state.grantTimes.push(sentAt);
-      const result = await this.get(id, credential, `tasks/${task.id}/grant`, signal);
+      const answers = owed?.answers ?? 0;
+      const result = await this.get(id, credential, `tasks/${task.id}/grant`, signal, owed, tries);
+      const answered = (owed?.answers ?? 0) > answers;
       // A task the board does not know holds no grant.
       const grant = result.kind === "not_found" ? null : result.kind === "ok" ? grantFrom(result.body) : undefined;
       if (grant !== undefined) {
-        this.registry.record(id, result, credential);
+        if (!owed) this.registry.record(id, result, credential);
         // The board's expiry, a time since the epoch, as a time on the monotonic clock.
         const expiresAt = grant?.expires === undefined ? undefined : sentAt + (grant.expires - sentWall);
         state.grants.set(task.id, { readAt: sentAt, expiresAt, updatedRaw: task.updatedRaw, grant });
+        if (!owed && state.owed.grants.has(task.id)) {
+          // Read on the window's schedule: the feed no longer owes it.
+          state.owed = { ...state.owed, grants: new Set([...state.owed.grants].filter((held) => held !== task.id)) };
+          forgetPaid(state);
+        }
         state.version += 1;
-        return;
+        return { result, done: true, answered };
       }
       const recorded: GetResult =
         result.kind === "ok"
           ? { kind: "rejected", http: result.http, message: `${id} answered a grant in a shape this app cannot read.` }
           : result;
-      this.registry.record(id, recorded, credential);
-      // Grants wait for the next full read that works.
-      if (recorded.kind !== "over_budget") state.healthy = false;
+      if (!owed) {
+        this.registry.record(id, recorded, credential);
+        // Grants wait for the next full read that works.
+        if (recorded.kind !== "over_budget") state.healthy = false;
+      }
       state.version += 1;
+      return { result: recorded, done: false, answered };
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted) return undefined;
       throw error;
     }
   }
+}
+
+/** The paths of the reads owed. */
+function owedPaths(owed: Owed): string[] {
+  const paths: string[] = [];
+  for (const task of owed.tasks) paths.push(`tasks/${task}`);
+  if (owed.requests) paths.push(PENDING);
+  for (const task of owed.grants) paths.push(`tasks/${task}/grant`);
+  return paths;
+}
+
+/**
+ * Forgets how a read failed once it is no longer owed: it worked, or a full read read it.
+ * Read again later, it starts afresh, with the client's retries and the shortest wait.
+ */
+function forgetPaid(state: BoardRead): void {
+  if (state.failing.size === 0) return;
+  const owed = new Set(owedPaths(state.owed));
+  for (const path of state.failing.keys()) if (!owed.has(path)) state.failing.delete(path);
+}
+
+/** The later of two times in the board's own form; either when the other is undefined. */
+function later(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return b > a ? b : a;
 }
 
 /** When a task's grant is due to be read: never read, the task changed, the grant expired, or ten minutes on. */

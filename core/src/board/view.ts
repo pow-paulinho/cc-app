@@ -114,6 +114,8 @@ export type RequestFacts = {
   alternative: string;
   requestedBy: string;
   created?: number;
+  /** The board's own created_at, as it wrote it: a time on the board's clock. */
+  createdRaw?: string;
 };
 export type ZoneFacts = { id: string; name: string; risk: Risk; owner: string; policy: Policy; paths: number };
 export type PlanFacts = { id: string; title: string; state: PlanState; counts: PlanRow["counts"]; phase?: string };
@@ -202,6 +204,16 @@ export function tasksFrom(body: unknown): TaskFacts[] | null {
   return tasks;
 }
 
+/**
+ * GET tasks/<id>: `{task: Task}`, the task named `id`. Null when the answer is not that, or
+ * names another task.
+ */
+export function taskFrom(body: unknown, id: string): TaskFacts | null {
+  if (!isObject(body) || !isObject(body.task)) return null;
+  const task = tasksFrom({ tasks: [body.task] })?.[0];
+  return task && task.plain && task.id === id ? task : null;
+}
+
 /** GET access-requests?state=pending: `{requests: AccessRequest[]}`, the pending ones kept. */
 export function requestsFrom(body: unknown): RequestFacts[] | null {
   const list = listIn(body, "requests");
@@ -219,6 +231,7 @@ export function requestsFrom(body: unknown): RequestFacts[] | null {
       alternative: paragraph(item.alternative, TEXT.long) ?? "",
       requestedBy: line(item.requested_by, TEXT.person) ?? "",
       created: timeOf(item.created_at),
+      createdRaw: typeof item.created_at === "string" ? item.created_at : "",
     });
   }
   return requests;

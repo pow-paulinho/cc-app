@@ -8,7 +8,15 @@
 //
 //   {"patch_title": {"task": "CC-2", "title": "…"}}  → {"ok": true}; the task's
 //                                                        updated_at moves to now
+//   {"move": {"task": "CC-5", "state": "In Review"}}   → {"ok": true}; the task moves, and the
+//                                                        board writes its transition event
 //   {"requests": true}                                 → {"requests": [{"method", "path"}, …]}
+//
+// And the board's state as the menu shows it (CC-6), for every request to the board's routes:
+//
+//   {"hold": true|false}    → {"ok": true}; while true, no answer comes until it is false again
+//   {"down": true|false}    → {"ok": true}; while true, every answer is a 503: cannot be reached
+//   {"revoke": true}        → {"ok": true}; the key stops working: every answer is a 401
 //
 // And pairing's, which do what the person and the network do (stub-board.ts):
 //
@@ -22,12 +30,26 @@
 //
 // It exits when its stdin closes.
 
-import { startStubBoard, stubGrant, stubPlan, stubRequest, stubTask, stubZone } from "./stub-board.ts";
+import { startStubBoard, stubEvent, stubGrant, stubPlan, stubRequest, stubTask, stubZone } from "./stub-board.ts";
 
 const BOARD = "pow/cc-app";
 const KEY = "ccm_stubboard0123456789abcdef";
 
-const stub = startStubBoard({ [BOARD]: KEY });
+let held: Array<() => void> | null = null;
+let down = false;
+let revoked = false;
+const stub = startStubBoard(
+  { [BOARD]: KEY },
+  {
+    before: async () => {
+      if (held) await new Promise<void>((resolve) => held?.push(resolve));
+      // routes/identity.ts:97, as for a key the board revoked.
+      if (revoked) return { status: 401, body: { error: "That session is not valid any more. Sign in again." } };
+      if (down) return { status: 503, text: "<!doctype html><title>503 Service Unavailable</title>", noProtocolHeader: true };
+      return undefined;
+    },
+  },
+);
 const facts = stub.facts(BOARD);
 const now = Date.now();
 const at = (offset: number) => new Date(now + offset).toISOString();
@@ -63,6 +85,38 @@ const answer = (line: string) => {
     }
     task.title = patch.title;
     task.updated_at = new Date().toISOString();
+    write({ ok: true });
+    return;
+  }
+  const move = command.move as { task?: unknown; state?: unknown } | undefined;
+  if (move && typeof move.task === "string" && typeof move.state === "string") {
+    const task = facts.tasks.find((candidate) => candidate.id === move.task);
+    if (!task) {
+      write({ error: `no task ${move.task}` });
+      return;
+    }
+    const from = task.state;
+    const t = new Date().toISOString();
+    task.state = move.state;
+    task.updated_at = t;
+    // gate.ts:885: the board writes the move with its own clock.
+    facts.events.push(stubEvent({ task_id: task.id, t, type: "transition", reason: `${from} → ${move.state}`, actor: "owner@example.com" }));
+    write({ ok: true });
+    return;
+  }
+  for (const field of ["hold", "down", "revoke"] as const) {
+    if (typeof command[field] !== "boolean") continue;
+    const on = command[field] as boolean;
+    if (field === "hold") {
+      if (on) held ??= [];
+      else {
+        const waiting = held ?? [];
+        held = null;
+        for (const go of waiting) go();
+      }
+    }
+    if (field === "down") down = on;
+    if (field === "revoke") revoked = on;
     write({ ok: true });
     return;
   }
