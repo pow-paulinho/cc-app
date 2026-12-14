@@ -3,8 +3,9 @@ import Foundation
 import SwiftUI
 
 /// The catalog's states of the onboarding: each step, the pair step in the pairing view's
-/// states, from an empty field to a key stored or a pairing stopped, and the appearance
-/// step with each choice, and with a card under the pointer. The pair step's view is the app's: the pairing view's fixture,
+/// states, from an empty field to a key stored or a pairing stopped, with a board paired
+/// before and with every board unpaired since (CC-18), and the appearance step with each
+/// choice, and with a card under the pointer. The pair step's view is the app's: the pairing view's fixture,
 /// seen through the flow's views without Close, as the app shows it. Nothing is written,
 /// and the buttons go nowhere.
 enum CCOnboardingStates {
@@ -25,6 +26,16 @@ enum CCOnboardingStates {
         state(
             "pair-failed", step: .pair,
             phase: .failed(board, message: "dash.commitcycle.com did not hand over a key before the code expired: ask for a new code.")),
+        // Set up CC for Mac… with pow/cc-app paired before: the step names it, Continue can be
+        // pressed, and the pairing view still pairs another board.
+        state("pair-already-paired", step: .pair, phase: .empty, boardText: "", boards: [board]),
+        // pow/cc-app unpaired in CC's menu on the last step, then Open CC: back at the pair
+        // step, which says why, the flow as the menu's Unpair… left it.
+        CCCatalogState("pair-no-board-any-more") {
+            let onboarding = model(step: .appearance, phase: .unpaired(board))
+            onboarding.next()
+            return CCOnboardingView(model: onboarding)
+        },
         state("decisions", step: .decisions),
         state("appearance-system", step: .appearance, appearance: .system),
         state("appearance-light", step: .appearance, appearance: .light),
@@ -36,22 +47,24 @@ enum CCOnboardingStates {
         },
     ]
 
-    /// An onboarding at a step, its pairing in a phase, holding an appearance.
+    /// An onboarding at a step, its pairing in a phase, with these boards paired, holding an
+    /// appearance.
     @MainActor static func model(
-        step: OnboardingStep, phase: PairingPhase = .empty, boardText: String = "pow/cc-app", appearance: Appearance = .system
+        step: OnboardingStep, phase: PairingPhase = .empty, boardText: String = "pow/cc-app", boards: [BoardName] = [],
+        appearance: Appearance = .system
     ) -> OnboardingModel {
         let views = PairingViews(CCPairingFixture(phase, boardText: boardText))
         return OnboardingModel(
-            pairing: views.view(leavingOut: [.close]), phase: phase, appearance: AppearanceStore(holding: appearance),
+            pairing: views.view(leavingOut: [.close]), phase: phase, boards: boards, appearance: AppearanceStore(holding: appearance),
             defaults: nil, actions: .none, step: step)
     }
 
     private static func state(
         _ name: String, step: OnboardingStep, phase: PairingPhase = .empty, boardText: String = "pow/cc-app",
-        appearance: Appearance = .system
+        boards: [BoardName] = [], appearance: Appearance = .system
     ) -> CCCatalogState {
         CCCatalogState(name) {
-            CCOnboardingView(model: model(step: step, phase: phase, boardText: boardText, appearance: appearance))
+            CCOnboardingView(model: model(step: step, phase: phase, boardText: boardText, boards: boards, appearance: appearance))
         }
     }
 }

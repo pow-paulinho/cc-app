@@ -8,17 +8,24 @@
 # core still answers. The main menu has Close, Command-W, while the window is open, and
 # the app says whether the Studio opened at launch: only while a board is paired. While
 # none is, the onboarding opens instead, titled from the bundle's Onboarding.strings.
+# Opened again with every window closed, as from Finder or the Dock, the app opens the Studio
+# while a board is paired, and the onboarding while none is (CC-18): at step 1 on the first
+# launch, with the onboarding never finished, and at step 2 on the second, with it finished.
+# It sets the app's onboardingFinished for each launch, and puts it back as it found it.
 #
 #   app/scripts/smoke.sh "<path to CC for Mac.app>" [directory for a screen capture]
 #
 # With a directory, it captures the screen while the app runs, as menu-bar.png, and
-# with the window open, as window-open.png, where the Dock shows the app's icon, if
-# macOS lets this process record the screen. Needs a logged-in session on an Apple
+# with the window open, as window-open.png, where the Dock shows the app's icon, and with
+# the onboarding a reopen opened at step 2, as reopen-step-2.png, if macOS lets this
+# process record the screen. Needs a logged-in session on an Apple
 # silicon Mac. Quit CC for Mac first.
 set -euo pipefail
 
 app="${1:?usage: smoke.sh <path to CC for Mac.app> [directory for a screen capture]}"
 capture_dir="${2:-}"
+# The app's defaults, where the onboarding keeps whether it ran to its end.
+domain=com.commitcycle.mac
 
 # wait_for <tenths of a second> <command...>: succeeds as soon as the command does.
 wait_for() {
@@ -55,6 +62,8 @@ onboarding_launch_logged() {
   this_app_log | grep -q -e 'onboarding: opened at launch, titled Set up CC for Mac, at step 1 of 4, as no board is paired' -e 'studio: opened at launch; boards paired: [1-9]'
 }
 copy_incomplete_logged() { this_app_log | grep -q 'onboarding: Onboarding.strings lacks'; }
+# Whether this launch found a board paired, as the app said at launch.
+board_paired_logged() { this_app_log | grep -q 'studio: opened at launch; boards paired: [1-9]'; }
 
 # capture <file>: the whole screen into the capture directory, if macOS allows it.
 capture() {
@@ -123,6 +132,41 @@ check_window() {
   echo "A window opened and closed: the app was regular with it open and is an accessory again; core $core_pid still answers."
 }
 
+# A reopen, as opening the app again from Finder or the Dock: `open` without -n hands the
+# app that runs a reopen, and starts no other. With every window closed, the app says what
+# it chose, and opens it: the Studio while a board is paired; while none is, the onboarding,
+# at step 2 once it ran to its end and at step 1 before (CC-18).
+reopen_logged() { this_app_log | grep -q -F "reopen: $1; boards paired: "; }
+onboarding_reopened_logged() {
+  this_app_log | grep -q -F "onboarding: opened on a reopen, at step $1 of 4, as no board is paired; finished before: $2"
+}
+check_reopen() {
+  local step="$1" finished choice
+  finished=$([ "$step" = 2 ] && echo true || echo false)
+  choice="the onboarding at step $step"
+  if [ "$paired_at_launch" = 1 ]; then choice="the Studio"; fi
+  open "$app"
+  wait_for 100 reopen_logged "$choice" || fail "Opened again, with onboardingFinished $finished, the app did not choose $choice within 10 s."
+  this_app_log | grep 'reopen: ' | tail -1 || true
+  if [ "$paired_at_launch" = 0 ]; then
+    wait_for 100 onboarding_reopened_logged "$step" "$finished" || fail "Opened again, the app did not open the onboarding at step $step."
+    this_app_log | grep 'onboarding: opened on a reopen' | tail -1 || true
+  fi
+  [ "$(pgrep -x CCForMac | wc -l | tr -d ' ')" = 1 ] || fail "Opening the app again started another app."
+  [ "$(pgrep -x cc-core | wc -l | tr -d ' ')" = 1 ] || fail "Opening the app again started another core."
+  echo "Opened again with onboardingFinished $finished and every window closed: the app opened $choice."
+}
+
+# The onboarding's flag as this script found it, put back as it ends.
+finished_before="$(defaults read "$domain" onboardingFinished 2>/dev/null || true)"
+restore_finished() {
+  case "$finished_before" in
+    1) defaults write "$domain" onboardingFinished -bool true ;;
+    0) defaults write "$domain" onboardingFinished -bool false ;;
+    *) defaults delete "$domain" onboardingFinished 2>/dev/null || true ;;
+  esac
+}
+
 # What a stuck app was doing, then fail.
 fail() {
   echo "$1" >&2
@@ -144,17 +188,26 @@ if running cc-core || running CCForMac; then
   echo "A core or the app is already running. Quit CC for Mac first." >&2
   exit 1
 fi
+trap restore_finished EXIT
 
 for ending in TERM KILL; do
   app_pid=""
+  paired_at_launch=0
+  # The onboarding never finished for the first launch, and finished for the second.
+  if [ "$ending" = TERM ]; then
+    defaults delete "$domain" onboardingFinished 2>/dev/null || true
+  else
+    defaults write "$domain" onboardingFinished -bool true
+  fi
   open -n "$app"
   wait_for 200 running cc-core || fail "No core 20 s after opening the app."
   cores="$(pgrep -x cc-core | wc -l | tr -d ' ')"
   [ "$cores" = 1 ] || fail "Expected one core, found $cores."
   app_pid="$(pgrep -x CCForMac)"
+  wait_for 100 studio_launch_logged || fail "The app did not say whether the Studio opened at launch."
+  if board_paired_logged; then paired_at_launch=1; fi
   if [ "$ending" = TERM ]; then
     wait_for 100 menu_bar_icon_logged || fail "The app did not log a template menu bar icon of 18x18 pt."
-    wait_for 100 studio_launch_logged || fail "The app did not say whether the Studio opened at launch."
     this_app_log | grep 'studio: ' | tail -1 || true
     wait_for 100 onboarding_launch_logged || fail "No board is paired, and the onboarding did not open at launch with its title from Onboarding.strings."
     this_app_log | grep 'onboarding: ' | tail -1 || true
@@ -167,6 +220,17 @@ for ending in TERM KILL; do
       capture_dark_menu_bar
     fi
     check_window
+    check_reopen 1
+  else
+    # Every window closed, then a reopen, with the onboarding finished.
+    wait_for 100 onboarding_launch_logged || fail "The app did not open the onboarding, or the Studio, at its second launch."
+    kill -USR2 "$app_pid"
+    wait_for 100 window_closed_logged || fail "The app did not close its window, back to an accessory, 10 s after SIGUSR2."
+    check_reopen 2
+    if [ -n "$capture_dir" ]; then
+      sleep 2
+      capture reopen-step-2.png
+    fi
   fi
   echo "App $app_pid is running core $(pgrep -x cc-core). Sending the app SIG$ending."
   kill "-$ending" "$app_pid"

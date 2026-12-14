@@ -10,8 +10,8 @@ Unpair…, and Pair a board… pairs another (CC-5, [Pair a board](#pair-a-board
 CC, the menu's first item, opens the Studio: a room for each paired board, read-only,
 where every row opens its page in the console (CC-14, [The Studio](#the-studio)).
 While no board is paired, a launch opens the onboarding, four steps from opening the app
-to a board's room, and Set up CC for Mac… opens it again (CC-15,
-[The onboarding](#the-onboarding)). Everything else is on the board `pow/cc-app`, in the
+to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
+(CC-15, CC-18, [The onboarding](#the-onboarding)). Everything else is on the board `pow/cc-app`, in the
 plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
@@ -239,7 +239,10 @@ run's page, under Artifacts, or with `gh run download <run id> --name screens --
 `smoke.sh` opens and closes a window in the built app with signals: SIGUSR1 has the
 app open the catalog's first screen and SIGUSR2 close every window. Only a process of
 the same user, or root, can send them, and they open nothing but what the catalog
-draws, with its fixture data.
+draws, with its fixture data. With every window closed, it opens the app again with
+`open`, as Finder does, and checks what the reopen opened: with no board paired, the
+onboarding at step 1 and, once `onboardingFinished` is set, at step 2 (CC-18). It puts the
+app's `onboardingFinished` back as it found it.
 
 The tests in `app/Tests/CCForMacUITests` open windows through the controller and
 check the activation policy and that a window, once laid out, keeps its screen's
@@ -366,8 +369,9 @@ a macOS runner, CI plants each kind in each place and checks that it names each 
 
 The Studio is the app's window: a room for each paired board, as the board holds it,
 read-only (CC-14). **Open CC**, the menu's first item, opens it, and so do opening the
-app again from Finder or the Dock and a launch while a board is paired: each through
-`AppStudio.show()`, the one call the onboarding's Open CC makes too.
+app again from Finder or the Dock and a launch, each while a board is paired: each through
+`AppStudio.show()`, the one call the onboarding's Open CC makes too. Opened again while no
+board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#the-onboarding)).
 
 - The sidebar holds the CC logo, the boards this Mac holds a key in use for (a board
   left with only an older key stays in the menu, to unpair), each its repo over its
@@ -422,17 +426,31 @@ onboarding: four steps from opening the app to a paired board's room in the Stud
 use, as the Studio lists boards: a board with only an older key counts as none, there and
 on step 2. **Set up CC for Mac…**,
 in the menu, opens the onboarding again at its first step, whether or not it ran to its
-end before.
+end before. Opening the app again from Finder or the Dock while no board is paired opens
+the onboarding instead of an empty Studio (CC-18): at step 2 if it ran to its end before,
+which then says **This Mac is no longer paired with a board.**, and at step 1 if it never
+did. An onboarding already open comes forward as it stands. The choice is
+`ReopenWindow`, from the boards in use and `onboardingFinished` alone, beside
+`LaunchWindow`.
 
 1. **Welcome**: the logo, what this version does, the cycle in five words, and what is
    not in this version yet.
 2. **Pair**: the view of **Pair a board…**, as it is, over the app's one pairing flow: a
    pairing started in the menu's window shows here, and the other way round. **Continue**
    waits until the board has handed over a key and the Keychain holds it, and says **Pair
-   a board to continue** until then. Nothing clicked here enables it.
+   a board to continue** until then. Nothing clicked here enables it. With a board paired
+   before, as Set up CC for Mac… finds it, the step says so under the view, **This Mac is
+   paired with pow/cc-app.** (both boards' names for two, how many for more), Continue can
+   be pressed, and the view still pairs another board (CC-18). Once the view says Paired
+   itself, the line steps aside.
 3. **How decisions work**, as text.
 4. **Appearance**: System, Light or Dark, System by default, applied to every window at
    once. **Open CC** closes the onboarding and opens the Studio.
+
+If every board is unpaired, in CC's menu, while the onboarding is past step 2, **Continue**
+and **Open CC** take the person back to step 2, which says why, **This Mac is no longer
+paired with a board.**, and waits for a key again; nothing is written and no Studio opens
+(CC-18).
 
 - Keys, with keyboard navigation on: Tab moves through a step's controls, then Back and
   Continue in the footer. Return presses Continue, or Open CC, wherever the focus is,
