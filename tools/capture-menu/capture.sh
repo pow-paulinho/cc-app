@@ -102,8 +102,11 @@ trap cleanup EXIT
 # What osascript wrote when System Events did not do what it was asked, from the last check.
 osa_err() { head -c 300 "$work/osa.err" 2>/dev/null || true; }
 # Whether osascript wrote that macOS does not allow this process to drive the app: no
-# assistive access (-1719, -25211) or no automation of System Events (-1743).
-osa_refused() { grep -q -i -E 'assistive access|not allowed|not authori[sz]ed|-1719|-1743|-25211' "$work/osa.err" 2>/dev/null; }
+# assistive access, in words or as -25211, or no automation of System Events (-1743). A bare
+# -1719 is not one: System Events gives it for an element that is not there, such as a menu
+# bar item the app never showed or a menu that did not open ("Invalid index"), which is the
+# app's, and fails.
+osa_refused() { grep -q -i -E 'assistive access|not allowed|not authori[sz]ed|-1743|-25211' "$work/osa.err" 2>/dev/null; }
 # Whether the app logged that the Keychain kept the stub's key from it.
 keychain_refused() { app_log | grep -q -e 'was left out' -e 'did not list the keys'; }
 
@@ -122,10 +125,11 @@ fail() {
   exit 1
 }
 
-# System Events, which every capture needs: refused without accessibility.
-if ! was_dark="$(system_events 'tell appearance preferences to get dark mode' 2>"$work/err")"; then
+# System Events, which every capture needs: refused without automation; any other failure fails.
+if ! was_dark="$(system_events 'tell appearance preferences to get dark mode' 2>"$work/osa.err")"; then
   was_dark=""
-  refuse "System Events, which opens the menu (accessibility): $(head -c 300 "$work/err")"
+  osa_refused && refuse "System Events, which opens the menu (automation): $(osa_err)"
+  fail "System Events did not say the Mac's appearance: $(osa_err)"
 fi
 
 # The stub board, through two pipes: its commands on 3, its answers on 4. Then its key, in a
