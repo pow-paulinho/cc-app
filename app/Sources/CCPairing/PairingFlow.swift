@@ -39,6 +39,9 @@ public final class PairingFlow: PairingViewModel {
     public var close: (@MainActor () -> Void)?
     /// Called after every key the store gained or lost: the app's menu.
     public var keysChanged: (@MainActor () -> Void)?
+    /// Called once a new key for a board is stored as the one in use, before the core is
+    /// handed it: the Studio's, so that a key the board refused is not still said to be.
+    public var keyStored: (@MainActor (BoardName) -> Void)?
 
     /// CC's address, where boards are paired and their keys revoked.
     public let base: String
@@ -279,6 +282,7 @@ public final class PairingFlow: PairingViewModel {
             phase = .lost(board, .notStored(CoreMessages.redacted("\(error)")), label: label)
             return
         }
+        keyStored?(board)
         keysChanged?()
         // The core's refusal, or the store's failure to list, is shown with Paired.
         var unread: String?

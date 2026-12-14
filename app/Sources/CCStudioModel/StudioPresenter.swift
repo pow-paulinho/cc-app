@@ -27,7 +27,9 @@ public enum StudioPresenter {
     public static func screen(_ state: StudioState, appearance: Appearance, context: StudioContext) -> StudioScreen {
         let shown = state.shown
         let boards = state.boards.map { board in
-            boardRow(board, view: state.views[board]?.view, isSelected: board == shown, context: context)
+            boardRow(
+                board, view: state.views[board]?.view, isNotPaired: state.isNotPaired(board), isSelected: board == shown,
+                context: context)
         }
         let shownRoom = shown.map { board in
             Self.room(
@@ -47,21 +49,32 @@ public enum StudioPresenter {
 
     static let pairBoard = "Pair a board…"
 
+    /// What the sidebar and the menu say of a board whose key stopped working.
+    static let notPairedWords = "Not paired any more"
+
     // MARK: - The sidebar
 
     /// A paired board: 'tenant/repo', with 'N waiting' unless nothing waits. VoiceOver reads
-    /// '<tenant>/<repo>, N waiting, M working'.
-    public static func boardRow(_ board: BoardName, view: BoardView.Snapshot?, isSelected: Bool, context: StudioContext)
-        -> BoardRow
-    {
+    /// '<tenant>/<repo>, N waiting, M working'. `isNotPaired`: the board's key stopped working
+    /// (``StudioState/isNotPaired(_:)``), and the row says so in place of its counts, as the
+    /// menu does.
+    public static func boardRow(
+        _ board: BoardName, view: BoardView.Snapshot?, isNotPaired: Bool = false, isSelected: Bool, context: StudioContext
+    ) -> BoardRow {
         let name = board.description
+        if isNotPaired {
+            return BoardRow(
+                board: board, text: name, waiting: nil, notPaired: notPairedWords, voiceOver: "\(name), not paired any more",
+                isSelected: isSelected)
+        }
         guard let view, let waits = Self.waiting(in: view) else {
-            return BoardRow(board: board, text: name, waiting: nil, voiceOver: "\(name), not read yet", isSelected: isSelected)
+            return BoardRow(
+                board: board, text: name, waiting: nil, notPaired: nil, voiceOver: "\(name), not read yet", isSelected: isSelected)
         }
         let working = view.counts?.inProgress ?? view.inProgress?.total ?? 0
         let waitingText = "\(number(waits, context)) waiting"
         return BoardRow(
-            board: board, text: name, waiting: waits > 0 ? waitingText : nil,
+            board: board, text: name, waiting: waits > 0 ? waitingText : nil, notPaired: nil,
             voiceOver: "\(name), \(waitingText), \(number(working, context)) working", isSelected: isSelected)
     }
 
@@ -96,12 +109,15 @@ public enum StudioPresenter {
 
     /// A board's room, from its last view. `unheld`: the core holds no key for the board, so
     /// nothing reads it. `asked`: a person asked to read it again, and the core has not
-    /// answered with a read yet.
+    /// answered with a read yet. A board whose key stopped working shows that line and none
+    /// of its rows, whatever the core is doing, until a read with a key works, as the menu
+    /// does: nothing read before counts.
     public static func room(
         _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
         context: StudioContext
     ) -> Room {
-        let view = held?.view
+        let notPaired = held?.isNotPaired == true && !unheld
+        let view = notPaired ? held.map(rowless) : held?.view
         var loading: RoomLoading?
         if view?.lastOkAt == nil {
             let reading = core.isRunning && !unheld && [nil, .unchecked, .updating, .ok].contains(view?.status)
@@ -243,6 +259,11 @@ public enum StudioPresenter {
         _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
         context: StudioContext
     ) -> Notice? {
+        if held?.isNotPaired == true, !unheld {
+            // The board stopped taking the key: this line, whatever the core is doing, until a
+            // read with a key works.
+            return notPairedNotice(board)
+        }
         let view = held?.view
         let read = view?.lastOkAt.flatMap(PairingPresenter.date)
         let fromLastRead = read.map { "These rows are from the last read, \(ago($0, context: context))." }
@@ -281,9 +302,7 @@ public enum StudioPresenter {
                 tone: .warning, text: "\(message ?? "\(board) did not answer.") \(last)",
                 button: NoticeButton(label: "Retry", action: .readAgain(board), isBusy: held?.isReading == true || asked))
         case .notPaired:
-            return Notice(
-                tone: .danger, text: "This Mac's key no longer works on \(board): the board stopped accepting it. Pair it again to read it.",
-                button: NoticeButton(label: "Pair again", action: .showPairing))
+            return notPairedNotice(board)
         case .paused:
             let when = view.until.flatMap(PairingPresenter.date).flatMap { until in
                 until > context.now ? "at \(clockTime(until, context: context))" : nil
@@ -308,6 +327,31 @@ public enum StudioPresenter {
         case .rejected:
             return Notice(tone: .danger, text: "\(message ?? "\(board) refused this Mac's read.") \(last) CC keeps trying.", button: nil)
         }
+    }
+
+    /// The line of a board whose key stopped working, with Pair again.
+    static func notPairedNotice(_ board: BoardName) -> Notice {
+        Notice(
+            tone: .danger, text: "This Mac's key no longer works on \(board): the board stopped accepting it. Pair it again to read it.",
+            button: NoticeButton(label: "Pair again", action: .showPairing))
+    }
+
+    /// A not-paired board's view, as the room shows it: not paired, with the time of its last
+    /// good read, and none of its rows. A new core reading it with the key the board refused
+    /// is not shown as a read under way.
+    static func rowless(_ held: StudioState.Held) -> BoardView.Snapshot {
+        var view = held.view
+        view.status = .notPaired
+        view.message = nil
+        view.until = nil
+        view.counts = nil
+        view.inProgress = nil
+        view.inReview = nil
+        view.todo = nil
+        view.requests = nil
+        view.zones = nil
+        view.plans = nil
+        return view
     }
 
     // MARK: - Times and numbers

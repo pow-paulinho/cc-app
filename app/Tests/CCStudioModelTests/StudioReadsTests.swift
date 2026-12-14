@@ -80,8 +80,9 @@ import Testing
             let shown = room(state)
             #expect(shown.notice?.button?.label == label, "\(status): \(String(describing: shown.notice))")
             #expect(shown.notice?.text == text, "\(status)")
-            // The last good rows stay under it.
-            #expect(shown.inProgress?.rows.count == 2, "\(status)")
+            // The last good rows stay under a failure; under a key the board refused, none do,
+            // as in the menu (CC-6).
+            #expect(shown.inProgress?.rows.count == (status == .notPaired ? nil : 2), "\(status)")
             #expect(shown.lastRead == "Updated 5\u{00A0}min ago", "\(status)")
         }
     }
@@ -254,5 +255,113 @@ import Testing
         #expect(state.isUnheld(ccApp))
         state.coreChanged(.stopped)
         #expect(!state.isUnheld(ccApp))
+    }
+    // MARK: - A key the board refused (CC-6)
+
+    /// What the sidebar row, the room and the menu each say of pow/cc-app, with times in 24 hours.
+    func said(_ state: StudioState) -> (row: BoardRow, room: Room, menu: MenuSection) {
+        let context = StudioContext(
+            now: now, locale: Locale(identifier: "en_GB"), timeZone: TimeZone(identifier: "UTC")!,
+            links: StudioLinks(base: "https://dash.commitcycle.com")!)
+        let screen = StudioPresenter.screen(state, appearance: .system, context: context)
+        return (screen.boards[0], screen.room!, MenuPresenter.screen(state, keyed: [ccApp], context: context).sections[0])
+    }
+
+    /// The three say the key stopped working, and show nothing read before it.
+    func saysNotPaired(_ state: StudioState, _ moment: String) {
+        let (row, room, menu) = said(state)
+        #expect(row.text == "pow/cc-app", "\(moment)")
+        #expect(row.waiting == nil, "\(moment)")
+        #expect(row.notPaired == "Not paired any more", "\(moment)")
+        #expect(row.voiceOver == "pow/cc-app, not paired any more", "\(moment)")
+        #expect(
+            room.notice
+                == Notice(
+                    tone: .danger,
+                    text: "This Mac's key no longer works on pow/cc-app: the board stopped accepting it. Pair it again to read it.",
+                    button: NoticeButton(label: "Pair again", action: .showPairing)), "\(moment)")
+        #expect(room.counts == nil && room.inProgress == nil && room.waiting == nil && room.zones == nil, "\(moment)")
+        #expect(room.loading == nil, "\(moment)")
+        #expect(room.lastRead == "Updated 5\u{00A0}min ago", "\(moment)")
+        #expect(menu.status == "Not paired any more · pair it again to read it", "\(moment)")
+        #expect(menu.parts == nil && menu.rows.isEmpty, "\(moment)")
+    }
+
+    @Test func aBoardWhoseKeyStoppedWorkingSaysSoInTheSidebarAndTheRoomAsTheMenuDoesAcrossARestart() {
+        var state = StudioState(paired: [ccApp], core: .running(version: "0.4.0"))
+        state.receive(view(.ok))
+        #expect(said(state).row.waiting == "1 waiting")
+        state.receive(view(.notPaired, message: "pow/cc-app no longer accepts this Mac's key."))
+        saysNotPaired(state, "refused")
+        // The core starts again: no 'Not updating while the core starts again', no old counts.
+        state.coreChanged(.starting)
+        saysNotPaired(state, "starting")
+        // The new core, handed the key the board refused, says nothing of it at first, then
+        // reads it: no 'From before the core started again'.
+        state.coreChanged(.running(version: "0.4.0"))
+        state.receive(view(.unchecked, read: nil))
+        saysNotPaired(state, "new core, unchecked")
+        state.receive(view(.updating, read: nil))
+        saysNotPaired(state, "new core, reading")
+        // It cannot reach the board: whether the key works is still unknown.
+        state.receive(view(.unreachable, message: "Could not reach dash.commitcycle.com.", read: nil))
+        saysNotPaired(state, "new core, unreachable")
+        state.receive(view(.notPaired, read: nil))
+        saysNotPaired(state, "new core, refused")
+        // The core stops for good: still the board's own line.
+        state.coreChanged(.stopped)
+        saysNotPaired(state, "core stopped")
+        // A core reads it with a key that works: the rows are back.
+        state.coreChanged(.running(version: "0.4.0"))
+        state.receive(view(.ok, read: -1))
+        let (row, room, menu) = said(state)
+        #expect(row.notPaired == nil && row.waiting == "1 waiting")
+        #expect(room.notice == nil)
+        #expect(room.inProgress?.rows.count == 2)
+        #expect(menu.status == nil && menu.parts == "1 request · 2 working")
+    }
+
+    @Test func pairingAgainEndsNotPairedOnceTheCoreSaysAnythingElseOfTheBoard() {
+        // While the core that said it runs: paired again, the core holds a new key, and what
+        // it says next is said with it, a read under way, then a board it cannot reach.
+        var state = StudioState(paired: [ccApp], core: .running(version: "0.4.0"))
+        state.receive(view(.ok))
+        state.receive(view(.notPaired, message: "pow/cc-app no longer accepts this Mac's key."))
+        state.keyStored(ccApp)
+        saysNotPaired(state, "stored, not handed yet")
+        state.receive(view(.updating))
+        var shown = said(state)
+        #expect(shown.row.notPaired == nil && shown.row.waiting == "1 waiting")
+        #expect(shown.room.notice == nil && shown.room.inProgress?.rows.count == 2)
+        #expect(shown.room.lastRead == "Updating…")
+        #expect(shown.menu.status == nil && shown.menu.parts == "1 request · 2 working")
+        state.receive(view(.unreachable, message: "Could not reach dash.commitcycle.com."))
+        shown = said(state)
+        #expect(shown.menu.status == "Cannot be reached · last good read at 09:55")
+        #expect(shown.room.notice?.button?.label == "Retry")
+        #expect(shown.row.notPaired == nil)
+
+        // Across a restart: the new core's views say nothing of the key until it is paired
+        // again; then the first, before any read, already is the new key's.
+        var restarted = StudioState(paired: [ccApp], core: .running(version: "0.4.0"))
+        restarted.receive(view(.ok))
+        restarted.receive(view(.notPaired, message: "pow/cc-app no longer accepts this Mac's key."))
+        restarted.coreChanged(.starting)
+        restarted.coreChanged(.running(version: "0.4.0"))
+        restarted.receive(view(.unchecked, read: nil))
+        saysNotPaired(restarted, "new core, before the pairing")
+        restarted.keyStored(ccApp)
+        restarted.receive(view(.unchecked, read: nil))
+        shown = said(restarted)
+        #expect(shown.row.notPaired == nil)
+        #expect(shown.room.notice?.tone == .info)
+        #expect(shown.menu.status == "From before the core started again · last good read at 09:55")
+        var paused = view(.paused, message: "pow/cc-app is rate limited; reading it again in 60 s.", read: nil)
+        paused.until = iso(60)
+        restarted.receive(paused)
+        shown = said(restarted)
+        #expect(shown.menu.status == "Asked this Mac to slow down · reads again at 10:01 · last good read at 09:55")
+        #expect(shown.room.notice?.text == "pow/cc-app asked this Mac to slow down. CC reads it again at 10:01.")
+        #expect(shown.row.notPaired == nil && shown.row.waiting == "1 waiting")
     }
 }

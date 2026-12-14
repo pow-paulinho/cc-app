@@ -115,7 +115,7 @@ public enum MenuPresenter {
             return MenuSection(
                 board: board,
                 header: MenuRow(text: name, voiceOver: "\(name), not paired any more", action: boardLink),
-                parts: nil, status: "Not paired any more · pair it again to read it", rows: [])
+                parts: nil, status: "\(StudioPresenter.notPairedWords) · pair it again to read it", rows: [])
         }
         let status = Self.status(board, held: held, core: core, unheld: unheld, context: context)
         guard let view, let waiting = StudioPresenter.waiting(in: view) else {

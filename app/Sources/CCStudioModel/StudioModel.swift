@@ -116,6 +116,11 @@ public final class StudioModel: StudioViewModel {
         state.remove(board)
     }
 
+    /// A pairing again stored a new key for a board, which the core is being handed.
+    public func keyStored(_ board: BoardName) {
+        state.keyStored(board)
+    }
+
     /// The core's state, from its supervisor.
     public func coreChanged(_ core: StudioCore) {
         state.coreChanged(core)

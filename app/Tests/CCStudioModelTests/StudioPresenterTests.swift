@@ -327,8 +327,13 @@ private let nb = "\u{00A0}"
         for (status, message, text) in lines {
             let shown = room(view(status: status, message: message))
             #expect(shown.notice?.text == text, "\(status)")
-            // The rows of the last good read stay.
-            #expect(shown.inProgress?.rows.count == 2 && shown.counts != nil, "\(status)")
+            // The rows of the last good read stay; under a key the board refused, none do, as
+            // in the menu (CC-6): nothing read with it counts any more.
+            if status == .notPaired {
+                #expect(shown.inProgress == nil && shown.counts == nil && shown.waiting == nil, "\(status)")
+            } else {
+                #expect(shown.inProgress?.rows.count == 2 && shown.counts != nil, "\(status)")
+            }
             #expect(shown.loading == nil)
         }
     }

@@ -90,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pairing = AppPairing(core: link, keys: self.keys, windows: self.windows) {
             model.refreshBoards()
         }
+        // A key a board refused is not still said to be once a pairing again stores another.
+        pairing.flow.keyStored = { [weak self] board in self?.studio.model.keyStored(board) }
         pairing.flow.coreChanged(model.availability)
         model.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
         return pairing

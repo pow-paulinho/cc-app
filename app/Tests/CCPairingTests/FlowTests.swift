@@ -156,6 +156,38 @@ import Testing
         #expect(store.values == ["pow/cc-app": "ccm_third", "pow/cc-app#previous": "ccm_first", "pow/cc-app#previous-2": "ccm_second"])
     }
 
+    @Test func theStudioIsToldOfANewKeyOnceItIsStoredAndBeforeTheCoreIsHandedIt() async throws {
+        let store = MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_old")])
+        let flow = makeFlow(store)
+        let core = core
+        var told: [BoardName] = []
+        var storedThen: [String: String] = [:]
+        var callsThen: [String] = []
+        flow.keyStored = { board in
+            told.append(board)
+            storedThen = store.values
+            callsThen = core.calls
+        }
+        try await askForCode(flow)
+        core.endWait(paired(key: "ccm_new"))
+        try await waitUntil(flow) { if case .paired = $0 { true } else { false } }
+        #expect(told == [board])
+        #expect(storedThen["pow/cc-app"] == "ccm_new")
+        #expect(!callsThen.contains("boards.set"))
+        #expect(core.calls.contains("boards.set"))
+
+        // A key the store refuses is not one the Studio hears of.
+        let refusing = MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_new")])
+        refusing.refuseSaves(true)
+        let lost = makeFlow(refusing)
+        var heard = 0
+        lost.keyStored = { _ in heard += 1 }
+        try await askForCode(lost)
+        core.endWait(paired(key: "ccm_newer"))
+        try await waitUntil(lost) { if case .lost = $0 { true } else { false } }
+        #expect(heard == 0)
+    }
+
     @Test func aKeyTheStoreRefusesIsLostAndTheKeyInUseStays() async throws {
         let store = MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_old")])
         store.refuseSaves(true)

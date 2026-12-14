@@ -170,7 +170,8 @@ struct StudioLogo: View {
 /// The repo is the line, and the tenant sits under it, each cut at its end, as the
 /// console's sidebar sets a board (app.css, `.sb-board-repo` and `.sb-board-project`): a
 /// long name keeps the start of each half, and the whole name shows under the pointer.
-/// 'N waiting' sits beside the tenant, so that the repo keeps the row's whole width.
+/// 'N waiting' sits beside the tenant, so that the repo keeps the row's whole width, and
+/// 'Not paired any more' in its place, in the danger tone, once the board's key stopped working.
 struct StudioBoardButton: View {
     let row: BoardRow
     let press: () -> Void
@@ -193,6 +194,15 @@ struct StudioBoardButton: View {
                             .fixedSize()
                             .padding(.horizontal, CCSpace.space2)
                             .background(CCColor.primarySoft, in: Capsule())
+                            .layoutPriority(1)
+                    }
+                    if let notPaired = row.notPaired {
+                        Text(notPaired)
+                            .ccTextStyle(.small, color: StudioTone.danger.color)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, CCSpace.space2)
+                            .background(StudioTone.danger.soft, in: Capsule())
                             .layoutPriority(1)
                     }
                 }

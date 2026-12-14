@@ -30,16 +30,26 @@ public struct StudioState: Equatable, Sendable {
         /// The core is reading the board again, and the view keeps the status of the read
         /// before, a failure, until this read settles.
         public var isReading: Bool
-        /// The board stopped taking this Mac's key, and no read with a key has worked since.
-        /// It stays so when the core starts again: a new core's first views know nothing of it,
-        /// and its rows are from before the key stopped working. Nil takes it from the view.
+        /// The board stopped taking this Mac's key, and the core has read it with no other key
+        /// since. Nothing read of it before counts, in the menu or the window. Nil takes it from
+        /// the view.
         public var isNotPaired: Bool
+        /// The core that said the key stopped working has stopped since. The one running was
+        /// handed the Keychain's key as it started, perhaps the one refused: its first views
+        /// know nothing of it, so only a read that works ends it, or a key a pairing again
+        /// stores. While the core that said it runs, anything else it says of the board ends
+        /// it, as it reads a board that refused its key again only with a new one.
+        public var isNotPairedFromBefore: Bool
 
-        public init(view: BoardView.Snapshot, isStale: Bool = false, isReading: Bool = false, isNotPaired: Bool? = nil) {
+        public init(
+            view: BoardView.Snapshot, isStale: Bool = false, isReading: Bool = false, isNotPaired: Bool? = nil,
+            isNotPairedFromBefore: Bool = false
+        ) {
             self.view = view
             self.isStale = isStale
             self.isReading = isReading
             self.isNotPaired = isNotPaired ?? (view.status == .notPaired)
+            self.isNotPairedFromBefore = isNotPairedFromBefore
         }
     }
 
@@ -97,8 +107,9 @@ public struct StudioState: Equatable, Sendable {
     /// for keeps that status, its message and its time, which the core leaves out while it
     /// reads, until the read settles: all but a key the board no longer takes, which the
     /// core never reads again, so that a read over it is one with the new key a pairing
-    /// again brought. A board whose key stopped working stays so, whatever a core says next,
-    /// until a read of it works. Any view answers a person's ask to read the board.
+    /// again brought. A board whose key stopped working stays so until the core says anything
+    /// else of it, which it does only with a new key; or, when a core that stopped since said
+    /// it, until a read of it works. Any view answers a person's ask to read the board.
     public mutating func receive(_ view: BoardView.Snapshot) {
         guard let board = BoardName(view.board) else { return }
         var incoming = view
@@ -121,9 +132,24 @@ public struct StudioState: Equatable, Sendable {
             incoming.plans = old.plans
         }
         let saidNothing = [.unchecked, .updating].contains(view.status)
-        let isNotPaired = view.status == .notPaired || (held?.isNotPaired == true && view.status != .ok)
+        let fromBefore = held.map { $0.isNotPaired && $0.isNotPairedFromBefore && view.status != .ok } ?? false
+        let isNotPaired = view.status == .notPaired || fromBefore
         views[board] = Held(
-            view: incoming, isStale: (held?.isStale ?? false) && saidNothing, isReading: isReading, isNotPaired: isNotPaired)
+            view: incoming, isStale: (held?.isStale ?? false) && saidNothing, isReading: isReading, isNotPaired: isNotPaired,
+            isNotPairedFromBefore: fromBefore && view.status != .notPaired)
+    }
+
+    /// Whether the board's key stopped working, as the menu and the window both say it: the
+    /// core holds a key for it, and the board refused it with no other key read since.
+    public func isNotPaired(_ board: BoardName) -> Bool {
+        views[board]?.isNotPaired == true && !isUnheld(board)
+    }
+
+    /// A pairing again stored a new key for the board, which the core is being handed: what
+    /// the core says of the board next is said with it. A key the board refused stays
+    /// refused until the core says anything else of it.
+    public mutating func keyStored(_ board: BoardName) {
+        views[board]?.isNotPairedFromBefore = false
     }
 
     /// Whether a read again keeps a status's line until it settles: every status the room
@@ -139,13 +165,15 @@ public struct StudioState: Equatable, Sendable {
     }
 
     /// The core's state. Once a core answers after another has, every room it read before
-    /// is stale until the new core reads it.
+    /// is stale until the new core reads it, and a key a board refused was refused by a core
+    /// that stopped.
     public mutating func coreChanged(_ state: StudioCore) {
         if state.isRunning, !core.isRunning {
             coreRuns += 1
             if coreRuns > 1 {
-                for (board, held) in views where held.view.lastOkAt != nil {
-                    views[board]?.isStale = true
+                for (board, held) in views {
+                    if held.view.lastOkAt != nil { views[board]?.isStale = true }
+                    if held.isNotPaired { views[board]?.isNotPairedFromBefore = true }
                 }
             }
         }
