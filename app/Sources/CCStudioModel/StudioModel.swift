@@ -96,4 +96,19 @@ public final class StudioModel: StudioViewModel {
     public func coreChanged(_ core: StudioCore) {
         state.coreChanged(core)
     }
+
+    /// The boards the core holds a key for, from the board reader.
+    public func coreHolds(_ boards: [String]) {
+        state.coreHolds(boards)
+    }
+
+    /// A person asked to read a board again, and the core is being asked.
+    public func asked(_ board: BoardName) {
+        state.ask(board)
+    }
+
+    /// The core answered the ask without a read to show for it.
+    public func answered(_ board: BoardName) {
+        state.answered(board)
+    }
 }
