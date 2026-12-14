@@ -133,7 +133,8 @@ public final class CCStudioWindow {
     /// Space does. ⌘W finds Close in the main menu, which closes the window. Every other key
     /// goes on as it came.
     private func key(_ event: NSEvent) -> NSEvent? {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Caps Lock changes no shortcut: ⌘R and Return work with it on.
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
         let letter = event.charactersIgnoringModifiers?.lowercased()
         if modifiers == .command, letter == "r" {
             if event.type == .keyDown, let board = model.screen.room?.board {
