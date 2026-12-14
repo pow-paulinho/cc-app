@@ -746,7 +746,7 @@ describe("a board that cannot be reached is named in plain words, never with a J
       const revoked = (await t.call("pair.revoke", { base, key: KEY })).result;
       expect(started).toEqual({ status: "failed", message });
       expect(revoked).toEqual({ status: "failed", message });
-      expect(message).not.toMatch(ERROR_NAME);
+      for (const answer of [started, revoked]) expect(answer.message).not.toMatch(ERROR_NAME);
       await t.clock.advance(120_000);
       expect(t.sent.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /v1/pair", "DELETE /v1/pair"]);
       t.done();
@@ -953,10 +953,12 @@ test(`${COMPILED ? "the compiled core" : "the core run from source"} sends pair.
 /**
  * A server on this machine's loopback that is no board: `plain` answers a TLS handshake with
  * plain HTTP, as a port that does not speak TLS does; `dropping` sends the head of an answer
- * and part of its body, then closes the connection. `seen` holds each request line it read.
+ * and part of its body, then closes the connection. Each answers once on a connection, however
+ * the request arrives. `seen` holds each request line it read.
  */
 function brokenServer(kind: "plain" | "dropping") {
   const seen: string[] = [];
+  const answered = new WeakSet<object>();
   const server = Bun.listen({
     hostname: "127.0.0.1",
     port: 0,
@@ -964,6 +966,8 @@ function brokenServer(kind: "plain" | "dropping") {
       data(socket, chunk) {
         const line = Buffer.from(chunk).toString("latin1").split("\r\n")[0] ?? "";
         if (/^[A-Z]+ \//.test(line)) seen.push(line.replace(/ HTTP\/1\.1$/, ""));
+        if (answered.has(socket)) return;
+        answered.add(socket);
         socket.write(
           kind === "plain"
             ? "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
@@ -992,9 +996,11 @@ test(`${COMPILED ? "the compiled core" : "the core run from source"} says in pla
       [`http://${dropping.host}`, `${dropping.host} stopped answering midway, and nothing was sent again.`],
     ];
     for (const [base, message] of cases) {
-      expect((await core.call("pair.start", { base, label: LABEL })).result).toEqual({ status: "failed", message });
-      expect((await core.call("pair.revoke", { base, key: KEY })).result).toEqual({ status: "failed", message });
-      expect(message).not.toMatch(ERROR_NAME);
+      const started = (await core.call("pair.start", { base, label: LABEL })).result;
+      const revoked = (await core.call("pair.revoke", { base, key: KEY })).result;
+      expect(started).toEqual({ status: "failed", message });
+      expect(revoked).toEqual({ status: "failed", message });
+      for (const answer of [started, revoked]) expect(answer.message).not.toMatch(ERROR_NAME);
     }
     expect(dropping.seen).toEqual(["POST /v1/pair", "DELETE /v1/pair"]);
     const { stdout, exitCode } = await core.close();
