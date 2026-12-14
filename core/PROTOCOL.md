@@ -271,7 +271,11 @@ and three requests to the board, the only ones that are not reads (pow/commitcyc
   `XXXX-XXXX`), a poll token, and an expiry 10 minutes on. The core keeps the poll token
   and answers `{status: "waiting", pairing, code, expires_at}`: `pairing` is the core's
   own name for it. Any other answer, or none, is `{status: "failed", message}`, in the
-  board's words where it gave them (a 429 says to wait a minute). The core waits on one
+  board's words where it gave them (a 429 says to wait a minute). A board it could not
+  reach is said as a board's read says it, by the error's code and never by a JavaScript
+  error's name, and then that nothing was sent again: `Could not reach
+  dash.commitcycle.com: this Mac could not look up its address, and nothing was sent
+  again.` `pair.revoke` says it the same way. The core waits on one
   code at a time: a `pair.start` that gets a code stops a pairing still under way, as
   `pair.cancel` does, and that pairing's outcome waits for its own `pair.wait`.
 - **The poll.** From then on, the core sends `GET <base>/v1/pair/<poll token>`, without

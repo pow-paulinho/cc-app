@@ -12,6 +12,15 @@ type Timer = { at: number; seq: number; fire: () => void };
 /** A request the reader sent, and when by the test's clock. */
 export type Sent = { at: number; method: string; path: string };
 
+/**
+ * The error Bun's fetch throws for a request that reached nothing: a TypeError, with the
+ * code that says why, such as ECONNREFUSED, ENOTFOUND or ECONNRESET; none when no code is
+ * given.
+ */
+export function fetchError(code?: string, message = "fetch failed"): TypeError {
+  return Object.assign(new TypeError(code === undefined ? message : `${code}: ${message}`), code === undefined ? {} : { code });
+}
+
 export class TestClock {
   private timers: Timer[] = [];
   private seq = 0;
@@ -89,14 +98,15 @@ export class TestClock {
  * request held with `hold` waits until the test releases it, before the stub sees it; one
  * whose answer is held with `holdAnswers` reaches the stub at once, which acts on it, and
  * its answer waits. An abort ends either at once, as a real fetch does. One that `reset`
- * names is sent, and fails as a connection the board's side closed.
+ * names is sent, and fails as a connection the board's side closed; one that `fail` names
+ * fails with the error it is given.
  */
 export function testRuntime(clock: TestClock, stub: StubBoard) {
   const sent: Sent[] = [];
   const logged: string[] = [];
   const held = new Map<string, Array<() => void>>();
   const heldAnswers = new Map<string, Array<() => void>>();
-  const resets: Array<{ prefix: string; method: string }> = [];
+  const failures: Array<{ prefix: string; method: string; error: unknown }> = [];
   const runtime: Runtime = {
     fetch: (url, init) =>
       new Promise<Response>((resolve, reject) => {
@@ -109,10 +119,10 @@ export function testRuntime(clock: TestClock, stub: StubBoard) {
         const path = target.pathname + target.search;
         const method = init.method ?? "GET";
         sent.push({ at: clock.now, method, path });
-        const reset = resets.findIndex((r) => r.method === method && path.startsWith(r.prefix));
-        if (reset !== -1) {
-          resets.splice(reset, 1);
-          reject(new TypeError("The socket connection was closed unexpectedly."));
+        const failure = failures.find((f) => f.method === method && path.startsWith(f.prefix));
+        if (failure) {
+          failures.splice(failures.indexOf(failure), 1);
+          reject(failure.error);
           return;
         }
         let settled = false;
@@ -181,9 +191,13 @@ export function testRuntime(clock: TestClock, stub: StubBoard) {
         await clock.settle();
       };
     },
-    /** The next `method` request whose path starts with `prefix` fails as a connection reset. */
+    /** The next `method` request whose path starts with `prefix` fails as a connection reset, as Bun's fetch does. */
     reset(prefix: string, method: string): void {
-      resets.push({ prefix, method });
+      failures.push({ prefix, method, error: fetchError("ECONNRESET", "The socket connection was closed unexpectedly.") });
+    },
+    /** The next `method` request whose path starts with `prefix` fails with `error`, as the runtime's fetch throws it. */
+    fail(prefix: string, method: string, error: unknown): void {
+      failures.push({ prefix, method, error });
     },
   };
 }

@@ -14,7 +14,7 @@ import { Core } from "../../src/protocol/dispatch.ts";
 import { MESSAGE_TYPES } from "../../src/protocol/messages.ts";
 import { problems } from "../../src/protocol/schema.ts";
 import { type Queued, type StubBoard, startStubBoard } from "../stub-board.ts";
-import { type Sent, TestClock, testRuntime } from "../test-clock.ts";
+import { fetchError, type Sent, TestClock, testRuntime } from "../test-clock.ts";
 
 const LABEL = "CC for Mac · Mac15,6 · 2026-12-12";
 const KEY = "ccm_0123456789abcdef0123456789abcdef";
@@ -37,7 +37,7 @@ function pairingCore(options: { boards?: Record<string, string>; frozenBoardCloc
   const clock = new TestClock(START);
   const stub = startStubBoard(options.boards ?? {}, { now: options.frozenBoardClock ? () => START : () => clock.now });
   stubs.push(stub);
-  const { runtime, sent, logged, hold, holdAnswers, reset } = testRuntime(clock, stub);
+  const { runtime, sent, logged, hold, holdAnswers, reset, fail } = testRuntime(clock, stub);
   const client = new BoardClient(runtime);
   const core = new Core(runtime, client, new Registry(client, runtime), undefined, new Pairings(runtime));
   let id = 0;
@@ -68,6 +68,7 @@ function pairingCore(options: { boards?: Record<string, string>; frozenBoardCloc
     hold,
     holdAnswers,
     reset,
+    fail,
     answers,
     /** Checked by each test at its end: no answer and no log line holds a poll token. */
     done() {
@@ -172,7 +173,7 @@ describe("asking for a code", () => {
     const host = new URL(t.stub.base).host;
     expect((await t.call("pair.start", { base: t.stub.base, label: LABEL })).result).toEqual({
       status: "failed",
-      message: `Could not reach ${host} (TypeError), and nothing was sent again.`,
+      message: `Could not reach ${host}: the connection was reset, and nothing was sent again.`,
     });
     await t.clock.advance(120_000);
     expect(t.sent.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /v1/pair"]);
@@ -689,7 +690,7 @@ describe("revoking a key", () => {
     t.reset("/v1/pair", "DELETE");
     expect((await t.call("pair.revoke", { base: t.stub.base, key: KEY })).result).toEqual({
       status: "failed",
-      message: `Could not reach ${new URL(t.stub.base).host} (TypeError), and nothing was sent again.`,
+      message: `Could not reach ${new URL(t.stub.base).host}: the connection was reset, and nothing was sent again.`,
     });
     await t.clock.advance(120_000);
     expect(t.sent.map((r) => `${r.method} ${r.path}`)).toEqual(["DELETE /v1/pair"]);
@@ -709,6 +710,64 @@ describe("revoking a key", () => {
     await release();
     await t.clock.advance(120_000);
     expect(t.sent.map((r) => r.method)).toEqual(["DELETE"]);
+    t.done();
+  });
+});
+
+/** Every name a JavaScript error goes by: none is a word a person reads. */
+const ERROR_NAME = /\b(Error|TypeError|RangeError|SyntaxError|ReferenceError|AbortError|TimeoutError|DOMException|AggregateError|EvalError|URIError)\b/;
+
+describe("a board that cannot be reached is named in plain words, never with a JavaScript error's name", () => {
+  // The board client's words since CC-14 (core/src/network/unreachable.ts), and then what
+  // it means for the pairing, as CC-5 wrote it: nothing was sent again.
+  const words: [code: string | undefined, message: string][] = [
+    ["ECONNREFUSED", "Could not reach dash.commitcycle.com: it refused the connection, and nothing was sent again."],
+    ["ENOTFOUND", "Could not reach dash.commitcycle.com: this Mac could not look up its address, and nothing was sent again."],
+    ["EAI_AGAIN", "Could not reach dash.commitcycle.com: this Mac could not look up its address, and nothing was sent again."],
+    ["ECONNRESET", "Could not reach dash.commitcycle.com: the connection was reset, and nothing was sent again."],
+    ["ETIMEDOUT", "Could not reach dash.commitcycle.com: the connection timed out, and nothing was sent again."],
+    ["EPROTO", "Could not reach dash.commitcycle.com: the secure connection failed, and nothing was sent again."],
+    ["DEPTH_ZERO_SELF_SIGNED_CERT", "Could not reach dash.commitcycle.com: the secure connection failed, and nothing was sent again."],
+    ["SELF_SIGNED_CERT_IN_CHAIN", "Could not reach dash.commitcycle.com: the secure connection failed, and nothing was sent again."],
+    ["UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "Could not reach dash.commitcycle.com: the secure connection failed, and nothing was sent again."],
+    ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "Could not reach dash.commitcycle.com: the secure connection failed, and nothing was sent again."],
+    ["CERT_HAS_EXPIRED", "Could not reach dash.commitcycle.com: the secure connection failed, and nothing was sent again."],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", "Could not reach dash.commitcycle.com: the secure connection failed, and nothing was sent again."],
+    ["ERR_SOMETHING_NEW", "Could not reach dash.commitcycle.com, and nothing was sent again."],
+    [undefined, "Could not reach dash.commitcycle.com, and nothing was sent again."],
+  ];
+  for (const [code, message] of words) {
+    test(`pair.start and pair.revoke whose request fails with ${code ?? "no code"}`, async () => {
+      const t = pairingCore();
+      const base = "https://dash.commitcycle.com";
+      t.fail("/v1/pair", "POST", fetchError(code));
+      t.fail("/v1/pair", "DELETE", fetchError(code));
+      const started = (await t.call("pair.start", { base, label: LABEL })).result;
+      const revoked = (await t.call("pair.revoke", { base, key: KEY })).result;
+      expect(started).toEqual({ status: "failed", message });
+      expect(revoked).toEqual({ status: "failed", message });
+      expect(message).not.toMatch(ERROR_NAME);
+      await t.clock.advance(120_000);
+      expect(t.sent.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /v1/pair", "DELETE /v1/pair"]);
+      t.done();
+    });
+  }
+
+  test("a poll that reaches nothing goes unanswered, and what the pairing then says names no error", async () => {
+    const t = pairingCore();
+    const { pairing } = await t.start();
+    t.fail("/v1/pair/", "GET", fetchError("ENOTFOUND"));
+    await t.clock.advance(2_000);
+    const host = new URL(t.stub.base).host;
+    expect((await t.call("pair.cancel", { pairing })).result).toEqual({ pairing, canceled: false });
+    const outcome = (await t.call("pair.wait", { pairing })).result;
+    expect(outcome).toEqual({
+      pairing,
+      status: "lost",
+      unconfirmed: true,
+      message: `A poll of ${host} got no answer the core could read, so the board may have made a key that never arrived. Then the pairing was canceled.`,
+    });
+    expect(outcome.message).not.toMatch(ERROR_NAME);
     t.done();
   });
 });
@@ -888,6 +947,63 @@ test(`${COMPILED ? "the compiled core" : "the core run from source"} sends pair.
   } finally {
     await core.close();
     board.stop();
+  }
+}, 20_000);
+
+/**
+ * A server on this machine's loopback that is no board: `plain` answers a TLS handshake with
+ * plain HTTP, as a port that does not speak TLS does; `dropping` sends the head of an answer
+ * and part of its body, then closes the connection. `seen` holds each request line it read.
+ */
+function brokenServer(kind: "plain" | "dropping") {
+  const seen: string[] = [];
+  const server = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(socket, chunk) {
+        const line = Buffer.from(chunk).toString("latin1").split("\r\n")[0] ?? "";
+        if (/^[A-Z]+ \//.test(line)) seen.push(line.replace(/ HTTP\/1\.1$/, ""));
+        socket.write(
+          kind === "plain"
+            ? "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            : 'HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncc-protocol: 1\r\ncontent-length: 80\r\n\r\n{"code":"KX7P',
+        );
+        socket.flush();
+        setTimeout(() => socket.terminate(), 10);
+      },
+    },
+  });
+  return { host: `127.0.0.1:${server.port}`, seen, stop: () => server.stop(true) };
+}
+
+test(`${COMPILED ? "the compiled core" : "the core run from source"} says in plain words why pair.start and pair.revoke reached no board, and sends neither again`, async () => {
+  const closed = startStubBoard({});
+  const refusing = new URL(closed.base).host;
+  closed.stop();
+  const plain = brokenServer("plain");
+  const dropping = brokenServer("dropping");
+  const core = realCore();
+  try {
+    expect((await core.call("boards.set", { boards: [] })).result).toEqual({ boards: [] });
+    const cases: [base: string, message: string][] = [
+      [`http://${refusing}`, `Could not reach ${refusing}: it refused the connection, and nothing was sent again.`],
+      [`https://${plain.host}`, `Could not reach ${plain.host}: the secure connection failed, and nothing was sent again.`],
+      [`http://${dropping.host}`, `${dropping.host} stopped answering midway, and nothing was sent again.`],
+    ];
+    for (const [base, message] of cases) {
+      expect((await core.call("pair.start", { base, label: LABEL })).result).toEqual({ status: "failed", message });
+      expect((await core.call("pair.revoke", { base, key: KEY })).result).toEqual({ status: "failed", message });
+      expect(message).not.toMatch(ERROR_NAME);
+    }
+    expect(dropping.seen).toEqual(["POST /v1/pair", "DELETE /v1/pair"]);
+    const { stdout, exitCode } = await core.close();
+    expect(stdout).not.toMatch(ERROR_NAME);
+    expect(exitCode).toBe(0);
+  } finally {
+    await core.close();
+    plain.stop();
+    dropping.stop();
   }
 }, 20_000);
 

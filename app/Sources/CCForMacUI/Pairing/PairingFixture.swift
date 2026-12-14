@@ -34,6 +34,9 @@ enum CCPairingStates {
     static let board = BoardName(tenant: "pow", repo: "cc-app")!
     static let label = "CC for Mac · Mac15,6 · 2026-11-30"
     static let noAnswer = "dash.commitcycle.com answered 503, and nothing was sent again."
+    /// What the core says when this Mac is offline as it asks for a code (CC-17): the board
+    /// client's words, never a JavaScript error's name.
+    static let offline = "Could not reach dash.commitcycle.com: this Mac could not look up its address, and nothing was sent again."
 
     static let all: [CCCatalogState] = [
         state("empty", .empty, boardText: ""),
@@ -41,6 +44,7 @@ enum CCPairingStates {
         state("twenty-boards", .boardLimit(board)),
         state("asking", .asking(board)),
         state("no-code", .noCode(board, message: "Too many attempts from here. Wait a minute and try again.")),
+        state("no-code-offline", .noCode(board, message: offline)),
         state(
             "code",
             .waiting(board, code: "KX7P-M3QH", expiresAt: now + 9 * 60 + 30, pairing: "0b7e4c1a-5d2f-4e8b-9a61-3f2c7d9e1b40", label: label)),

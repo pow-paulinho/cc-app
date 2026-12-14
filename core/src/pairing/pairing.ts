@@ -22,7 +22,8 @@
 // key leaves it once, in the pair.wait answer that ends the pairing; until that answer
 // takes it, the core holds it in memory, and then forgets it.
 
-import { BOARD_PROTOCOL, errorName, isBoardName, origin, outsidePerimeter } from "../board/client.ts";
+import { BOARD_PROTOCOL, isBoardName, origin, outsidePerimeter } from "../board/client.ts";
+import { couldNotReach } from "../network/unreachable.ts";
 import { cut } from "../protocol/schema.ts";
 import { abortError, redact, type Runtime } from "../runtime/index.ts";
 
@@ -412,10 +413,11 @@ export class Pairings {
       },
       () => {},
     );
-    const unanswered = (reason: string) => ({
-      message: late
-        ? `${host} did not answer within ${PAIRING.requestTimeoutMs / 1000} s${init.method === "GET" ? "" : ", and nothing was sent again"}.`
-        : `${reason}${init.method === "GET" ? "" : ", and nothing was sent again"}.`,
+    // What no answer means for the pairing: a POST or a DELETE is never sent again on its own.
+    const again = init.method === "GET" ? "" : ", and nothing was sent again";
+    // Why there is no answer, in plain words: never the name of the error the fetch threw.
+    const unanswered = (why: string) => ({
+      message: late ? `${host} did not answer within ${PAIRING.requestTimeoutMs / 1000} s${again}.` : why,
     });
     try {
       let response: Response;
@@ -432,7 +434,7 @@ export class Pairings {
         });
       } catch (error) {
         if (signal.aborted) throw abortError();
-        return unanswered(`Could not reach ${host} (${errorName(error)})`);
+        return unanswered(couldNotReach(host, error, again));
       }
       let body: unknown = null;
       try {
@@ -442,9 +444,9 @@ export class Pairings {
         } catch {
           body = null;
         }
-      } catch (error) {
+      } catch {
         if (signal.aborted) throw abortError();
-        return unanswered(`${host} stopped answering midway (${errorName(error)})`);
+        return unanswered(`${host} stopped answering midway${again}.`);
       }
       return { response, body };
     } finally {
