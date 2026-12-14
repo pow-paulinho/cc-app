@@ -7,7 +7,7 @@ topic: frontend
 status: seeded
 seeded_by: CC-12
 sources: [CC-12]
-updated: 2026-12-12
+updated: 2026-12-14
 ---
 
 # Frontend playbook — CC for Mac
@@ -23,3 +23,9 @@ What the app's windows and pictures taught, learned one close at a time.
 - A Swift Testing process that opens windows can exit with status 0 partway through a run: CI requires each run's 'Test run with … passed' line, and atexit turns an exit during a window test into a failure (app/Tests/CCForMacUITests/WindowTests.swift) (CC-12)
 - A step without an if: is skipped after a failure, while !cancelled() steps still run: keep every test step before the zip and its upload, or a build that fails them is published (.github/workflows/ci.yml) (CC-12)
 - SwiftUI's LinearGradient mixes stops in OKLab on macOS 26, and CSS mixes them in premultiplied gamma sRGB: expand a token gradient's stops in sRGB before drawing it (app/Sources/CCTokens/Values.swift) (CC-12)
+- A revision that hashes the view's content does not move when a read ends where it began, so anything waiting for a read to end watches for the first round after the ask that finds the board not updating, changed or not, never for a new revision (app/Sources/CCCoreLink/BoardViewPoller.swift readEnded) (CC-14)
+- A fake core keeps the real core's revision rule, one revision per content: a mock that raised the revision on every read hid a Retry that stayed busy for 62 s against the real core (app/Tests/CCPairingTests/StudioLinkTests.swift) (CC-14)
+- Compare key modifiers only after subtracting .capsLock, .numericPad and .function: '== .command' and an isEmpty guard both fail with Caps Lock on, and AppKit beeps instead (app/Sources/CCForMacUI/Studio/StudioWindow.swift) (CC-14)
+- Pictures that must show focus are drawn after CI turns keyboard navigation on: the catalog step ran before it, so no Studio PNG could show a focus ring (RenderScreens --focus in .github/workflows/ci.yml) (CC-14)
+- A test that counts a poller's rounds in a fixed window fails on a loaded macOS runner: wait for the rounds under a deadline, then for the view (app/Tests/CCCoreLinkTests/BoardViewTests.swift) (CC-14)
+- Whether the Studio opens at launch and what its sidebar lists come from one source, core.boardsInUse: the Keychain's every-generation list disagreed after an unpair that kept an older key (app/Sources/CCForMac/CCForMacApp.swift) (CC-14)

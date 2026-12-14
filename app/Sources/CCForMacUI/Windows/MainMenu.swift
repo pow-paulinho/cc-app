@@ -6,7 +6,11 @@ import AppKit
 ///
 /// SwiftUI gives an app its own main menu, Edit included, and that one stays: this menu is
 /// installed only where the application has no Edit menu, as in a process that is not a
-/// SwiftUI app, a test or a tool.
+/// SwiftUI app, a test or a tool. SwiftUI's main menu has no Close in an app whose only
+/// scene is a menu bar extra, as this app's: SwiftUI puts Close in a File menu it makes for
+/// window scenes. So the controller also adds a File menu with Close, Command-W, to any main
+/// menu without it, again each time SwiftUI makes its menu anew while a window is open, and
+/// the window closes as every Mac window does.
 @MainActor
 public enum CCMainMenu {
     /// The Edit menu's actions and their shortcuts, as every Mac app has them.
@@ -32,6 +36,29 @@ public enum CCMainMenu {
         application.windowsMenu = window
     }
 
+    /// Adds Close, Command-W, to the application's main menu, in a File menu after the app
+    /// menu, unless an item of the menu already closes the key window with Command-W.
+    public static func addCloseIfMissing(in application: NSApplication) {
+        guard let menu = application.mainMenu, !hasClose(menu) else { return }
+        let close = item("Close", #selector(NSWindow.performClose(_:)), "w")
+        if let file = menu.items.first(where: { $0.submenu?.title == "File" })?.submenu {
+            file.insertItem(close, at: 0)
+            return
+        }
+        let file = NSMenu()
+        file.addItem(close)
+        menu.insertItem(submenu(file, title: "File"), at: min(1, menu.numberOfItems))
+    }
+
+    /// Whether a menu, or a menu in it, closes the key window with Command-W.
+    public static func hasClose(_ menu: NSMenu?) -> Bool {
+        guard let menu else { return false }
+        return allItems(menu).contains { item in
+            item.action == #selector(NSWindow.performClose(_:)) && item.keyEquivalent == "w"
+                && item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+        }
+    }
+
     /// Whether a menu, or a menu in it, has Paste: an Edit menu, whatever else it holds.
     public static func hasEditMenu(_ menu: NSMenu?) -> Bool {
         guard let menu else { return false }
@@ -53,11 +80,12 @@ public enum CCMainMenu {
         }
     }
 
-    /// The main menu's titles and whether Edit has its shortcuts, for the app's log.
+    /// The main menu's titles, whether Edit has its shortcuts and whether Command-W closes
+    /// the window, for the app's log.
     public static func describe(_ menu: NSMenu?) -> String {
         guard let menu else { return "none" }
         let titles = menu.items.map { $0.submenu?.title ?? $0.title }.joined(separator: ", ")
-        return "\(titles); Edit shortcuts: \(hasEditShortcuts(menu) ? "all" : "missing")"
+        return "\(titles); Edit shortcuts: \(hasEditShortcuts(menu) ? "all" : "missing"); Close: \(hasClose(menu) ? "Command-W" : "missing")"
     }
 
     private static func allItems(_ menu: NSMenu) -> [NSMenuItem] {

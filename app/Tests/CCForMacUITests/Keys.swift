@@ -21,6 +21,10 @@ struct WindowKeys {
         case escape
         /// The V key: with Command, Paste.
         case v
+        /// The W key: with Command, Close.
+        case w
+        /// The R key: with Command, the Studio reads its board again.
+        case r
 
         var code: UInt16 {
             switch self {
@@ -29,6 +33,8 @@ struct WindowKeys {
             case .space: 49
             case .escape: 53
             case .v: 9
+            case .w: 13
+            case .r: 15
             }
         }
 
@@ -39,6 +45,8 @@ struct WindowKeys {
             case .space: " "
             case .escape: "\u{1B}"
             case .v: "v"
+            case .w: "w"
+            case .r: "r"
             }
         }
     }
@@ -139,7 +147,7 @@ struct WindowKeys {
         return "active: \(application.isActive), policy: \(application.activationPolicy().name), "
             + "key window: \(application.keyWindow?.title ?? "none"), this window key: \(window.isKeyWindow), "
             + "visible: \(window.isVisible), focus: \(focus), "
-            + "default button: \(window.defaultButtonCell.map { "\"\($0.title)\"" } ?? "none")"
+            + "default button: \(window.defaultButtonCell.map { "\"\(String(describing: $0.title))\"" } ?? "none")"
     }
 }
 

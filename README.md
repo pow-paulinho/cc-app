@@ -6,7 +6,9 @@ what they are waiting on, without opening a browser.
 This is the first skeleton (CC-1): the app starts its core, asks it who it is, and
 shows the answer as the first line of the menu, "cc-core 0.1.0". The menu bar item
 is the CC mark (CC-10). The menu lists the boards this Mac is paired with, each with
-Unpair…, and Pair a board… pairs another (CC-5, [Pair a board](#pair-a-board)).
+Unpair…, and Pair a board… pairs another (CC-5, [Pair a board](#pair-a-board)). Open
+CC, the menu's first item, opens the Studio: a room for each paired board, read-only,
+where every row opens its page in the console (CC-14, [The Studio](#the-studio)).
 Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
@@ -32,8 +34,9 @@ Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
   icons and the logos as path data, and a WCAG contrast function. It is Foundation
   only, and its tests run on Linux too. `CCDesign`, on macOS, turns them into AppKit
   and SwiftUI: colours that follow the appearance, the bundled Plus Jakarta Sans,
-  spacing, radii, shadows, gradients, the one motion helper, and the icons and logos
-  as shapes. See [Design tokens](#design-tokens).
+  spacing, radii, shadows, gradients, the one motion helper, the design system's
+  button (`.buttonStyle(.cc(.primary))`, `.outline`, `.ghost` or `.danger`, regular or
+  `.small`), and the icons and logos as shapes. See [Design tokens](#design-tokens).
 - `CCForMacUI`, on macOS, opens the app's screens in windows, and keeps the catalog of
   screens that `RenderScreens` draws to PNGs in CI. See
   [Windows and pictures](#windows-and-pictures).
@@ -200,6 +203,13 @@ title bar and all, captured with `screencapture -l`, and the same window drawn w
 `cacheDisplay`, so that what one draws and the other misses shows. The script needs
 `jq`, which macOS includes from 15; on 13 and 14, `brew install jq`.
 
+With `--focus <folder>` it draws the Studio with keyboard focus instead: a board with
+counts at the minimum size, in light and in dark, as the window opens and after each of
+eight presses of Tab, logging where focus is in each. It fails unless the window is key
+and each Tab moves focus, and it needs keyboard navigation on (System Settings ›
+Keyboard › Keyboard navigation), so CI runs it after it turns that on, into
+`screens/focus/`.
+
 ```bash
 tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
 ```
@@ -220,7 +230,12 @@ minimum size, press Tab and Return in the canary's window, through
 state to check its picture, or, on a 1x display, check that the renderer refuses it.
 In the pairing view, with the app's own flow and a core that records what it is
 asked, ⌘V pastes a board's name, Return asks for a code, Escape takes the code back,
-and Tab moves through the view in order. SwiftUI keeps a proxy view of its own over
+and Tab moves through the view in order. In the Studio, in each of its catalog states,
+Tab reaches every control in reading order, and Space or Return on each calls one of
+its four actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
+window through the main menu's Close, and the menu bar item and the core carry on; and
+a session with its fixtures leaves only the app's own defaults, and no task title in
+the app's Application Support or Caches. SwiftUI keeps a proxy view of its own over
 each button it draws, which AppKit cannot name, so the test tells each stop by where
 it lies and names it by what Space does there: asks for a code, opens the console's
 page, or takes the code back. Tab reaches buttons only with keyboard navigation on
@@ -312,6 +327,58 @@ any program you run could then read the key through it without asking. It names 
 place and what it found there, and each folder it could not read, never the secret. On
 a macOS runner, CI plants each kind in each place and checks that it names each one:
 `tools/check-no-keys.test.sh`.
+
+## The Studio
+
+The Studio is the app's window: a room for each paired board, as the board holds it,
+read-only (CC-14). **Open CC**, the menu's first item, opens it, and so do opening the
+app again from Finder or the Dock and a launch while a board is paired: each through
+`AppStudio.show()`, the one call the onboarding will make too.
+
+- The sidebar holds the CC logo, the boards this Mac holds a key in use for (a board
+  left with only an older key stays in the menu, to unpair), each its repo over its
+  tenant, with **N waiting** when it has access requests pending or tasks In Review,
+  and the This Mac card: whether the core runs and which, that this Mac's keys only
+  read, and **Pair a board…**. The appearance control at its foot, System, Light or
+  Dark, is kept under the one defaults key the Studio writes, `appearance`, and applies
+  to every window at once.
+- A board's room shows its last read, its counts (Triage, Todo, In Progress, In Review
+  and Done), its tasks In Progress with their plan chip and grant, what waits (its
+  access requests and its tasks In Review) and its zones. A list the reader capped ends
+  with **N more in the console**. When the board cannot be read, the room keeps the last
+  good rows under one line that says why and what to do, with **Retry** or **Pair
+  again** where they help. The line stays while the core reads the board again, and
+  **Retry** shows it is working until the read ends; a board the core holds no key for
+  is not read, and its line says so, with **Pair again**. While the core is stopped, and
+  after it starts again until it says how the board's read went, the rows are marked as
+  not updating, or as stale.
+- Every row opens its page in the default browser: a task at
+  `<base>/board?board=<t>/<r>#<id>`, the board and its counts at
+  `<base>/board?board=<t>/<r>`, the requests at `<base>/requests?board=<t>/<r>`, the
+  zone map at `<base>/zones?board=<t>/<r>`, and **New task in the console** at
+  `<base>/board?board=<t>/<r>#new`. The window decides nothing: its controls only open a
+  console page, read a board again, open the pairing window or set the appearance.
+- Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
+  its boards, the This Mac card and the appearance control, then through the room's
+  rows from the top. The window opens with focus on the first board. Return opens the
+  row that has focus, ⌘R reads the board shown again, and ⌘W closes the window, leaving
+  the menu bar item and the core running. SwiftUI gives this app no File menu, and
+  makes its main menu again as the app runs, so while a window is open the window
+  controller keeps a File menu with **Close ⌘W** in it, which `smoke.sh` checks in the
+  built app as the window opens and as it closes.
+
+The Studio reads nothing itself. The board reader (`BoardViewPoller`, CC-13) asks the
+core for each board's view while the window is open; `CCStudioWindow` hears the window
+open, come forward and close, once each. `StudioLink` (CCPairing), which the app and the
+window tests both use, hands each to the reader in order, feeds the reader's views and
+the boards the core holds to the model, and asks the core to read a board for ⌘R and
+**Retry**: when the core answers that it read the board too recently, it asks again
+until the read starts, and **Retry** works until a round of the reader finds the board's
+view no longer updating, whether the read changed it or not. A board being paired is not
+said unheld until the core has been handed the boards (`boards.set`) and said which it
+holds. `CCStudioModel` holds the presenters, which make every row's
+words, VoiceOver label and link from a view, at a clock, a locale and a time zone, and
+are tested on Linux.
 
 ## Icons
 

@@ -254,16 +254,35 @@ jobs:
       - name: Turn on keyboard navigation for the UI tests
         if: ${{ !cancelled() }}
         run: defaults write -g AppleKeyboardUIMode -int 2 && defaults read -g AppleKeyboardUIMode
+      # The pictures above show no focus: keyboard navigation was off. These do, with it on:
+      # the Studio as it opens, focus on its first board, and after each Tab to its first task row.
+      - name: Draw the Studio with keyboard focus, light and dark, into screens/focus/
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          "$(swift build --package-path app --show-bin-path)/RenderScreens" --focus screens/focus
+          ls -l screens/focus
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: screens
+          path: screens/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
       # In a test process of their own: these tests open windows and bring the app forward,
       # which nothing else in the job should wait on or share a process with. They come
       # before the zip, so a build that fails them is never uploaded.
       - name: Test CCForMacUI's windows, keys and pictures
         if: ${{ !cancelled() }}
         shell: bash
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
-          # The pairing view's Tab test fails, rather than skips, if keyboard navigation is off.
-          CC_FULL_KEYBOARD_ACCESS=1 swift test --package-path app --filter CCForMacUITests 2>&1 | tee ui-tests.log
+          # The pairing view's and the Studio's Tab tests fail, rather than skip, if keyboard
+          # navigation is off. The Studio's ⌘W test checks that the real core still answers.
+          CC_FULL_KEYBOARD_ACCESS=1 CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" \
+            swift test --package-path app --filter CCForMacUITests 2>&1 | tee ui-tests.log
           # A test process can exit with status 0 before its run has ended: every run that
           # started must say it ended, and passed.
           started=$(grep -c "Test run started" ui-tests.log || true)

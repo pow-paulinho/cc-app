@@ -8,8 +8,9 @@ import SwiftUI
 /// time, with its SwiftUI view in an NSHostingView (``CCScreenWindow``), and brings it
 /// forward every time. While any of these windows is open, the app uses the regular
 /// activation policy, so it has a Dock icon, with the app icon from its bundle, an app menu
-/// and the standard Edit shortcuts. Once the last one closes, the app is an accessory again:
-/// the menu bar item and the core carry on, as they did before the window opened.
+/// and the standard Edit shortcuts, and Close, Command-W, in its main menu. Once the last
+/// one closes, the app is an accessory again: the menu bar item and the core carry on, as
+/// they did before the window opened.
 ///
 /// ```swift
 /// windows.show(CCPairingPage.screen) { CCPairingView(model: pairing) }
@@ -18,6 +19,7 @@ import SwiftUI
 public final class CCWindowController {
     private var windows: [String: NSWindow] = [:]
     private var observers: [String: any NSObjectProtocol] = [:]
+    private var closeKeeper: CFRunLoopObserver?
 
     public init() {}
 
@@ -40,6 +42,8 @@ public final class CCWindowController {
             application.setActivationPolicy(.regular)
         }
         CCMainMenu.installIfMissing(in: application)
+        CCMainMenu.addCloseIfMissing(in: application)
+        keepClose()
         window.makeKeyAndOrderFront(nil)
         Self.bringForward(application)
         return window
@@ -103,8 +107,34 @@ public final class CCWindowController {
             NotificationCenter.default.removeObserver(observer)
         }
         if windows.isEmpty {
+            stopKeepingClose()
             NSApplication.shared.setActivationPolicy(.accessory)
         }
+    }
+
+    /// Keeps Close, Command-W, in the main menu while any of these windows is open. SwiftUI
+    /// makes its main menu again as the app runs, as the app comes forward for one, and the
+    /// menu it makes has no File menu: each time the main run loop has done its work and is
+    /// about to wait, after SwiftUI's own updates, Close goes back in if it went, so it is
+    /// there for the next key and the next look at the menu bar.
+    private func keepClose() {
+        guard closeKeeper == nil else { return }
+        let keeper = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max
+        ) { _, _ in
+            MainActor.assumeIsolated {
+                CCMainMenu.addCloseIfMissing(in: NSApplication.shared)
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), keeper, .defaultMode)
+        closeKeeper = keeper
+    }
+
+    private func stopKeepingClose() {
+        guard let keeper = closeKeeper else { return }
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), keeper, .defaultMode)
+        CFRunLoopObserverInvalidate(keeper)
+        closeKeeper = nil
     }
 }
 

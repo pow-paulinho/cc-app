@@ -1,0 +1,120 @@
+import CCBoardView
+import Foundation
+
+/// What the Studio's view draws, and what its controls do: the app's ``StudioModel``, or a
+/// catalog fixture held in one state.
+@MainActor
+public protocol StudioViewModel: AnyObject {
+    /// The window's content now.
+    var screen: StudioScreen { get }
+    /// The four things the window's controls do.
+    var actions: StudioActions { get }
+    /// Shows a board's room: the window's own way between its boards, which leaves it for
+    /// nothing.
+    func select(_ board: BoardName)
+    /// Called after every change of the screen: the view's, to draw it again.
+    var onChange: (@MainActor () -> Void)? { get set }
+}
+
+/// The Studio's model: it holds what the app hands it, the Keychain's boards, the board
+/// reader's views and the core's state, and makes the screen from it with the presenters.
+/// It reads nothing itself, and every control's work goes to the app's ``StudioActions``.
+@MainActor
+public final class StudioModel: StudioViewModel {
+    public private(set) var state: StudioState {
+        didSet { if state != oldValue { onChange?() } }
+    }
+    /// The appearance chosen, which the appearance control sets.
+    public let appearance: AppearanceStore
+    public var onChange: (@MainActor () -> Void)?
+
+    private let links: StudioLinks
+    private let app: StudioActions
+    private let clock: @MainActor () -> Date
+    private let locale: Locale
+    private let timeZone: TimeZone
+
+    /// A model whose controls call `actions`, the app's. The clock, the locale and the time
+    /// zone are the Mac's unless given, as tests and the catalog give them.
+    public init(
+        links: StudioLinks, appearance: AppearanceStore, actions: StudioActions, state: StudioState = StudioState(),
+        clock: @escaping @MainActor () -> Date = { Date() }, locale: Locale = .autoupdatingCurrent,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) {
+        self.links = links
+        self.appearance = appearance
+        self.app = actions
+        self.state = state
+        self.clock = clock
+        self.locale = locale
+        self.timeZone = timeZone
+    }
+
+    /// What the presenters read the time, numbers and links by, now.
+    public var context: StudioContext {
+        StudioContext(now: clock(), locale: locale, timeZone: timeZone, links: links)
+    }
+
+    public var screen: StudioScreen {
+        StudioPresenter.screen(state, appearance: appearance.appearance, context: context)
+    }
+
+    /// The app's actions, with the appearance kept in the store before the app applies it.
+    public var actions: StudioActions {
+        let app = app
+        return StudioActions(
+            openPage: app.openPage, readAgain: app.readAgain, showPairing: app.showPairing,
+            setAppearance: { [weak self] appearance in
+                self?.appearance.appearance = appearance
+                app.setAppearance(appearance)
+                self?.onChange?()
+            })
+    }
+
+    public func select(_ board: BoardName) {
+        state.select(board)
+    }
+
+    // MARK: - What the app hands the Studio
+
+    /// The boards the Keychain holds a key for.
+    public func paired(_ boards: [BoardName]) {
+        state.pair(boards)
+    }
+
+    /// A board's view from the board reader.
+    public func received(_ view: BoardView.Snapshot) {
+        state.receive(view)
+    }
+
+    /// The core holds a board no more.
+    public func removed(_ board: String) {
+        state.remove(board)
+    }
+
+    /// The core's state, from its supervisor.
+    public func coreChanged(_ core: StudioCore) {
+        state.coreChanged(core)
+    }
+
+    /// The boards the core holds a key for, from the board reader.
+    public func coreHolds(_ boards: [String]) {
+        state.coreHolds(boards)
+    }
+
+    /// The core was handed the boards: what it answered it holds, or nil when it answered
+    /// nothing.
+    public func handedOver(_ boards: [String]?) {
+        state.handedOver(boards)
+    }
+
+    /// A person asked to read a board again, and the core is being asked.
+    public func asked(_ board: BoardName) {
+        state.ask(board)
+    }
+
+    /// The core answered the ask without a read to show for it.
+    public func answered(_ board: BoardName) {
+        state.answered(board)
+    }
+}

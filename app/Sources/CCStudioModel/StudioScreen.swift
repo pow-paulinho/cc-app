@@ -1,0 +1,171 @@
+import Foundation
+
+/// The Studio's content at one moment: every word it shows, every row and what each opens.
+/// ``StudioPresenter`` makes it from what the Studio holds; the view lays it out and decides
+/// nothing: no date, count or link is formatted there.
+public struct StudioScreen: Equatable, Sendable {
+    /// The sidebar's paired boards, in order.
+    public let boards: [BoardRow]
+    /// The room of the board shown, while a board is paired.
+    public let room: Room?
+    /// What the window shows while no board is paired.
+    public let empty: EmptyRoom?
+    public let thisMac: ThisMacCard
+    /// The appearance the control shows chosen.
+    public let appearance: Appearance
+
+    /// The sidebar's heading over the boards.
+    public static let boardsTitle = "Boards"
+    /// What VoiceOver calls the appearance control.
+    public static let appearanceTitle = "Appearance"
+}
+
+/// How a line of the room reads: the design system's semantic colours.
+public enum StudioTone: String, Sendable {
+    case info, warning, danger
+}
+
+/// A row that opens a page of the console.
+public struct LinkRow: Equatable, Sendable {
+    public let text: String
+    public let voiceOver: String
+    public let url: URL
+}
+
+/// A paired board in the sidebar: pressed, the window shows its room.
+public struct BoardRow: Equatable, Sendable, Identifiable {
+    public let board: BoardName
+    /// `tenant/repo`.
+    public let text: String
+    /// 'N waiting': pending access requests and tasks In Review. Nil at 0.
+    public let waiting: String?
+    public let voiceOver: String
+    public let isSelected: Bool
+
+    public var id: BoardName { board }
+}
+
+/// A board's room: what the board holds, as the core last read it.
+public struct Room: Equatable, Sendable {
+    public let board: BoardName
+    /// `tenant/repo`.
+    public let title: String
+    /// 'Updated 12 s ago', 'Updating…' or 'Not read yet'.
+    public let lastRead: String
+    /// New task in the console, which opens the board's intake.
+    public let newTask: LinkRow
+    /// One line at the top of the room, when the board or the core is not as it should be.
+    public let notice: Notice?
+    /// What the room says while nothing has been read of the board yet.
+    public let loading: RoomLoading?
+    public let counts: CountsRow?
+    public let inProgress: TaskList?
+    public let waiting: WaitingList?
+    /// '4 zones · Zone map', or 'No zones agreed yet'.
+    public let zones: LinkRow?
+}
+
+/// A room with nothing read yet: what it waits for, and whether a read is under way.
+public struct RoomLoading: Equatable, Sendable {
+    public let text: String
+    /// A read is under way: the room shows it is working.
+    public let isBusy: Bool
+}
+
+/// A line at the top of a room, with at most one button.
+public struct Notice: Equatable, Sendable {
+    public let tone: StudioTone
+    public let text: String
+    public let button: NoticeButton?
+}
+
+/// A notice's button: Retry, or Pair again.
+public struct NoticeButton: Equatable, Sendable {
+    public let label: String
+    public let action: StudioAction
+    /// The read it asks for is under way, or asked for and not yet begun: the button shows
+    /// it is working, and pressing it again asks for nothing more.
+    public let isBusy: Bool
+
+    public init(label: String, action: StudioAction, isBusy: Bool = false) {
+        self.label = label
+        self.action = action
+        self.isBusy = isBusy
+    }
+}
+
+/// The counts of a board's tasks, which open the board.
+public struct CountsRow: Equatable, Sendable {
+    public struct Count: Equatable, Sendable, Identifiable {
+        public let label: String
+        public let value: String
+        public var id: String { label }
+    }
+
+    /// Triage, Todo, In Progress, In Review and Done, in that order.
+    public let counts: [Count]
+    public let voiceOver: String
+    public let url: URL
+}
+
+/// A task: pressed, it opens in the console.
+public struct TaskRow: Equatable, Sendable, Identifiable {
+    /// The task's id, such as CC-14.
+    public let id: String
+    public let title: String
+    /// The plan chip, such as 'P-1 #10'.
+    public let plan: String?
+    /// Its grant, for a task In Progress; when it was updated, for one In Review.
+    public let detail: String
+    /// The detail's colour, when it needs one: an expired grant.
+    public let detailTone: StudioTone?
+    public let voiceOver: String
+    public let url: URL
+}
+
+/// The tasks In Progress.
+public struct TaskList: Equatable, Sendable {
+    public let title: String
+    /// How many, as the counts have it.
+    public let count: String
+    public let rows: [TaskRow]
+    /// 'N more in the console', when the view left some out.
+    public let more: LinkRow?
+    /// What the list says when it is empty.
+    public let empty: String?
+}
+
+/// What waits on the board: its pending access requests, and its tasks In Review.
+public struct WaitingList: Equatable, Sendable {
+    public let title: String
+    /// How many: requests and tasks In Review together.
+    public let count: String
+    /// '2 access requests · Decide in the console', when there are any.
+    public let requests: LinkRow?
+    public let review: [TaskRow]
+    /// 'N more in the console', when the view left some tasks In Review out.
+    public let more: LinkRow?
+    /// What the list says when nothing waits.
+    public let empty: String?
+}
+
+/// The sidebar's card about this Mac.
+public struct ThisMacCard: Equatable, Sendable {
+    public let title: String
+    /// 'Core running · cc-core <version>', 'Starting the core…' or 'The core stopped'.
+    public let core: String
+    /// The core line's colour, when it needs one: a core that stopped.
+    public let coreTone: StudioTone?
+    /// 'This Mac's keys only read. You decide in the console.'
+    public let note: String
+    /// Pair a board…, which opens the pairing window.
+    public let pair: String
+}
+
+/// The room's place while no board is paired: what will be here, and how to start.
+public struct EmptyRoom: Equatable, Sendable {
+    public let title: String
+    public let text: String
+    /// Pair a board…, which opens the pairing window.
+    public let button: String
+}

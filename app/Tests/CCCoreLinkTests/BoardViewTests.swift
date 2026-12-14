@@ -254,7 +254,9 @@ final class ScriptedCore: CoreCalling, @unchecked Sendable {
             return #"{"visible":\#(said.visible)}"#
         case BoardsStatus.name:
             taken.append(method)
-            let rows = boards.map { #"{"board":"\#($0)","base":"https://dash.commitcycle.com","status":"\#(status)"}"# }
+            // A board's state has no updating, which only its view says while a read runs.
+            let state = status == "updating" ? "ok" : status
+            let rows = boards.map { #"{"board":"\#($0)","base":"https://dash.commitcycle.com","status":"\#(state)"}"# }
             return #"{"boards":[\#(rows.joined(separator: ","))]}"#
         default:
             let said = try? JSONDecoder().decode(BoardView.Params.self, from: params)
@@ -319,6 +321,55 @@ final class ChangeLog: @unchecked Sendable {
     }
 }
 
+/// Whether something has happened yet.
+final class Ended: @unchecked Sendable {
+    private let lock = NSLock()
+    private var marked = false
+
+    func mark() {
+        lock.withLock { marked = true }
+    }
+
+    var isMarked: Bool {
+        lock.withLock { marked }
+    }
+}
+
+/// Every list of the boards the core holds that a poller published, in order.
+final class HoldingsLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lists: [[String]] = []
+
+    init(_ poller: BoardViewPoller) {
+        Task {
+            for await boards in poller.holdings {
+                append(boards)
+            }
+        }
+    }
+
+    private func append(_ boards: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        lists.append(boards)
+    }
+
+    var all: [[String]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return lists
+    }
+
+    /// Waits until the lists published so far satisfy `done`.
+    func waitUntil(within limit: Duration, _ done: ([[String]]) -> Bool) async throws {
+        let deadline = ContinuousClock.now + limit
+        while !done(all) {
+            try #require(ContinuousClock.now < deadline, "never got there: \(all)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+}
+
 extension BoardView.Snapshot {
     /// Read, with the grant of every task In Progress read too.
     var isRead: Bool {
@@ -366,7 +417,13 @@ extension BoardView.Snapshot {
         let log = ChangeLog(poller)
         await poller.windowOpened()
         try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
-        // Rounds go on, each naming the revision held, and publish nothing.
+        // Rounds go on, each naming the revision held, and publish nothing. Three more rounds,
+        // however long a loaded runner takes to run them, then time for a view to arrive.
+        let rounds = ContinuousClock.now + .seconds(5)
+        while core.revisionsAsked.count <= 3 {
+            try #require(ContinuousClock.now < rounds, "the rounds stopped: \(core.revisionsAsked)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
         try await Task.sleep(for: .milliseconds(200))
         #expect(log.views.map(\.revision) == ["0000000000000001"])
         #expect(core.revisionsAsked.dropFirst().allSatisfy { $0 == "0000000000000001" })
@@ -434,6 +491,50 @@ extension BoardView.Snapshot {
         #expect(log.views.map(\.view.board) == ["pow/cc-app", "pow/other", "pow/cc-app"])
         #expect(log.all.count == 4)
         #expect(log.all.last == .removed(board: "pow/other"))
+    }
+
+    @Test func eachRoundPublishesTheBoardsTheCoreHolds() async throws {
+        let core = ScriptedCore(boards: ["pow/cc-app", "pow/other"])
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
+        let holdings = HoldingsLog(poller)
+        await poller.windowOpened()
+        try await holdings.waitUntil(within: .seconds(5)) { $0.count >= 2 }
+        #expect(holdings.all.allSatisfy { $0 == ["pow/cc-app", "pow/other"] })
+        // The core holds one board no more: the next round says so, and the rounds after it too.
+        core.removeBoard("pow/other")
+        try await holdings.waitUntil(within: .seconds(5)) { $0.suffix(2) == [["pow/cc-app"], ["pow/cc-app"]] }
+        await poller.windowClosed()
+    }
+
+    @Test func aReadIsSaidOverOnceARoundFindsItsViewNotUpdatingChangedOrNot() async throws {
+        let core = ScriptedCore()
+        let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
+        let log = ChangeLog(poller)
+        await poller.windowOpened()
+        try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
+
+        // A read under way: the wait goes on through every round that finds it updating.
+        core.set(revision: "0000000000000002", status: "updating")
+        try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
+        let ended = Ended()
+        let wait = Task { await poller.readEnded("pow/cc-app"); ended.mark() }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!ended.isMarked)
+        // It ends as the last one did: the view, and its revision, are those before it.
+        core.set(revision: "0000000000000001", status: "ok")
+        await wait.value
+        #expect(log.views.map(\.revision) == ["0000000000000001", "0000000000000002", "0000000000000001"])
+
+        // A read over before any round saw it under way: nothing is published, and the next
+        // round says it is over all the same.
+        await poller.readEnded("pow/cc-app")
+        #expect(log.views.count == 3)
+        // A board the core no longer holds has no read to wait for.
+        core.removeBoard()
+        await poller.readEnded("pow/cc-app")
+        await poller.windowClosed()
+        // While no window is open, at once.
+        await poller.readEnded("pow/cc-app")
     }
 
     @Test func theCoreTakesTheWindowsEventsInTheOrderTheyCame() async throws {

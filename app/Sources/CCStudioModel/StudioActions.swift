@@ -1,0 +1,103 @@
+import Foundation
+
+/// Everything the Studio's controls do, and nothing else: open a page of the console, read
+/// a board again, open the pairing window, and set the appearance. The Studio's views get
+/// one of these from their model, and every control calls one of its four members: the
+/// window decides nothing on the board, and every decision is the console's.
+public struct StudioActions: Sendable {
+    /// Opens a page of the console in the default browser.
+    public var openPage: @MainActor @Sendable (URL) -> Void
+    /// Asks the core to read a board now, as ⌘R and Retry do.
+    public var readAgain: @MainActor @Sendable (BoardName) -> Void
+    /// Opens the pairing window, as Pair a board… and Pair again do.
+    public var showPairing: @MainActor @Sendable () -> Void
+    /// Sets the app's appearance, in every window at once.
+    public var setAppearance: @MainActor @Sendable (Appearance) -> Void
+
+    public init(
+        openPage: @escaping @MainActor @Sendable (URL) -> Void,
+        readAgain: @escaping @MainActor @Sendable (BoardName) -> Void,
+        showPairing: @escaping @MainActor @Sendable () -> Void,
+        setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void
+    ) {
+        self.openPage = openPage
+        self.readAgain = readAgain
+        self.showPairing = showPairing
+        self.setAppearance = setAppearance
+    }
+
+    /// Actions that do nothing: the catalog's, whose buttons go nowhere.
+    public static let none = StudioActions(openPage: { _ in }, readAgain: { _ in }, showPairing: {}, setAppearance: { _ in })
+
+    /// Does what a control of the screen does.
+    @MainActor public func perform(_ action: StudioAction) {
+        switch action {
+        case .openPage(let url): openPage(url)
+        case .readAgain(let board): readAgain(board)
+        case .showPairing: showPairing()
+        case .setAppearance(let appearance): setAppearance(appearance)
+        }
+    }
+}
+
+/// What one control of the Studio does: one of the four members of ``StudioActions``.
+public enum StudioAction: Equatable, Sendable {
+    case openPage(URL)
+    case readAgain(BoardName)
+    case showPairing
+    case setAppearance(Appearance)
+}
+
+/// How the app looks: as the Mac does, or always light, or always dark.
+public enum Appearance: String, CaseIterable, Sendable {
+    case system, light, dark
+
+    /// Its name in the appearance control.
+    public var label: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+}
+
+/// The app's defaults: the only keys it writes. AppKit writes some of its own.
+public enum AppDefaults {
+    /// The appearance a person chose: `system`, `light` or `dark`.
+    public static let appearance = "appearance"
+    /// Whether the onboarding has run to its end (CC-15).
+    public static let onboardingFinished = "onboardingFinished"
+    /// Every key the app owns.
+    public static let owned: Set<String> = [appearance, onboardingFinished]
+}
+
+/// The appearance a person chose, kept in the app's defaults under one key, `appearance`.
+/// The Studio's appearance control sets it; the onboarding and the menu will too. It holds
+/// a choice and nothing else: the app applies it to its windows.
+@MainActor
+public final class AppearanceStore {
+    private let defaults: UserDefaults?
+    private var held: Appearance
+
+    /// A store in `defaults`: the app's, `.standard`.
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+        held = defaults.string(forKey: AppDefaults.appearance).flatMap(Appearance.init(rawValue:)) ?? .system
+    }
+
+    /// A store that keeps its choice in memory only: the catalog's fixtures, which write nothing.
+    public init(holding appearance: Appearance) {
+        defaults = nil
+        held = appearance
+    }
+
+    /// The choice: System until a person picks another.
+    public var appearance: Appearance {
+        get { held }
+        set {
+            held = newValue
+            defaults?.set(newValue.rawValue, forKey: AppDefaults.appearance)
+        }
+    }
+}

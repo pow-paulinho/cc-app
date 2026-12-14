@@ -1,0 +1,378 @@
+import CCBoardView
+import Foundation
+
+/// What the presenters read the time, the numbers and the links by: the clock's reading, a
+/// locale and a time zone, pinned in tests and the catalog, and the console's links.
+public struct StudioContext: Sendable {
+    public var now: Date
+    public var locale: Locale
+    public var timeZone: TimeZone
+    public var links: StudioLinks
+
+    public init(now: Date, locale: Locale, timeZone: TimeZone, links: StudioLinks) {
+        self.now = now
+        self.locale = locale
+        self.timeZone = timeZone
+        self.links = links
+    }
+}
+
+/// The Studio's words, one presenter per row kind. Each takes a board's view and the
+/// context, and returns the row's text, what VoiceOver reads, and the page it opens.
+public enum StudioPresenter {
+    // MARK: - The window
+
+    /// The whole window: the sidebar's boards, This Mac, the appearance, and the room of the
+    /// board shown, or what the window says while no board is paired.
+    public static func screen(_ state: StudioState, appearance: Appearance, context: StudioContext) -> StudioScreen {
+        let shown = state.shown
+        let boards = state.boards.map { board in
+            boardRow(board, view: state.views[board]?.view, isSelected: board == shown, context: context)
+        }
+        let shownRoom = shown.map { board in
+            Self.room(
+                board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
+                context: context)
+        }
+        return StudioScreen(
+            boards: boards, room: shownRoom, empty: shown == nil ? emptyRoom : nil, thisMac: thisMac(state.core),
+            appearance: appearance)
+    }
+
+    /// The window while no board is paired.
+    public static let emptyRoom = EmptyRoom(
+        title: "No board is paired with this Mac",
+        text: "Pair a board to see its tasks here: what is In Progress with its grant, and what waits on the board.",
+        button: pairBoard)
+
+    static let pairBoard = "Pair a board…"
+
+    // MARK: - The sidebar
+
+    /// A paired board: 'tenant/repo', with 'N waiting' unless nothing waits. VoiceOver reads
+    /// '<tenant>/<repo>, N waiting, M working'.
+    public static func boardRow(_ board: BoardName, view: BoardView.Snapshot?, isSelected: Bool, context: StudioContext)
+        -> BoardRow
+    {
+        let name = board.description
+        guard let view, let waits = Self.waiting(in: view) else {
+            return BoardRow(board: board, text: name, waiting: nil, voiceOver: "\(name), not read yet", isSelected: isSelected)
+        }
+        let working = view.counts?.inProgress ?? view.inProgress?.total ?? 0
+        let waitingText = "\(number(waits, context)) waiting"
+        return BoardRow(
+            board: board, text: name, waiting: waits > 0 ? waitingText : nil,
+            voiceOver: "\(name), \(waitingText), \(number(working, context)) working", isSelected: isSelected)
+    }
+
+    /// What waits on a board: its pending access requests and its tasks In Review. Nil until
+    /// the board has been read.
+    static func waiting(in view: BoardView.Snapshot) -> Int? {
+        guard view.counts != nil || view.requests != nil || view.inReview != nil else { return nil }
+        let requests = view.requests?.total ?? 0
+        let review = view.counts?.inReview ?? view.inReview?.total ?? 0
+        return requests + review
+    }
+
+    /// The This Mac card.
+    public static func thisMac(_ core: StudioCore) -> ThisMacCard {
+        let status: String
+        var tone: StudioTone?
+        switch core {
+        case .running(let version):
+            status = "Core running · cc-core \(version)"
+        case .starting:
+            status = "Starting the core…"
+        case .stopped:
+            status = "The core stopped"
+            tone = .warning
+        }
+        return ThisMacCard(
+            title: "This Mac", core: status, coreTone: tone,
+            note: "This Mac's keys only read. You decide in the console.", pair: pairBoard)
+    }
+
+    // MARK: - A room
+
+    /// A board's room, from its last view. `unheld`: the core holds no key for the board, so
+    /// nothing reads it. `asked`: a person asked to read it again, and the core has not
+    /// answered with a read yet.
+    public static func room(
+        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
+        context: StudioContext
+    ) -> Room {
+        let view = held?.view
+        var loading: RoomLoading?
+        if view?.lastOkAt == nil {
+            let reading = core.isRunning && !unheld && [nil, .unchecked, .updating, .ok].contains(view?.status)
+            loading = RoomLoading(
+                text: reading ? "Reading \(board) for the first time…" : "Nothing has been read from \(board) yet.",
+                isBusy: reading)
+        }
+        return Room(
+            board: board, title: board.description, lastRead: lastRead(view, core: core, unheld: unheld, context: context),
+            newTask: newTask(board, context: context),
+            notice: notice(board, held: held, core: core, unheld: unheld, asked: asked, context: context), loading: loading,
+            counts: view.flatMap { counts($0, context: context) },
+            inProgress: view.flatMap { inProgress($0, context: context) },
+            waiting: view.flatMap { waiting($0, context: context) },
+            zones: view.flatMap { zones($0, context: context) })
+    }
+
+    /// The room's last read: 'Updating…' while a read is under way, the first one included,
+    /// else 'Updated 12 s ago' from the last read that worked, or 'Not read yet' when nothing
+    /// reads the board: the core is not running or holds no key for it (`unheld`), or the
+    /// board said why it cannot be read.
+    public static func lastRead(_ view: BoardView.Snapshot?, core: StudioCore, unheld: Bool = false, context: StudioContext)
+        -> String
+    {
+        if view?.status == .updating, core.isRunning { return "Updating…" }
+        guard let read = view?.lastOkAt.flatMap(PairingPresenter.date) else {
+            return core.isRunning && !unheld && [nil, .unchecked, .ok].contains(view?.status) ? "Updating…" : "Not read yet"
+        }
+        return "Updated \(ago(read, context: context))"
+    }
+
+    /// New task in the console: the board's intake.
+    public static func newTask(_ board: BoardName, context: StudioContext) -> LinkRow {
+        LinkRow(text: "New task in the console", voiceOver: "New task in the console", url: context.links.newTask(on: board))
+    }
+
+    /// The counts of Triage, Todo, In Progress, In Review and Done, which open the board.
+    /// Canceled is not shown.
+    public static func counts(_ view: BoardView.Snapshot, context: StudioContext) -> CountsRow? {
+        guard let counts = view.counts, let board = BoardName(view.board) else { return nil }
+        let values = [
+            ("Triage", counts.triage), ("Todo", counts.todo), ("In Progress", counts.inProgress),
+            ("In Review", counts.inReview), ("Done", counts.done),
+        ]
+        let shown = values.map { CountsRow.Count(label: $0.0, value: number($0.1, context)) }
+        let spoken = shown.map { "\($0.label) \($0.value)" }.joined(separator: ", ")
+        return CountsRow(counts: shown, voiceOver: "\(spoken). The board in the console", url: context.links.board(board))
+    }
+
+    /// The tasks In Progress, each with its plan chip and its grant, and 'N more in the
+    /// console' when the view left some out.
+    public static func inProgress(_ view: BoardView.Snapshot, context: StudioContext) -> TaskList? {
+        guard let list = view.inProgress, let board = BoardName(view.board) else { return nil }
+        let count = view.counts?.inProgress ?? list.total
+        return TaskList(
+            title: "In Progress", count: number(count, context),
+            rows: list.rows.map { taskRow($0, board: board, context: context) },
+            more: more(list.leftOut, of: "In Progress", board: board, context: context),
+            empty: list.rows.isEmpty ? "No task is In Progress." : nil)
+    }
+
+    /// A task In Progress. VoiceOver reads '<id>, <title>, In Progress, <grant>'.
+    public static func taskRow(_ task: BoardView.InProgressTask, board: BoardName, context: StudioContext) -> TaskRow {
+        let held = Self.grant(task.grant, now: context.now)
+        return TaskRow(
+            id: task.id, title: task.title, plan: planChip(task), detail: held.text, detailTone: held.tone,
+            voiceOver: "\(task.id), \(task.title), In Progress, \(held.text)", url: context.links.task(task.id, on: board))
+    }
+
+    /// The task's plan item, as the console shows it: 'P-1 #10'.
+    public static func planChip(_ task: BoardView.InProgressTask) -> String? {
+        guard let plan = task.planId, !plan.isEmpty else { return nil }
+        guard let item = task.planItem, !item.isEmpty else { return plan }
+        return "\(plan) #\(item)"
+    }
+
+    /// What waits on the board: its pending access requests, as one row, and its tasks In
+    /// Review, with 'N more in the console' when the view left some out.
+    public static func waiting(_ view: BoardView.Snapshot, context: StudioContext) -> WaitingList? {
+        guard let total = waiting(in: view), let board = BoardName(view.board) else { return nil }
+        let review = view.inReview
+        let requests = requestsRow(view, context: context)
+        let rows = (review?.rows ?? []).map { reviewRow($0, board: board, context: context) }
+        return WaitingList(
+            title: "Waiting", count: number(total, context), requests: requests, review: rows,
+            more: more(review?.leftOut ?? 0, of: "In Review", board: board, context: context),
+            empty: requests == nil && rows.isEmpty ? "Nothing waits on the board: no access requests, and no task In Review." : nil)
+    }
+
+    /// The pending access requests, as one row: '2 access requests · Decide in the console'.
+    /// Nil while there are none.
+    public static func requestsRow(_ view: BoardView.Snapshot, context: StudioContext) -> LinkRow? {
+        guard let requests = view.requests, requests.total > 0, let board = BoardName(view.board) else { return nil }
+        let count = "\(number(requests.total, context)) access \(requests.total == 1 ? "request" : "requests")"
+        return LinkRow(
+            text: "\(count) · Decide in the console", voiceOver: "\(count). Decide in the console",
+            url: context.links.requests(board))
+    }
+
+    /// A task In Review, with when it was last updated. VoiceOver reads '<id>, <title>, In
+    /// Review, Updated 2 h ago', as the row shows it.
+    public static func reviewRow(_ task: BoardView.ReviewTask, board: BoardName, context: StudioContext) -> TaskRow {
+        let updated = task.updatedAt.flatMap(PairingPresenter.date).map { "Updated \(ago($0, context: context))" }
+        return TaskRow(
+            id: task.id, title: task.title, plan: nil, detail: updated ?? "In Review", detailTone: nil,
+            voiceOver: [task.id, task.title, "In Review", updated].compactMap { $0 }.joined(separator: ", "),
+            url: context.links.task(task.id, on: board))
+    }
+
+    /// The zones, in one line: '4 zones · Zone map', or 'No zones agreed yet'. Both open the
+    /// zone map.
+    public static func zones(_ view: BoardView.Snapshot, context: StudioContext) -> LinkRow? {
+        guard let zones = view.zones, let board = BoardName(view.board) else { return nil }
+        let url = context.links.zones(board)
+        guard zones.total > 0 else {
+            return LinkRow(text: "No zones agreed yet", voiceOver: "No zones agreed yet. Zone map, in the console", url: url)
+        }
+        let count = "\(number(zones.total, context)) \(zones.total == 1 ? "zone" : "zones")"
+        return LinkRow(text: "\(count) · Zone map", voiceOver: "\(count). Zone map, in the console", url: url)
+    }
+
+    /// The row a capped list ends with: 'N more in the console', which opens the board.
+    public static func more(_ leftOut: Int, of state: String, board: BoardName, context: StudioContext) -> LinkRow? {
+        guard leftOut > 0 else { return nil }
+        let count = number(leftOut, context)
+        return LinkRow(
+            text: "\(count) more in the console", voiceOver: "\(count) more \(state), in the console",
+            url: context.links.board(board))
+    }
+
+    // MARK: - The line at the top of a room
+
+    /// The room's one line, with at most one button: the core not running or started again,
+    /// the core holding no key for the board (`unheld`), or the board's status when it is not
+    /// read as it should be. A status says what happened (the core's own sentence when it
+    /// sent one), that the rows are the last good read, and what to do now. Retry shows it is
+    /// working while the board is read again, or asked to be (`asked`).
+    public static func notice(
+        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
+        context: StudioContext
+    ) -> Notice? {
+        let view = held?.view
+        let read = view?.lastOkAt.flatMap(PairingPresenter.date)
+        let fromLastRead = read.map { "These rows are from the last read, \(ago($0, context: context))." }
+        switch core {
+        case .stopped:
+            let restart = "Quit CC and open it again to start the core."
+            guard let fromLastRead else {
+                return Notice(tone: .warning, text: "The core stopped before it read \(board). \(restart)", button: nil)
+            }
+            return Notice(tone: .warning, text: "Not updating while the core is stopped. \(fromLastRead) \(restart)", button: nil)
+        case .starting:
+            guard let fromLastRead else { return nil }
+            return Notice(tone: .warning, text: "Not updating while the core starts again. \(fromLastRead)", button: nil)
+        case .running:
+            break
+        }
+        if unheld {
+            return Notice(
+                tone: .warning, text: "CC's core has no key it can use for \(board), so nothing reads it. Pair it again to read it.",
+                button: NoticeButton(label: "Pair again", action: .showPairing))
+        }
+        if held?.isStale == true, let read {
+            return Notice(
+                tone: .info,
+                text: "From before the core started again: these rows are from the last read, \(ago(read, context: context)), and update at the board's next read.",
+                button: nil)
+        }
+        guard let view else { return nil }
+        let message = view.message.map(PairingPresenter.sentence).flatMap { $0.isEmpty ? nil : $0 }
+        let last = read.map { "Showing the last good read, from \(ago($0, context: context))." } ?? "Nothing has been read from it yet."
+        switch view.status {
+        case .unchecked, .ok, .updating:
+            return nil
+        case .unreachable:
+            return Notice(
+                tone: .warning, text: "\(message ?? "\(board) did not answer.") \(last)",
+                button: NoticeButton(label: "Retry", action: .readAgain(board), isBusy: held?.isReading == true || asked))
+        case .notPaired:
+            return Notice(
+                tone: .danger, text: "This Mac's key no longer works on \(board): the board stopped accepting it. Pair it again to read it.",
+                button: NoticeButton(label: "Pair again", action: .showPairing))
+        case .paused:
+            let when = view.until.flatMap(PairingPresenter.date).flatMap { until in
+                until > context.now ? "at \(clockTime(until, context: context))" : nil
+            }
+            return Notice(
+                tone: .info, text: "\(board) asked this Mac to slow down. CC reads it again \(when ?? "shortly").", button: nil)
+        case .wrongBoard:
+            return Notice(
+                tone: .danger,
+                text: "\(message ?? "\(board) is not a board at this address.") \(last) If the board was renamed, pair it again under its new name.",
+                button: nil)
+        case .tooOld:
+            return Notice(
+                tone: .warning,
+                text: "\(message ?? "\(board) no longer speaks this app's protocol.") \(last) Install a newer CC to read it again.",
+                button: nil)
+        case .outsidePerimeter:
+            return Notice(
+                tone: .warning,
+                text: "\(message ?? "Something stands between this Mac and \(board), such as a sign-in page.") \(last) CC keeps trying.",
+                button: nil)
+        case .rejected:
+            return Notice(tone: .danger, text: "\(message ?? "\(board) refused this Mac's read.") \(last) CC keeps trying.", button: nil)
+        }
+    }
+
+    // MARK: - Times and numbers
+
+    /// A grant's words, from the earliest of its expiry and its zones' against the clock:
+    /// 'Grant expired' at or past it, then 'Grant · under a minute left', 'Grant · 12m
+    /// left', 'Grant · 3h 12m left' and, from a day, 'Grant · 26h left'. Never 0 or a
+    /// negative time.
+    public static func grant(_ grant: BoardView.Grant, now: Date) -> (text: String, tone: StudioTone?) {
+        switch grant {
+        case .unread:
+            return ("Grant not read yet", nil)
+        case .noGrant:
+            return ("No grant", nil)
+        case .granted(let expires, let zones):
+            let ends = ([expires] + zones.rows.map(\.expires)).compactMap { $0.flatMap(PairingPresenter.date) }
+            guard let end = ends.min() else { return ("Grant · no expiry", nil) }
+            let seconds = end.timeIntervalSince(now)
+            if seconds <= 0 { return ("Grant expired", .warning) }
+            if seconds < 60 { return ("Grant · under a minute left", nil) }
+            let minutes = Int(seconds / 60)
+            if minutes < 60 { return ("Grant · \(minutes)m left", nil) }
+            let hours = minutes / 60
+            if hours < 24 {
+                let rest = minutes % 60
+                return (rest == 0 ? "Grant · \(hours)h left" : "Grant · \(hours)h \(rest)m left", nil)
+            }
+            return ("Grant · \(hours)h left", nil)
+        }
+    }
+
+    /// How long ago something happened: '12 s ago' under a minute, '4 min ago' under an
+    /// hour, '3 h ago' under 48 hours and '2 days ago' from there, as the design system's
+    /// relativeTime words it. Each unit is counted whole, never rounded up: 3 h 59 min is
+    /// '3 h ago'. Never under a second. A no-break space keeps the number on the line of its
+    /// unit.
+    public static func ago(_ date: Date, context: StudioContext) -> String {
+        let seconds = max(1, Int(context.now.timeIntervalSince(date)))
+        if seconds < 60 { return "\(seconds)\(noBreak)s ago" }
+        let minutes = seconds / 60
+        if minutes < 60 { return "\(minutes)\(noBreak)min ago" }
+        let hours = minutes / 60
+        if hours < 48 { return "\(number(hours, context))\(noBreak)h ago" }
+        return "\(number(hours / 24, context))\(noBreak)days ago"
+    }
+
+    /// The space between a number and its unit, which a line never breaks at.
+    public static let noBreak = "\u{00A0}"
+
+    /// A time of day in the context's locale and time zone, with the day when it is not
+    /// within the next day.
+    static func clockTime(_ date: Date, context: StudioContext) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = context.locale
+        formatter.timeZone = context.timeZone
+        formatter.dateStyle = date.timeIntervalSince(context.now) < 24 * 60 * 60 ? .none : .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    /// A count in the context's locale: 1,470 in English.
+    static func number(_ value: Int, _ context: StudioContext) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = context.locale
+        formatter.numberStyle = .decimal
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
+    }
+}

@@ -1,0 +1,168 @@
+import AppKit
+import CCStudioModel
+import SwiftUI
+
+/// The Studio's window, opened through the window controller, and the window's own events,
+/// heard here and only here, once each: it opened, it came forward after being behind,
+/// and it closed. The app hands them on to the board reader, which reads boards only while
+/// the window shows them, one at a time and in the order they came. The window's keys are
+/// here too: ⌘R reads the board shown again, and Return presses the control that has focus,
+/// as Space does, so that a row opens its page.
+///
+/// ``show()`` is every way in: Open CC, a reopen from Finder or the Dock, a launch with a
+/// board paired, and the end of the onboarding.
+@MainActor
+public final class CCStudioWindow {
+    /// What the app does as the window opens, comes forward and closes. Each runs once the
+    /// one before it has finished.
+    public typealias Events = StudioWindowEvents
+
+    public let model: any StudioViewModel
+    private let windows: CCWindowController
+    private let events: Events
+    private var observers: [any NSObjectProtocol] = []
+    private var monitor: Any?
+    /// The window went behind another window, or the app behind another app.
+    private var isBehind = false
+    /// The last event handed to the app, which the next waits for.
+    private var delivered: Task<Void, Never>?
+
+    public init(model: any StudioViewModel, windows: CCWindowController, events: Events) {
+        self.model = model
+        self.windows = windows
+        self.events = events
+    }
+
+    /// The window, while it is open.
+    public var window: NSWindow? {
+        windows.window(for: CCStudioPage.screen)
+    }
+
+    /// Opens the window, or brings it forward if it is open.
+    @discardableResult
+    public func show() -> NSWindow {
+        let isNew = window == nil
+        let model = model
+        let shown = windows.show(CCStudioPage.screen) { CCStudioView(model: model) }
+        if isNew {
+            hear(shown)
+            deliver(events.opened)
+        }
+        return shown
+    }
+
+    /// Closes the window, if it is open.
+    public func close() {
+        window?.close()
+    }
+
+    /// Waits until the app has handled every event of the window so far.
+    public func eventsHandled() async {
+        await delivered?.value
+    }
+
+    private func deliver(_ event: @escaping @MainActor @Sendable () async -> Void) {
+        let previous = delivered
+        delivered = Task { @MainActor in
+            await previous?.value
+            await event()
+        }
+    }
+
+    private func hear(_ window: NSWindow) {
+        let center = NotificationCenter.default
+        // Posted on the main thread. No queue, so each runs before the call that posted it returns.
+        observers = [
+            center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.isBehind = true }
+            },
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.becameKey() }
+            },
+            center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.closed() }
+            },
+        ]
+        // AppKit calls a local monitor on the main thread, as it hands each event on.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            let key = KeyEvent(event)
+            return MainActor.assumeIsolated {
+                guard let self, let event = key.event, let window = self.window, event.window === window else { return key }
+                return KeyEvent(self.key(event))
+            }.event
+        }
+    }
+
+    private func becameKey() {
+        guard isBehind else { return }
+        isBehind = false
+        deliver(events.cameForward)
+    }
+
+    private func closed() {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        observers = []
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+        isBehind = false
+        deliver(events.closed)
+    }
+
+    /// ⌘R reads the board shown again. Return and Enter press the control that has focus, as
+    /// Space does. ⌘W finds Close in the main menu, which closes the window. Every other key
+    /// goes on as it came.
+    private func key(_ event: NSEvent) -> NSEvent? {
+        // Caps Lock changes no shortcut: ⌘R and Return work with it on.
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        let letter = event.charactersIgnoringModifiers?.lowercased()
+        if modifiers == .command, letter == "r" {
+            if event.type == .keyDown, let board = model.screen.room?.board {
+                model.actions.readAgain(board)
+            }
+            return nil
+        }
+        if modifiers == .command, letter == "w" {
+            CCMainMenu.addCloseIfMissing(in: NSApplication.shared)
+            return event
+        }
+        let isReturn = event.keyCode == Self.returnKey || event.keyCode == Self.enterKey
+        guard isReturn, modifiers.subtracting([.numericPad, .function]).isEmpty else { return event }
+        return NSEvent.keyEvent(
+            with: event.type, location: event.locationInWindow, modifierFlags: [], timestamp: event.timestamp,
+            windowNumber: event.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+            isARepeat: event.isARepeat, keyCode: Self.spaceKey) ?? event
+    }
+
+    static let returnKey: UInt16 = 36
+    static let enterKey: UInt16 = 76
+    static let spaceKey: UInt16 = 49
+}
+
+/// A key event on its way through the window's monitor, which AppKit runs on the main thread.
+private struct KeyEvent: @unchecked Sendable {
+    let event: NSEvent?
+
+    init(_ event: NSEvent?) {
+        self.event = event
+    }
+}
+
+extension Appearance {
+    /// The appearance AppKit draws in: the Mac's for System, else Aqua or Dark Aqua.
+    public var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    /// Draws every window of the app in this appearance, at once.
+    @MainActor public func apply(to application: NSApplication) {
+        application.appearance = nsAppearance
+    }
+}
