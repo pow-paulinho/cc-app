@@ -345,6 +345,31 @@ extension OnboardingTests {
         #expect(heard.list == ["window"])
         #expect(views.count == 0)
     }
+
+    /// The menu's pairing window and the onboarding's pair step, both open, each see the
+    /// flow's announcement change, as a view does; a person hears it once, and hears it
+    /// again when a later change says it again.
+    @Test func twoViewsOfTheFlowSayEachAnnouncementOnce() throws {
+        let ccApp = BoardName(tenant: "pow", repo: "cc-app")!
+        let flow = FixedPairing()
+        let views = PairingViews(flow)
+        let heard = Heard()
+        let post: @MainActor (String, Bool) -> Void = { text, _ in heard.list.append(text) }
+        let menu = views.view()
+        let onboarding = views.view(leavingOut: [.close])
+        for view in [menu, onboarding] {
+            view.onChange = { [unowned view] in
+                view.announce(view.screen.announcement, asAlert: view.screen.announcesAFailure, through: post)
+            }
+        }
+        let storing = "Storing the key from pow/cc-app in this Mac's Keychain."
+        flow.phase = .storing(ccApp, typed: ccApp)
+        #expect(heard.list == [storing])
+        flow.phase = .failed(ccApp, message: "No.")
+        let failure = try #require(flow.screen.announcement)
+        flow.phase = .storing(ccApp, typed: ccApp)
+        #expect(heard.list == [storing, failure, storing])
+    }
 }
 
 /// A pairing view's model in a phase the test sets, which records every press.

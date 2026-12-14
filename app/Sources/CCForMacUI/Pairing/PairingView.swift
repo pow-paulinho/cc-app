@@ -27,8 +27,12 @@ public struct CCPairingView: View {
     }
 
     public var body: some View {
-        CCPairingContent(screen: observer.model.screen, boardText: $observer.boardText) { operation in
-            observer.model.perform(operation)
+        let model = observer.model
+        CCPairingContent(
+            screen: model.screen, boardText: $observer.boardText,
+            announce: { text, asAlert in model.announce(text, asAlert: asAlert, through: CCPairingContent.post(_:asAlert:)) }
+        ) { operation in
+            model.perform(operation)
         }
     }
 }
@@ -57,11 +61,19 @@ public struct CCPairingContent: View {
     let screen: PairingScreen
     @Binding var boardText: String
     let perform: @MainActor (PairingOperation) -> Void
+    /// Says the screen's announcement as it changes, and whether it is a failure's: through
+    /// the model, which says it once however many views show its flow.
+    let announce: @MainActor (_ text: String?, _ asAlert: Bool) -> Void
     @FocusState private var fieldHasFocus: Bool
 
-    public init(screen: PairingScreen, boardText: Binding<String>, perform: @escaping @MainActor (PairingOperation) -> Void) {
+    public init(
+        screen: PairingScreen, boardText: Binding<String>,
+        announce: @escaping @MainActor (_ text: String?, _ asAlert: Bool) -> Void,
+        perform: @escaping @MainActor (PairingOperation) -> Void
+    ) {
         self.screen = screen
         _boardText = boardText
+        self.announce = announce
         self.perform = perform
     }
 
@@ -96,7 +108,7 @@ public struct CCPairingContent: View {
         .defaultFocus($fieldHasFocus, true)
         .onAppear { focusField() }
         .onChange(of: screen.field?.isEnabled) { _ in focusField() }
-        .onChange(of: screen.announcement) { text in announce(text, asAlert: screen.announcesAFailure) }
+        .onChange(of: screen.announcement) { text in announce(text, screen.announcesAFailure) }
     }
 
     private func fieldView(_ field: PairingScreen.Field) -> some View {
@@ -123,8 +135,7 @@ public struct CCPairingContent: View {
 
     /// Says a change of state aloud, as the console's live regions do: a failure as an
     /// alert, which interrupts, and progress or a result as a status, which waits its turn.
-    private func announce(_ text: String?, asAlert: Bool) {
-        guard let text, !text.isEmpty else { return }
+    static func post(_ text: String, asAlert: Bool) {
         let priority: NSAccessibilityPriorityLevel = asAlert ? .high : .medium
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,

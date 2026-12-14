@@ -11,6 +11,11 @@ public final class PairingViews {
     public let flow: any PairingViewModel
     private var views: [WeakView] = []
     private var listeners: [@MainActor () -> Void] = []
+    /// How many times the flow has changed, and the last announcement said, with the change
+    /// it was said for: each view sees the flow's announcement change, and a person hears it
+    /// once.
+    private var changes = 0
+    private var said: (text: String, change: Int)?
 
     /// Views of `flow`, which from now on tells this, and only this, of its changes.
     public init(_ flow: any PairingViewModel) {
@@ -39,7 +44,16 @@ public final class PairingViews {
         views.filter { $0.view != nil }.count
     }
 
+    /// Says `text` through `post`, unless a view of the flow said it for this change already.
+    fileprivate func announce(_ text: String?, asAlert: Bool, through post: @MainActor (_ text: String, _ asAlert: Bool) -> Void) {
+        guard let text, !text.isEmpty else { return }
+        if let said, said.text == text, said.change == changes { return }
+        said = (text, changes)
+        post(text, asAlert)
+    }
+
     private func changed() {
+        changes += 1
         views.removeAll { $0.view == nil }
         for view in views.compactMap(\.view) {
             view.onChange?()
@@ -82,6 +96,10 @@ private final class FlowView: PairingViewModel {
     func perform(_ operation: PairingOperation) {
         guard !leavingOut.contains(operation) else { return }
         flow.perform(operation)
+    }
+
+    func announce(_ text: String?, asAlert: Bool, through post: @MainActor (_ text: String, _ asAlert: Bool) -> Void) {
+        views.announce(text, asAlert: asAlert, through: post)
     }
 }
 

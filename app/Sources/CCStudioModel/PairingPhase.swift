@@ -133,4 +133,15 @@ public protocol PairingViewModel: AnyObject {
     func perform(_ operation: PairingOperation)
     /// Called after every change of the screen: the view's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
+    /// Says the screen's announcement through `post`, as a view sees it change: a flow shown
+    /// in more than one view says it once for all of them.
+    func announce(_ text: String?, asAlert: Bool, through post: @MainActor (_ text: String, _ asAlert: Bool) -> Void)
+}
+
+extension PairingViewModel {
+    /// A model shown in one view says each announcement that view sees.
+    public func announce(_ text: String?, asAlert: Bool, through post: @MainActor (_ text: String, _ asAlert: Bool) -> Void) {
+        guard let text, !text.isEmpty else { return }
+        post(text, asAlert)
+    }
 }
