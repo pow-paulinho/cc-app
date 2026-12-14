@@ -61,6 +61,8 @@ public struct CCPictureSpec: Sendable, Equatable {
     public let theme: CCTheme
     /// "minimum", or the size in points, as "1440x960".
     public let size: String
+    /// The screen's size, in points: below its window's band, which a picture of the whole
+    /// window adds to it.
     public let points: CGSize
 
     public init(screen: String, state: String, theme: CCTheme, size: String, points: CGSize) {
@@ -74,6 +76,7 @@ public struct CCPictureSpec: Sendable, Equatable {
     /// The picture's file name: screen, state, theme and size.
     public var file: String { "\(screen)-\(state)-\(theme.rawValue)-\(size).png" }
 
+    /// The screen's size in pixels, without its window's band.
     public var pixelWidth: Int { Int(points.width) * CCPicture.scale }
     public var pixelHeight: Int { Int(points.height) * CCPicture.scale }
 }
@@ -172,9 +175,11 @@ public struct CCPixels: Sendable, Equatable {
 /// What RenderScreens checks of every file it should have written.
 public enum CCPictureCheck {
     /// What is wrong with the file a picture should be in: nil when it is there, a PNG of the
-    /// picture's size in pixels, sRGB, marked 2x, and not one flat colour.
-    public static func problem(with spec: CCPictureSpec, in folder: URL) -> String? {
-        problem(at: folder.appendingPathComponent(spec.file), width: spec.pixelWidth, height: spec.pixelHeight)
+    /// picture's size in pixels, and of the band `band` points tall over it where the picture
+    /// is of its whole window, sRGB, marked 2x, and not one flat colour.
+    public static func problem(with spec: CCPictureSpec, band: CGFloat = 0, in folder: URL) -> String? {
+        let bandPixels = Int((band * CGFloat(CCPicture.scale)).rounded())
+        return problem(at: folder.appendingPathComponent(spec.file), width: spec.pixelWidth, height: spec.pixelHeight + bandPixels)
     }
 
     /// What is wrong with the PNG at `url`, which should be `width` by `height` pixels: nil

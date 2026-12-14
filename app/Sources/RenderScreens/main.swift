@@ -9,17 +9,20 @@ import VirtualDisplay
 
 // RenderScreens draws every entry of the catalog, in each of its states, in light and in
 // dark, at the screen's minimum size and at 1440x960 points, into 2x sRGB PNGs, and writes
-// index.json beside them. Each picture is the live window, captured with screencapture -l
-// and cut to its content: cacheDisplay, which drew them first, leaves out the focus ring,
-// scroll bars that are always shown and SwiftUI's blur. The windows open on a virtual display of
-// RenderScreens' own at 2x, so that they draw at 2x on any Mac: a window draws at its
-// display's scale, and a CI runner's display is 1x.
+// index.json beside them. Each picture is the whole live window, captured with
+// screencapture -l: the band at its top, with the window's buttons in it, over the screen
+// at its size (CC-16). cacheDisplay, which drew them first, leaves out the focus ring, scroll
+// bars that are always shown, SwiftUI's blur and the window's buttons. The windows open on a
+// virtual display of RenderScreens' own at 2x, so that they draw at 2x on any Mac: a window
+// draws at its display's scale, and a CI runner's display is 1x.
 //
 // It fails when the fonts do not resolve, when the virtual display cannot be made, and
 // when a picture is missing, one flat colour, not 2x, off the tokens' canvas colour in its
-// margin, or, for a screen whose pictures show focus, taken while RenderScreens was not
-// the active app with the window key. It never starts the core: it does not link
-// CCCoreLink. It is a tool for CI and for the owner's Mac, never part of the app.
+// margin, off the canvas in the band at its top anywhere but the window's buttons, without
+// those buttons inside the band, or, for a screen whose pictures show focus, taken while
+// RenderScreens was not the active app with the window key. It never starts the core: it
+// does not link CCCoreLink. It is a tool for CI and for the owner's Mac, never part of the
+// app.
 //
 //   RenderScreens [--fonts <folder>] <output folder>
 //   RenderScreens [--fonts <folder>] --live <screen> [--state <name>] [--theme light|dark]
@@ -89,6 +92,8 @@ struct Options {
     var seconds = 60
     var cacheDisplay: URL?
     var focus: URL?
+    /// TRIAL: draws a few windows with an empty unified toolbar, to compare.
+    var trial: URL?
 
     init(_ arguments: [String]) throws {
         var rest = arguments[...]
@@ -111,12 +116,13 @@ struct Options {
                 self.seconds = seconds
             case "--cache-display": cacheDisplay = try URL(fileURLWithPath: value(argument), isDirectory: true)
             case "--focus": focus = try URL(fileURLWithPath: value(argument), isDirectory: true)
+            case "--toolbar-trial": trial = try URL(fileURLWithPath: value(argument), isDirectory: true)
             default:
                 guard !argument.hasPrefix("--"), output == nil else { throw CCPictureError("unexpected \(argument)") }
                 output = URL(fileURLWithPath: argument, isDirectory: true)
             }
         }
-        guard [live != nil, output != nil, focus != nil].filter({ $0 }).count == 1 else {
+        guard [live != nil, output != nil, focus != nil, trial != nil].filter({ $0 }).count == 1 else {
             throw CCPictureError("give an output folder, --live <screen> or --focus <output folder>")
         }
         guard cacheDisplay == nil || live != nil else { throw CCPictureError("--cache-display goes with --live") }
@@ -135,7 +141,12 @@ struct IndexFile: Codable {
     let state: String
     let theme: String
     let size: String
+    /// The screen's size, below the band.
     let points: Size
+    /// The whole window's, band and all: what the picture shows.
+    let window: Size
+    /// The band at the window's top, where its buttons sit, in points.
+    let band: Double
     let pixels: Size
     /// How the picture was taken: from the live window, or with cacheDisplay where that
     /// failed, which fails the run.
@@ -209,6 +220,10 @@ enum RenderScreens {
         if let focus = options.focus {
             return await renderFocus(into: focus, on: stage)
         }
+        if let trial = options.trial {
+            CCScreenWindow.trialToolbar = true
+            return await renderTrial(into: trial, on: stage)
+        }
         guard let output = options.output else { return 2 }
         return await renderAll(into: output, on: stage, mainDisplay: mainDisplay)
     }
@@ -243,6 +258,7 @@ enum RenderScreens {
         let start = clock.now
         var problems: [String] = []
         var files: [IndexFile] = []
+        var bands: [String: CGFloat] = [:]
         for spec in CCCatalog.pictures {
             guard let entry = CCCatalog.entry(spec.screen), let state = entry.state(named: spec.state) else {
                 problems.append("\(spec.file): not in the catalog")
@@ -252,17 +268,21 @@ enum RenderScreens {
                 let taken = try await take(spec, entry: entry, state: state, on: stage, scratch: scratch)
                 try taken.picture.write(to: folder.appendingPathComponent(spec.file))
                 problems += taken.problems
+                bands[spec.file] = taken.band
                 files.append(
                     IndexFile(
                         file: spec.file, screen: spec.screen, state: spec.state, theme: spec.theme.rawValue,
                         size: spec.size,
                         points: .init(width: Int(spec.points.width), height: Int(spec.points.height)),
+                        window: .init(width: Int(taken.picture.points.width), height: Int(taken.picture.points.height)),
+                        band: Double(taken.band),
                         pixels: .init(width: taken.picture.pixelWidth, height: taken.picture.pixelHeight),
                         source: taken.source, backingScale: taken.backingScale, active: taken.active, key: taken.key,
                         margin: taken.margin.map { "\($0)" } ?? "unread"))
                 say(
                     "drew \(spec.file): \(taken.picture.pixelWidth)x\(taken.picture.pixelHeight) px at \(taken.backingScale)x, "
-                        + "active: \(taken.active), key: \(taken.key), margin \(taken.margin.map { "\($0)" } ?? "unread")"
+                        + "band \(taken.band) pt, active: \(taken.active), key: \(taken.key), "
+                        + "margin \(taken.margin.map { "\($0)" } ?? "unread")"
                         + (taken.problems.isEmpty ? "" : "; \(taken.problems.count) problem(s)"))
             } catch {
                 problems.append("\(spec.file): \(error)")
@@ -270,10 +290,13 @@ enum RenderScreens {
         }
         say("drew \(files.count) pictures in \(clock.now - start)")
 
-        // Every entry, state, theme and size has its file, a 2x sRGB PNG of its size that is
-        // not one flat colour.
+        // Every entry, state, theme and size has its file, a 2x sRGB PNG of its window, the
+        // screen's size under the band, that is not one flat colour.
         for spec in CCCatalog.pictures {
-            if let problem = CCPictureCheck.problem(with: spec, in: folder), !problems.contains(where: { $0.hasPrefix(spec.file) }) {
+            let band = bands[spec.file] ?? 0
+            if let problem = CCPictureCheck.problem(with: spec, band: band, in: folder),
+                !problems.contains(where: { $0.hasPrefix(spec.file) })
+            {
                 problems.append(problem)
             }
         }
@@ -297,14 +320,18 @@ enum RenderScreens {
             return 1
         }
         say(
-            "checked \(CCCatalog.pictures.count) pictures: every one is there, a live capture at 2x in sRGB, not one flat "
-                + "colour, with the canvas in its margin, and every one that shows focus taken in the active app's key window")
+            "checked \(CCCatalog.pictures.count) pictures: every one is there, a live capture of the whole window at 2x in "
+                + "sRGB, not one flat colour, with the canvas in its margin and in the band at its top but for the window's "
+                + "buttons, which sit inside the band, and every one that shows focus taken in the active app's key window")
         return 0
     }
 
     /// A picture as RenderScreens took it, and what index.json says of it.
     struct Taken {
         let picture: CCPicture
+        /// The band at the top of the picture's window, in points: none in a picture drawn
+        /// with cacheDisplay, which draws the screen below it only.
+        let band: CGFloat
         let source: String
         let backingScale: Double
         let active: Bool
@@ -342,6 +369,8 @@ enum RenderScreens {
 
         let picture: CCPicture
         let source: String
+        var band = CCScreenWindow.band(of: window)
+        var isLive = true
         do {
             picture = try await LiveCapture.take(window, size: spec.points, theme: spec.theme, scratch: scratch)
             source = LiveCapture.source
@@ -349,12 +378,18 @@ enum RenderScreens {
             problems.append("\(spec.file): \(error)")
             picture = try CCScreenRenderer.draw(window, size: spec.points)
             source = "cacheDisplay, because the live capture failed: \(error)"
+            band = 0
+            isLive = false
+        }
+        let pixels = CCPixels(picture.image)
+        if isLive, let pixels {
+            problems += Band.problems(in: pixels, of: window, theme: spec.theme).map { "\(spec.file): \($0)" }
         }
 
         // The page's margin, halfway into it from the left and halfway down, is the canvas: a
         // picture whose colours did not come through as they are shows another colour there.
         let inset = Int(CCSpace.space8) * CCPicture.scale / 2
-        let margin = CCPixels(picture.image).map { $0.color(x: inset, y: $0.height / 2) }
+        let margin = pixels.map { $0.color(x: inset, y: $0.height / 2) }
         let canvas = CCColorToken.canvas.value[spec.theme]
         if let margin, !within(3, margin, canvas) {
             problems.append("\(spec.file): the page's margin is \(margin), not the canvas \(canvas)")
@@ -362,8 +397,8 @@ enum RenderScreens {
             problems.append("\(spec.file): its pixels cannot be read")
         }
         return Taken(
-            picture: picture, source: source, backingScale: backingScale, active: active, key: key, margin: margin,
-            problems: problems)
+            picture: picture, band: band, source: source, backingScale: backingScale, active: active, key: key,
+            margin: margin, problems: problems)
     }
 
     /// Opens a state in its window at the screen's minimum size, as the pictures draw it,
@@ -407,6 +442,32 @@ enum RenderScreens {
         say("window \(window.windowNumber) \(spec.file)")
         try? await Task.sleep(for: .seconds(options.seconds))
         CCScreenRenderer.nested { window.close() }
+        return 0
+    }
+
+    /// TRIAL: a few pictures with an empty unified toolbar, beside the catalog's, to compare.
+    static func renderTrial(into folder: URL, on stage: Stage) async -> Int32 {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "RenderScreens-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let wanted: [(String, String?)] = [("studio", "counts"), ("onboarding", "welcome"), ("pairing", nil), ("canary", "default")]
+        for (id, name) in wanted {
+            guard let entry = CCCatalog.entry(id), let state = name.flatMap(entry.state(named:)) ?? entry.states.first else { continue }
+            for theme in CCTheme.allCases {
+                for size in CCCatalog.sizes(of: entry.screen) {
+                    let spec = CCPictureSpec(screen: id, state: state.name, theme: theme, size: size.name, points: size.points)
+                    do {
+                        let taken = try await take(spec, entry: entry, state: state, on: stage, scratch: scratch)
+                        try taken.picture.write(to: folder.appendingPathComponent(spec.file))
+                        say("trial \(spec.file): band \(taken.band) pt; \(taken.problems.joined(separator: "; "))")
+                    } catch {
+                        say("trial \(spec.file): \(error)")
+                    }
+                }
+            }
+        }
         return 0
     }
 
@@ -523,7 +584,7 @@ enum RenderScreens {
 }
 
 /// RenderScreens' own display: virtual, at two pixels a point, with room for the widest
-/// picture's window, title bar and all, below the display's menu bar.
+/// picture's window, band and all, below the display's menu bar.
 @MainActor
 struct Stage {
     /// 1920x1200 points: 3840x2400 pixels.
@@ -702,23 +763,27 @@ extension NSScreen {
 }
 
 /// How RenderScreens takes its pictures: each window as it is on its display, captured with
-/// screencapture -l, cut to its content, in sRGB.
+/// screencapture -l, whole, in sRGB.
 @MainActor
 enum LiveCapture {
     static let source =
-        "screencapture -l of the live window, its title bar cut off, over the canvas colour where the window's corners are round"
+        "screencapture -l of the whole live window, the band at its top and the window's buttons in it included, "
+        + "over the canvas colour where the window's corners are round"
 
-    /// The window's content as it is on its display: it must draw at ``CCPicture/scale``,
-    /// and its content must be `size` points. Where the window's rounded corners leave the
-    /// capture clear, the picture shows the theme's canvas, the window's own background.
+    /// The whole window as it is on its display, the band at its top included: it must draw
+    /// at ``CCPicture/scale``, and the screen below the band must be `size` points. Where the
+    /// window's rounded corners leave the capture clear, the picture shows the theme's canvas,
+    /// the window's own background.
     static func take(_ window: NSWindow, size: CGSize, theme: CCTheme, scratch: URL) async throws -> CCPicture {
         let scale = CGFloat(CCPicture.scale)
         guard window.backingScaleFactor == scale else {
             throw CCPictureError(
                 "the window draws at \(window.backingScaleFactor)x, on \(window.screen?.localizedName ?? "no display"), not \(CCPicture.scale)x")
         }
-        guard let content = window.contentView, content.bounds.size == size else {
-            throw CCPictureError("the window's content is not \(size.width)x\(size.height) points")
+        let screen = window.contentLayoutRect.size
+        guard screen == size else {
+            throw CCPictureError(
+                "the screen below the window's band is \(screen.width)x\(screen.height) points, not \(size.width)x\(size.height)")
         }
         let file = scratch.appendingPathComponent("window-\(window.windowNumber).png")
         try? FileManager.default.removeItem(at: file)
@@ -727,33 +792,27 @@ enum LiveCapture {
             let captured = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { throw CCPictureError("screencapture wrote nothing ImageIO can read") }
 
-        // The capture is the whole window at its display's scale, title bar and all.
+        // The capture is the whole window at its display's scale, band and all: the content
+        // view fills the window, so there is nothing to cut off.
         let frame = window.frame
         let expected = (width: Int((frame.width * scale).rounded()), height: Int((frame.height * scale).rounded()))
         guard captured.width == expected.width, captured.height == expected.height else {
             throw CCPictureError(
                 "the capture is \(captured.width)x\(captured.height) px, not the window's \(frame.width)x\(frame.height) points at \(CCPicture.scale)x")
         }
-        // The content's place in it, in pixels from its top left corner.
-        let inside = window.contentRect(forFrameRect: frame)
-        let crop = CGRect(
-            x: ((inside.minX - frame.minX) * scale).rounded(), y: ((frame.maxY - inside.maxY) * scale).rounded(),
-            width: size.width * scale, height: size.height * scale)
-        guard let cropped = captured.cropping(to: crop), cropped.width == Int(crop.width), cropped.height == Int(crop.height)
-        else { throw CCPictureError("the capture cannot be cut to the window's content at \(crop)") }
 
         // In sRGB, eight bits a channel: ColorSync converts from the display's colours.
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let context = CGContext(
-                data: nil, width: cropped.width, height: cropped.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { throw CCPictureError("CoreGraphics cannot make an sRGB bitmap of \(cropped.width)x\(cropped.height)") }
-        let bounds = CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height)
+                data: nil, width: captured.width, height: captured.height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw CCPictureError("CoreGraphics cannot make an sRGB bitmap of \(captured.width)x\(captured.height)") }
+        let bounds = CGRect(x: 0, y: 0, width: captured.width, height: captured.height)
         context.setFillColor(NSColor.cc(CCColorToken.canvas.value[theme]).cgColor)
         context.fill(bounds)
-        context.draw(cropped, in: bounds)
+        context.draw(captured, in: bounds)
         guard let image = context.makeImage() else { throw CCPictureError("the sRGB bitmap holds no image") }
-        return CCPicture(image: image, points: size)
+        return CCPicture(image: image, points: frame.size)
     }
 
     /// Captures one window, without its shadow and without a sound, into `file`.
@@ -779,6 +838,66 @@ enum LiveCapture {
             throw CCPictureError(
                 "screencapture -l \(window) exited with \(process.terminationStatus)\(output.isEmpty ? " and wrote no file" : ": \(output)")")
         }
+    }
+}
+
+/// What a picture must show of the band at the top of its window (CC-16): the canvas up to
+/// the window's top edge, with no title bar strip, and the window's three buttons inside it,
+/// with nothing else drawn there.
+@MainActor
+enum Band {
+    /// How far round a window button a pixel is still the button's: its antialiased edge.
+    static let buttonRoom = CCSpace.space1
+    /// How far in from the window's sides, and down from its top, the band is read: the
+    /// window's rounded corners and its edge leave the canvas a level or more off there.
+    static let side = CCSpace.space3
+    static let top = CCSpace.space2
+
+    /// What is wrong with the band in a picture of `window`: nothing when the window's three
+    /// buttons lie inside it and show, and every other pixel of it is the canvas.
+    static func problems(in pixels: CCPixels, of window: NSWindow, theme: CCTheme) -> [String] {
+        let band = CCScreenWindow.band(of: window)
+        guard band > 0 else {
+            return ["the window has no band at its top: its content's layout rect is \(window.contentLayoutRect) of \(window.frame)"]
+        }
+        let buttons = CCScreenWindow.buttonFrames(of: window)
+        var problems: [String] = []
+        if buttons.count != 3 { problems.append("the window shows \(buttons.count) of its three buttons") }
+        for button in buttons where !(button.minX > 0 && button.minY > 0 && button.maxY <= band) {
+            problems.append("a window button lies at \(RenderScreens.describe(button)), not inside the band, \(band) points tall")
+        }
+        let scale = CGFloat(CCPicture.scale)
+        let canvas = CCColorToken.canvas.value[theme]
+        func point(_ x: Int, _ y: Int) -> CGPoint {
+            CGPoint(x: (CGFloat(x) + 0.5) / scale, y: (CGFloat(y) + 0.5) / scale)
+        }
+        // Every pixel of the band but the buttons' is the canvas.
+        let room = buttons.map { $0.insetBy(dx: -buttonRoom, dy: -buttonRoom) }
+        let rows = Int(top * scale)..<max(Int(top * scale), min(pixels.height, Int(band * scale)))
+        let columns = Int(side * scale)..<max(Int(side * scale), pixels.width - Int(side * scale))
+        var off = 0
+        var first: String?
+        for y in rows {
+            for x in columns {
+                let here = point(x, y)
+                if room.contains(where: { $0.contains(here) }) { continue }
+                let color = pixels.color(x: x, y: y)
+                guard !RenderScreens.within(3, color, canvas) else { continue }
+                off += 1
+                if first == nil { first = "\(color) at (\(here.x), \(here.y)) pt" }
+            }
+        }
+        if let first {
+            problems.append("\(off) pixels of the band, \(band) points tall, are not the canvas \(canvas): the first is \(first)")
+        }
+        // Each button shows in the picture: something other than the canvas lies inside it.
+        for button in buttons {
+            let xs = max(0, Int(button.minX * scale))..<min(pixels.width, Int(button.maxX * scale))
+            let ys = max(0, Int(button.minY * scale))..<min(pixels.height, Int(button.maxY * scale))
+            let shows = ys.contains { y in xs.contains { x in !RenderScreens.within(3, pixels.color(x: x, y: y), canvas) } }
+            if !shows { problems.append("the window button at \(RenderScreens.describe(button)) does not show") }
+        }
+        return problems
     }
 }
 

@@ -168,6 +168,11 @@ jobs:
           "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
           echo "Renders end at $(date -u +%H:%M:%S)."
           ls -l screens
+      - name: "TRIAL, removed before the hand-in: a few windows with an empty unified toolbar, into screens/toolbar-trial/"
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 5
+        run: '"$(swift build --package-path app --show-bin-path)/RenderScreens" --toolbar-trial screens/toolbar-trial'
       - name: Capture the canary's live window, and draw it with cacheDisplay, beside its pictures
         if: ${{ !cancelled() }}
         timeout-minutes: 5
