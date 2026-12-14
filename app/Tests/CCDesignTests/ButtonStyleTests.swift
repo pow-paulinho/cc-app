@@ -35,9 +35,13 @@ import Testing
             #expect(CCButtonLook.of(variant, .disabled) == CCButtonLook(fill: .bgElev3, label: .textMuted, border: .border, isRaised: false))
         }
         #expect(CCButtonLook.of(.primary, .disabled) == CCButtonLook(fill: .primarySoft, label: .primaryText, border: nil, isRaised: false))
-        // .is-busy keeps the live surface.
-        for variant in CCButtonStyle.Variant.allCases {
+        // .is-busy keeps the live surface of a primary and a danger, a confirm mid-flight; a
+        // busy outline or ghost lies flat, as .btn:disabled draws it.
+        for variant in [CCButtonStyle.Variant.primary, .danger] {
             #expect(CCButtonLook.of(variant, .busy) == CCButtonLook.of(variant, .rest), "\(variant)")
+        }
+        for variant in [CCButtonStyle.Variant.outline, .ghost] {
+            #expect(CCButtonLook.of(variant, .busy) == CCButtonLook.of(variant, .disabled), "\(variant)")
         }
         // .btn is 38 high and .btn-sm 32, padded space-4 and space-3, at fs-small and fs-micro.
         #expect(CCButtonStyle.Size.regular.height == 38)
@@ -61,9 +65,10 @@ import Testing
                 for state in CCButtonLook.State.allCases {
                     let look = CCButtonLook.of(variant, state)
                     let stack = ground.stack + (look.fill.map { [$0.rawValue] } ?? [])
-                    // A disabled button's label is exempt from WCAG's minimum (1.4.3, inactive
-                    // components): it is measured, as text that is not essential.
-                    let use = state == .disabled ? "non-essential" : "body"
+                    // A disabled button's label, and a busy one drawn as disabled, is exempt from
+                    // WCAG's minimum (1.4.3, inactive components): it is measured, as text that
+                    // is not essential.
+                    let use = look == CCButtonLook.of(variant, .disabled) ? "non-essential" : "body"
                     let pair = "\(look.label.rawValue) on \(stack.joined(separator: " + ")) as \(use)"
                     checked += 1
                     #expect(measured.contains(pair), "\(variant) \(state) on \(ground.place): pairs.json has no \(pair)")
