@@ -5,11 +5,21 @@ import SwiftUI
 /// The window a screen opens in: an AppKit window that shows the screen's SwiftUI view
 /// through NSHostingView. The window controller opens screens in it, and RenderScreens
 /// draws them in it, so a picture is the window a person sees.
+///
+/// It has no title bar of its own (CC-16). The canvas runs to the window's top edge, and
+/// the window's three buttons sit inside it, in a band as tall as the title bar was: the
+/// system's own buttons, in AppKit's own title bar, made transparent, with the title kept
+/// but not drawn, so that the Window menu, Mission Control and VoiceOver still name the
+/// window. SwiftUI lays the screen out below the band, so nothing is drawn under the
+/// buttons, and it keeps the whole of its size there. A press in the band goes past the
+/// screen's view to the window itself, which moves the window, as a title bar does.
 @MainActor
 public enum CCScreenWindow {
     /// A window for `screen`, titled, closable, miniaturizable and, unless the screen says
-    /// otherwise, resizable, on the canvas colour, never smaller than the screen's minimum
-    /// size. Its content is `contentSize`, or the minimum size, in points. Not yet on screen.
+    /// otherwise, resizable, on the canvas colour, with the band at its top. Below the band,
+    /// the screen has `contentSize`, or its minimum size, in points, and never less than
+    /// its minimum: the window is the band taller, as it was the title bar taller. Not yet
+    /// on screen.
     ///
     /// With `keepsFrame`, the window keeps its size and place even where they run past the
     /// screen, which AppKit would otherwise shrink it to fit: RenderScreens draws 1440×960
@@ -21,35 +31,84 @@ public enum CCScreenWindow {
         _ = NSApplication.shared
         let size = contentSize ?? screen.minimumSize
         let frame = CGRect(origin: .zero, size: size)
-        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
+        // The content view fills the whole window, under the title bar too.
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
         if screen.isResizable { style.insert(.resizable) }
         let window: NSWindow =
             keepsFrame
             ? CCFixedFrameWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
             : NSWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
         window.title = screen.title
+        // The title bar draws nothing of its own: no title, no ground and no line under it.
+        // The window keeps its title, which the Window menu, Mission Control and VoiceOver read.
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.identifier = NSUserInterfaceItemIdentifier(screen.id)
         // The controller keeps each window while it is open, and lets it go once it closes.
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.backgroundColor = CCNSColor.canvas
+        let band = Self.band(of: window)
+
         // The screen fills whatever size the window has, down to its minimum. The hosting
-        // view holds the window to its content's minimum size, which is the screen's, and
-        // to no ideal size: the window's size is the screen's to set. Once the window is
-        // laid out, its minimum content size is the hosting view's, whatever was set
-        // before: with no minimum in the hosting view, it was zero.
+        // view, under the band too, lays it out below the band, which is its safe area's top
+        // edge, as SwiftUI lays out anything clear of a window's title bar. It holds the
+        // window to its content's minimum size, which is the screen's, with the band over it,
+        // and to no ideal size: the window's size is the screen's to set. Once the window is
+        // laid out, its minimum content size is the hosting view's, whatever was set before:
+        // with no minimum in the hosting view, it was zero.
         let minimum = screen.minimumSize
-        let host = NSHostingView(
+        let host = CCScreenHostingView(
             rootView: AnyView(
                 content.frame(minWidth: minimum.width, maxWidth: .infinity, minHeight: minimum.height, maxHeight: .infinity)
             ))
         host.sizingOptions = [.minSize]
         window.contentView = host
-        window.contentMinSize = minimum
-        window.setContentSize(size)
+        window.contentMinSize = CGSize(width: minimum.width, height: minimum.height + band)
+        window.setContentSize(CGSize(width: size.width, height: size.height + band))
         window.center()
         return window
+    }
+
+    /// The height of the band at the window's top, in points: what the title bar and the
+    /// window's buttons take of it, as AppKit lays it out, and none in full screen, where
+    /// the title bar is not in the window.
+    public static func band(of window: NSWindow) -> CGFloat {
+        // The content's layout rect is the window less its title bar, in window coordinates,
+        // whose origin is the window's bottom left corner.
+        max(0, window.frame.height - window.contentLayoutRect.maxY)
+    }
+
+    /// Where the window's three buttons, close, minimize and zoom, lie, in points from the
+    /// window's top left corner.
+    public static func buttonFrames(of window: NSWindow) -> [CGRect] {
+        let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        return kinds.compactMap { window.standardWindowButton($0) }.map { button in
+            let frame = button.convert(button.bounds, to: nil)
+            return CGRect(x: frame.minX, y: window.frame.height - frame.maxY, width: frame.width, height: frame.height)
+        }
+    }
+
+    /// The hosting view that shows the screen's SwiftUI view: the window's content view.
+    public static func screenView(of window: NSWindow) -> NSView? {
+        window.contentView as? NSHostingView<AnyView>
+    }
+}
+
+/// The hosting view of a screen's window: SwiftUI's own, but for a press in the band at the
+/// window's top, which it leaves to the window, as a title bar does. SwiftUI's hosting view
+/// takes a press for itself wherever it lies, and under the band it kept the window from
+/// being dragged there.
+final class CCScreenHostingView: NSHostingView<AnyView> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // `point` is in the superview's coordinates. Above the content's layout rect, in
+        // window coordinates, is the band: none in full screen.
+        if let window, let superview, superview.convert(point, to: nil).y > window.contentLayoutRect.maxY {
+            return nil
+        }
+        return super.hitTest(point)
     }
 }
 
