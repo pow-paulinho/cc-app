@@ -66,6 +66,8 @@
     {"color": "primary-text", "on": ["canvas", "bg-elev-1", "bg-hover", "primary-soft"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. A task's plan chip, on a row under the pointer."},
     {"color": "primary-text", "on": ["canvas", "bg-hover", "primary-soft"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. A board's 'N waiting', on a board under the pointer."},
     {"color": "text-primary", "on": ["canvas", "primary-soft"], "use": "body", "note": "The onboarding (CC-15): the appearance chosen, a card on the brand's soft ground. Its name."},
-    {"color": "text-secondary", "on": ["canvas", "primary-soft"], "use": "body", "note": "The onboarding (CC-15): the appearance chosen, a card on the brand's soft ground. What it does, under its name."}
+    {"color": "text-secondary", "on": ["canvas", "primary-soft"], "use": "body", "note": "The onboarding (CC-15): the appearance chosen, a card on the brand's soft ground. What it does, under its name."},
+    {"color": "text-primary", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "The onboarding (CC-15): an appearance card under the pointer or pressed, on bg-elev-2. Its name."},
+    {"color": "text-secondary", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "The onboarding (CC-15): an appearance card under the pointer or pressed, on bg-elev-2. What it does, under its name."}
   ]
 }

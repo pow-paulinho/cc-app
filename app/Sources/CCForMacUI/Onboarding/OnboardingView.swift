@@ -208,6 +208,7 @@ struct OnboardingAppearance: View {
     let selected: Appearance
     let copy: OnboardingCopy
     let choose: @MainActor (Appearance) -> Void
+    @Environment(\.onboardingCardUnderPointer) private var underPointer
 
     var body: some View {
         OnboardingPage(copy[.appearanceTitle], lede: copy[.appearanceLede]) {
@@ -216,7 +217,7 @@ struct OnboardingAppearance: View {
                     ForEach(Appearance.allCases, id: \.self) { appearance in
                         OnboardingAppearanceCard(
                             label: copy[OnboardingText.label(of: appearance)], detail: copy[OnboardingText.detail(of: appearance)],
-                            isSelected: appearance == selected
+                            isSelected: appearance == selected, showsHover: appearance == underPointer
                         ) { choose(appearance) }
                     }
                 }
@@ -238,10 +239,11 @@ struct OnboardingAppearanceCard: View {
     let label: String
     let detail: String
     let isSelected: Bool
+    /// The catalog's: the card drawn as it is under the pointer.
+    let showsHover: Bool
     let choose: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
         Button(action: choose) {
             VStack(alignment: .leading, spacing: CCSpace.space1) {
                 HStack(spacing: CCSpace.space2) {
@@ -257,14 +259,65 @@ struct OnboardingAppearanceCard: View {
             }
             .padding(CCSpace.space4)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? CCColor.primarySoft : CCColor.bg, in: shape)
-            .overlay { shape.strokeBorder(isSelected ? CCColor.borderBrand : CCColor.border) }
-            .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OnboardingCardStyle(isSelected: isSelected, showsHover: showsHover))
         .accessibilityLabel(label)
         .accessibilityHint(detail)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// An appearance card as a person points at it and presses it: on bg-elev-2 under the
+/// pointer and while pressed, as the design system's bordered button is, unless it is the
+/// one chosen, which keeps the brand's soft ground. Not bg-hover, a row's: in dark it is
+/// the same wash as bg, the card's own ground, and would show nothing. The keyboard's focus
+/// ring is the system's, drawn around the card's shape, as it is for every button.
+struct OnboardingCardStyle: ButtonStyle {
+    let isSelected: Bool
+    /// The catalog's: the card drawn as it is under the pointer.
+    let showsHover: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        OnboardingCardBody(configuration: configuration, isSelected: isSelected, showsHover: showsHover)
+    }
+
+    /// The card's ground: the brand's soft one when it is the one chosen, bg-elev-2 under
+    /// the pointer or pressed, and bg otherwise.
+    static func ground(isSelected: Bool, isHovered: Bool, isPressed: Bool) -> CCColorToken {
+        if isSelected { return .primarySoft }
+        return isHovered || isPressed ? .bgElev2 : .bg
+    }
+}
+
+private struct OnboardingCardBody: View {
+    let configuration: ButtonStyleConfiguration
+    let isSelected: Bool
+    let showsHover: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
+        let ground = OnboardingCardStyle.ground(
+            isSelected: isSelected, isHovered: isHovered || showsHover, isPressed: configuration.isPressed)
+        configuration.label
+            .background(Color.cc(ground), in: shape)
+            .overlay { shape.strokeBorder(isSelected ? CCColor.borderBrand : CCColor.border) }
+            .contentShape(shape)
+            .onHover { isHovered = $0 }
+    }
+}
+
+/// The appearance whose card the catalog draws under the pointer: none in the app.
+private struct OnboardingCardUnderPointer: EnvironmentKey {
+    static let defaultValue: Appearance? = nil
+}
+
+extension EnvironmentValues {
+    /// The appearance whose card is drawn as it is under the pointer: the catalog's, for a
+    /// picture of that state.
+    var onboardingCardUnderPointer: Appearance? {
+        get { self[OnboardingCardUnderPointer.self] }
+        set { self[OnboardingCardUnderPointer.self] = newValue }
     }
 }
 
@@ -313,19 +366,5 @@ struct OnboardingFooterBar: View {
             Button(copy[footer.next]) { next() }
                 .buttonStyle(.bordered)
         }
-    }
-}
-
-/// The appearance whose card the catalog draws under the pointer: none in the app.
-private struct OnboardingCardUnderPointer: EnvironmentKey {
-    static let defaultValue: Appearance? = nil
-}
-
-extension EnvironmentValues {
-    /// The appearance whose card is drawn as it is under the pointer: the catalog's, for a
-    /// picture of that state.
-    var onboardingCardUnderPointer: Appearance? {
-        get { self[OnboardingCardUnderPointer.self] }
-        set { self[OnboardingCardUnderPointer.self] = newValue }
     }
 }
