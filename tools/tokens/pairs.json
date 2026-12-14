@@ -46,7 +46,7 @@
     {"color": "text-muted", "on": ["canvas"], "use": "non-essential", "note": "The token specimen's sample of t-micro, in the style's own colour (CC-12): its name and values are written beside it in text-secondary."},
     {"color": "text-muted", "on": ["canvas", "bg"], "use": "non-essential", "note": "Placeholders and disabled text, never something a person must read: 3.9:1 on white in light (README, Accessibility)."},
     {"color": "text-muted", "on": ["bg-solid"], "use": "non-essential", "note": "Placeholders and disabled text, never something a person must read: 3.9:1 on white in light (README, Accessibility)."},
-    {"color": "primary", "on": ["canvas"], "use": "focus", "note": "The focus outline, 2px and offset 2px, drawn on the surface around the control."},
+    {"color": "primary", "on": ["canvas"], "use": "focus", "note": "The focus outline, 2px and offset 2px, drawn on the surface around the control. CC-20 draws it there round the Studio's boards and appearance options, and round every control of the onboarding and the pairing view: its fields, buttons and appearance cards."},
     {"color": "primary", "on": ["canvas", "bg"], "use": "focus", "note": "The focus outline, 2px and offset 2px, drawn on the surface around the control."},
     {"color": "primary", "on": ["bg-solid"], "use": "focus", "note": "The focus outline, 2px and offset 2px, drawn on the surface around the control."},
     {"color": "text-primary", "on": ["canvas", "bg-elev-1"], "use": "body", "note": "The Studio (CC-14): its room, the inset panel over the canvas. Titles, and the This Mac card and the appearance chosen."},
@@ -84,6 +84,10 @@
     {"color": "text-secondary", "on": ["canvas", "bg-elev-1", "danger-soft"], "use": "body", "note": "Buttons (CC-14): the outline button at rest, on the room's danger line: Pair again."},
     {"color": "text-primary", "on": ["canvas", "bg-elev-1", "danger-soft", "bg-elev-2"], "use": "body", "note": "Buttons (CC-14): the outline button under the pointer, on the room's danger line: Pair again."},
     {"color": "text-muted", "on": ["canvas", "bg-elev-1", "danger-soft", "bg-elev-3"], "use": "non-essential", "note": "Buttons (CC-14): a disabled outline button's label, on the room's danger line: Pair again. WCAG 1.4.3 exempts an inactive control; components.css keeps it readable."},
-    {"color": "text-secondary", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. The tenant under the board shown, in dark, whose row is raised to bg-elev-2."}
+    {"color": "text-secondary", "on": ["canvas", "bg-elev-2"], "use": "body", "note": "The Studio (CC-14): its sidebar, which is the canvas. The tenant under the board shown, in dark, whose row is raised to bg-elev-2."},
+    {"color": "primary", "on": ["canvas", "bg-elev-1"], "use": "focus", "note": "The focus outline (CC-20) on the Studio's panel and on a card over the canvas: New task in the console, the counts, a task or link row inside its card, the empty room's Pair a board…, and This Mac's Pair a board…."},
+    {"color": "primary", "on": ["canvas", "bg-elev-1", "bg-hover"], "use": "focus", "note": "The focus outline (CC-20) of a row of the Studio's room, where it lies over the row beside it, under the pointer."},
+    {"color": "primary-hover", "on": ["canvas", "bg-elev-1", "warning-soft"], "use": "focus", "note": "The focus outline (CC-20) of the button on the room's warning line, Retry or Pair again: primary measures 2.29:1 there in dark, so the line sets primary-hover, the purple fill the design system lifts for a dark surface. Not primary-text, which is for text: the purple is a fill (DESIGN.md)."},
+    {"color": "primary-hover", "on": ["canvas", "bg-elev-1", "danger-soft"], "use": "focus", "note": "The focus outline (CC-20) of the button on the room's danger line, Pair again: primary measures 2.58:1 there in dark, so the line sets primary-hover, the purple fill the design system lifts for a dark surface. Not primary-text, which is for text: the purple is a fill (DESIGN.md)."}
   ]
 }

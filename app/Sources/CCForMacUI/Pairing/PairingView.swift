@@ -126,6 +126,9 @@ public struct CCPairingContent: View {
                 .controlSize(.large)
                 .autocorrectionDisabled()
                 .focused($fieldHasFocus)
+                // The design system's focus, in the place of the system's ring: the field's
+                // bezel has the system's corners, which radius-sm matches.
+                .ccFocusRing(cornerRadius: CCRadius.radiusSm, isFocused: fieldHasFocus)
                 .disabled(!field.isEnabled)
                 .accessibilityLabel(field.label)
                 .accessibilityHint(field.error ?? field.hint)
