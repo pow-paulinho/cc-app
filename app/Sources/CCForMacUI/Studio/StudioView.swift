@@ -47,10 +47,9 @@ enum StudioFocus: Hashable {
 /// gives focus to the first board, and the page's title, or the row, is asked for in vain.
 /// The anchor is an AppKit view under the control; ``takeFocus()`` makes the view SwiftUI
 /// keeps in the window's key view loop for the control, the one that lies over it, the
-/// window's first responder, as Tab would. SwiftUI makes that view only as it gives the
-/// control focus: where there is none yet, the window's hosting view takes focus, as it
-/// does when the window opens, and SwiftUI gives it on to the window's default focus, which
-/// is the control, or to the control asked for next.
+/// window's first responder, as Tab would. SwiftUI's views in the key view loop are those of
+/// the window's last calculation of it: a page, or a room, shown since has none, and the
+/// window calculates the loop again first.
 @MainActor
 final class StudioFocusAnchor {
     fileprivate weak var view: NSView?
@@ -61,10 +60,14 @@ final class StudioFocusAnchor {
     private static let cover: CGFloat = 0.5
 
     /// Gives the control keyboard focus, unless it has it. False while it is not in a window
-    /// yet, or no view that takes focus lies over it: the hosting view then takes focus, for
-    /// SwiftUI to give on.
+    /// yet, or no view that takes focus lies over it, even once the window has calculated its
+    /// key view loop again.
     @discardableResult
     func takeFocus() -> Bool {
+        takeFocus(recalculating: true)
+    }
+
+    private func takeFocus(recalculating: Bool) -> Bool {
         guard let view, let window = view.window else { return false }
         let control = view.convert(view.bounds, to: nil)
         func liesOver(_ candidate: NSView) -> Bool {
@@ -94,13 +97,11 @@ final class StudioFocusAnchor {
         }
         if let root { visit(root) }
         if let target = best?.view { return window.makeFirstResponder(target) }
-        // No view stands for the control yet. Focus goes back into the hosting view, as the
-        // window opens with it there, once: SwiftUI gives it on from there, and moves it when
-        // asked again.
-        if let host = window.contentView, view.isDescendant(of: host), window.firstResponder !== host {
-            window.makeFirstResponder(host)
-        }
-        return false
+        // No view stands for the control: the window's key view loop is older than it. The
+        // window calculates the loop again, as it did when it opened, and looks once more.
+        guard recalculating else { return false }
+        window.recalculateKeyViewLoop()
+        return takeFocus(recalculating: false)
     }
 
     /// How much two frames lie over each other, from 0 to 1: their common area over the
