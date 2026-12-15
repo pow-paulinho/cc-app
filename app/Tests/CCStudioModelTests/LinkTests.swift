@@ -52,7 +52,10 @@ import Testing
         #expect(PairingPresenter.consoleURL(base: links.base, board: nil) == links.url(.connectMachine(nil)))
     }
 
-    @Test func everyLinkOpensAPageInTheAppOrIsANamedConsoleLink() {
+    /// After each screen it walks, the test lets the main actor's other work take a turn: on
+    /// macOS every target's tests run in one process, and the whole walk at once held up the
+    /// pairing tests' five-second waits.
+    @Test func everyLinkOpensAPageInTheAppOrIsANamedConsoleLink() async {
         var found = Found()
 
         // The Studio: every state, with each of its boards shown.
@@ -63,6 +66,7 @@ import Testing
                 if let board { shown.select(board) }
                 let screen = StudioPresenter.screen(shown, appearance: .system, context: context)
                 found.walk(screen, from: "Studio, \(name), \(board?.description ?? "first board")")
+                await Task.yield()
             }
         }
 
@@ -74,12 +78,14 @@ import Testing
                 let screen = StudioPresenter.screen(shown, appearance: .system, context: context)
                 #expect(screen.page != nil, "page \(name) shows no page")
                 found.walk(screen, from: "page, \(name)\(label)")
+                await Task.yield()
             }
         }
 
         // The menu: every state, every board paired.
         for (name, state) in StudioFixtures.named {
             found.walk(MenuPresenter.screen(state, keyed: state.boards, context: context), from: "menu, \(name)")
+            await Task.yield()
         }
 
         // Pairing: every phase the catalog draws.
@@ -88,6 +94,7 @@ import Testing
                 phase: state.phase, boardText: state.boardText, core: state.core, now: PairingFixtures.now,
                 console: PairingFixtures.console)
             found.walk(screen, from: "pairing, \(state.name)")
+            await Task.yield()
         }
 
         // Each presenter yielded places: a presenter the test did not reach would yield none.

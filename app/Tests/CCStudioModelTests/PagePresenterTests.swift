@@ -152,8 +152,11 @@ import Testing
         return try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page)
     }
 
-    @Test func everyPageIsDrawnInEveryStateAndEachStateSaysWhatItIs() throws {
+    /// After each kind, the test lets the main actor's other work take a turn, as
+    /// ``LinkTests`` does.
+    @Test func everyPageIsDrawnInEveryStateAndEachStateSaysWhatItIs() async throws {
         for kind in PageFixtures.Kind.allCases {
+            await Task.yield()
             #expect(PageFixtures.named(kind).map(\.name) == PageFixtures.stateNames)
             let loading = try screen(kind, "loading")
             #expect(loading.loading?.isBusy == true && loading.sections.isEmpty && loading.lastRead == "Updating…", "\(kind)")
