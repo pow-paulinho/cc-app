@@ -407,12 +407,15 @@ public struct CCStudioContent: View {
     }
 
     /// The page open over the room, the room, or what the window says while no board is
-/// paired, on the inset panel.
+    /// paired, on the inset panel. Each page is a view of its own, as the room is: a page
+    /// that takes another's place opens as one does over the room, at its top, with an
+    /// anchor of its own for its title's focus.
     private var panel: some View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
         return Group {
             if let page = screen.page {
                 StudioPage(page: page, actions: actions, back: back, focus: $focus, toTop: sidebarTookFocus)
+                    .id(page.place)
             } else if let room = screen.room {
                 StudioRoom(room: room, actions: actions, showMore: showMore, focus: $focus, returnTo: screen.focusOnReturn)
             } else if let empty = screen.empty {

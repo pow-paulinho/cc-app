@@ -68,8 +68,8 @@ struct StudioPage: View {
         Task { @MainActor in scroller.scrollTo(Self.top, anchor: .top) }
     }
 
-    /// The page under its top bar: a scroll view of its own for each page, so that each
-    /// opens at its top.
+    /// The page under its top bar, in a scroll view: each page is a view of its own
+    /// (``CCStudioContent``), so that each opens at its top.
     private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: CCSpace.space6) {
@@ -99,7 +99,6 @@ struct StudioPage: View {
         }
         // Tab takes focus to rows below the fold: the page scrolls to show where it went.
         .ccScrollsToFocus()
-        .id(page.place)
     }
 
     /// Back, the page's last read, and the console's button when the page has one.

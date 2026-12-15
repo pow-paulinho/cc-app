@@ -68,9 +68,15 @@ extension WindowTests {
             report("Return opened \(opened); the Tab after it pressed \(studio.presses)")
             // Space on the plan opened the plan's page over the task's: ⌘[ goes back to the task.
             #expect(studio.model.state.page == plan)
+            // Where focus is on a page that took another's place, for the record: the plan's,
+            // and the task's again after ⌘[.
+            await CCScreenRenderer.settle(for: .milliseconds(200))
+            report("Space opened \(plan); focus at \(describe(stop(keys.focus)))")
             await keys.press(.leftBracket, modifiers: .command)
             _ = await poll(within: .seconds(2)) { studio.model.state.page == opened }
             #expect(studio.model.state.page == opened, "⌘[ left \(String(describing: studio.model.state.page))")
+            await CCScreenRenderer.settle(for: .milliseconds(200))
+            report("⌘[ went back to \(opened); focus at \(describe(stop(keys.focus)))")
             // Caps Lock on changes nothing, and Escape goes back to the room.
             await keys.press(.escape, modifiers: .capsLock)
             _ = await poll(within: .seconds(2)) { studio.model.state.page == nil }
