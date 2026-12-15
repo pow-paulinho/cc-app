@@ -259,11 +259,6 @@ extension WindowTests {
     }
 }
 
-/// Every control of a page's screen, in reading order, by what pressing it does, and nil for
-/// the title, which takes focus and does nothing: the sidebar, then the page's top bar,
-/// Back and its console button, the title, the line's button, and each part's links, rows
-/// and console buttons from the top.
-@MainActor
 /// Where focus was as Tab was pressed, where it went first, and where it was 400 ms later,
 /// looked at every 20 ms or so from the moment the Tab was handed on.
 struct QuickTab: CustomStringConvertible {
@@ -293,6 +288,11 @@ func tabAtOnce(_ keys: WindowKeys) async -> QuickTab {
     return QuickTab(before: before, moved: seen.first(where: { $0 != before }) ?? nil, last: seen.last ?? nil, seen: seen)
 }
 
+/// Every control of a page's screen, in reading order, by what pressing it does, and nil for
+/// the title, which takes focus and does nothing: the sidebar, then the page's top bar,
+/// Back and its console button, the title, the line's button, and each part's links, rows
+/// and console buttons from the top.
+@MainActor
 func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     var stops: [StudioPress?] = screen.boards.map { StudioPress.select($0.board) }
     stops.append(.action(.showPairing))

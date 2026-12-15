@@ -22,13 +22,16 @@ struct StudioPage: View {
     let page: PageScreen
     let actions: StudioActions
     let back: @MainActor () -> Void
-    /// The window's focus: the page's title is one value of it, the window's default focus
-    /// while the page shows.
+    /// The window's focus: the page's title is one value of it, the page's default focus.
     @FocusState.Binding var focus: StudioFocus?
     /// Raised as a board of the sidebar takes focus: the page goes back to its top.
     var toTop = 0
     /// Where the title lies, to give it focus where SwiftUI does not (``StudioFocusAnchor``).
     @State private var titleAnchor = StudioFocusAnchor("the title")
+    /// The page's focus scope, whose default focus is the title: SwiftUI is asked to give
+    /// focus to it again where setting `focus` does not move it.
+    @Namespace private var scope
+    @Environment(\.resetFocus) private var resetFocus
 
     private var titleFocused: Bool { focus == .title(page.place) }
 
@@ -48,11 +51,13 @@ struct StudioPage: View {
                     .onChange(of: toTop) { _ in showTop(scroller) }
             }
         }
+        .focusScope(scope)
         .task(id: page.place) {
             // The control that had focus, the row pressed or Back, leaves the window as the
             // page opens, and AppKit gives focus out again as it goes, maybe after this.
             guard NSApplication.shared.isFullKeyboardAccessEnabled else { return }
-            await titleAnchor.settleFocus(on: .title(page.place), get: { focus }, set: { focus = $0 })
+            await titleAnchor.settleFocus(
+                on: .title(page.place), get: { focus }, set: { focus = $0 }, reset: { resetFocus(in: scope) })
         }
     }
 
@@ -141,6 +146,7 @@ struct StudioPage: View {
                 .background(StudioFocusAnchorView(anchor: titleAnchor))
                 .focusable(NSApplication.shared.isFullKeyboardAccessEnabled)
                 .focused($focus, equals: .title(page.place))
+                .prefersDefaultFocus(true, in: scope)
                 .ccFocusRing(cornerRadius: CCRadius.radiusSm, isFocused: titleFocused)
                 .accessibilityLabel(page.voiceOver)
                 .accessibilityAddTraits(.isHeader)

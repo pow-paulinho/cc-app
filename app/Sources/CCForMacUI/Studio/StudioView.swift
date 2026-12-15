@@ -85,9 +85,13 @@ final class StudioFocusAnchor {
     /// through ``takeFocus()``, a few times, as AppKit can give focus out again while the
     /// panel's old views leave the window. Where SwiftUI holds the control as focused while
     /// AppKit's focus is elsewhere, it is asked through no focus first, so that it moves focus
-    /// again. It stops at the person's first key or click after it began: focus is theirs to
-    /// move from then on. Each step is noted in ``CCStudioFocusTrace``.
-    func settleFocus(on wanted: StudioFocus, get: () -> StudioFocus?, set: (StudioFocus?) -> Void) async {
+    /// again. Given `reset`, which asks SwiftUI to give focus to its default in the control's
+    /// focus scope, every other attempt asks that in AppKit's place. It stops at the person's
+    /// first key or click after it began: focus is theirs to move from then on. Each step is
+    /// noted in ``CCStudioFocusTrace``.
+    func settleFocus(
+        on wanted: StudioFocus, get: () -> StudioFocus?, set: (StudioFocus?) -> Void, reset: (() -> Void)? = nil
+    ) async {
         let inputs = CCStudioPage.inputs
         for attempt in 0..<CCStudioPage.focusAttempts {
             if attempt > 0 { try? await Task.sleep(for: CCStudioPage.focusRetry) }
@@ -116,7 +120,15 @@ final class StudioFocusAnchor {
             CCStudioFocusTrace.note(
                 "\(said): asked SwiftUI; focus \(String(describing: get())), first responder \(CCStudioFocusTrace.describe(firstResponder))")
             if theirs() { return }
-            if !hasFocus { takeFocus() }
+            if !hasFocus, let reset, attempt % 2 == 1 {
+                reset()
+                await Task.yield()
+                CCStudioFocusTrace.note(
+                    "\(said): asked SwiftUI for its default focus in the scope; focus \(String(describing: get())), "
+                        + "first responder \(CCStudioFocusTrace.describe(firstResponder))")
+            } else if !hasFocus {
+                takeFocus()
+            }
             try? await Task.sleep(for: CCStudioPage.focusSettle)
             CCStudioFocusTrace.note(
                 "\(said): a moment later; focus \(String(describing: get())), first responder \(CCStudioFocusTrace.describe(firstResponder))")
