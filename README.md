@@ -277,8 +277,8 @@ its four actions, with the presenters' URL; ⌘R reads the board again; ⌘W clo
 window through the main menu's Close, and the menu bar item and the core carry on; and
 a session with its fixtures leaves only the app's own defaults, and no task title in
 the app's Application Support or Caches. On its pages, Return on a row opens the row's
-page with focus on its title, ⌘[ and Escape go back, and back in the room focus is on
-the row that opened the page; Tab reaches every control of each kind of page in reading
+page, ⌘[ and Escape go back, and a Tab pressed at once after Return or Escape stays where
+it put focus; Tab reaches every control of each kind of page in reading
 order from its title, VoiceOver finds the title and each part's title as headings, read
 from the window's accessibility tree in the test's process or, where macOS trusts it,
 through the accessibility API, and a session of pages writes nothing it showed to disk
@@ -473,11 +473,10 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   its boards, the This Mac card and the appearance control, then through the room's
   rows from the top. The window opens with focus on the first board. Return opens the
   row that has focus, ⌘R reads the board shown again, and ⌘W closes the window, leaving
-  the menu bar item and the core running. With keyboard navigation on, a page opens
-  with focus on its title, which VoiceOver reads as a heading, as it does each part's
-  title; Tab goes on from there through its controls in reading order, and ⌘[ or Escape
-  goes back, a page at a time, to the room, where focus is back on the row that opened
-  the page. Tab into a page from the sidebar comes to Back first, then the title, the
+  the menu bar item and the core running. With keyboard navigation on, a page's title
+  takes focus, which VoiceOver reads as a heading, as it does each part's title; Tab
+  goes from the title through the page's controls in reading order, and ⌘[ or Escape
+  goes back, a page at a time, to the room. Tab into a page from the sidebar comes to Back first, then the title, the
   page at its top. With keyboard navigation off, the title takes no focus and draws no
   outline. SwiftUI gives this app no File menu, and
   makes its main menu again as the app runs, so while a window is open the window

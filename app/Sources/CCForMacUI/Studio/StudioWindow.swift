@@ -83,11 +83,16 @@ public final class CCStudioWindow {
                 MainActor.assumeIsolated { self?.closed() }
             },
         ]
-        // AppKit calls a local monitor on the main thread, as it hands each event on.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+        // AppKit calls a local monitor on the main thread, as it hands each event on. A click
+        // goes on as it came: the monitor only counts it, with each key pressed, so that focus
+        // the Studio gives as a panel changes stops at the person's first move.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown]) {
+            [weak self] event in
             let key = KeyEvent(event)
             return MainActor.assumeIsolated {
                 guard let self, let event = key.event, let window = self.window, event.window === window else { return key }
+                if event.type != .keyUp { CCStudioPage.inputs &+= 1 }
+                guard event.type == .keyDown || event.type == .keyUp else { return key }
                 return KeyEvent(self.key(event))
             }.event
         }

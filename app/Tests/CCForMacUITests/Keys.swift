@@ -57,10 +57,12 @@ struct WindowKeys {
 
     let window: NSWindow
 
-    /// Presses a key, then lets AppKit and SwiftUI answer it. Each event goes on the front of
-    /// this app's queue and is taken off it again before `NSApp.sendEvent` hands it on: AppKit
-    /// reads its current event, the one last taken off the queue, as it handles some keys.
-    func press(_ key: Key, modifiers: NSEvent.ModifierFlags = []) async {
+    /// Presses a key, then lets AppKit and SwiftUI answer it for `settling`. Each event goes on
+    /// the front of this app's queue and is taken off it again before `NSApp.sendEvent` hands
+    /// it on: AppKit reads its current event, the one last taken off the queue, as it handles
+    /// some keys. A shorter `settling` presses the next key as quickly as a person who knows
+    /// the window does.
+    func press(_ key: Key, modifiers: NSEvent.ModifierFlags = [], settling: Duration = .milliseconds(300)) async {
         let application = NSApplication.shared
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             let name = type == .keyDown ? "key down" : "key up"
@@ -85,7 +87,7 @@ struct WindowKeys {
             }
             CCScreenRenderer.nested { application.sendEvent(taken) }
         }
-        await CCScreenRenderer.settle(for: .milliseconds(300))
+        await CCScreenRenderer.settle(for: settling)
     }
 
     /// Makes the window the key window, which key events go to, waiting up to `timeout`. The

@@ -28,7 +28,7 @@ struct StudioPage: View {
     /// Raised as a board of the sidebar takes focus: the page goes back to its top.
     var toTop = 0
     /// Where the title lies, to give it focus where SwiftUI does not (``StudioFocusAnchor``).
-    @State private var titleAnchor = StudioFocusAnchor()
+    @State private var titleAnchor = StudioFocusAnchor("the title")
 
     private var titleFocused: Bool { focus == .title(page.place) }
 
@@ -52,12 +52,7 @@ struct StudioPage: View {
             // The control that had focus, the row pressed or Back, leaves the window as the
             // page opens, and AppKit gives focus out again as it goes, maybe after this.
             guard NSApplication.shared.isFullKeyboardAccessEnabled else { return }
-            for attempt in 0..<CCStudioPage.focusAttempts {
-                if attempt > 0 { try? await Task.sleep(for: CCStudioPage.focusRetry) }
-                guard !Task.isCancelled else { return }
-                if !titleFocused { focus = .title(page.place) }
-                titleAnchor.takeFocus()
-            }
+            await titleAnchor.settleFocus(on: .title(page.place), get: { focus }, set: { focus = $0 })
         }
     }
 

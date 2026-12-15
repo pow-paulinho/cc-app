@@ -29,6 +29,14 @@ extension WindowTests {
             for _ in 0..<row {
                 await keys.press(.tab)
             }
+            // From Return on, each step the Studio takes to give focus, and each change of the
+            // window's first responder with the calls that made it, for the record.
+            let responders = ResponderRecord(window: keys.window)
+            CCStudioFocusTrace.record = { [weak responders] line in responders?.note(line) }
+            defer {
+                CCStudioFocusTrace.record = nil
+                responders.stop()
+            }
             await keys.press(.return)
             _ = await poll(within: .seconds(2)) { studio.model.state.page != nil }
             #expect(studio.model.state.page == opened, "Return on the row opened \(String(describing: studio.model.state.page)): \(keys.diagnosis)")
@@ -41,6 +49,8 @@ extension WindowTests {
             }
             report("after Return, focus every 50 ms: \(settling.joined(separator: ", ")), then \(keys.focus)")
             report("after Return, \(focusRecord(in: keys.window))")
+            report("after Return, step by step:\n\(responders.lines.joined(separator: "\n"))")
+            responders.clear()
             // Focus is on the title: the next Tab reaches the first control after it, the plan.
             let order = pageOrder(of: studio.screen)
             let title = try #require(order.firstIndex(of: nil))
@@ -68,6 +78,7 @@ extension WindowTests {
             // Focus is back on the row that opened the task: Space there opens it again.
             await CCScreenRenderer.settle(for: .milliseconds(300))
             report("back in the room, focus at \(describe(stop(keys.focus)))")
+            report("after ⌘[ and Escape, step by step:\n\(responders.lines.joined(separator: "\n"))")
             studio.presses = []
             await keys.press(.space)
             _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
@@ -80,6 +91,48 @@ extension WindowTests {
             await keys.press(.escape)
             await keys.press(.leftBracket, modifiers: .command)
             #expect(studio.model.state.page == nil && studio.screen.room != nil)
+        }
+    }
+
+    /// The Studio gives focus to the page's title as the page opens, and to the row as Back
+    /// closes it, a few times over a fifth of a second: never again once the person pressed a
+    /// key. A Tab right after Return, or after Escape, stays where it put focus.
+    @Test func aTabRightAfterReturnOrEscapeStaysWhereItPutFocus() async throws {
+        let counts = try #require(CCStudioStates.state(named: "counts"))
+        let studio = NavigatingStudio(counts)
+        let order = readingOrder(of: studio.screen)
+        let row = try #require(order.firstIndex { press in
+            if case .action(.open(.task)) = press { return true }
+            return false
+        })
+        guard case .action(.open(let opened)) = order[row] else { return }
+        try await withStudio(studio, named: "counts, a quick Tab") { keys in
+            guard try fullKeyboardAccess() else { return }
+            for _ in 0..<row {
+                await keys.press(.tab)
+            }
+            let responders = ResponderRecord(window: keys.window)
+            CCStudioFocusTrace.record = { [weak responders] line in responders?.note(line) }
+            defer {
+                CCStudioFocusTrace.record = nil
+                responders.stop()
+            }
+            // Return, and Tab as the page settles: focus moves once, where Tab put it, and
+            // stays there.
+            await keys.press(.return, settling: .milliseconds(60))
+            #expect(studio.model.state.page == opened, "Return on the row opened \(String(describing: studio.model.state.page))")
+            let opening = await tabAtOnce(keys)
+            #expect(opening.moved != nil && opening.last == opening.moved, "\(opening)")
+            report("Return then Tab at once: \(opening)")
+            report("Return then Tab at once, step by step:\n\(responders.lines.joined(separator: "\n"))")
+            responders.clear()
+            // Escape, and Tab as the room settles: the same.
+            await keys.press(.escape, settling: .milliseconds(60))
+            #expect(studio.model.state.page == nil, "Escape left \(String(describing: studio.model.state.page))")
+            let closing = await tabAtOnce(keys)
+            #expect(closing.moved != nil && closing.last == closing.moved, "\(closing)")
+            report("Escape then Tab at once: \(closing)")
+            report("Escape then Tab at once, step by step:\n\(responders.lines.joined(separator: "\n"))")
         }
     }
 
@@ -211,6 +264,35 @@ extension WindowTests {
 /// Back and its console button, the title, the line's button, and each part's links, rows
 /// and console buttons from the top.
 @MainActor
+/// Where focus was as Tab was pressed, where it went first, and where it was 400 ms later,
+/// looked at every 20 ms or so from the moment the Tab was handed on.
+struct QuickTab: CustomStringConvertible {
+    let before: CGRect?
+    let moved: CGRect?
+    let last: CGRect?
+    let seen: [CGRect?]
+
+    var description: String {
+        "focus at \(describe(before)) as Tab was pressed, then \(seen.map(describe).joined(separator: ", "))"
+    }
+}
+
+/// Presses Tab with no time to settle, and follows where focus goes for 400 ms.
+@MainActor
+func tabAtOnce(_ keys: WindowKeys) async -> QuickTab {
+    let before = stop(keys.focus)
+    await keys.press(.tab, settling: .zero)
+    var seen: [CGRect?] = []
+    let clock = ContinuousClock()
+    let end = clock.now.advanced(by: .milliseconds(400))
+    while clock.now < end {
+        seen.append(stop(keys.focus))
+        await CCScreenRenderer.settle(for: .milliseconds(10))
+    }
+    seen.append(stop(keys.focus))
+    return QuickTab(before: before, moved: seen.first(where: { $0 != before }) ?? nil, last: seen.last ?? nil, seen: seen)
+}
+
 func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     var stops: [StudioPress?] = screen.boards.map { StudioPress.select($0.board) }
     stops.append(.action(.showPairing))
@@ -344,6 +426,67 @@ struct AccessibilityElement: CustomStringConvertible, Sendable {
     let isHeading: Bool
 
     var description: String { "\(role) (\(roleDescription))\(isHeading ? " heading" : ""): \(label)" }
+}
+
+/// Each change of a window's first responder while it is watched, with the calls that made
+/// it, and each step the Studio noted in ``CCStudioFocusTrace``, in order, each with the
+/// milliseconds since the watch began: for the record of a run whose focus went astray.
+@MainActor
+final class ResponderRecord {
+    private weak var window: NSWindow?
+    private var observation: NSKeyValueObservation?
+    private var start = ContinuousClock.now
+    private(set) var lines: [String] = []
+
+    init(window: NSWindow) {
+        self.window = window
+        observation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                self?.changed()
+            }
+        }
+    }
+
+    /// A step the Studio took.
+    func note(_ line: String) {
+        lines.append("\(elapsed) ms: \(line)")
+    }
+
+    /// Starts the record again, from now.
+    func clear() {
+        lines = []
+        start = ContinuousClock.now
+    }
+
+    func stop() {
+        observation?.invalidate()
+        observation = nil
+    }
+
+    private var elapsed: Int {
+        Int((ContinuousClock.now - start) / .milliseconds(1))
+    }
+
+    private func changed() {
+        let responder = window?.firstResponder
+        // The calls that made the change: from AppKit's first frame on, without this
+        // record's own, key-value observing's, or the runtime's.
+        let calls = Thread.callStackSymbols.compactMap(Self.call)
+            .drop { !$0.hasPrefix("AppKit ") }
+            .filter { !$0.hasPrefix("Foundation ") && !$0.hasPrefix("libobjc") }
+        lines.append("\(elapsed) ms: first responder \(CCStudioFocusTrace.describe(responder)), by \(calls.prefix(18).joined(separator: " < "))")
+    }
+
+    /// A frame of a call stack as '<module> <symbol>', from a line of `callStackSymbols`.
+    nonisolated private static func call(_ line: String) -> String? {
+        let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+        guard parts.count >= 4 else { return nil }
+        var symbol = parts[3...].joined(separator: " ")
+        if let plus = symbol.range(of: " + ", options: .backwards) {
+            symbol = String(symbol[..<plus.lowerBound])
+        }
+        return "\(parts[1]) \(symbol.prefix(120))"
+    }
 }
 
 /// The views of a window that take focus, where each lies, and the key view loop from the
