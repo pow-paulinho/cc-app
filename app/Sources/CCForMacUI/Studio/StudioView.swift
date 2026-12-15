@@ -47,7 +47,10 @@ enum StudioFocus: Hashable {
 /// gives focus to the first board, and the page's title, or the row, is asked for in vain.
 /// The anchor is an AppKit view under the control; ``takeFocus()`` makes the view SwiftUI
 /// keeps in the window's key view loop for the control, the one that lies over it, the
-/// window's first responder, as Tab would.
+/// window's first responder, as Tab would. SwiftUI makes that view only as it gives the
+/// control focus: where there is none yet, the window's hosting view takes focus, as it
+/// does when the window opens, and SwiftUI gives it on to the window's default focus, which
+/// is the control, or to the control asked for next.
 @MainActor
 final class StudioFocusAnchor {
     fileprivate weak var view: NSView?
@@ -58,7 +61,8 @@ final class StudioFocusAnchor {
     private static let cover: CGFloat = 0.5
 
     /// Gives the control keyboard focus, unless it has it. False while it is not in a window
-    /// yet, or no view that takes focus lies over it.
+    /// yet, or no view that takes focus lies over it: the hosting view then takes focus, for
+    /// SwiftUI to give on.
     @discardableResult
     func takeFocus() -> Bool {
         guard let view, let window = view.window else { return false }
@@ -89,8 +93,14 @@ final class StudioFocusAnchor {
             candidate.subviews.forEach(visit)
         }
         if let root { visit(root) }
-        guard let target = best?.view else { return false }
-        return window.makeFirstResponder(target)
+        if let target = best?.view { return window.makeFirstResponder(target) }
+        // No view stands for the control yet. Focus goes back into the hosting view, as the
+        // window opens with it there, once: SwiftUI gives it on from there, and moves it when
+        // asked again.
+        if let host = window.contentView, view.isDescendant(of: host), window.firstResponder !== host {
+            window.makeFirstResponder(host)
+        }
+        return false
     }
 
     /// How much two frames lie over each other, from 0 to 1: their common area over the
