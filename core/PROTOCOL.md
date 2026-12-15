@@ -202,7 +202,8 @@ pages, 41234 bytes, 12 ms`).
   any minute: three full reads, zones, plans and ten grants. The reader sends a board
   nothing more once the board has had 19 from this Mac in the last minute, retries,
   `board.check`, the app's pages and an earlier key's requests included: the read waits,
-  and a retry that would pass 19 is not sent. A page's reads stop at 15 (see "Pages").
+  and a retry that would pass 19 is not sent. A page's reads stop at 19 too, and leave
+  the reads the reader's schedule plans their room (see "Pages").
 - **Ten seconds a try.** A try of any of these reads with no whole answer within 10
   seconds counts as no answer: it is tried again, and after the third the read is
   `unreachable`, as after a 5xx. No request can hold up a board's other reads.
@@ -454,15 +455,23 @@ the page on screen, so a page under it, or one no window shows, is never read th
 requests a minute at most, under the budget below like any page read. No page has a timer
 of its own: with no window, nothing reads it.
 
-**The budget.** A page's request goes only while the board has had fewer requests from
-this Mac in the last minute, everything included, than the pages' room: 15, less the grant
-reads the reader's schedule sends within the next minute (the grants of tasks In Progress
-coming due, at most its ten), and is sent with that room as its limit. The four above 15
-are a full read's (the two lists, zones and plans) and the grants' room is theirs, so the
-reader's own reads happen when they would with no page open: a page opened as grants come
-due waits until they are read. Page reads wait their turn, one at a time per board, the
-page opened last first; a page closed before its turn is never read. A task's page costs
-four requests, two for its parts, any other page one.
+**The budget.** A page's request goes only while the board has had fewer than 19
+requests from this Mac in the last minute, everything included, and is sent with that as
+its limit, so the board never has 20. The reader's schedule, a full read a minute with
+zones and plans and ten grants, needs 14 of the 19 at most, and the pages have the other
+five a minute to themselves: a page opened as the window opens, while the reader reads
+its first ten grants, shows at once. Beyond those five, a page's request goes only while
+the board has had fewer than 15, less the grants the reader has still to read within the
+minute (those coming due, at most what its ten a minute leave after the grants it read in
+the last minute, and none while its last full read failed), and is sent with that as its
+limit: the four above 15 are a full read's (the two lists, zones and plans). A page
+waiting for room looks again every second. So the reads the reader's schedule plans go
+when they would with no page open. A read it could not plan for can wait behind page
+reads until the minute's oldest requests age, which is less than a minute: a full read
+that `board.refresh` or a window coming forward asks for, a retry, or a grant that a
+task's moved `updated_at` calls for. Page reads wait their turn, one at a time per board,
+the page opened last first; a page closed before its turn is never read. A task's page
+costs four requests, two for its parts, any other page one.
 
 The view is `{page, board, place, state, updating, message?, last_ok_at?}` and what the
 page shows: one of `task`, `requests`, `zones`, `plans` or `plan`. `updating` is true while

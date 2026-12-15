@@ -222,37 +222,23 @@ function historyLine(event: Record<string, unknown>) {
 }
 
 /**
- * A task's page from its four answers: GET tasks/<id>, its dossier, its files and the newest
- * page of its events, with its grant as the reader last read it. Null when the task's answer
- * is not one task named `id`.
+ * What a task's page shows of the task itself and of its files, from GET tasks/<id> and GET
+ * tasks/<id>/files, cut down as the page is: the page keeps this, and nothing more of those
+ * two answers, to show again with a read of its parts alone (taskPageWith). Each criterion
+ * keeps its place among the task's, which the dossier's checks and hand-in name.
  */
-export function taskPageFrom(
-  id: string,
-  answers: { task: unknown; dossier: unknown; files: unknown; events: unknown },
-  grant: GrantFacts | null | undefined,
-): TaskPage | null {
+export type TaskBase = Omit<TaskPage, "criteria" | "grant" | "note" | "prs" | "history"> & {
+  criteria: Rows<{ index: number; text: string }>;
+};
+
+/** A task's base from its two answers. Null when the task's answer is not one task named `id`. */
+export function taskBaseFrom(id: string, answers: { task: unknown; files: unknown }): TaskBase | null {
   const body = answers.task;
   if (!isObject(body) || !isObject(body.task) || body.task.id !== id) return null;
   const task = body.task;
-  const state = line(task.state, TEXT.name) ?? "";
-  const dossier = isObject(answers.dossier) ? answers.dossier : {};
 
-  const checks = new Map<number, Record<string, unknown>>();
-  for (const check of listOf(dossier.checks)) {
-    if (isObject(check) && typeof check.idx === "number" && !checks.has(check.idx)) checks.set(check.idx, check);
-  }
-  const handIn = isObject(dossier.hand_in) ? dossier.hand_in : null;
-  const evidence = isObject(handIn?.criteria) ? handIn.criteria : {};
   const criteria = listOf(task.acceptance_criteria)
-    .map((text, index) => {
-      const check = checks.get(index);
-      return {
-        text: line(text, TEXT.line) ?? "",
-        checked_by: check ? some(check.checked_by, TEXT.person) : undefined,
-        checked_at: check ? iso(check.checked_at) : undefined,
-        evidence: some(evidence[String(index)], TEXT.line),
-      };
-    })
+    .map((text, index) => ({ index, text: line(text, TEXT.line) ?? "" }))
     .filter((criterion) => criterion.text !== "");
 
   const zones = listOf(task.affected_zones)
@@ -263,6 +249,73 @@ export function taskPageFrom(
     .filter((file): file is Record<string, unknown> => isObject(file) && typeof file.path === "string")
     .map((file) => ({ path: line(file.path, TEXT.path) ?? "", status: line(file.status, VIEW_TEXT.id) || "touched" }))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  const topics = listOf(task.topics)
+    .map((topic) => line(topic, TEXT.name))
+    .filter((topic): topic is string => !!topic);
+
+  return {
+    id,
+    title: line(task.title, TEXT.title) ?? "",
+    state: line(task.state, TEXT.name) ?? "",
+    priority: oneOf(PRIORITIES, task.priority) ? task.priority : "none",
+    topics: capped(topics, ROWS.topics),
+    goal: somePara(task.goal, TEXT.long),
+    non_goals: somePara(task.non_goals, TEXT.long),
+    quality_gate: some(task.quality_gate, TEXT.name),
+    branch: some(task.branch, TEXT.path),
+    owner: some(task.owner, TEXT.person),
+    requested_by: some(task.requested_by, TEXT.person),
+    plan_id: some(task.plan_id, 40),
+    plan_item: some(task.plan_item, 40),
+    created_at: iso(task.created_at),
+    updated_at: iso(task.updated_at),
+    criteria: capped(criteria, ROWS.criteria),
+    zones: capped(zones, ROWS.task_zones),
+    files: capped(files, ROWS.files),
+  };
+}
+
+/**
+ * A task's page from its four answers: GET tasks/<id>, its dossier, its files and the newest
+ * page of its events, with its grant as the reader last read it. Null when the task's answer
+ * is not one task named `id`.
+ */
+export function taskPageFrom(
+  id: string,
+  answers: { task: unknown; dossier: unknown; files: unknown; events: unknown },
+  grant: GrantFacts | null | undefined,
+): TaskPage | null {
+  const base = taskBaseFrom(id, answers);
+  return base && taskPageWith(base, answers, grant);
+}
+
+/**
+ * A task's page from what it keeps of the task and its files (taskBaseFrom), and its parts:
+ * its dossier and the newest page of its events, with its grant as the reader last read it.
+ */
+export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events: unknown }, grant: GrantFacts | null | undefined): TaskPage {
+  const state = base.state;
+  const dossier = isObject(answers.dossier) ? answers.dossier : {};
+
+  const checks = new Map<number, Record<string, unknown>>();
+  for (const check of listOf(dossier.checks)) {
+    if (isObject(check) && typeof check.idx === "number" && !checks.has(check.idx)) checks.set(check.idx, check);
+  }
+  const handIn = isObject(dossier.hand_in) ? dossier.hand_in : null;
+  const evidence = isObject(handIn?.criteria) ? handIn.criteria : {};
+  const criteria = {
+    rows: base.criteria.rows.map(({ index, text }) => {
+      const check = checks.get(index);
+      return {
+        text,
+        checked_by: check ? some(check.checked_by, TEXT.person) : undefined,
+        checked_at: check ? iso(check.checked_at) : undefined,
+        evidence: some(evidence[String(index)], TEXT.line),
+      };
+    }),
+    left_out: base.criteria.left_out,
+  };
 
   const prs = listOf(dossier.prs)
     .filter((pr): pr is Record<string, unknown> => isObject(pr) && typeof pr.number === "number" && Number.isSafeInteger(pr.number))
@@ -281,31 +334,27 @@ export function taskPageFrom(
     .slice(0, ROWS.history);
   const more = (typeof eventsBody.next === "string" && eventsBody.next !== "") || events.length > ROWS.history;
 
-  const topics = listOf(task.topics)
-    .map((topic) => line(topic, TEXT.name))
-    .filter((topic): topic is string => !!topic);
-
   return {
-    id,
-    title: line(task.title, TEXT.title) ?? "",
+    id: base.id,
+    title: base.title,
     state,
-    priority: oneOf(PRIORITIES, task.priority) ? task.priority : "none",
-    topics: capped(topics, ROWS.topics),
-    goal: somePara(task.goal, TEXT.long),
-    non_goals: somePara(task.non_goals, TEXT.long),
-    quality_gate: some(task.quality_gate, TEXT.name),
-    branch: some(task.branch, TEXT.path),
-    owner: some(task.owner, TEXT.person),
-    requested_by: some(task.requested_by, TEXT.person),
-    plan_id: some(task.plan_id, 40),
-    plan_item: some(task.plan_item, 40),
-    created_at: iso(task.created_at),
-    updated_at: iso(task.updated_at),
-    criteria: capped(criteria, ROWS.criteria),
-    zones: capped(zones, ROWS.task_zones),
+    priority: base.priority,
+    topics: base.topics,
+    goal: base.goal,
+    non_goals: base.non_goals,
+    quality_gate: base.quality_gate,
+    branch: base.branch,
+    owner: base.owner,
+    requested_by: base.requested_by,
+    plan_id: base.plan_id,
+    plan_item: base.plan_item,
+    created_at: base.created_at,
+    updated_at: base.updated_at,
+    criteria,
+    zones: base.zones,
     // A grant is live only while the task is In Progress: the reader reads those.
     grant: state === "In Progress" ? grantView(grant) : { state: "none" },
-    files: capped(files, ROWS.files),
+    files: base.files,
     note: noteFrom(dossier, state),
     prs: capped(prs, ROWS.prs),
     history: { rows: history, more },

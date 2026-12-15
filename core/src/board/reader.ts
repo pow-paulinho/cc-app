@@ -394,20 +394,23 @@ export class Reader {
   }
 
   /**
-   * How many grant reads the reader's own schedule sends the board within the next `ms`:
-   * the grants of its tasks In Progress that come due by then, at most the ten a minute it
-   * reads. Page reads leave the board room for them, and for a full read (pages.ts), so they
-   * never put off a read of the reader's. Grants are read only while a window shows boards.
+   * How many more grant reads the reader's own schedule sends the board within the next
+   * `ms`, beyond those the last minute already counts: the grants of its tasks In Progress
+   * that come due by then, at most what its ten a minute leave after the grants it read in
+   * the last minute. None while no window shows boards, or while the board's last full read
+   * failed, as grants are read only then. Page reads leave the board room for them (pages.ts).
    */
   grantsDueWithin(id: string, ms: number): number {
     const state = this.boards.get(id);
-    if (!state || !this.visible) return 0;
-    const horizon = this.runtime.monotonic() + ms;
+    if (!state || !this.visible || !state.healthy) return 0;
+    const now = this.runtime.monotonic();
+    const horizon = now + ms;
     let due = 0;
     for (const task of state.inProgress) {
       if (task.plain && grantDueAt(state.grants.get(task.id), task) < horizon) due += 1;
     }
-    return Math.min(due, READER.grantsPerMinute);
+    const recent = state.grantTimes.filter((at) => now - at < 60_000).length;
+    return Math.min(due, Math.max(0, READER.grantsPerMinute - recent));
   }
 
   /** Whether the reader reads boards now: a window shows them, or it follows them. */

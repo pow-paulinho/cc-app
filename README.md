@@ -503,9 +503,11 @@ change. The core reads a page with `GET` only, through the board's own client an
 keeps it in memory while it is open, never on disk, and reads it again when the board's
 view shows it changed, when the board gets another key, and, for the task on screen, its
 history, notes, checks and pull requests once a minute, which move nothing the view
-shows. Its room is 15 requests a minute less the grants the reader has coming due, so that
-the reader's own reads go when they would with no page open, all under 20
-([Pages](core/PROTOCOL.md#pages)). `CCStudioModel` holds the presenters, which make every row's
+shows. Pages have five of the reader's 19 requests a minute to themselves, the room its
+schedule leaves, and beyond those 15 less the grants the reader has still to read in the
+minute: the reads the reader plans go when they would with no page open, all under 20,
+and one it could not plan for, ⌘R or a retry, can wait behind page reads for less than a
+minute ([Pages](core/PROTOCOL.md#pages)). `CCStudioModel` holds the presenters, which make every row's
 words, VoiceOver label and link from a view, at a clock, a locale and a time zone, and
 are tested on Linux.
 

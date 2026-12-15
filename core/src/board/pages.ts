@@ -13,10 +13,17 @@
 // log says how many requests a page read took, never what they brought.
 //
 // Page reads share the board's budget with the reader. Every GET goes through the same
-// client, and so counts on the same per-board meter; a page's GET waits until the board has
-// had fewer than PAGES.ceiling requests in the last minute, less the grants the reader will
-// read within the minute, and is sent with that as its limit: pages never take the last four
-// of the reader's 19, which a full read needs on time, nor the room of a grant coming due.
+// client, and so counts on the same per-board meter, and none goes once the board has had
+// the reader's 19 in the last minute. The reader's schedule, a full read a minute with zones
+// and plans and ten grants, needs 14 of them at most: the pages have the other five a
+// minute to themselves (PAGES.share), so a page shows at once even as the reader reads its
+// first grants. Beyond those, a page's GET waits until the board has had fewer than
+// PAGES.ceiling requests in the last minute, less the grants the reader has still to read
+// within it, and is sent with that as its limit, leaving the last four for a full read.
+// So the reads the reader's schedule plans go when they would with no page open. A read it
+// could not plan for, a full read the app asks for or a window coming forward calls for, a
+// retry, or a grant a task's moved updated_at calls for, can wait behind page reads until
+// the minute's oldest requests age, which is less than a minute.
 // Page reads wait in line behind the budget, the page opened last first: a page read
 // a moment ago and closed is dropped from the line, and its reads still to come are never
 // sent. Closing a page, the window (reader.visible false) or stdin stops its reads.
@@ -24,7 +31,17 @@
 import { abortError, type Runtime } from "../runtime/index.ts";
 import { PAGE_ROWS } from "../protocol/messages.ts";
 import type { BoardClient, BoardCredential, GetResult } from "./client.ts";
-import { type PageFacts, plainId, planPageFrom, plansPageFrom, requestsPageFrom, taskPageFrom, zonesPageFrom } from "./page-view.ts";
+import {
+  type PageFacts,
+  plainId,
+  planPageFrom,
+  plansPageFrom,
+  requestsPageFrom,
+  type TaskBase,
+  taskBaseFrom,
+  taskPageWith,
+  zonesPageFrom,
+} from "./page-view.ts";
 import { READER, type Reader, type ReaderChange } from "./reader.ts";
 import type { Registry } from "./registry.ts";
 import { grantView, line } from "./view.ts";
@@ -32,13 +49,20 @@ import { createHash } from "node:crypto";
 
 export const PAGES = {
   /**
-   * A page's GET is sent only while the board has had fewer than this many requests in the
-   * last minute, retries included, less the grant reads the reader will send within the
-   * minute (Reader.grantsDueWithin), and with that as the client's limit: the reader's own
-   * full read (tasks, the pending requests, zones and plans) always finds its four under the
-   * reader's 19, and its grants their room, so no read of the reader's waits for a page.
+   * Page requests a minute, retries included, that go whatever the reader's schedule, while
+   * the board has had fewer than the reader's 19 in the last minute: that schedule, a full
+   * read a minute with zones and plans (four) and ten grants, needs 14 of them at most.
+   */
+  share: READER.perMinute - 4 - READER.grantsPerMinute,
+  /**
+   * Beyond their share, a page's GET is sent only while the board has had fewer than this
+   * many requests in the last minute, retries included, less the grant reads the reader has
+   * still to send within the minute (Reader.grantsDueWithin), and with that as the client's
+   * limit: the four above it are a full read's (tasks, the pending requests, zones and plans).
    */
   ceiling: 15,
+  /** How often a page's GET that waits for room looks again: the room grows as the reader reads its grants. */
+  recheckMs: 1_000,
   /** The most pages the core holds open. Opening one more closes the one opened longest ago. */
   open: 16,
   /**
@@ -83,10 +107,11 @@ type Page = {
   /** When the last read that worked ended, on the monotonic clock. */
   readAt?: number;
   /**
-   * A task's page: what its last full read brought of the task and its files, in memory
-   * only, which a read of its parts alone shows again with the parts it reads.
+   * A task's page: what its last full read brought of the task and its files, cut down to
+   * what the page shows of them, in memory only, which a read of its parts alone shows again
+   * with the parts it reads.
    */
-  held?: { task: unknown; files: unknown };
+  held?: TaskBase;
   /** The read under way, which closing the page aborts. */
   reading: AbortController | null;
   /** The key the read under way goes with. */
@@ -102,6 +127,8 @@ export class Pages {
   private readonly pages = new Map<string, Page>();
   /** Each board's line of page reads, while one runs. */
   private readonly lines = new Map<string, { controller: AbortController; wake: (() => void) | null }>();
+  /** When each request the pages sent a board went, retries included, on the monotonic clock. */
+  private readonly sent = new Map<string, number[]>();
   private next = 0;
   private opened = 0;
 
@@ -275,7 +302,7 @@ export class Pages {
 
   /**
    * The board's page reads, one at a time, until none is owed. Each waits for room under
-   * the pages' ceiling first, then reads the page opened last of those owed a read: one
+   * the pages' budget first, then reads the page opened last of those owed a read: one
    * closed meanwhile is not read at all.
    */
   private async run(board: string, line: { controller: AbortController; wake: (() => void) | null }): Promise<void> {
@@ -367,23 +394,41 @@ export class Pages {
   }
 
   /**
-   * Waits until the board has had fewer requests in the last minute than the pages' room:
-   * their ceiling, less the grants the reader will read within the minute. The room, which
-   * is the limit the GET is sent with.
+   * Waits until a page's GET may go, and gives the limit it goes with: while the pages have
+   * sent the board fewer than their share in the last minute, what is left of it, under the
+   * reader's 19; else their room, their ceiling less the grants the reader has still to read
+   * within the minute, once the board has had fewer requests than that. It looks again every
+   * PAGES.recheckMs.
    */
   private async headroom(board: string, signal: AbortSignal): Promise<number> {
     for (;;) {
       if (signal.aborted) throw abortError();
-      const sent = this.client.sentInLastMinute(board);
+      const sent = this.client.sentInLastMinute(board).length;
+      const own = this.sentBy(board).length;
+      if (own < PAGES.share && sent < READER.perMinute) return Math.min(READER.perMinute, sent + PAGES.share - own);
       const room = PAGES.ceiling - this.reader.grantsDueWithin(board, 60_000);
-      if (sent.length < room) return room;
-      const frees = (sent[sent.length - room] ?? 0) + 60_000;
-      await this.runtime.sleep(Math.max(frees - this.runtime.monotonic(), 1), signal);
+      if (sent < room) return room;
+      await this.runtime.sleep(PAGES.recheckMs, signal);
     }
   }
 
   /**
-   * One GET of a page, under the pages' ceiling; one the budget stopped waits and goes again.
+   * The times of the requests the pages sent the board in the last minute, oldest first: the
+   * list a GET of theirs adds each try to as it goes, kept as one list, so that no try is lost.
+   */
+  private sentBy(board: string): number[] {
+    const now = this.runtime.monotonic();
+    let sent = this.sent.get(board);
+    if (!sent) {
+      sent = [];
+      this.sent.set(board, sent);
+    }
+    while (sent.length > 0 && now - (sent[0] ?? now) >= 60_000) sent.shift();
+    return sent;
+  }
+
+  /**
+   * One GET of a page, under the pages' budget; one the budget stopped waits and goes again.
    * Null: the board has another key now, and nothing more goes with this one.
    */
   private async get(board: string, credential: BoardCredential, path: string, signal: AbortSignal): Promise<GetResult | null> {
@@ -393,6 +438,7 @@ export class Pages {
       const result = await this.client.get(credential, path, signal, {
         limit: room,
         timeoutMs: READER.requestTimeoutMs,
+        sent: this.sentBy(board),
       });
       if (signal.aborted) throw abortError();
       if (result.kind !== "over_budget") return result;
@@ -454,14 +500,13 @@ export class Pages {
         }
         bodies.push(result.body);
       }
-      const all = held ? [held.task, bodies[0], held.files, bodies[1]] : bodies;
-      const facts = this.facts(page, all);
-      if (!facts) {
+      const built = this.facts(page, bodies, held);
+      if (!built) {
         outcome = this.failed(page, { kind: "rejected", http: 200, message: `${board} answered in a shape this app cannot read.` }, paths[0] ?? "");
         return;
       }
-      page.facts = facts;
-      if (place.kind === "task") page.held = { task: all[0], files: all[2] };
+      page.facts = built.facts;
+      if (built.base) page.held = built.base;
       page.lastOkAt = this.runtime.now();
       page.readAt = this.runtime.monotonic();
       this.settle(page, "content");
@@ -475,32 +520,35 @@ export class Pages {
     }
   }
 
-  private facts(page: Page, bodies: unknown[]): PageFacts | null {
+  /**
+   * What a read's answers show, and for a task's page, what it keeps of the task and its
+   * files: what the page shows of them, and nothing else of their answers. A read of its
+   * parts alone, the dossier and the history, shows them with what it kept.
+   */
+  private facts(page: Page, bodies: unknown[], held: TaskBase | undefined): { facts: PageFacts; base?: TaskBase } | null {
     const place = page.place;
     switch (place.kind) {
       case "task": {
-        const task = taskPageFrom(
-          place.id,
-          { task: bodies[0], dossier: bodies[1], files: bodies[2], events: bodies[3] },
-          this.reader.grantOf(page.board, place.id),
-        );
-        return task && { task };
+        const base = held ?? taskBaseFrom(place.id, { task: bodies[0], files: bodies[2] });
+        if (!base) return null;
+        const parts = held ? { dossier: bodies[0], events: bodies[1] } : { dossier: bodies[1], events: bodies[3] };
+        return { facts: { task: taskPageWith(base, parts, this.reader.grantOf(page.board, place.id)) }, base };
       }
       case "requests": {
         const requests = requestsPageFrom(bodies[0], this.reader.held(page.board));
-        return requests && { requests };
+        return requests && { facts: { requests } };
       }
       case "zones": {
         const zones = zonesPageFrom(bodies[0]);
-        return zones && { zones };
+        return zones && { facts: { zones } };
       }
       case "plans": {
         const plans = plansPageFrom(bodies[0]);
-        return plans && { plans };
+        return plans && { facts: { plans } };
       }
       case "plan": {
         const plan = planPageFrom(bodies[0], place.id);
-        return plan && { plan };
+        return plan && { facts: { plan } };
       }
     }
   }

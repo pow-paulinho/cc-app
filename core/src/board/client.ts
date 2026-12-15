@@ -71,6 +71,8 @@ export type GetOptions = {
    * single try, as when a read already owed is tried again at its time.
    */
   tries?: number;
+  /** Gets the time of each try as it is sent, on the monotonic clock: a caller's own count. */
+  sent?: number[];
 };
 
 /**
@@ -264,6 +266,7 @@ export class BoardClient {
         return last ?? { kind: "over_budget", message: `This Mac already sent ${id} ${limit} requests in the last minute.` };
       }
       counted.sent.push(now);
+      options.sent?.push(now);
 
       const deadline = this.deadline(signal, options.timeoutMs);
       try {

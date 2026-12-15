@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { buildView, type GrantFacts, type PlanFacts, revisionOf, type TaskFacts } from "../../src/board/view.ts";
-import { PAGES } from "../../src/board/pages.ts";
+import { PAGES, Pages } from "../../src/board/pages.ts";
 import { type PlanPage, planPageFrom, requestsPageFrom, type TaskPage, taskPageFrom } from "../../src/board/page-view.ts";
 import { READER, Reader } from "../../src/board/reader.ts";
 import { Registry } from "../../src/board/registry.ts";
@@ -63,7 +63,8 @@ function setup() {
   const client = new BoardClient(runtime);
   const registry = new Registry(client, runtime);
   const reader = new Reader(runtime, client, registry);
-  const core = new Core(runtime, client, registry, reader);
+  const pages = new Pages(runtime, client, registry, reader);
+  const core = new Core(runtime, client, registry, reader, undefined, pages);
   let next = 0;
   const call = async (method: string, params?: unknown): Promise<Answer> => {
     const answer = (await core.handle(JSON.stringify({ id: ++next, method, params }))) as Answer | null;
@@ -87,7 +88,7 @@ function setup() {
   const reads = () => sent.filter((request) => request.path.startsWith(PREFIX));
   const at = (offsetMs: number) => new Date(clock.now + offsetMs).toISOString();
   const facts = stub.facts();
-  return { stub, facts, keys, clock, runtime, sent, logged, hold, client, registry, reader, core, call, pair, open, page, reads, at };
+  return { stub, facts, keys, clock, runtime, sent, logged, hold, client, registry, reader, pages, core, call, pair, open, page, reads, at };
 }
 
 type Setup = ReturnType<typeof setup>;
@@ -345,6 +346,39 @@ describe("a task's page", () => {
     expect(history.rows[0].note).toBe("f39.ts");
     expect(history.rows[24].note).toBe("f15.ts");
     expect(history.more).toBe(true);
+  });
+
+  test("a task of 5,000 files keeps what its page shows of the task and the files, never the board's whole answers", async () => {
+    const t = setup();
+    fullTask(t);
+    const task = t.facts.tasks.find((candidate) => candidate.id === "CC-7")!;
+    // A field no page shows, as long as the board's answer can carry.
+    (task as Record<string, unknown>).spec = "A spec no page shows. ".repeat(10_000);
+    for (let i = 0; i < 5_000; i++) {
+      t.facts.files.push({ task_id: "CC-7", path: `core/src/generated/part-${String(i).padStart(4, "0")}-of-the-generated-code.ts`, status: "added", source: "diff", recorded_at: t.at(0) });
+    }
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    const id = await t.open({ kind: "task", id: "CC-7" });
+    await t.clock.advance(0);
+    const kept = () => {
+      const pages = (t.pages as unknown as { pages: Map<string, { held?: unknown }> }).pages;
+      return JSON.stringify(pages.get(id)?.held ?? null).length;
+    };
+    const first = await t.page(id);
+    expect(first.task.files.rows).toHaveLength(PAGE_ROWS.files);
+    expect(first.task.files.left_out).toBe(5_002 - PAGE_ROWS.files);
+    // What the page keeps to show again with its parts is no more than what it shows.
+    expect(kept()).toBeLessThanOrEqual(JSON.stringify(first.task).length);
+    // A minute on, a read of its parts alone shows the same task and files with them.
+    t.facts.prs.push(stubPr({ task_id: "CC-7", number: 16, title: "CC-7: the parts", state: "OPEN" }));
+    await t.clock.advance(61_000);
+    await t.page(id);
+    await t.clock.advance(0);
+    const later = await t.page(id);
+    expect(later.task.prs.rows[0]).toMatchObject({ number: 16 });
+    expect({ ...later.task, prs: first.task.prs }).toEqual(first.task);
+    expect(kept()).toBeLessThanOrEqual(JSON.stringify(later.task).length);
   });
 });
 
@@ -677,8 +711,8 @@ describe("when a page reads", () => {
     const t = setup();
     for (let i = 1; i <= 6; i++) t.facts.tasks.push(stubTask(BOARD, { id: `CC-${i}`, title: `Task ${i}`, state: "Todo" }));
     await t.pair();
-    // The board has had as many requests this minute as pages may leave it with: no page reads until they age.
-    for (let i = 0; i < PAGES.ceiling; i++) await t.call("board.check", { board: BOARD });
+    // The board has had as many requests this minute as the reader's limit: no page reads until they age.
+    for (let i = 0; i < READER.perMinute; i++) await t.call("board.check", { board: BOARD });
     const pages: string[] = [];
     for (let i = 1; i <= 5; i++) pages.push(await t.open({ kind: "task", id: `CC-${i}` }));
     await t.call("page.close", { page: pages[1]! });
@@ -687,7 +721,7 @@ describe("when a page reads", () => {
     expect(firsts).toEqual(["tasks/CC-5", "tasks/CC-4", "tasks/CC-3", "tasks/CC-1"]);
     // Each in one go: its four reads before the next page's first.
     expect(t.reads().map((r) => r.path.slice(PREFIX.length).split("/")[1])).toEqual([
-      ...Array(PAGES.ceiling).fill(undefined),
+      ...Array(READER.perMinute).fill(undefined),
       ...["CC-5", "CC-4", "CC-3", "CC-1"].flatMap((id) => [id, id, id, id]),
     ]);
   });
@@ -765,8 +799,8 @@ describe("a new key", () => {
     const t = setup();
     fullTask(t);
     await t.pair();
-    // Fourteen requests this minute: the page's first read is the fifteenth, and the rest wait.
-    for (let i = 0; i < PAGES.ceiling - 1; i++) await t.call("board.check", { board: BOARD });
+    // Eighteen requests this minute: the page's first read is the nineteenth, and the rest wait.
+    for (let i = 0; i < READER.perMinute - 1; i++) await t.call("board.check", { board: BOARD });
     const id = await t.open({ kind: "task", id: "CC-7" });
     await t.clock.advance(0);
     expect(pageReads(t)).toBe(1);
@@ -959,7 +993,8 @@ describe("the budget", () => {
     // The grants due at 10:00, and the full read with zones and plans, go when they would.
     expect(alone.studio.filter((line) => line.startsWith("600 s ")).length).toBeGreaterThanOrEqual(12);
     expect(withPages.studio).toEqual(alone.studio);
-    // The pages wait for the grants, and show within the five minutes after.
+    // The pages' share of the minute goes at once; the rest waits for the grants, and the
+    // pages show within the five minutes after.
     expect(withPages.states).toEqual(["content", "content", "content", "content"]);
     let most = 0;
     const reads = withPages.t.reads();
@@ -969,6 +1004,159 @@ describe("the budget", () => {
       most = Math.max(most, count);
     }
     expect(most).toBeLessThan(20);
+  });
+
+  /**
+   * A hundred tasks In Progress, whose grants the reader reads ten a minute from the moment
+   * the window opens. Ten seconds after it opens a person opens a task's page, then the
+   * access requests; at 3:00, another task's page. Each is viewed every 250 ms until it shows.
+   */
+  async function manyInProgress(withPages: boolean) {
+    const t = setup();
+    for (let n = 1; n <= 110; n++) {
+      const state = n <= 100 ? "In Progress" : "Todo";
+      t.facts.tasks.push(stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state, created_at: t.at(-9e6), updated_at: t.at(-2e6) }));
+      if (n <= 100) t.facts.grants.set(`CC-${n}`, stubGrant(BOARD, { task_id: `CC-${n}`, expires: t.at(8 * 3_600_000) }));
+    }
+    for (let i = 1; i <= 5; i++) t.facts.zones.push(stubZone({ zone_id: `zone-${i}`, name: `Zone ${i}` }));
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    const start = t.clock.now;
+    const shown: { openedMs: number; place: string; afterMs: number }[] = [];
+    const openAt = async (second: number, place: Place) => {
+      await t.clock.advance(Math.max(0, start + second * 1_000 - t.clock.now));
+      const id = await t.open(place);
+      const opened = t.clock.now;
+      while ((await t.page(id)).state !== "content" && t.clock.now - opened < 10 * MINUTE) await t.clock.advance(250);
+      shown.push({ openedMs: opened - start, place: "id" in place ? place.id : place.kind, afterMs: t.clock.now - opened });
+    };
+    if (withPages) {
+      await openAt(10, { kind: "task", id: "CC-101" });
+      await openAt(12, { kind: "requests" });
+      await openAt(180, { kind: "task", id: "CC-102" });
+    }
+    await t.clock.advance(Math.max(0, start + 7 * MINUTE - t.clock.now));
+    const studio = t
+      .reads()
+      .filter((r) => /^(tasks|access-requests\?state=pending|zones|plans|tasks\/CC-\d+\/grant)$/.test(r.path.slice(PREFIX.length)))
+      .map((r) => `${r.at - start} ms ${r.path.slice(PREFIX.length)}`);
+    return { t, studio, shown };
+  }
+
+  test("with a hundred tasks In Progress, a page opened as the window opens shows within two seconds, and the reader's reads go when they would", async () => {
+    const alone = await manyInProgress(false);
+    const withPages = await manyInProgress(true);
+    // The reader reads ten grants as the window opens, and ten more every minute after.
+    expect(alone.studio.filter((line) => line.endsWith("/grant")).length).toBe(80);
+    // Each page shows within two seconds, its reads in the room the reader's schedule leaves.
+    expect(withPages.shown).toHaveLength(3);
+    expect(withPages.shown.filter((page) => page.afterMs > 2_000)).toEqual([]);
+    expect(withPages.studio).toEqual(alone.studio);
+    let most = 0;
+    const reads = withPages.t.reads();
+    for (let i = 0; i < reads.length; i++) {
+      let count = 0;
+      for (let j = i; j < reads.length && reads[j]!.at - reads[i]!.at < MINUTE; j++) count += 1;
+      most = Math.max(most, count);
+    }
+    expect(most).toBeLessThan(20);
+  }, 60_000);
+
+  test("beyond their share, pages leave room for the grants the reader has still to read this minute, and none while its last full read failed", async () => {
+    const t = setup();
+    for (let n = 1; n <= 20; n++) {
+      t.facts.tasks.push(stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state: "In Progress", created_at: t.at(-9e6), updated_at: t.at(-2e6) }));
+      t.facts.grants.set(`CC-${n}`, stubGrant(BOARD, { task_id: `CC-${n}`, expires: t.at(8 * 3_600_000) }));
+    }
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    const start = t.clock.now;
+    const grants = () => t.reads().filter((r) => r.path.endsWith("/grant")).length;
+    const at = async (second: number) => t.clock.advance(start + second * 1_000 - t.clock.now);
+    // Ten grants read as the window opened, and ten more due that the minute has no room for.
+    await at(10);
+    expect(grants()).toBe(10);
+    expect(t.reader.grantsDueWithin(BOARD, MINUTE)).toBe(0);
+    await at(70);
+    expect(grants()).toBe(20);
+    expect(t.reader.grantsDueWithin(BOARD, MINUTE)).toBe(0);
+    // Ten minutes after the first read, the first ten come due again, and then the rest.
+    await at(590);
+    expect(t.reader.grantsDueWithin(BOARD, MINUTE)).toBe(10);
+    await at(610);
+    expect(grants()).toBe(30);
+    expect(t.reader.grantsDueWithin(BOARD, MINUTE)).toBe(0);
+    // The full read at 11:00 fails: no grant is read until one works, and none is reserved.
+    for (let i = 0; i < 3; i++) t.stub.next(`${PREFIX}tasks`, { status: 503, body: { error: "down" } });
+    await at(665);
+    expect((await t.call("board.view", { board: BOARD })).result.view.status).toBe("unreachable");
+    expect(grants()).toBe(30);
+    expect(t.reader.grantsDueWithin(BOARD, MINUTE)).toBe(0);
+    await at(725);
+    expect(grants()).toBe(40);
+  });
+
+  test("a page waiting for room the reader turns out not to need reads within a second, not when the minute's requests age", async () => {
+    const t = setup();
+    for (let n = 1; n <= 30; n++) {
+      const state = n <= 20 ? "In Progress" : "Todo";
+      t.facts.tasks.push(stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state, created_at: t.at(-9e6), updated_at: t.at(-2e6) }));
+      if (n <= 20) t.facts.grants.set(`CC-${n}`, stubGrant(BOARD, { task_id: `CC-${n}`, expires: t.at(8 * 3_600_000) }));
+    }
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    const start = t.clock.now;
+    const at = async (second: number) => t.clock.advance(start + second * 1_000 - t.clock.now);
+    // 9:30: two task pages, eight requests, as ten grants come due at 10:00. The pages' share
+    // goes at once; the rest waits for the grants' room.
+    await at(570);
+    const first = await t.open({ kind: "task", id: "CC-21" });
+    const second = await t.open({ kind: "task", id: "CC-22" });
+    await at(571);
+    expect([(await t.page(first)).state, (await t.page(second)).state]).toEqual(["content", "loading"]);
+    // 9:35: the ten tasks whose grants come due are handed in, and the person reads the board
+    // again: the reader needs no room for their grants now, and the page reads at once.
+    for (const task of t.facts.tasks.slice(0, 10)) task.state = "In Review";
+    expect((await t.call("board.refresh", { board: BOARD })).result.outcome).toBe("reading");
+    await at(575);
+    expect(t.reader.grantsDueWithin(BOARD, MINUTE)).toBe(0);
+    await at(577);
+    expect((await t.page(second)).state).toBe("content");
+  });
+
+  test("a full read the reader could not plan for can wait behind page reads, less than a minute, and the board never has 20", async () => {
+    const t = setup();
+    for (let n = 1; n <= 30; n++) {
+      const state = n <= 20 ? "In Progress" : "Todo";
+      t.facts.tasks.push(stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state, created_at: t.at(-9e6), updated_at: t.at(-2e6) }));
+      if (n <= 20) t.facts.grants.set(`CC-${n}`, stubGrant(BOARD, { task_id: `CC-${n}`, expires: t.at(8 * 3_600_000) }));
+    }
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    const start = t.clock.now;
+    const at = async (second: number) => t.clock.advance(start + second * 1_000 - t.clock.now);
+    // The window opened with fourteen reads; at 0:10 a task's page and the access requests
+    // take the pages' five, and the board has had 19.
+    await at(10);
+    const task = await t.open({ kind: "task", id: "CC-21" });
+    const requests = await t.open({ kind: "requests" });
+    await at(11);
+    expect([(await t.page(task)).state, (await t.page(requests)).state]).toEqual(["content", "content"]);
+    expect(t.client.sentInLastMinute(BOARD)).toHaveLength(READER.perMinute);
+    // ⌘R at 0:25: its full read waits until the window's first reads are a minute old.
+    await at(25);
+    expect((await t.call("board.refresh", { board: BOARD })).result.outcome).toBe("reading");
+    await at(2 * 60);
+    const lists = t.reads().filter((r) => r.path === `${PREFIX}tasks`).map((r) => r.at - start);
+    expect(lists).toEqual([0, 60_000, 120_000]);
+    let most = 0;
+    const reads = t.reads();
+    for (let i = 0; i < reads.length; i++) {
+      let count = 0;
+      for (let j = i; j < reads.length && reads[j]!.at - reads[i]!.at < MINUTE; j++) count += 1;
+      most = Math.max(most, count);
+    }
+    expect(most).toBe(READER.perMinute);
   });
 });
 
