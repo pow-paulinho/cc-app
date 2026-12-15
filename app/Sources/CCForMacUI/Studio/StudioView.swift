@@ -58,28 +58,37 @@ final class StudioFocusAnchor {
     private static let cover: CGFloat = 0.5
 
     /// Gives the control keyboard focus, unless it has it. False while it is not in a window
-    /// yet, or no view in the key view loop lies over it.
+    /// yet, or no view that takes focus lies over it.
     @discardableResult
     func takeFocus() -> Bool {
-        guard let view, let window = view.window, let content = window.contentView else { return false }
+        guard let view, let window = view.window else { return false }
         let control = view.convert(view.bounds, to: nil)
-        if let responder = window.firstResponder as? NSView, responder !== content,
-            Self.share(of: responder.convert(responder.bounds, to: nil), and: control) > Self.cover
-        {
-            return true
+        func liesOver(_ candidate: NSView) -> Bool {
+            // Not the anchor, nor what holds it: AppKit's views round the anchor lie where it does.
+            !view.isDescendant(of: candidate)
+                && Self.share(of: candidate.convert(candidate.bounds, to: nil), and: control) > Self.cover
         }
+        let responder = window.firstResponder as? NSView
+        if let responder, liesOver(responder) { return true }
+        // The way Tab goes: along the key view loop from the control that has focus.
+        var next = (responder ?? window.contentView)?.nextValidKeyView
+        var seen: Set<ObjectIdentifier> = []
+        while let candidate = next, seen.insert(ObjectIdentifier(candidate)).inserted {
+            if liesOver(candidate) { return window.makeFirstResponder(candidate) }
+            next = candidate.nextValidKeyView
+        }
+        // Failing that, any view in the window that takes focus and lies over the control.
+        var root: NSView? = window.contentView
+        while let parent = root?.superview { root = parent }
         var best: (view: NSView, share: CGFloat)?
         func visit(_ candidate: NSView) {
-            // Not the anchor, nor what holds it: AppKit's views round the anchor lie where it does.
-            if !view.isDescendant(of: candidate), !candidate.isHiddenOrHasHiddenAncestor,
-                candidate.acceptsFirstResponder, candidate.canBecomeKeyView
-            {
+            if candidate.acceptsFirstResponder, liesOver(candidate) {
                 let share = Self.share(of: candidate.convert(candidate.bounds, to: nil), and: control)
-                if share > (best?.share ?? Self.cover) { best = (candidate, share) }
+                if share > (best?.share ?? 0) { best = (candidate, share) }
             }
             candidate.subviews.forEach(visit)
         }
-        visit(content)
+        if let root { visit(root) }
         guard let target = best?.view else { return false }
         return window.makeFirstResponder(target)
     }

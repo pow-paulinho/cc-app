@@ -40,6 +40,7 @@ extension WindowTests {
                 await CCScreenRenderer.settle(for: .milliseconds(50))
             }
             report("after Return, focus every 50 ms: \(settling.joined(separator: ", ")), then \(keys.focus)")
+            report("after Return, \(focusRecord(in: keys.window))")
             // Focus is on the title: the next Tab reaches the first control after it, the plan.
             let order = pageOrder(of: studio.screen)
             let title = try #require(order.firstIndex(of: nil))
@@ -66,6 +67,7 @@ extension WindowTests {
             #expect(studio.model.state.page == nil && studio.screen.room?.board == CCStudioStates.commitcycle)
             // Focus is back on the row that opened the task: Space there opens it again.
             await CCScreenRenderer.settle(for: .milliseconds(300))
+            report("back in the room, focus at \(describe(stop(keys.focus)))")
             studio.presses = []
             await keys.press(.space)
             _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
@@ -342,6 +344,31 @@ struct AccessibilityElement: CustomStringConvertible, Sendable {
     let isHeading: Bool
 
     var description: String { "\(role) (\(roleDescription))\(isHeading ? " heading" : ""): \(label)" }
+}
+
+/// The views of a window that take focus, where each lies, and the key view loop from the
+/// one that has focus: for the record of a run whose focus went astray.
+@MainActor
+func focusRecord(in window: NSWindow) -> String {
+    var root: NSView? = window.contentView
+    while let parent = root?.superview { root = parent }
+    var takers: [String] = []
+    func visit(_ view: NSView) {
+        if view.acceptsFirstResponder, takers.count < 40 {
+            let notes = (view.canBecomeKeyView ? "" : " not a key view") + (view.isHiddenOrHasHiddenAncestor ? " hidden" : "")
+            takers.append("\(type(of: view)) \(describe(view.convert(view.bounds, to: nil)))\(notes)")
+        }
+        view.subviews.forEach(visit)
+    }
+    if let root { visit(root) }
+    var loop: [String] = []
+    var next = (window.firstResponder as? NSView)?.nextValidKeyView
+    var seen: Set<ObjectIdentifier> = []
+    while let view = next, loop.count < 30, seen.insert(ObjectIdentifier(view)).inserted {
+        loop.append(describe(view.convert(view.bounds, to: nil)))
+        next = view.nextValidKeyView
+    }
+    return "views that take focus: \(takers.joined(separator: "; ")); the key view loop from focus: \(loop.joined(separator: " > "))"
 }
 
 /// The AppKit scroll view a page's or a room's SwiftUI scroll view stands on: the one on the
