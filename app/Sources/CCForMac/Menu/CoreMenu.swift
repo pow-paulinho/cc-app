@@ -30,12 +30,12 @@ final class AppMenu: ObservableObject {
         if next != screen { screen = next }
     }
 
-    /// Does what a row does. A console page opens through the Studio's own action, which
-    /// alone decides how a page of the console opens.
+    /// Does what a row does. A place opens through the Studio's own action, the one route
+    /// every place takes: the Studio comes forward at its page.
     func perform(_ action: MenuAction) {
         switch action {
         case .openStudio: studio.show()
-        case .openPage(let url): studio.openPage(url)
+        case .open(let place): studio.open(place)
         case .showPairing: pairing.showPairing()
         case .unpair(let board): pairing.showUnpair(board)
         case .quit: NSApplication.shared.terminate(nil)

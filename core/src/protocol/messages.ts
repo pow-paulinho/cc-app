@@ -69,6 +69,85 @@ export const VIEW_TEXT = {
 /** The most bytes one board's view may encode to: a quarter of the app's 1 MiB line. */
 export const VIEW_MAX_BYTES = 256 * 1024;
 
+/**
+ * The most rows the room may ask a view's lists of tasks In Progress and In Review for,
+ * 30 at a time ('Show 30 more'), with board.view's `rows`.
+ */
+export const VIEW_ROWS_MOST = 150;
+
+/**
+ * The most bytes a view asked for more rows may encode to: half of the app's 1 MiB line.
+ * At its first 30 rows a view stays under VIEW_MAX_BYTES.
+ */
+export const VIEW_MOST_MAX_BYTES = 512 * 1024;
+
+/** What a page is of: a task, the board's access requests, its zones, its plans, or a plan. */
+export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan"] as const;
+/**
+ * A page's state: loading until its first read ends; content; not_found, the board has no
+ * such task or plan; unreachable, the last read met no answer, with the facts of the last
+ * good read if there was one; not_paired, the board stopped taking this Mac's key, or the
+ * core holds none for it any more; refused, the board answered the read with a refusal, or
+ * in a shape this app cannot read.
+ */
+export const PAGE_STATES = ["loading", "content", "not_found", "unreachable", "not_paired", "refused"] as const;
+/** The parts of a hand-in note, by its headings (pow/commitcycle apps/api/src/handin.ts). */
+export const NOTE_PARTS = ["done", "beyond", "different", "verification", "review", "danger"] as const;
+/** A plan item's state (pow/commitcycle apps/api/src/plans.ts, ItemState). */
+export const ITEM_STATES = ["unfiled", "open", "in_progress", "in_review", "stale", "declared", "proved"] as const;
+export const REQUEST_STATES = ["pending", "approved", "denied"] as const;
+export const PR_STATES = ["open", "draft", "merged", "closed"] as const;
+
+/** The most rows each list of a page holds; each list says how many it left out. */
+export const PAGE_ROWS = {
+  topics: 12,
+  criteria: 40,
+  task_zones: 30,
+  files: 100,
+  prs: 10,
+  /** The items of one part of a hand-in note. */
+  note_items: 12,
+  /** One page of a task's history, the newest: the board's own page of 25. */
+  history: 25,
+  requests: 60,
+  zones: 60,
+  /** The paths of one zone. */
+  zone_paths: 12,
+  plans: 50,
+  phases: 12,
+  /** The items of a whole plan, in its phases' order; each phase says how many of its own it left out. */
+  items: 60,
+  /** The tasks of one item. */
+  item_tasks: 3,
+  unplanned: 30,
+} as const;
+
+/** The most UTF-16 code units each text of a page holds, its ellipsis included. */
+export const PAGE_TEXT = {
+  /** A task's or a plan's title, a phase's heading, an item's text. */
+  title: 300,
+  /** A task's goal and non-goals, a plan's goal. */
+  long: 3_000,
+  /**
+   * A criterion and its evidence, an item of a hand-in note, a request's reason and
+   * alternative, a line of history, a phase's goal, why an item is in its state.
+   */
+  line: 500,
+  /** A hand-in note the board could not read by its headings, whole. */
+  note: 8_000,
+  /** A file's path. */
+  path: 300,
+  /** One of a zone's paths. */
+  glob: 120,
+  /** A person or an agent, a zone's owner. */
+  person: 100,
+  /** A zone's name, a topic, a branch's quality gate, a task's state. */
+  name: 100,
+} as const;
+
+/** The most bytes one page may encode to: half of the app's 1 MiB line. */
+export const PAGE_MAX_BYTES = 512 * 1024;
+
 export const PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
 export const RISKS = ["high", "medium", "low"] as const;
 export const POLICIES = ["deny", "read-only", "open"] as const;
@@ -100,6 +179,7 @@ export const ERROR_CODES = [
   "protocol_mismatch",
   "unknown_board",
   "unknown_pairing",
+  "unknown_page",
   "over_budget",
   "timeout",
   "internal",
@@ -161,11 +241,11 @@ const boardView = object(
         },
         ["plan_id", "plan_item"],
       ),
-      VIEW_ROWS.in_progress,
+      VIEW_ROWS_MOST,
     ),
     in_review: rows(
       object({ id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), updated_at: isoTime }, ["updated_at"]),
-      VIEW_ROWS.in_review,
+      VIEW_ROWS_MOST,
     ),
     todo: rows(
       object(
@@ -226,6 +306,210 @@ const boardView = object(
   ["message", "until", "last_ok_at", "counts", "in_progress", "in_review", "todo", "requests", "zones", "plans"],
 );
 
+const pageText = (max: number) => str({ max });
+/** An id the core can put in a path under the board: a task's or a plan's. */
+const plainId = str({ max: 40, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/ });
+/** A page's place: what it is of. */
+const place = anyOf(
+  object({ kind: literal("task"), id: plainId }),
+  object({ kind: literal("plan"), id: plainId }),
+  object({ kind: str({ values: ["requests", "zones", "plans"] }) }),
+);
+/** The core's own name for an open page. */
+const pageId = str({ max: 40, pattern: /^page-[0-9]{1,15}$/ });
+const grantView = anyOf(
+  object({ state: literal("unread") }),
+  object({ state: literal("none") }),
+  object(
+    {
+      state: literal("granted"),
+      expires: isoTime,
+      zones: rows(object({ id: viewText(VIEW_TEXT.id), mode, expires: isoTime }, ["expires"]), VIEW_ROWS.grant_zones),
+    },
+    ["expires"],
+  ),
+);
+const planCounts = counts(PLAN_COUNTS);
+
+/** A task's page: PROTOCOL.md, "A page". */
+const taskPage = object(
+  {
+    id: plainId,
+    title: pageText(PAGE_TEXT.title),
+    state: pageText(PAGE_TEXT.name),
+    priority: str({ values: PRIORITIES }),
+    topics: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.topics),
+    goal: pageText(PAGE_TEXT.long),
+    non_goals: pageText(PAGE_TEXT.long),
+    quality_gate: pageText(PAGE_TEXT.name),
+    branch: pageText(PAGE_TEXT.path),
+    owner: pageText(PAGE_TEXT.person),
+    requested_by: pageText(PAGE_TEXT.person),
+    plan_id: viewText(VIEW_TEXT.id),
+    plan_item: viewText(VIEW_TEXT.id),
+    created_at: isoTime,
+    updated_at: isoTime,
+    criteria: rows(
+      object(
+        { text: pageText(PAGE_TEXT.line), checked_by: pageText(PAGE_TEXT.person), checked_at: isoTime, evidence: pageText(PAGE_TEXT.line) },
+        ["checked_by", "checked_at", "evidence"],
+      ),
+      PAGE_ROWS.criteria,
+    ),
+    zones: rows(object({ id: viewText(VIEW_TEXT.id), mode }), PAGE_ROWS.task_zones),
+    grant: grantView,
+    files: rows(object({ path: pageText(PAGE_TEXT.path), status: viewText(VIEW_TEXT.id) }), PAGE_ROWS.files),
+    note: object(
+      {
+        kind: str({ values: ["hand_in", "reply"] }),
+        at: isoTime,
+        author: pageText(PAGE_TEXT.person),
+        parts: array(
+          object({ part: str({ values: NOTE_PARTS }), items: rows(pageText(PAGE_TEXT.line), PAGE_ROWS.note_items) }),
+          NOTE_PARTS.length,
+        ),
+        text: pageText(PAGE_TEXT.note),
+      },
+      ["at", "author", "text"],
+    ),
+    prs: rows(
+      object({ number: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), title: pageText(PAGE_TEXT.title), state: str({ values: PR_STATES }) }),
+      PAGE_ROWS.prs,
+    ),
+    history: object({
+      rows: array(
+        object(
+          { at: isoTime, head: pageText(PAGE_TEXT.line), note: pageText(PAGE_TEXT.line), by: pageText(PAGE_TEXT.person) },
+          ["at", "note", "by"],
+        ),
+        PAGE_ROWS.history,
+      ),
+      more: bool(),
+    }),
+  },
+  [
+    "goal",
+    "non_goals",
+    "quality_gate",
+    "branch",
+    "owner",
+    "requested_by",
+    "plan_id",
+    "plan_item",
+    "created_at",
+    "updated_at",
+    "note",
+  ],
+);
+
+const requestPageRow = object(
+  {
+    id: viewText(VIEW_TEXT.id),
+    task_id: viewText(VIEW_TEXT.id),
+    task_title: pageText(PAGE_TEXT.title),
+    zone_id: viewText(VIEW_TEXT.id),
+    zone_name: pageText(PAGE_TEXT.name),
+    mode,
+    reason: pageText(PAGE_TEXT.line),
+    alternative: pageText(PAGE_TEXT.line),
+    requested_by: pageText(PAGE_TEXT.person),
+    state: str({ values: REQUEST_STATES }),
+    decided_by: pageText(PAGE_TEXT.person),
+    decided_at: isoTime,
+    created_at: isoTime,
+  },
+  ["task_title", "zone_name", "decided_by", "decided_at", "created_at"],
+);
+
+const zonePageRow = object({
+  id: viewText(VIEW_TEXT.id),
+  name: pageText(PAGE_TEXT.name),
+  risk: str({ values: RISKS }),
+  owner: pageText(PAGE_TEXT.person),
+  default_policy: str({ values: POLICIES }),
+  paths: rows(pageText(PAGE_TEXT.glob), PAGE_ROWS.zone_paths),
+});
+
+const planPageRow = object(
+  {
+    id: viewText(VIEW_TEXT.id),
+    title: pageText(PAGE_TEXT.title),
+    state: str({ values: PLAN_STATES }),
+    outcome: str({ values: ["achieved", "abandoned"] }),
+    counts: planCounts,
+    current_phase: pageText(PAGE_TEXT.title),
+    updated_at: isoTime,
+  },
+  ["outcome", "current_phase", "updated_at"],
+);
+
+const itemTask = object({
+  task_id: viewText(VIEW_TEXT.id),
+  title: viewText(VIEW_TEXT.title),
+  state: pageText(PAGE_TEXT.name),
+  current: bool(),
+});
+
+const planPage = object(
+  {
+    id: viewText(VIEW_TEXT.id),
+    title: pageText(PAGE_TEXT.title),
+    state: str({ values: PLAN_STATES }),
+    outcome: str({ values: ["achieved", "abandoned"] }),
+    goal: pageText(PAGE_TEXT.long),
+    owner: pageText(PAGE_TEXT.person),
+    current_phase: pageText(PAGE_TEXT.title),
+    counts: planCounts,
+    phases: rows(
+      object(
+        {
+          key: viewText(VIEW_TEXT.id),
+          heading: pageText(PAGE_TEXT.title),
+          goal: pageText(PAGE_TEXT.line),
+          complete: bool(),
+          items: rows(
+            object(
+              {
+                key: viewText(VIEW_TEXT.id),
+                ref: viewText(VIEW_TEXT.id),
+                text: pageText(PAGE_TEXT.title),
+                state: str({ values: ITEM_STATES }),
+                why: pageText(PAGE_TEXT.line),
+                tasks: rows(itemTask, PAGE_ROWS.item_tasks),
+              },
+              ["ref", "why"],
+            ),
+            PAGE_ROWS.items,
+          ),
+        },
+        ["goal"],
+      ),
+      PAGE_ROWS.phases,
+    ),
+    unplanned: rows(object({ task_id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), state: pageText(PAGE_TEXT.name) }), PAGE_ROWS.unplanned),
+  },
+  ["outcome", "goal", "owner", "current_phase"],
+);
+
+/** What one page holds: PROTOCOL.md, "A page". */
+const pageView = object(
+  {
+    page: pageId,
+    board: boardId,
+    place,
+    state: str({ values: PAGE_STATES }),
+    updating: bool(),
+    message,
+    last_ok_at: isoTime,
+    task: taskPage,
+    requests: rows(requestPageRow, PAGE_ROWS.requests),
+    zones: rows(zonePageRow, PAGE_ROWS.zones),
+    plans: rows(planPageRow, PAGE_ROWS.plans),
+    plan: planPage,
+  },
+  ["message", "last_ok_at", "task", "requests", "zones", "plans", "plan"],
+);
+
 /** A machine key, as the board writes it: `ccm_` and 32 hex digits. */
 const machineKey = str({ max: 200, pattern: /^ccm_[A-Za-z0-9_-]{8,}$/ });
 /** The core's own name for a pairing: never the poll token, which stays in the core. */
@@ -259,8 +543,19 @@ export const params = {
   "service.health": object({ base: baseUrl }),
   "reader.visible": object({ visible: bool(), forward: bool() }, ["forward"]),
   "reader.follow": object({ follow: bool() }),
-  "board.view": object({ board: boardId, revision }, ["revision"]),
+  "board.view": object(
+    {
+      board: boardId,
+      revision,
+      in_progress_rows: int({ min: VIEW_ROWS.in_progress, max: VIEW_ROWS_MOST }),
+      in_review_rows: int({ min: VIEW_ROWS.in_review, max: VIEW_ROWS_MOST }),
+    },
+    ["revision", "in_progress_rows", "in_review_rows"],
+  ),
   "board.refresh": object({ board: boardId }),
+  "page.open": object({ board: boardId, place }),
+  "page.view": object({ page: pageId, revision }, ["revision"]),
+  "page.close": object({ page: pageId }),
   "pair.start": object({ base: baseUrl, label: str({ max: 80 }) }),
   "pair.wait": object({ pairing: pairingId }),
   "pair.cancel": object({ pairing: pairingId }),
@@ -301,6 +596,12 @@ export const results = {
     object({ board: boardId, revision, unchanged: literal(true) }),
   ),
   "board.refresh": object({ board: boardId, outcome: str({ values: REFRESH_OUTCOMES }) }),
+  "page.open": object({ page: pageId }),
+  "page.view": anyOf(
+    object({ page: pageId, revision, view: pageView }),
+    object({ page: pageId, revision, unchanged: literal(true) }),
+  ),
+  "page.close": object({ page: pageId, closed: bool() }),
   "pair.start": anyOf(
     object({
       status: literal("waiting"),

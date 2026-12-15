@@ -22,7 +22,7 @@ import Testing
             reader: BoardViewPoller(core: core, interval: .milliseconds(20)), handOvers: handOvers, askAgainAfter: .milliseconds(30))
         let model = StudioModel(
             links: StudioLinks(base: "https://dash.commitcycle.com")!, appearance: AppearanceStore(holding: .system),
-            actions: link.actions(openPage: { _ in }, showPairing: {}, setAppearance: { _ in }), state: state)
+            actions: link.actions(open: { _ in }, showPairing: {}, setAppearance: { _ in }), state: state)
         link.feed(model)
         return (link, model)
     }
@@ -68,6 +68,35 @@ import Testing
         #expect(room.notice?.button?.action == .showPairing)
         model.select(ccApp)
         #expect(model.screen.room?.notice?.text.hasPrefix("Could not reach dash.commitcycle.com.") == true)
+        await link.events.closed()
+    }
+
+    @Test func aPageOpenedInTheModelIsReadThroughTheReaderAndClosedWhenThePersonGoesBack() async throws {
+        let core = ReaderCore(boards: ["pow/cc-app"])
+        var state = StudioState(paired: [ccApp], core: .running(version: "0.1.0"))
+        state.select(ccApp)
+        let (link, model) = linked(core, state: state)
+        await link.events.opened()
+        model.open(.zones(ccApp))
+        try await until { model.state.read(.zones(ccApp))?.state == .content }
+        #expect(model.screen.page?.empty?.title == "No zones agreed yet")
+        #expect(core.calls.contains("\(PageOpen.name) zones"))
+        // Back: the page closes in the core too.
+        model.back()
+        await link.pagesHanded()
+        #expect(core.calls.last { $0.hasPrefix(PageClose.name) } == "\(PageClose.name) page-1")
+        #expect(model.screen.page == nil)
+        // Show 30 more under In Progress: the reader asks the core for 60 of that list, and
+        // leaves In Review at its 30.
+        #expect(core.viewRows.isEmpty)
+        model.showMore(.inProgress, of: ccApp)
+        await link.pagesHanded()
+        try await until { core.viewRows.last == "pow/cc-app 60/-" }
+        // Then under In Review: each list at its own count.
+        model.showMore(.inReview, of: ccApp)
+        await link.pagesHanded()
+        try await until { core.viewRows.last == "pow/cc-app 60/60" }
+        #expect(!core.viewRows.contains { $0.hasSuffix("60/-") && $0 != "pow/cc-app 60/-" })
         await link.events.closed()
     }
 
@@ -196,6 +225,9 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
     private var revisions: [String: Int] = [:]
     private var taken: [String] = []
     private var asked: [String] = []
+    private var rowsAsked: [String] = []
+    /// The place of each page opened, page-1 first.
+    private var pages: [PageView.Place] = []
 
     /// With `readStartsOnRefresh`, a board.refresh answered `reading` starts a read that
     /// runs until ``read(status:)`` ends it; without, the read is over as the core answers.
@@ -235,6 +267,14 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
         calls.compactMap { $0.hasPrefix(ReaderVisible.name + " ") ? String($0.dropFirst(ReaderVisible.name.count + 1)) : nil }
     }
 
+    /// The rows each board.view asked for, as '<board> <In Progress>/<In Review>', '-' for the
+    /// core's first 30: only the calls that asked for more of a list.
+    var viewRows: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return rowsAsked
+    }
+
     /// The board each board.refresh named, in order.
     var refreshed: [String] {
         lock.lock()
@@ -260,6 +300,26 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
             taken.append(method)
             let rows = boards.map { #"{"board":"\#($0)","base":"https://dash.commitcycle.com","status":"unreachable"}"# }
             return #"{"boards":[\#(rows.joined(separator: ","))]}"#
+        case PageOpen.name:
+            let said = try JSONDecoder().decode(PageOpen.Params.self, from: params)
+            pages.append(said.place)
+            taken.append("\(method) \(said.place)")
+            return #"{"page":"page-\#(pages.count)"}"#
+        case PageView.name:
+            let page = try JSONDecoder().decode(PageView.Params.self, from: params).page
+            taken.append(method)
+            guard let index = Int(page.dropFirst("page-".count)), pages.indices.contains(index - 1) else {
+                throw CoreProcess.Failure.refused(CoreError(code: .unknownPage, message: "This core holds no page \(page)."))
+            }
+            var view = PageView.Snapshot(
+                page: page, board: boards[0], place: pages[index - 1], state: .content, lastOkAt: "2026-12-12T09:55:00.000Z")
+            view.zones = PageView.Rows(rows: [])
+            let encoded = String(decoding: try JSONEncoder().encode(view), as: UTF8.self)
+            return #"{"page":"\#(page)","revision":"000000000000000\#(index)","view":\#(encoded)}"#
+        case PageClose.name:
+            let page = try JSONDecoder().decode(PageClose.Params.self, from: params).page
+            taken.append("\(method) \(page)")
+            return #"{"page":"\#(page)","closed":true}"#
         case BoardRefresh.name:
             taken.append(method)
             let board = try JSONDecoder().decode(BoardRefresh.Params.self, from: params).board
@@ -272,7 +332,11 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
             return #"{"board":"\#(board)","outcome":"\#(next)"}"#
         default:
             taken.append(method)
-            let board = try JSONDecoder().decode(BoardView.Params.self, from: params).board
+            let said = try JSONDecoder().decode(BoardView.Params.self, from: params)
+            let board = said.board
+            if said.inProgressRows != nil || said.inReviewRows != nil {
+                rowsAsked.append("\(board) \(said.inProgressRows.map(String.init) ?? "-")/\(said.inReviewRows.map(String.init) ?? "-")")
+            }
             let message = status == "unreachable" ? #","message":"Could not reach dash.commitcycle.com.""# : ""
             return #"""
                 {"board":"\#(board)","revision":"\#(String(format: "%016d", revision(of: status)))","view":{"board":"\#(board)","status":"\#(status)"\#(message),"last_ok_at":"2026-12-12T09:55:00.000Z"}}

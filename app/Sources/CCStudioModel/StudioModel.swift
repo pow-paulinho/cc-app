@@ -12,8 +12,17 @@ public protocol StudioViewModel: AnyObject {
     /// Shows a board's room: the window's own way between its boards, which leaves it for
     /// nothing.
     func select(_ board: BoardName)
+    /// Lists more of a board's room's lists, in place: 'Show 30 more'.
+    func showMore(_ list: BoardView.GrowingList, of board: BoardName)
+    /// Goes back from the page shown, to the page under it or the room: Back, ⌘[ and Escape.
+    func back()
     /// Called after every change of the screen: the view's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
+}
+
+extension StudioViewModel {
+    /// A model that shows no page has none to go back from.
+    public func back() {}
 }
 
 /// The Studio's model: it holds what the app hands it, the Keychain's boards, the board
@@ -81,7 +90,7 @@ public final class StudioModel: StudioViewModel {
     public var actions: StudioActions {
         let app = app
         return StudioActions(
-            openPage: app.openPage, readAgain: app.readAgain, showPairing: app.showPairing,
+            open: app.open, readAgain: app.readAgain, showPairing: app.showPairing,
             setAppearance: { [weak self] appearance in
                 self?.appearance.appearance = appearance
                 app.setAppearance(appearance)
@@ -91,6 +100,20 @@ public final class StudioModel: StudioViewModel {
 
     public func select(_ board: BoardName) {
         state.select(board)
+    }
+
+    public func showMore(_ list: BoardView.GrowingList, of board: BoardName) {
+        state.showMore(list, of: board)
+    }
+
+    /// Shows a place inside the app: a room, or a page over the room of its board. The app's
+    /// ``StudioActions/open`` comes here for every place but the console.
+    public func open(_ place: Place) {
+        state.open(place)
+    }
+
+    public func back() {
+        state.back()
     }
 
     /// The appearance was set elsewhere, in the onboarding or in CC's menu: the control
@@ -109,6 +132,11 @@ public final class StudioModel: StudioViewModel {
     /// A board's view from the board reader.
     public func received(_ view: BoardView.Snapshot) {
         state.receive(view)
+    }
+
+    /// What the core read of a page, from the board reader.
+    public func received(_ page: PageView.Snapshot) {
+        state.receive(page)
     }
 
     /// The core holds a board no more.

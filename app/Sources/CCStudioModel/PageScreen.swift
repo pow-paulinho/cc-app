@@ -1,0 +1,197 @@
+import Foundation
+
+/// A page of the Studio at one moment: a task, a board's access requests, its zones, its
+/// plans or a plan, as ``PagePresenter`` words what the core read of it. Read-only: every
+/// row opens another page inside the app, and the one button that leaves it, where a
+/// page has one, opens the console for a decision and says so first. The view lays it out
+/// and decides nothing.
+public struct PageScreen: Equatable, Sendable {
+    /// The place the page is of.
+    public let place: Place
+    /// Back, to the page under it or the room.
+    public let back: BackButton
+    /// What the page is, over its title: 'CC-14 · Task', 'pow/cc-app · Access requests'.
+    public let eyebrow: String
+    /// The page's title: the first thing focus lands on, and its first heading.
+    public let title: String
+    /// What VoiceOver reads for the title: the eyebrow and the title, as one heading.
+    public let voiceOver: String
+    /// 'Updated 12 s ago', 'Updating…', 'Read 12 s ago' or 'Not read yet'; nil on a page
+    /// that holds nothing of what was read: its board's key stopped working, or nothing reads it.
+    public let lastRead: String?
+    /// The task's state, its priority, its topics; a plan's state.
+    public let chips: [Chip]
+    /// One line under the title when the page is not as it should be, with at most one
+    /// button: Retry, or Pair again.
+    public let notice: Notice?
+    /// What the page says while nothing has been read of it yet.
+    public let loading: RoomLoading?
+    /// What the page says in place of its sections: nothing found, or nothing in it.
+    public let empty: PageEmpty?
+    /// The console's one button on the page, for what writes: Decide in the console. Its
+    /// hint says where it goes before it goes there.
+    public let console: LinkRow?
+    /// The page's parts, in reading order.
+    public let sections: [PageSection]
+}
+
+/// Back: to the page under this one, or to the room.
+public struct BackButton: Equatable, Sendable {
+    /// 'Back'.
+    public let text: String
+    /// 'Back to pow/cc-app', 'Back to CC-14'.
+    public let voiceOver: String
+}
+
+/// A short label beside a page's title: a state, a priority, a topic.
+public struct Chip: Equatable, Sendable, Identifiable {
+    public let text: String
+    public let tone: PageTone
+    public let voiceOver: String
+
+    public init(text: String, tone: PageTone, voiceOver: String? = nil) {
+        self.text = text
+        self.tone = tone
+        self.voiceOver = voiceOver ?? text
+    }
+
+    public var id: String { text }
+}
+
+/// How a chip or a mark reads: the design system's semantic colours, and two quiet ones.
+public enum PageTone: String, Sendable {
+    /// Primary-soft: the brand's own, for what is under way.
+    case primary
+    case success, warning, danger, info
+    /// No colour of its own: a topic, a count.
+    case neutral
+}
+
+/// What a page says in place of its sections: no such task, or a list with nothing in it.
+public struct PageEmpty: Equatable, Sendable {
+    public let title: String
+    public let text: String
+    /// The board has no such thing, or is not at its address: not a list with nothing in it.
+    public let isNotFound: Bool
+
+    public init(title: String, text: String, isNotFound: Bool = false) {
+        self.title = title
+        self.text = text
+        self.isNotFound = isNotFound
+    }
+}
+
+/// A part of a page: its heading, how many when it is a list, and what it holds.
+public struct PageSection: Equatable, Sendable, Identifiable {
+    /// Unique within the page.
+    public let id: String
+    public let title: String
+    /// How many, when the part is a list: '12'.
+    public let count: String?
+    /// A state beside the heading: a phase that is the current one, or complete.
+    public let chip: Chip?
+    public let blocks: [PageBlock]
+
+    public init(id: String, title: String, count: String? = nil, chip: Chip? = nil, blocks: [PageBlock]) {
+        self.id = id
+        self.title = title
+        self.count = count
+        self.chip = chip
+        self.blocks = blocks
+    }
+
+    /// The part is prose alone, a goal or the non-goals, or the line of a part with nothing
+    /// in it: drawn on the page's ground, grouped by space, with no card round it.
+    public var isProse: Bool {
+        blocks.allSatisfy { block in
+            switch block {
+            case .text, .empty: true
+            default: false
+            }
+        }
+    }
+}
+
+/// What a part of a page holds, in reading order.
+public enum PageBlock: Equatable, Sendable {
+    /// Prose, kept to the measure: a goal, a reason, a note's whole text.
+    case text(String)
+    /// Labels and their values: Branch, Owner, Plan…; a value may open a place.
+    case facts([PageFact])
+    /// A heading inside a part: a hand-in note's 'Done', a phase.
+    case subheading(String)
+    /// Rows, each with a title and its lines; a row may open a place, and a pending request
+    /// carries its console button.
+    case rows([PageRow])
+    /// What an empty list says.
+    case empty(String)
+    /// A quiet line after a list: '12 more not listed here'.
+    case more(String)
+}
+
+/// One label and its value.
+public struct PageFact: Equatable, Sendable, Identifiable {
+    public let label: String
+    public let value: String
+    /// The place the value opens: a task's plan.
+    public let place: Place?
+    public let voiceOver: String
+
+    public init(label: String, value: String, place: Place? = nil, voiceOver: String? = nil) {
+        self.label = label
+        self.value = value
+        self.place = place
+        self.voiceOver = voiceOver ?? "\(label): \(value)"
+    }
+
+    public var id: String { label }
+}
+
+/// A row of a page's list.
+public struct PageRow: Equatable, Sendable, Identifiable {
+    /// Unique within its list.
+    public let id: String
+    /// A short line over the title: a task's id, a path's status.
+    public let eyebrow: String?
+    public let title: String
+    /// Lines under the title, in the secondary colour.
+    public let lines: [String]
+    /// Paths, set as code under the lines.
+    public let code: [String]
+    /// A state on the row's trailing edge.
+    public let chip: Chip?
+    /// A criterion's mark: checked by a person, or not yet.
+    public let mark: PageMark?
+    /// The row sits under the row before it: a plan item's tasks.
+    public let isIndented: Bool
+    public let voiceOver: String
+    /// The page the row opens; nil for a row that only reads.
+    public let place: Place?
+    /// The console's button on the row: a pending request's Decide in the console.
+    public let console: LinkRow?
+
+    public init(
+        id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
+        mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil
+    ) {
+        self.id = id
+        self.eyebrow = eyebrow
+        self.title = title
+        self.lines = lines
+        self.code = code
+        self.chip = chip
+        self.mark = mark
+        self.isIndented = isIndented
+        self.voiceOver = voiceOver
+        self.place = place
+        self.console = console
+    }
+}
+
+/// A criterion's mark.
+public enum PageMark: String, Sendable {
+    /// A person checked it.
+    case checked
+    /// Nobody has checked it yet.
+    case open
+}

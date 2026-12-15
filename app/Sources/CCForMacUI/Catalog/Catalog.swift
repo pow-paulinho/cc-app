@@ -10,9 +10,9 @@ import SwiftUI
 /// The first entries are the token specimen and the canary of standard controls.
 public enum CCCatalog {
     /// Every entry, in the order RenderScreens draws them. Their ids are unique.
-    public static let entries: [CCCatalogEntry] = [
-        CCSpecimen.entry, CCCanary.entry, CCPairingPage.entry, CCStudioPage.entry, CCOnboardingPage.entry,
-    ]
+    public static let entries: [CCCatalogEntry] =
+        [CCSpecimen.entry, CCCanary.entry, CCPairingPage.entry, CCStudioPage.entry]
+        + CCStudioPages.entries + [CCOnboardingPage.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.

@@ -7,10 +7,12 @@ This is the first skeleton (CC-1): the app starts its core, asks it who it is, a
 shows the answer in the menu, "cc-core 0.1.0". The menu bar item is the CC mark
 (CC-10). The menu shows each board this Mac is paired with, its parts of 'N waiting ·
 M working' and the requests and tasks that wait or are under way, each opening its
-page in the console (CC-6, [The menu](#the-menu)); Pair a board… pairs another, and
+page in the Studio (CC-6, CC-21, [The menu](#the-menu)); Pair a board… pairs another, and
 Unpair… unpairs one (CC-5, [Pair a board](#pair-a-board)). Open CC, the menu's first
 item, opens the Studio: a room for each paired board, read-only, where every row opens
-its page in the console (CC-14, [The Studio](#the-studio)).
+its page inside the app, read-only too: a task, the access requests, the zone map, the
+plans and a plan (CC-14, CC-21, [The Studio](#the-studio)). Only deciding, Connect a
+machine and New task still open the console, and each says so before it does.
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
 (CC-15, CC-18, [The onboarding](#the-onboarding)). Everything else is on the board `pow/cc-app`, in the
@@ -227,7 +229,7 @@ and the other misses shows. The script needs
 `jq`, which macOS includes from 15; on 13 and 14, `brew install jq`.
 
 With `--focus <folder>` it draws keyboard focus instead, walking it through states of the
-Studio, the pairing view and the onboarding (`focusWalks` in RenderScreens), each at its
+Studio, its pages, the pairing view and the onboarding (`focusWalks` in RenderScreens), each at its
 minimum size, in light and in dark: the window as it opens, then after each press of Tab,
 round the window's controls once, until focus is back on the first, or, for the Studio's
 warning line, as far as its Retry. Each picture is `<screen>-<state>-<theme>-focus-<n>.png`,
@@ -274,7 +276,15 @@ Tab reaches every control in reading order, and Space or Return on each calls on
 its four actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
 window through the main menu's Close, and the menu bar item and the core carry on; and
 a session with its fixtures leaves only the app's own defaults, and no task title in
-the app's Application Support or Caches. SwiftUI keeps a proxy view of its own over
+the app's Application Support or Caches. On its pages, Return on a row opens the row's
+page with focus on its title, ⌘[ and Escape go back, and back in the room focus is on
+the row that opened the page, while a Tab pressed at once after Return or Escape stays
+where it put focus; Tab reaches every control of each kind of page in reading order
+from its title, VoiceOver finds the title and each part's title as headings, read
+from the window's accessibility tree in the test's process or, where macOS trusts it,
+through the accessibility API, and a session of pages writes nothing it showed to disk
+(CC-21).
+SwiftUI keeps a proxy view of its own over
 each button it draws, which AppKit cannot name, so the test tells each stop by where
 it lies and names it by what Space does there: asks for a code, opens the console's
 page, or takes the code back. Tab reaches buttons only with keyboard navigation on
@@ -425,25 +435,52 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   to every window at once.
 - A board's room shows its last read, its counts (Triage, Todo, In Progress, In Review
   and Done), its tasks In Progress with their plan chip and grant, what waits (its
-  access requests and its tasks In Review) and its zones. A list the reader capped ends
-  with **N more in the console**. When the board cannot be read, the room keeps the last
+  access requests and its tasks In Review), its zones and its plans. A list the reader
+  capped ends with **Show 30 more**, which lists 30 more of that list in place, the
+  other list as it was, up to 150 rows, and from there says how many it leaves out. When the board cannot be read, the room keeps the last
   good rows under one line that says why and what to do, with **Retry** or **Pair
   again** where they help. The line stays while the core reads the board again, and
   **Retry** shows it is working until the read ends; a board the core holds no key for
   is not read, and its line says so, with **Pair again**. While the core is stopped, and
   after it starts again until it says how the board's read went, the rows are marked as
   not updating, or as stale.
-- Every row opens its page in the default browser: a task at
-  `<base>/board?board=<t>/<r>#<id>`, the board and its counts at
-  `<base>/board?board=<t>/<r>`, the requests at `<base>/requests?board=<t>/<r>`, the
-  zone map at `<base>/zones?board=<t>/<r>`, and **New task in the console** at
-  `<base>/board?board=<t>/<r>#new`. The window decides nothing: its controls only open a
-  console page, read a board again, open the pairing window or set the appearance.
+- Every row opens its page inside the Studio, over the board's room (CC-21): a task, the
+  board's access requests, its zone map, its plans and a plan. A page is read-only: a
+  task shows its spec, details, criteria with who checked them, its grant and declared
+  zones, the files it touched, its hand-in or last reply, its pull requests and its 25
+  newest events; the requests show those waiting on a decision, then the decided; the
+  zone map each zone's owner, default, paths and risk; the plans each plan's state and
+  progress; a plan its phases, items and their tasks. Its rows open their pages in turn,
+  a task's plan, a plan's tasks, a request's task, and **Back** goes to where the page was
+  opened from, at the top of that page. Each page is drawn loading, read, empty, not
+  found, when the board cannot be reached, when it refuses the read, and when it is not
+  paired any more, keeping the last good read under a line that says why, as the room
+  does; a page of a board nothing reads, or not paired any more, shows nothing of what was
+  read, and no time. A task's goal and non-goals are prose on the page's ground, the rest
+  of each page's parts in cards.
+- Only three things open the console, each for something that writes, until the board
+  has a way for this app to do it (`ConsoleLink`, a closed list the link test pins):
+  **Decide in the console** on a task In Review or In Progress (close, send back or
+  renew) and beside each request waiting on a decision (approve or deny), at
+  `<base>/board?board=<t>/<r>#<id>` and `<base>/requests?board=<t>/<r>`; **New task in
+  the console**, at `<base>/board?board=<t>/<r>#new`; and the pairing view's **Open
+  Connect a machine**, at `<base>/settings?board=<t>/<r>#connect`, which its flow hands
+  the app as a console link too. Only `ConsolePage` opens the browser, and only for a
+  console link. Each button says on its line what it does before it does it:
+  'Opens dash.commitcycle.com in your browser'. The window decides nothing: its other
+  controls open a page in the app, read a board again, list more rows, open the pairing
+  window or set the appearance.
 - Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
   its boards, the This Mac card and the appearance control, then through the room's
   rows from the top. The window opens with focus on the first board. Return opens the
   row that has focus, ⌘R reads the board shown again, and ⌘W closes the window, leaving
-  the menu bar item and the core running. SwiftUI gives this app no File menu, and
+  the menu bar item and the core running. With keyboard navigation on, the page Return
+  opens has focus on its title, which VoiceOver reads as a heading, as it does each
+  part's title; Tab goes on from there through its controls in reading order, and ⌘[ or
+  Escape goes back, a page at a time, to the room, where focus is back on the row that
+  opened the page. Tab into a page from the sidebar comes to Back first, then the title,
+  the page at its top. With keyboard navigation off, the title takes no focus and draws no
+  outline. SwiftUI gives this app no File menu, and
   makes its main menu again as the app runs, so while a window is open the window
   controller keeps a File menu with **Close ⌘W** in it, which `smoke.sh` checks in the
   built app as the window opens and as it closes.
@@ -458,7 +495,20 @@ the boards the core holds to the model, and asks the core to read a board for �
 until the read starts, and **Retry** works until a round of the reader finds the board's
 view no longer updating, whether the read changed it or not. A board being paired is not
 said unheld until the core has been handed the boards (`boards.set`) and said which it
-holds. `CCStudioModel` holds the presenters, which make every row's
+holds. The reader reads the Studio's pages too, while the window is open: it holds the
+pages the window's stack shows open in the core (`page.open`), reads the one on top
+(`page.view`) at each round, and closes each the stack lets go of (`page.close`). A page
+the core will not open, an id no board can hold or a board it holds no key for, is shown
+as not found or not paired, and asked for again only once the boards the core holds
+change. The core reads a page with `GET` only, through the board's own client and budget,
+keeps it in memory while it is open, never on disk, and reads it again when the board's
+view shows it changed, when the board gets another key, and, for the task on screen, its
+history, notes, checks and pull requests once a minute, which move nothing the view
+shows. Pages have five of the reader's 19 requests a minute to themselves, the room its
+schedule leaves, and beyond those 15 less the grants the reader has still to read in the
+minute: the reads the reader plans go when they would with no page open, all under 20,
+and one it could not plan for, ⌘R or a retry, can wait behind page reads for less than a
+minute ([Pages](core/PROTOCOL.md#pages)). `CCStudioModel` holds the presenters, which make every row's
 words, VoiceOver label and link from a view, at a clock, a locale and a time zone, and
 are tested on Linux.
 
@@ -478,15 +528,16 @@ The menu bar item's menu shows the same state as the Studio, from the same reade
   the core holds a new key or a read with a key works, the core started again or not; the
   Studio's sidebar and room say the same), and so on. Times are clock times: macOS does
   not draw a menu again while it is open.
-- Its rows: the pending requests as one row, which opens `<base>/requests?board=<t>/<r>`;
-  then its tasks In Review and In Progress, at most five, each opening its drawer at
-  `<base>/board?board=<t>/<r>#<id>` and read by VoiceOver as '<id>, <title>, <state>';
-  then **N more in the console**, which opens the board. Five keeps two boards' sections
+- Its rows: the pending requests as one row, which opens the board's access requests in
+  the Studio; then its tasks In Review and In Progress, at most five, each opening its
+  page in the Studio and read by VoiceOver as '<id>, <title>, <state>'; then **N more in
+  the Studio**, which opens the board's room. Five keeps two boards' sections
   under ten rows each, so the whole menu opens without scrolling on a 13-inch Mac.
 - **Pair a board…**, **Unpair**, the core's state, **Set up CC for Mac…**, **Appearance**
   and **Quit CC** open no console page. The menu decides nothing on the board.
 
-Every page the menu opens goes through the Studio's own action, and that through
+Every row the menu opens goes through the Studio's own action, `StudioActions.open`,
+which brings the Studio forward at the row's page; only a `ConsoleLink` goes on to
 `ConsolePage`, the one place that decides how a page of the console opens: today, in
 the default browser. `MenuPresenter` (CCStudioModel) makes every row's words, VoiceOver
 label and action, and is tested on Linux with each link checked exactly; macOS draws the

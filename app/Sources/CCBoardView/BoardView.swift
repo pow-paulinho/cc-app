@@ -7,6 +7,25 @@ import Foundation
 /// A board's view: what the core read of it, bounded, with a revision that changes when
 /// the view changes and only then. CCCoreLink makes this the `board.view` method.
 public enum BoardView: Sendable {
+    /// How many rows the room asks the core for in each of its two lists that grow, the tasks
+    /// In Progress and the tasks In Review: nil for the core's first 30 (PROTOCOL.md, "A
+    /// board's view", `in_progress_rows` and `in_review_rows`).
+    public struct ListRows: Hashable, Sendable {
+        public var inProgress: Int?
+        public var inReview: Int?
+
+        public init(inProgress: Int? = nil, inReview: Int? = nil) {
+            self.inProgress = inProgress
+            self.inReview = inReview
+        }
+    }
+
+    /// The two lists of a room that "Show 30 more" grows, each on its own.
+    public enum GrowingList: String, Hashable, Sendable, CaseIterable {
+        case inProgress
+        case inReview
+    }
+
     /// One board's view. A list is nil until it has been read, and then keeps what the
     /// last good read found, whatever the status.
     public struct Snapshot: Codable, Sendable, Equatable {

@@ -50,6 +50,7 @@ import {
   type TaskFacts,
   taskFrom,
   tasksFrom,
+  type ViewRows,
   type ZoneFacts,
   zonesFrom,
 } from "./view.ts";
@@ -211,6 +212,19 @@ type BoardRead = {
 
 type Loop = { controller: AbortController; credential: BoardCredential };
 
+/**
+ * What the reader's own reads found changed on a board, for the pages open on it (pages.ts),
+ * which read their thing again then, and on no timer of their own: tasks whose updated_at
+ * moved, or that came or went; the pending requests; the zones; the plans; or a read that
+ * worked, after which a page that met no answer tries again.
+ */
+export type ReaderChange =
+  | { kind: "tasks"; ids: readonly string[] }
+  | { kind: "requests" }
+  | { kind: "zones" }
+  | { kind: "plans" }
+  | { kind: "read" };
+
 type Step = { kind: "full" } | { kind: "feed" } | { kind: "grant"; task: TaskFacts } | { kind: "wait"; at?: number };
 
 export class Reader {
@@ -223,6 +237,8 @@ export class Reader {
   private readonly starts = new Map<string, number>();
   /** When a board dropped by boards.set had its last grant reads, kept so the cap holds if it comes back. */
   private readonly droppedGrantTimes = new Map<string, number[]>();
+  /** Told of each change the reads find: the pages', which read their thing again. */
+  onChange?: (board: string, change: ReaderChange) => void;
 
   constructor(
     private readonly runtime: Runtime,
@@ -332,8 +348,12 @@ export class Reader {
     return "reading";
   }
 
-  /** The board's view and its revision; undefined when the core holds no such board. */
-  view(id: string): { view: BoardView; revision: string } | undefined {
+  /**
+   * The board's view and its revision; undefined when the core holds no such board. `rows`:
+   * how many rows its list of tasks In Progress, and its list of tasks In Review, hold at
+   * most, each 30 unless the room asked for more of that list.
+   */
+  view(id: string, rows: ViewRows = {}): { view: BoardView; revision: string } | undefined {
     const held = this.registry.state(id);
     const state = this.stateOf(id);
     if (!held || !state) return undefined;
@@ -342,7 +362,7 @@ export class Reader {
     // While a read is under way the view says so, and nothing of what the last one met.
     const message = updating ? undefined : held.message;
     const until = updating ? undefined : held.until;
-    const key = JSON.stringify([state.version, status, message, until]);
+    const key = JSON.stringify([state.version, status, message, until, rows.inProgress, rows.inReview]);
     if (state.memo?.key !== key) {
       const view = buildView({
         board: id,
@@ -355,10 +375,52 @@ export class Reader {
         zones: state.zones,
         plans: state.plans,
         grants: new Map([...state.grants].map(([task, memo]) => [task, memo.grant])),
+        rows,
       });
       state.memo = { key, view, revision: revisionOf(view) };
     }
     return { view: state.memo.view, revision: state.memo.revision };
+  }
+
+  /** What the reader holds of a board's tasks and zones, which a page names its rows by. */
+  held(id: string): { tasks?: readonly TaskFacts[]; zones?: readonly ZoneFacts[] } | undefined {
+    const state = this.boards.get(id);
+    return state && { tasks: state.tasks, zones: state.zones };
+  }
+
+  /** A task's grant as the reader last read it: none, one, or undefined when it has not read it. */
+  grantOf(id: string, task: string): GrantFacts | null | undefined {
+    return this.boards.get(id)?.grants.get(task)?.grant;
+  }
+
+  /**
+   * How many more grant reads the reader's own schedule sends the board within the next
+   * `ms`, beyond those the last minute already counts: the grants of its tasks In Progress
+   * that come due by then, at most what its ten a minute leave after the grants it read in
+   * the last minute. None while no window shows boards, or while the board's last full read
+   * failed, as grants are read only then. Page reads leave the board room for them (pages.ts).
+   */
+  grantsDueWithin(id: string, ms: number): number {
+    const state = this.boards.get(id);
+    if (!state || !this.visible || !state.healthy) return 0;
+    const now = this.runtime.monotonic();
+    const horizon = now + ms;
+    let due = 0;
+    for (const task of state.inProgress) {
+      if (task.plain && grantDueAt(state.grants.get(task.id), task) < horizon) due += 1;
+    }
+    const recent = state.grantTimes.filter((at) => now - at < 60_000).length;
+    return Math.min(due, Math.max(0, READER.grantsPerMinute - recent));
+  }
+
+  /** Whether the reader reads boards now: a window shows them, or it follows them. */
+  get reading(): boolean {
+    return this.visible || this.follow;
+  }
+
+  private changed(id: string, change: ReaderChange): void {
+    if (change.kind === "tasks" && change.ids.length === 0) return;
+    this.onChange?.(id, change);
   }
 
   /** Stops every read for good: the core is exiting. */
@@ -632,9 +694,14 @@ export class Reader {
       for (const request of requestList.list) {
         if (request.createdRaw !== undefined && canonical(request.createdRaw)) this.observe(state, Date.parse(request.createdRaw), requestList.at);
       }
+      // What changed since the last read, for the pages open on the board: nothing on the first.
+      const changedTasks = state.tasks === undefined ? [] : changedIds(state.tasks, taskList.list);
+      const requestsChanged = state.requests !== undefined && !sameJson(state.requests, requestList.list);
       state.tasks = taskList.list;
       state.inProgress = shownInProgress(taskList.list, Number.POSITIVE_INFINITY);
       state.requests = requestList.list;
+      this.changed(id, { kind: "tasks", ids: changedTasks });
+      if (requestsChanged) this.changed(id, { kind: "requests" });
       // Every task and the pending list, read after the rows that called for them: nothing
       // the feed owed of them is owed any more. Its grants are, as a full read reads none.
       state.owed = { tasks: new Set(), requests: false, grants: state.owed.grants };
@@ -664,9 +731,11 @@ export class Reader {
           state.healthy = false;
           return;
         }
+        const zonesChanged = state.zones !== undefined && !sameJson(state.zones, zones.list);
         state.zones = zones.list;
         state.zonesAt = start;
         state.version += 1;
+        if (zonesChanged) this.changed(id, { kind: "zones" });
       }
       if (readPlans) {
         const plans = await this.list(id, credential, "plans", plansFrom, meter, signal);
@@ -675,11 +744,14 @@ export class Reader {
           state.healthy = false;
           return;
         }
+        const plansChanged = state.plans !== undefined && !sameJson(state.plans, plans.list);
         state.plans = plans.list;
         state.plansAt = start;
         state.version += 1;
+        if (plansChanged) this.changed(id, { kind: "plans" });
       }
       state.lastOkAt = this.runtime.now();
+      this.changed(id, { kind: "read" });
       // The feed takes over from this read, a refresh 30 seconds after it started. The tasks
       // answer holds everything the board wrote before it: the head starts a minute before
       // the board's clock as of that answer, the trail 15 minutes before it, and neither goes
@@ -929,7 +1001,7 @@ export class Reader {
         }
         met(`tasks/${task}`, read.answer, true, true);
         tasks.delete(task);
-        this.replaceTask(state, task, read.list);
+        this.replaceTask(id, state, task, read.list);
       }
       if (going && requests && due(PENDING)) {
         const read = await this.list(id, credential, PENDING, requestsFrom, meter, signal, { hold: true, tries: tries(PENDING) });
@@ -938,8 +1010,10 @@ export class Reader {
         } else {
           met(PENDING, read.answer, true, true);
           requests = false;
+          const requestsChanged = !sameJson(state.requests, read.list);
           state.requests = read.list;
           state.version += 1;
+          if (requestsChanged) this.changed(id, { kind: "requests" });
         }
       }
       for (const task of going ? [...grants] : []) {
@@ -980,6 +1054,7 @@ export class Reader {
         // The view is as current as a full read would make it, but for what is owed.
         state.lastOkAt = this.runtime.now();
         state.version += 1;
+        this.changed(id, { kind: "read" });
       }
     } catch (error) {
       outcome = signal.aborted ? "aborted" : "failed";
@@ -1000,9 +1075,13 @@ export class Reader {
   }
 
   /** A task read again: replaced, added when it is new, or taken out when the board no longer has it. */
-  private replaceTask(state: BoardRead, id: string, task: TaskFacts | null): void {
+  private replaceTask(board: string, state: BoardRead, id: string, task: TaskFacts | null): void {
+    const before = state.tasks?.find((candidate) => candidate.id === id);
     const tasks = (state.tasks ?? []).filter((candidate) => candidate.id !== id);
     if (task) tasks.push(task);
+    if (before?.updatedRaw !== task?.updatedRaw || (before === undefined) !== (task === null)) {
+      this.changed(board, { kind: "tasks", ids: [id] });
+    }
     state.tasks = tasks;
     state.inProgress = shownInProgress(tasks, Number.POSITIVE_INFINITY);
     const inProgress = new Set(state.inProgress.map((candidate) => candidate.id));
@@ -1065,6 +1144,23 @@ export class Reader {
       throw error;
     }
   }
+}
+
+/** The ids of the tasks that came, went, or whose updated_at moved between two reads. */
+function changedIds(before: readonly TaskFacts[], after: readonly TaskFacts[]): string[] {
+  const was = new Map(before.map((task) => [task.id, task.updatedRaw]));
+  const ids: string[] = [];
+  for (const task of after) {
+    if (was.get(task.id) !== task.updatedRaw) ids.push(task.id);
+    was.delete(task.id);
+  }
+  ids.push(...was.keys());
+  return ids;
+}
+
+/** Whether two lists of facts hold the same, field for field. */
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** The paths of the reads owed. */

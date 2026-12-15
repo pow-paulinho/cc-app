@@ -99,10 +99,22 @@ extension BoardView: CoreMethod {
         public var board: String
         /// The revision the app holds: the core then answers without the view if it is current.
         public var revision: String?
+        /// How many tasks In Progress the view lists, 30 to 150: 30 unless the room asked for more.
+        public var inProgressRows: Int?
+        /// How many tasks In Review the view lists, 30 to 150: 30 unless the room asked for more.
+        public var inReviewRows: Int?
 
-        public init(board: String, revision: String? = nil) {
+        public init(board: String, revision: String? = nil, rows: ListRows = ListRows()) {
             self.board = board
             self.revision = revision
+            self.inProgressRows = rows.inProgress
+            self.inReviewRows = rows.inReview
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case board, revision
+            case inProgressRows = "in_progress_rows"
+            case inReviewRows = "in_review_rows"
         }
     }
 

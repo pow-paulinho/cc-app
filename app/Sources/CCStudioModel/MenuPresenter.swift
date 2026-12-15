@@ -26,7 +26,7 @@ public struct MenuScreen: Equatable, Sendable {
 public struct MenuSection: Equatable, Sendable, Identifiable {
     public let board: BoardName
     /// '<tenant>/<repo> · N waiting · M working', or `tenant/repo` alone until the counts are
-    /// known, which opens the board in the console. VoiceOver reads
+    /// known, which brings the Studio forward at the board's room. VoiceOver reads
     /// '<tenant>/<repo>, N waiting, M working'.
     public let header: MenuRow
     /// What N and M are made of: '2 requests · 5 in review · 3 working', each part left out
@@ -36,7 +36,7 @@ public struct MenuSection: Equatable, Sendable, Identifiable {
     /// paired any more', 'Reading for the first time…'. Nil while the board reads as it should.
     public let status: String?
     /// The pending access requests, as one row; the tasks In Review, then In Progress, at
-    /// most ``MenuPresenter/tasksPerBoard``; and 'N more in the console'.
+    /// most ``MenuPresenter/tasksPerBoard``; and 'N more in the Studio'.
     public let rows: [MenuRow]
 
     public var id: BoardName { board }
@@ -49,14 +49,14 @@ public struct MenuRow: Equatable, Sendable {
     public let action: MenuAction
 }
 
-/// What a row of the menu does. Only ``openPage(_:)`` opens a page of the console, and it
-/// goes to the Studio's own ``StudioActions/openPage``: the one place that decides how a
-/// page of the console opens.
+/// What a row of the menu does. ``open(_:)`` goes to the Studio's own
+/// ``StudioActions/open``, the one route every place opens through: the Studio comes
+/// forward at the place's page.
 public enum MenuAction: Equatable, Sendable {
     /// Open CC: the Studio.
     case openStudio
-    /// A page of the console.
-    case openPage(URL)
+    /// A place: the Studio, forward, at its page.
+    case open(Place)
     /// Pair a board…: the pairing window.
     case showPairing
     /// Unpair…: the pairing window, at the board's unpairing.
@@ -64,20 +64,20 @@ public enum MenuAction: Equatable, Sendable {
     /// Quit CC.
     case quit
 
-    /// The console page the row opens, if it opens one.
-    public var page: URL? {
-        if case .openPage(let url) = self { return url }
+    /// The place the row opens, if it opens one.
+    public var place: Place? {
+        if case .open(let place) = self { return place }
         return nil
     }
 }
 
 /// CC's menu, from the Studio's state: per board 'N waiting · M working', what they are made
-/// of, and the rows that wait on it or are under way, each opening its page of the console.
+/// of, and the rows that wait on it or are under way, each opening its page in the Studio.
 public enum MenuPresenter {
     /// The most task rows a board's section shows. Two boards' sections then take at most
     /// ten rows each, and the whole menu stays under thirty: it opens whole, without
     /// scrolling, on a 13-inch Mac at its default resolution. The rest is one row away, in
-    /// the console.
+    /// the Studio.
     public static let tasksPerBoard = 5
 
     /// The longest title a task row shows, in characters, ellipsis included: a menu is as wide
@@ -108,7 +108,7 @@ public enum MenuPresenter {
     ) -> MenuSection {
         let name = board.description
         let view = held?.view
-        let boardLink = MenuAction.openPage(context.links.board(board))
+        let boardLink = MenuAction.open(.room(board))
         if held?.isNotPaired == true, !unheld {
             // The board stopped taking the key: nothing it said before counts, not even
             // while a core starts again, until a read with a key works.
@@ -146,11 +146,11 @@ public enum MenuPresenter {
     }
 
     /// The board's rows: its pending access requests as one row, then its tasks In Review and
-    /// In Progress, at most ``tasksPerBoard``, then 'N more in the console' for the rest.
+    /// In Progress, at most ``tasksPerBoard``, then 'N more in the Studio' for the rest.
     static func rows(_ view: BoardView.Snapshot, board: BoardName, context: StudioContext) -> [MenuRow] {
         var rows: [MenuRow] = []
         if let requests = StudioPresenter.requestsRow(view, context: context) {
-            rows.append(MenuRow(text: requests.text, voiceOver: requests.voiceOver, action: .openPage(requests.url)))
+            rows.append(MenuRow(text: requests.text, voiceOver: requests.voiceOver, action: .open(requests.place)))
         }
         let review = (view.inReview?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Review") }
         let progress = (view.inProgress?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Progress") }
@@ -166,18 +166,18 @@ public enum MenuPresenter {
             let count = number(more, context)
             rows.append(
                 MenuRow(
-                    text: "\(count) more in the console", voiceOver: "\(count) more \(more == 1 ? "task" : "tasks"), in the console",
-                    action: .openPage(context.links.board(board))))
+                    text: "\(count) more in the Studio", voiceOver: "\(count) more \(more == 1 ? "task" : "tasks"), in the Studio",
+                    action: .open(.room(board))))
         }
         return rows
     }
 
-    /// A task: 'CC-12 · Its title · In Review', which opens its drawer on the board. VoiceOver
+    /// A task: 'CC-12 · Its title · In Review', which opens its page in the Studio. VoiceOver
     /// reads '<id>, <title>, <state>'.
     public static func taskRow(id: String, title: String, state: String, board: BoardName, context: StudioContext) -> MenuRow {
         MenuRow(
             text: "\(id) · \(cut(title)) · \(state)", voiceOver: "\(id), \(title), \(state)",
-            action: .openPage(context.links.task(id, on: board)))
+            action: .open(.task(board, id)))
     }
 
     /// Why the section's parts may not be current, in a few words, with the time of the last

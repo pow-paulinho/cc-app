@@ -38,7 +38,10 @@ final class AppPairing {
             core: core, store: keys, base: CCAddress.base,
             label: { MachineLabel.make(model: MacModel.current, date: Date()) })
         views = PairingViews(flow)
-        flow.openURL = { url in ConsolePage.open(url) }
+        guard let links = StudioLinks(base: CCAddress.base) else {
+            preconditionFailure("CC's address is not a web address: \(CCAddress.base)")
+        }
+        flow.openConsole = { link in ConsolePage.open(link, on: links) }
         flow.close = { [weak windows] in windows?.close(CCPairingPage.screen) }
         flow.keysChanged = keysChanged
     }

@@ -71,6 +71,8 @@ export type GetOptions = {
    * single try, as when a read already owed is tried again at its time.
    */
   tries?: number;
+  /** Gets the time of each try as it is sent, on the monotonic clock: a caller's own count. */
+  sent?: number[];
 };
 
 /**
@@ -96,6 +98,11 @@ export type ClientOptions = {
 type BoardState = {
   /** When each request went, on the monotonic clock. */
   sent: number[];
+  /**
+   * Whose this entry is: the address and key the board's answers below were given to. A
+   * read sent with any other key, one replaced while that read went on, says nothing here.
+   */
+  holder?: string;
   notPaired: boolean;
   /** When the board may be called again, since the epoch, as the app shows it. */
   pausedUntil: number;
@@ -143,6 +150,11 @@ export function origin(base: string): string {
   return new URL(base).origin;
 }
 
+/** Who a board's answers are about: its address and the key it was read with. Held in memory only. */
+function holderOf(board: BoardCredential): string {
+  return `${origin(board.base)} ${board.key}`;
+}
+
 /** The URL of a path under a board. Throws on anything that would leave the board's routes. */
 export function boardUrl(board: BoardCredential, path: string): string {
   if (!isBoardName(board.tenant, board.repo)) throw new Error("not a board name");
@@ -176,13 +188,15 @@ export class BoardClient {
   /**
    * Forgets what the board said of the key it was read with: its key changed, or it was
    * unpaired. The requests sent to it in the last minute stay counted: the budget is the
-   * board's, whatever the key.
+   * board's, whatever the key. `next`, the credential the board is read with from now on:
+   * what the board says to any other is not kept for it.
    */
-  forget(board: string): void {
+  forget(board: string, next?: BoardCredential): void {
     const now = this.runtime.monotonic();
     const sent = (this.boards.get(board)?.sent ?? []).filter((at) => now - at < 60_000);
-    if (sent.length === 0) this.boards.delete(board);
-    else this.boards.set(board, { sent, notPaired: false, pausedUntil: 0, resumeAt: 0 });
+    const holder = next && holderOf(next);
+    if (sent.length === 0 && holder === undefined) this.boards.delete(board);
+    else this.boards.set(board, { sent, holder, notPaired: false, pausedUntil: 0, resumeAt: 0 });
   }
 
   private state(board: string): BoardState {
@@ -219,8 +233,12 @@ export class BoardClient {
     const url = boardUrl(board, path);
     const id = `${board.tenant}/${board.repo}`;
     // What the board said of this key. A new key starts with none of it: forget()
-    // replaces the board's entry, and this read keeps the one it started with.
+    // replaces the board's entry, and this read keeps the one it started with. A read sent
+    // with a key the entry is not for (one replaced before this read began) is answered
+    // for that key alone: its 401 or 429 is not the new key's.
     const said = this.state(id);
+    said.holder ??= holderOf(board);
+    const ours = said.holder === holderOf(board);
     const host = new URL(url).host;
     const limit = Math.min(this.budget, options.limit ?? this.budget);
     const late = `${host} did not answer within ${Math.round((options.timeoutMs ?? 0) / 1000)} s.`;
@@ -248,6 +266,7 @@ export class BoardClient {
         return last ?? { kind: "over_budget", message: `This Mac already sent ${id} ${limit} requests in the last minute.` };
       }
       counted.sent.push(now);
+      options.sent?.push(now);
 
       const deadline = this.deadline(signal, options.timeoutMs);
       try {
@@ -275,6 +294,7 @@ export class BoardClient {
           last = { kind: "unreachable", message: deadline.passed() ? late : result.retry };
           continue;
         }
+        if (!ours) return result;
         if (result.kind === "not_paired") said.notPaired = true;
         if (result.kind === "paused") {
           said.pausedUntil = result.until;

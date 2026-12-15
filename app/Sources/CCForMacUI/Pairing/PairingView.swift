@@ -98,9 +98,17 @@ public struct CCPairingContent: View {
                 }
                 // In a row, or one over the other when the row is wider than the column: the
                 // three buttons of a lost key come close to it.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: CCSpace.space3) { buttons }
-                    VStack(alignment: .leading, spacing: CCSpace.space3) { buttons }
+                VStack(alignment: .leading, spacing: CCSpace.space2) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: CCSpace.space3) { buttons }
+                        VStack(alignment: .leading, spacing: CCSpace.space3) { buttons }
+                    }
+                    // What a button that leaves the app does, before it does it.
+                    if let hint = screen.actions.lazy.compactMap(\.hint).first {
+                        Text(hint)
+                            .ccTextStyle(.small, color: CCColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             .frame(maxWidth: CCPairingPage.column, alignment: .leading)
@@ -225,6 +233,7 @@ struct PairingButton: View {
         HStack(spacing: CCSpace.space2) {
             styled
                 .disabled(!action.enabled)
+                .accessibilityHint(action.hint ?? "")
             if action.busy {
                 ProgressView().controlSize(.small).accessibilityLabel(action.label)
             }

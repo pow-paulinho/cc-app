@@ -351,7 +351,9 @@ final class OnboardingUnderTest {
                     appearance.apply(to: NSApplication.shared)
                 }),
             step: step)
-        flow.openURL = { opened.urls.append($0) }
+        flow.openConsole = { [base = flow.base] link in
+            if let url = StudioLinks(base: base)?.url(link) { opened.urls.append(url) }
+        }
         views.listen { [weak model] in model?.pairingChanged(flow.phase) }
         flow.keysChanged = { [weak model] in model?.paired(PairedBoards.inUse(in: store)) }
         let onboarding = CCOnboardingWindow(model: model, windows: controller)

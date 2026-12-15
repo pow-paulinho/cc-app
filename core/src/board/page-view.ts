@@ -1,0 +1,527 @@
+// A page's facts: what one of the app's read-only pages shows, cut down from the board's
+// answers as they arrive (PROTOCOL.md, "A page"). As with a board's view, every text is
+// cleaned and cut to its length with an ellipsis, keys are redacted, every time is in
+// ISO 8601, and every list is sorted, capped and says how many rows it left out, so that
+// a page encodes to well under PAGE_MAX_BYTES whatever the board holds.
+
+import {
+  ACCESS_MODES,
+  ITEM_STATES,
+  NOTE_PARTS,
+  PAGE_ROWS as ROWS,
+  PAGE_TEXT as TEXT,
+  PLAN_COUNTS,
+  VIEW_TEXT,
+  PLAN_STATES,
+  POLICIES,
+  PR_STATES,
+  PRIORITIES,
+  REQUEST_STATES,
+  RISKS,
+} from "../protocol/messages.ts";
+import { redact } from "../runtime/index.ts";
+import {
+  type GrantFacts,
+  type GrantView,
+  grantView,
+  line,
+  naturalCompare,
+  paragraph,
+  type Rows,
+  type TaskFacts,
+  timeOf,
+  type ZoneFacts,
+} from "./view.ts";
+
+type Mode = (typeof ACCESS_MODES)[number];
+
+export type TaskPage = {
+  id: string;
+  title: string;
+  state: string;
+  priority: (typeof PRIORITIES)[number];
+  topics: Rows<string>;
+  goal?: string;
+  non_goals?: string;
+  quality_gate?: string;
+  branch?: string;
+  owner?: string;
+  requested_by?: string;
+  plan_id?: string;
+  plan_item?: string;
+  created_at?: string;
+  updated_at?: string;
+  criteria: Rows<{ text: string; checked_by?: string; checked_at?: string; evidence?: string }>;
+  zones: Rows<{ id: string; mode: Mode }>;
+  grant: GrantView;
+  files: Rows<{ path: string; status: string }>;
+  note?: {
+    kind: "hand_in" | "reply";
+    at?: string;
+    author?: string;
+    parts: { part: (typeof NOTE_PARTS)[number]; items: Rows<string> }[];
+    text?: string;
+  };
+  prs: Rows<{ number: number; title: string; state: (typeof PR_STATES)[number] }>;
+  history: { rows: { at?: string; head: string; note?: string; by?: string }[]; more: boolean };
+};
+
+export type RequestPageRow = {
+  id: string;
+  task_id: string;
+  task_title?: string;
+  zone_id: string;
+  zone_name?: string;
+  mode: Mode;
+  reason: string;
+  alternative: string;
+  requested_by: string;
+  state: (typeof REQUEST_STATES)[number];
+  decided_by?: string;
+  decided_at?: string;
+  created_at?: string;
+};
+
+export type ZonePageRow = {
+  id: string;
+  name: string;
+  risk: (typeof RISKS)[number];
+  owner: string;
+  default_policy: (typeof POLICIES)[number];
+  paths: Rows<string>;
+};
+
+type PlanCounts = Record<(typeof PLAN_COUNTS)[number], number>;
+
+export type PlanPageRow = {
+  id: string;
+  title: string;
+  state: (typeof PLAN_STATES)[number];
+  outcome?: "achieved" | "abandoned";
+  counts: PlanCounts;
+  current_phase?: string;
+  updated_at?: string;
+};
+
+type ItemTask = { task_id: string; title: string; state: string; current: boolean };
+
+export type PlanPage = {
+  id: string;
+  title: string;
+  state: (typeof PLAN_STATES)[number];
+  outcome?: "achieved" | "abandoned";
+  goal?: string;
+  owner?: string;
+  current_phase?: string;
+  counts: PlanCounts;
+  phases: Rows<{
+    key: string;
+    heading: string;
+    goal?: string;
+    complete: boolean;
+    items: Rows<{ key: string; ref?: string; text: string; state: (typeof ITEM_STATES)[number]; why?: string; tasks: Rows<ItemTask> }>;
+  }>;
+  unplanned: Rows<{ task_id: string; title: string; state: string }>;
+};
+
+/** One page's facts, by what it is of. */
+export type PageFacts =
+  | { task: TaskPage }
+  | { requests: Rows<RequestPageRow> }
+  | { zones: Rows<ZonePageRow> }
+  | { plans: Rows<PlanPageRow> }
+  | { plan: PlanPage };
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
+  typeof value === "string" && (values as readonly string[]).includes(value);
+const iso = (value: unknown) => {
+  const ms = timeOf(value);
+  return ms === undefined ? undefined : new Date(ms).toISOString();
+};
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const capped = <T>(list: readonly T[], max: number): Rows<T> => ({ rows: list.slice(0, max), left_out: Math.max(list.length - max, 0) });
+/** Text cut to a line, or undefined when it is empty. */
+const some = (value: unknown, max: number) => line(value, max) || undefined;
+const somePara = (value: unknown, max: number) => paragraph(value, max) || undefined;
+
+/** Later times first; no time last; then by id, so that a list is built one way only. */
+function newestFirst(a: { at?: string; id: string }, b: { at?: string; id: string }): number {
+  if (a.at !== b.at) {
+    if (a.at === undefined) return 1;
+    if (b.at === undefined) return -1;
+    return a.at > b.at ? -1 : 1;
+  }
+  return naturalCompare(b.id, a.id);
+}
+
+// --- A task ----------------------------------------------------------------------------
+
+/** What a hand-in note's summary calls each part (pow/commitcycle apps/api/src/handin.ts). */
+const SUMMARY_FIELDS: Record<(typeof NOTE_PARTS)[number], string> = {
+  done: "done",
+  beyond: "extra",
+  different: "different",
+  verification: "verification",
+  review: "review",
+  danger: "danger",
+};
+
+/** The note a task's dossier carries: its hand-in note, else the agent's last reply. */
+function noteFrom(dossier: Record<string, unknown>, state: string): TaskPage["note"] | undefined {
+  const handIn = isObject(dossier.hand_in) ? dossier.hand_in : null;
+  // The console shows the last reply only while the task is under way or handed in.
+  const reply =
+    isObject(dossier.reply) && ["In Progress", "In Review", "Done"].includes(state) ? dossier.reply : null;
+  const note = handIn ?? reply;
+  if (!note) return undefined;
+  const summary = isObject(note.summary) ? note.summary : null;
+  const parts: NonNullable<TaskPage["note"]>["parts"] = [];
+  if (summary) {
+    for (const part of NOTE_PARTS) {
+      const items = listOf(summary[SUMMARY_FIELDS[part]])
+        .map((item) => line(item, TEXT.line))
+        .filter((item): item is string => !!item);
+      if (items.length > 0) parts.push({ part, items: capped(items, ROWS.note_items) });
+    }
+  }
+  return {
+    kind: handIn ? "hand_in" : "reply",
+    at: iso(note.at),
+    author: some(note.author, TEXT.person),
+    parts,
+    // A note the board could not read by its headings is shown whole.
+    text: parts.length === 0 ? somePara(note.body, TEXT.note) : undefined,
+  };
+}
+
+/** One line of a task's history, as the console's drawer words it (task-panel.ts, timelineOf). */
+function historyLine(event: Record<string, unknown>) {
+  const reason = typeof event.reason === "string" ? event.reason : "";
+  const type = typeof event.type === "string" ? event.type : "";
+  const cut = reason.indexOf(" — ");
+  let head = cut >= 0 ? reason.slice(0, cut) : reason;
+  let note = cut >= 0 ? reason.slice(cut + 3) : "";
+  if (type === "gate_passed") {
+    const expires = /expires (\S+?Z)/.exec(reason)?.[1];
+    const zones = /zones=(\S+)/.exec(reason)?.[1];
+    head = "Gate passed, grant issued";
+    note = [expires && iso(expires) ? `expires ${iso(expires)}` : "", zones ? `zones: ${zones}` : ""].filter(Boolean).join(" · ");
+  } else if (!head) {
+    const tool = typeof event.tool === "string" ? event.tool : "";
+    head = [type.replace(/_/g, " ") || "event", tool].filter(Boolean).join(" · ");
+    if (!note && typeof event.path === "string") note = event.path;
+  }
+  return {
+    at: iso(event.t),
+    head: line(head, TEXT.line) || "event",
+    note: some(note, TEXT.line),
+    by: some(event.actor, TEXT.person),
+  };
+}
+
+/**
+ * What a task's page shows of the task itself and of its files, from GET tasks/<id> and GET
+ * tasks/<id>/files, cut down as the page is: the page keeps this, and nothing more of those
+ * two answers, to show again with a read of its parts alone (taskPageWith). Each criterion
+ * keeps its place among the task's, which the dossier's checks and hand-in name.
+ */
+export type TaskBase = Omit<TaskPage, "criteria" | "grant" | "note" | "prs" | "history"> & {
+  criteria: Rows<{ index: number; text: string }>;
+};
+
+/** A task's base from its two answers. Null when the task's answer is not one task named `id`. */
+export function taskBaseFrom(id: string, answers: { task: unknown; files: unknown }): TaskBase | null {
+  const body = answers.task;
+  if (!isObject(body) || !isObject(body.task) || body.task.id !== id) return null;
+  const task = body.task;
+
+  const criteria = listOf(task.acceptance_criteria)
+    .map((text, index) => ({ index, text: line(text, TEXT.line) ?? "" }))
+    .filter((criterion) => criterion.text !== "");
+
+  const zones = listOf(task.affected_zones)
+    .filter((zone): zone is Record<string, unknown> => isObject(zone) && typeof zone.id === "string" && oneOf(ACCESS_MODES, zone.mode))
+    .map((zone) => ({ id: line(zone.id, 40) ?? "", mode: zone.mode as Mode }));
+
+  const files = listOf(isObject(answers.files) ? answers.files.files : undefined)
+    .filter((file): file is Record<string, unknown> => isObject(file) && typeof file.path === "string")
+    .map((file) => ({ path: line(file.path, TEXT.path) ?? "", status: line(file.status, VIEW_TEXT.id) || "touched" }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  const topics = listOf(task.topics)
+    .map((topic) => line(topic, TEXT.name))
+    .filter((topic): topic is string => !!topic);
+
+  return {
+    id,
+    title: line(task.title, TEXT.title) ?? "",
+    state: line(task.state, TEXT.name) ?? "",
+    priority: oneOf(PRIORITIES, task.priority) ? task.priority : "none",
+    topics: capped(topics, ROWS.topics),
+    goal: somePara(task.goal, TEXT.long),
+    non_goals: somePara(task.non_goals, TEXT.long),
+    quality_gate: some(task.quality_gate, TEXT.name),
+    branch: some(task.branch, TEXT.path),
+    owner: some(task.owner, TEXT.person),
+    requested_by: some(task.requested_by, TEXT.person),
+    plan_id: some(task.plan_id, 40),
+    plan_item: some(task.plan_item, 40),
+    created_at: iso(task.created_at),
+    updated_at: iso(task.updated_at),
+    criteria: capped(criteria, ROWS.criteria),
+    zones: capped(zones, ROWS.task_zones),
+    files: capped(files, ROWS.files),
+  };
+}
+
+/**
+ * A task's page from its four answers: GET tasks/<id>, its dossier, its files and the newest
+ * page of its events, with its grant as the reader last read it. Null when the task's answer
+ * is not one task named `id`.
+ */
+export function taskPageFrom(
+  id: string,
+  answers: { task: unknown; dossier: unknown; files: unknown; events: unknown },
+  grant: GrantFacts | null | undefined,
+): TaskPage | null {
+  const base = taskBaseFrom(id, answers);
+  return base && taskPageWith(base, answers, grant);
+}
+
+/**
+ * A task's page from what it keeps of the task and its files (taskBaseFrom), and its parts:
+ * its dossier and the newest page of its events, with its grant as the reader last read it.
+ */
+export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events: unknown }, grant: GrantFacts | null | undefined): TaskPage {
+  const state = base.state;
+  const dossier = isObject(answers.dossier) ? answers.dossier : {};
+
+  const checks = new Map<number, Record<string, unknown>>();
+  for (const check of listOf(dossier.checks)) {
+    if (isObject(check) && typeof check.idx === "number" && !checks.has(check.idx)) checks.set(check.idx, check);
+  }
+  const handIn = isObject(dossier.hand_in) ? dossier.hand_in : null;
+  const evidence = isObject(handIn?.criteria) ? handIn.criteria : {};
+  const criteria = {
+    rows: base.criteria.rows.map(({ index, text }) => {
+      const check = checks.get(index);
+      return {
+        text,
+        checked_by: check ? some(check.checked_by, TEXT.person) : undefined,
+        checked_at: check ? iso(check.checked_at) : undefined,
+        evidence: some(evidence[String(index)], TEXT.line),
+      };
+    }),
+    left_out: base.criteria.left_out,
+  };
+
+  const prs = listOf(dossier.prs)
+    .filter((pr): pr is Record<string, unknown> => isObject(pr) && typeof pr.number === "number" && Number.isSafeInteger(pr.number))
+    .map((pr) => {
+      const state = typeof pr.state === "string" ? pr.state.toLowerCase() : "";
+      return { number: pr.number as number, title: line(pr.title, TEXT.title) ?? "", state: oneOf(PR_STATES, state) ? state : "open" };
+    })
+    .sort((a, b) => b.number - a.number);
+
+  const eventsBody = isObject(answers.events) ? answers.events : {};
+  const events = listOf(eventsBody.events).filter(isObject);
+  // The newest first, as the board's page has them; sorted again, whatever order came.
+  const history = events
+    .map(historyLine)
+    .sort((a, b) => (a.at === b.at ? 0 : a.at === undefined ? 1 : b.at === undefined ? -1 : a.at > b.at ? -1 : 1))
+    .slice(0, ROWS.history);
+  const more = (typeof eventsBody.next === "string" && eventsBody.next !== "") || events.length > ROWS.history;
+
+  return {
+    id: base.id,
+    title: base.title,
+    state,
+    priority: base.priority,
+    topics: base.topics,
+    goal: base.goal,
+    non_goals: base.non_goals,
+    quality_gate: base.quality_gate,
+    branch: base.branch,
+    owner: base.owner,
+    requested_by: base.requested_by,
+    plan_id: base.plan_id,
+    plan_item: base.plan_item,
+    created_at: base.created_at,
+    updated_at: base.updated_at,
+    criteria,
+    zones: base.zones,
+    // A grant is live only while the task is In Progress: the reader reads those.
+    grant: state === "In Progress" ? grantView(grant) : { state: "none" },
+    files: base.files,
+    note: noteFrom(dossier, state),
+    prs: capped(prs, ROWS.prs),
+    history: { rows: history, more },
+  };
+}
+
+// --- The board's lists -------------------------------------------------------------------
+
+/**
+ * GET access-requests: every request the board keeps, pending first, then the decided ones,
+ * each newest first. Their tasks' titles and zones' names come from what the reader holds.
+ * Null when the answer is not a list of requests.
+ */
+export function requestsPageFrom(
+  body: unknown,
+  held: { tasks?: readonly TaskFacts[]; zones?: readonly ZoneFacts[] } | undefined,
+): Rows<RequestPageRow> | null {
+  if (!isObject(body) || !Array.isArray(body.requests)) return null;
+  const tasks = new Map((held?.tasks ?? []).map((task) => [task.id, task.title]));
+  const zones = new Map((held?.zones ?? []).map((zone) => [zone.id, zone.name]));
+  const rows: (RequestPageRow & { at?: string })[] = [];
+  for (const item of body.requests) {
+    if (!isObject(item) || !oneOf(ACCESS_MODES, item.mode) || !oneOf(REQUEST_STATES, item.state)) continue;
+    if (typeof item.id !== "string" || typeof item.task_id !== "string" || typeof item.zone_id !== "string") continue;
+    const taskId = line(item.task_id, 40) ?? "";
+    const zoneId = line(item.zone_id, 40) ?? "";
+    const created = iso(item.created_at);
+    const decided = item.state === "pending" ? undefined : iso(item.decided_at);
+    rows.push({
+      id: line(item.id, 40) ?? "",
+      task_id: taskId,
+      task_title: tasks.get(taskId) || undefined,
+      zone_id: zoneId,
+      zone_name: zones.get(zoneId) || undefined,
+      mode: item.mode,
+      reason: paragraph(item.reason, TEXT.line) ?? "",
+      alternative: paragraph(item.alternative, TEXT.line) ?? "",
+      requested_by: line(item.requested_by, TEXT.person) ?? "",
+      state: item.state,
+      decided_by: item.state === "pending" ? undefined : some(item.decided_by, TEXT.person),
+      decided_at: decided,
+      created_at: created,
+      at: decided ?? created,
+    });
+  }
+  const pending = rows.filter((row) => row.state === "pending").sort(newestFirst);
+  const decided = rows.filter((row) => row.state !== "pending").sort(newestFirst);
+  return capped(
+    [...pending, ...decided].map(({ at: _at, ...row }) => row),
+    ROWS.requests,
+  );
+}
+
+/** GET zones: the map, each zone with its owner, its default policy and its paths. */
+export function zonesPageFrom(body: unknown): Rows<ZonePageRow> | null {
+  if (!isObject(body) || !Array.isArray(body.zones)) return null;
+  const zones: ZonePageRow[] = [];
+  for (const item of body.zones) {
+    if (!isObject(item) || typeof item.zone_id !== "string") continue;
+    const paths = listOf(item.paths)
+      .map((path) => line(path, TEXT.glob))
+      .filter((path): path is string => !!path);
+    zones.push({
+      id: line(item.zone_id, 40) ?? "",
+      name: line(item.name, TEXT.name) ?? "",
+      // As the board's own store reads a risk or a policy it does not know: the strictest.
+      risk: oneOf(RISKS, item.risk) ? item.risk : "high",
+      owner: line(item.owner, TEXT.person) ?? "",
+      default_policy: oneOf(POLICIES, item.default_policy) ? item.default_policy : "deny",
+      paths: capped(paths, ROWS.zone_paths),
+    });
+  }
+  zones.sort((a, b) => naturalCompare(a.id, b.id));
+  return capped(zones, ROWS.zones);
+}
+
+function planCounts(value: unknown): PlanCounts {
+  const given = isObject(value) ? value : {};
+  return Object.fromEntries(
+    PLAN_COUNTS.map((key) => {
+      const n = given[key];
+      return [key, typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0];
+    }),
+  ) as PlanCounts;
+}
+
+const PLAN_RANK: Record<(typeof PLAN_STATES)[number], number> = { active: 0, draft: 1, closed: 2 };
+const outcomeOf = (value: unknown) => (value === "achieved" || value === "abandoned" ? value : undefined);
+
+/** GET plans: every plan, the active ones first, with its counts and where its work is. */
+export function plansPageFrom(body: unknown): Rows<PlanPageRow> | null {
+  if (!isObject(body) || !Array.isArray(body.plans)) return null;
+  const plans: PlanPageRow[] = [];
+  for (const item of body.plans) {
+    if (!isObject(item) || typeof item.id !== "string" || !oneOf(PLAN_STATES, item.state)) continue;
+    plans.push({
+      id: line(item.id, 40) ?? "",
+      title: line(item.title, TEXT.title) ?? "",
+      state: item.state,
+      outcome: outcomeOf(item.outcome),
+      counts: planCounts(item.counts),
+      current_phase: some(item.current_phase, TEXT.title),
+      updated_at: iso(item.updated_at),
+    });
+  }
+  plans.sort((a, b) => PLAN_RANK[a.state] - PLAN_RANK[b.state] || naturalCompare(a.id, b.id));
+  return capped(plans, ROWS.plans);
+}
+
+/** GET plans/<id>: the plan's computed view, its phases in order, each item with its tasks. */
+export function planPageFrom(body: unknown, id: string): PlanPage | null {
+  if (!isObject(body) || !isObject(body.plan) || body.plan.id !== id) return null;
+  const plan = body.plan;
+  if (!oneOf(PLAN_STATES, plan.state)) return null;
+  const card = (task: Record<string, unknown>) => ({
+    task_id: line(task.task_id, VIEW_TEXT.id) ?? "",
+    title: line(task.title, VIEW_TEXT.title) ?? "",
+    state: line(task.state, TEXT.name) ?? "",
+  });
+  // The items of the whole plan are capped, in its phases' order.
+  let room: number = ROWS.items;
+  const phases = listOf(plan.phases)
+    .filter(isObject)
+    .map((phase) => {
+      const all = listOf(phase.items).filter(isObject);
+      const taken = all.slice(0, Math.max(room, 0));
+      room -= taken.length;
+      const items = taken
+        .map((item) => ({
+          key: line(item.key, 40) ?? "",
+          ref: some(item.ref, 40),
+          text: line(item.text, TEXT.title) ?? "",
+          state: oneOf(ITEM_STATES, item.state) ? item.state : "open",
+          why: some(item.why, TEXT.line),
+          tasks: capped(
+            listOf(item.tasks)
+              .filter((task): task is Record<string, unknown> => isObject(task) && typeof task.task_id === "string")
+              .map((task) => ({ ...card(task), current: task.current === true })),
+            ROWS.item_tasks,
+          ),
+        }));
+      return {
+        key: line(phase.key, VIEW_TEXT.id) ?? "",
+        heading: line(phase.heading, TEXT.title) || line(phase.title, TEXT.title) || "",
+        goal: somePara(phase.goal, TEXT.line),
+        complete: phase.complete === true,
+        items: { rows: items, left_out: all.length - items.length },
+      };
+    });
+  const unplanned = listOf(plan.unplanned)
+    .filter((task): task is Record<string, unknown> => isObject(task) && typeof task.task_id === "string")
+    .map(card);
+  return {
+    id,
+    title: line(plan.title, TEXT.title) ?? "",
+    state: plan.state,
+    outcome: outcomeOf(plan.outcome),
+    goal: somePara(plan.goal, TEXT.long),
+    owner: some(plan.owner, TEXT.person),
+    current_phase: some(plan.current_phase, TEXT.title),
+    counts: planCounts(plan.counts),
+    phases: capped(phases, ROWS.phases),
+    unplanned: capped(unplanned, ROWS.unplanned),
+  };
+}
+
+/** Whether an id can be a path segment under the board: plain, and not shaped like a key. */
+export function plainId(id: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(id) && redact(id) === id;
+}

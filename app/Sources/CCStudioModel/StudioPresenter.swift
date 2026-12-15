@@ -2,7 +2,8 @@ import CCBoardView
 import Foundation
 
 /// What the presenters read the time, the numbers and the links by: the clock's reading, a
-/// locale and a time zone, pinned in tests and the catalog, and the console's links.
+/// locale and a time zone, pinned in tests and the catalog, and the console the app opens
+/// for what writes.
 public struct StudioContext: Sendable {
     public var now: Date
     public var locale: Locale
@@ -18,7 +19,7 @@ public struct StudioContext: Sendable {
 }
 
 /// The Studio's words, one presenter per row kind. Each takes a board's view and the
-/// context, and returns the row's text, what VoiceOver reads, and the page it opens.
+/// context, and returns the row's text, what VoiceOver reads, and the place it opens.
 public enum StudioPresenter {
     // MARK: - The window
 
@@ -34,11 +35,19 @@ public enum StudioPresenter {
         let shownRoom = shown.map { board in
             Self.room(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
-                context: context)
+                rows: state.rows[board] ?? BoardView.ListRows(), context: context)
+        }
+        // The page over the room, if one is open: Back shows the page under it, or the room.
+        let page = state.page.flatMap { place -> PageScreen? in
+            guard let board = place.board else { return nil }
+            let around = PagePresenter.Around(
+                under: state.stack.dropLast().last ?? .room(board), core: state.core, isNotPaired: state.isNotPaired(board),
+                isUnheld: state.isUnheld(board), asked: state.asked.contains(board))
+            return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
         }
         return StudioScreen(
-            boards: boards, room: shownRoom, empty: shown == nil ? emptyRoom : nil, thisMac: thisMac(state.core),
-            appearance: appearance)
+            boards: boards, room: shownRoom, page: page, empty: shown == nil ? emptyRoom : nil, thisMac: thisMac(state.core),
+            appearance: appearance, focusOnReturn: page == nil ? state.closedToRoom : nil)
     }
 
     /// The window while no board is paired.
@@ -111,10 +120,11 @@ public enum StudioPresenter {
     /// nothing reads it. `asked`: a person asked to read it again, and the core has not
     /// answered with a read yet. A board whose key stopped working shows that line and none
     /// of its rows, whatever the core is doing, until a read with a key works, as the menu
-    /// does: nothing read before counts.
+    /// does: nothing read before counts. `rows`: how many rows of each list that grows the
+    /// room asked the core for.
     public static func room(
         _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
-        context: StudioContext
+        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext
     ) -> Room {
         let notPaired = held?.isNotPaired == true && !unheld
         let view = notPaired ? held.map(rowless) : held?.view
@@ -130,9 +140,10 @@ public enum StudioPresenter {
             newTask: newTask(board, context: context),
             notice: notice(board, held: held, core: core, unheld: unheld, asked: asked, context: context), loading: loading,
             counts: view.flatMap { counts($0, context: context) },
-            inProgress: view.flatMap { inProgress($0, context: context) },
-            waiting: view.flatMap { waiting($0, context: context) },
-            zones: view.flatMap { zones($0, context: context) })
+            inProgress: view.flatMap { inProgress($0, rows: rows.inProgress ?? StudioState.rowsAtFirst, context: context) },
+            waiting: view.flatMap { waiting($0, rows: rows.inReview ?? StudioState.rowsAtFirst, context: context) },
+            zones: view.flatMap { zones($0, context: context) },
+            plans: view.flatMap { plans($0, context: context) })
     }
 
     /// The room's last read: 'Updating…' while a read is under way, the first one included,
@@ -149,33 +160,37 @@ public enum StudioPresenter {
         return "Updated \(ago(read, context: context))"
     }
 
-    /// New task in the console: the board's intake.
+    /// New task in the console: the board's intake, in the browser, as intake writes. The
+    /// button says so.
     public static func newTask(_ board: BoardName, context: StudioContext) -> LinkRow {
-        LinkRow(text: "New task in the console", voiceOver: "New task in the console", url: context.links.newTask(on: board))
+        let link = ConsoleLink.newTask(board)
+        let opens = ConsoleLink.opens(context.links)
+        return LinkRow(text: link.label, voiceOver: "\(link.label). \(opens)", place: .console(link), hint: opens)
     }
 
-    /// The counts of Triage, Todo, In Progress, In Review and Done, which open the board.
-    /// Canceled is not shown.
+    /// The counts of Triage, Todo, In Progress, In Review and Done. Canceled is not shown.
     public static func counts(_ view: BoardView.Snapshot, context: StudioContext) -> CountsRow? {
-        guard let counts = view.counts, let board = BoardName(view.board) else { return nil }
+        guard let counts = view.counts else { return nil }
         let values = [
             ("Triage", counts.triage), ("Todo", counts.todo), ("In Progress", counts.inProgress),
             ("In Review", counts.inReview), ("Done", counts.done),
         ]
         let shown = values.map { CountsRow.Count(label: $0.0, value: number($0.1, context)) }
         let spoken = shown.map { "\($0.label) \($0.value)" }.joined(separator: ", ")
-        return CountsRow(counts: shown, voiceOver: "\(spoken). The board in the console", url: context.links.board(board))
+        return CountsRow(counts: shown, voiceOver: spoken)
     }
 
-    /// The tasks In Progress, each with its plan chip and its grant, and 'N more in the
-    /// console' when the view left some out.
-    public static func inProgress(_ view: BoardView.Snapshot, context: StudioContext) -> TaskList? {
+    /// The tasks In Progress, each with its plan chip and its grant, and 'Show 30 more' when
+    /// the view left some out. `rows`: how many of them the room asked the core for.
+    public static func inProgress(_ view: BoardView.Snapshot, rows: Int = StudioState.rowsAtFirst, context: StudioContext)
+        -> TaskList?
+    {
         guard let list = view.inProgress, let board = BoardName(view.board) else { return nil }
         let count = view.counts?.inProgress ?? list.total
         return TaskList(
             title: "In Progress", count: number(count, context),
             rows: list.rows.map { taskRow($0, board: board, context: context) },
-            more: more(list.leftOut, of: "In Progress", board: board, context: context),
+            more: more(list.leftOut, of: .inProgress, board: board, rows: rows, context: context),
             empty: list.rows.isEmpty ? "No task is In Progress." : nil)
     }
 
@@ -184,7 +199,7 @@ public enum StudioPresenter {
         let held = Self.grant(task.grant, now: context.now)
         return TaskRow(
             id: task.id, title: task.title, plan: planChip(task), detail: held.text, detailTone: held.tone,
-            voiceOver: "\(task.id), \(task.title), In Progress, \(held.text)", url: context.links.task(task.id, on: board))
+            voiceOver: "\(task.id), \(task.title), In Progress, \(held.text)", place: .task(board, task.id))
     }
 
     /// The task's plan item, as the console shows it: 'P-1 #10'.
@@ -195,26 +210,26 @@ public enum StudioPresenter {
     }
 
     /// What waits on the board: its pending access requests, as one row, and its tasks In
-    /// Review, with 'N more in the console' when the view left some out.
-    public static func waiting(_ view: BoardView.Snapshot, context: StudioContext) -> WaitingList? {
+    /// Review, with 'Show 30 more' when the view left some out.
+    public static func waiting(_ view: BoardView.Snapshot, rows: Int = StudioState.rowsAtFirst, context: StudioContext)
+        -> WaitingList?
+    {
         guard let total = waiting(in: view), let board = BoardName(view.board) else { return nil }
         let review = view.inReview
         let requests = requestsRow(view, context: context)
-        let rows = (review?.rows ?? []).map { reviewRow($0, board: board, context: context) }
+        let shown = (review?.rows ?? []).map { reviewRow($0, board: board, context: context) }
         return WaitingList(
-            title: "Waiting", count: number(total, context), requests: requests, review: rows,
-            more: more(review?.leftOut ?? 0, of: "In Review", board: board, context: context),
-            empty: requests == nil && rows.isEmpty ? "Nothing waits on the board: no access requests, and no task In Review." : nil)
+            title: "Waiting", count: number(total, context), requests: requests, review: shown,
+            more: more(review?.leftOut ?? 0, of: .inReview, board: board, rows: rows, context: context),
+            empty: requests == nil && shown.isEmpty ? "Nothing waits on the board: no access requests, and no task In Review." : nil)
     }
 
-    /// The pending access requests, as one row: '2 access requests · Decide in the console'.
-    /// Nil while there are none.
+    /// The pending access requests, as one row: '2 access requests', which opens the board's
+    /// requests page. Nil while there are none.
     public static func requestsRow(_ view: BoardView.Snapshot, context: StudioContext) -> LinkRow? {
         guard let requests = view.requests, requests.total > 0, let board = BoardName(view.board) else { return nil }
         let count = "\(number(requests.total, context)) access \(requests.total == 1 ? "request" : "requests")"
-        return LinkRow(
-            text: "\(count) · Decide in the console", voiceOver: "\(count). Decide in the console",
-            url: context.links.requests(board))
+        return LinkRow(text: count, voiceOver: "\(count), waiting on a decision", place: .requests(board))
     }
 
     /// A task In Review, with when it was last updated. VoiceOver reads '<id>, <title>, In
@@ -224,28 +239,50 @@ public enum StudioPresenter {
         return TaskRow(
             id: task.id, title: task.title, plan: nil, detail: updated ?? "In Review", detailTone: nil,
             voiceOver: [task.id, task.title, "In Review", updated].compactMap { $0 }.joined(separator: ", "),
-            url: context.links.task(task.id, on: board))
+            place: .task(board, task.id))
     }
 
     /// The zones, in one line: '4 zones · Zone map', or 'No zones agreed yet'. Both open the
-    /// zone map.
+    /// zones page.
     public static func zones(_ view: BoardView.Snapshot, context: StudioContext) -> LinkRow? {
         guard let zones = view.zones, let board = BoardName(view.board) else { return nil }
-        let url = context.links.zones(board)
         guard zones.total > 0 else {
-            return LinkRow(text: "No zones agreed yet", voiceOver: "No zones agreed yet. Zone map, in the console", url: url)
+            return LinkRow(text: "No zones agreed yet", voiceOver: "No zones agreed yet. Zone map", place: .zones(board))
         }
         let count = "\(number(zones.total, context)) \(zones.total == 1 ? "zone" : "zones")"
-        return LinkRow(text: "\(count) · Zone map", voiceOver: "\(count). Zone map, in the console", url: url)
+        return LinkRow(text: "\(count) · Zone map", voiceOver: "\(count). Zone map", place: .zones(board))
     }
 
-    /// The row a capped list ends with: 'N more in the console', which opens the board.
-    public static func more(_ leftOut: Int, of state: String, board: BoardName, context: StudioContext) -> LinkRow? {
+    /// The plans, in one line: '2 plans · 1 active', or 'No plans yet'. Both open the plans page.
+    public static func plans(_ view: BoardView.Snapshot, context: StudioContext) -> LinkRow? {
+        guard let plans = view.plans, let board = BoardName(view.board) else { return nil }
+        guard plans.total > 0 else {
+            return LinkRow(text: "No plans yet", voiceOver: "No plans yet. Plans", place: .plans(board))
+        }
+        let count = "\(number(plans.total, context)) \(plans.total == 1 ? "plan" : "plans")"
+        let active = plans.rows.filter { $0.state == .active }.count
+        let text = active > 0 ? "\(count) · \(number(active, context)) active" : count
+        return LinkRow(text: text, voiceOver: "\(text.replacingOccurrences(of: " · ", with: ", ")). Plans", place: .plans(board))
+    }
+
+    /// The row a capped list ends with: 'Show 30 more', which lists more of it in place, up
+    /// to ``StudioState/rowsAtMost``; from there, how many it leaves out.
+    public static func more(
+        _ leftOut: Int, of list: BoardView.GrowingList, board: BoardName, rows: Int = StudioState.rowsAtFirst,
+        context: StudioContext
+    ) -> MoreRow? {
         guard leftOut > 0 else { return nil }
         let count = number(leftOut, context)
-        return LinkRow(
-            text: "\(count) more in the console", voiceOver: "\(count) more \(state), in the console",
-            url: context.links.board(board))
+        let state = list == .inProgress ? "In Progress" : "In Review"
+        guard rows < StudioState.rowsAtMost else {
+            return MoreRow(
+                text: "\(count) more not listed here", voiceOver: "\(count) more \(state), not listed here", board: board,
+                list: list, canShowMore: false)
+        }
+        let next = number(min(StudioState.rowsAtFirst, leftOut), context)
+        return MoreRow(
+            text: "Show \(next) more", voiceOver: "Show \(next) more \(state), of \(count) not shown", board: board,
+            list: list, canShowMore: true)
     }
 
     // MARK: - The line at the top of a room
@@ -369,18 +406,25 @@ public enum StudioPresenter {
         case .granted(let expires, let zones):
             let ends = ([expires] + zones.rows.map(\.expires)).compactMap { $0.flatMap(PairingPresenter.date) }
             guard let end = ends.min() else { return ("Grant · no expiry", nil) }
-            let seconds = end.timeIntervalSince(now)
-            if seconds <= 0 { return ("Grant expired", .warning) }
-            if seconds < 60 { return ("Grant · under a minute left", nil) }
-            let minutes = Int(seconds / 60)
-            if minutes < 60 { return ("Grant · \(minutes)m left", nil) }
-            let hours = minutes / 60
-            if hours < 24 {
-                let rest = minutes % 60
-                return (rest == 0 ? "Grant · \(hours)h left" : "Grant · \(hours)h \(rest)m left", nil)
-            }
-            return ("Grant · \(hours)h left", nil)
+            guard let left = left(until: end, now: now) else { return ("Grant expired", .warning) }
+            return ("Grant · \(left)", nil)
         }
+    }
+
+    /// The time left until `end`, as a grant words it: 'under a minute left', '12m left',
+    /// '3h 12m left' and, from a day, '26h left'. Nil at or past it.
+    public static func left(until end: Date, now: Date) -> String? {
+        let seconds = end.timeIntervalSince(now)
+        if seconds <= 0 { return nil }
+        if seconds < 60 { return "under a minute left" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes)m left" }
+        let hours = minutes / 60
+        if hours < 24 {
+            let rest = minutes % 60
+            return rest == 0 ? "\(hours)h left" : "\(hours)h \(rest)m left"
+        }
+        return "\(hours)h left"
     }
 
     /// How long ago something happened: '12 s ago' under a minute, '4 min ago' under an

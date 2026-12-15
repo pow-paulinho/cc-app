@@ -1,12 +1,14 @@
 import Foundation
 
-/// Everything the Studio's controls do, and nothing else: open a page of the console, read
-/// a board again, open the pairing window, and set the appearance. The Studio's views get
-/// one of these from their model, and every control calls one of its four members: the
-/// window decides nothing on the board, and every decision is the console's.
+/// Everything the Studio's controls do, and nothing else: open a place, read a board again,
+/// open the pairing window, and set the appearance. The Studio's views get one of these
+/// from their model, and every control calls one of its four members: the window decides
+/// nothing on the board, and every decision is the console's.
 public struct StudioActions: Sendable {
-    /// Opens a page of the console in the default browser.
-    public var openPage: @MainActor @Sendable (URL) -> Void
+    /// Opens a place: a page inside the app, or, for what writes, the console in the default
+    /// browser. The one route every row and button of the Studio, the menu and the pages
+    /// takes.
+    public var open: @MainActor @Sendable (Place) -> Void
     /// Asks the core to read a board now, as ⌘R and Retry do.
     public var readAgain: @MainActor @Sendable (BoardName) -> Void
     /// Opens the pairing window, as Pair a board… and Pair again do.
@@ -15,24 +17,24 @@ public struct StudioActions: Sendable {
     public var setAppearance: @MainActor @Sendable (Appearance) -> Void
 
     public init(
-        openPage: @escaping @MainActor @Sendable (URL) -> Void,
+        open: @escaping @MainActor @Sendable (Place) -> Void,
         readAgain: @escaping @MainActor @Sendable (BoardName) -> Void,
         showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void
     ) {
-        self.openPage = openPage
+        self.open = open
         self.readAgain = readAgain
         self.showPairing = showPairing
         self.setAppearance = setAppearance
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
-    public static let none = StudioActions(openPage: { _ in }, readAgain: { _ in }, showPairing: {}, setAppearance: { _ in })
+    public static let none = StudioActions(open: { _ in }, readAgain: { _ in }, showPairing: {}, setAppearance: { _ in })
 
     /// Does what a control of the screen does.
     @MainActor public func perform(_ action: StudioAction) {
         switch action {
-        case .openPage(let url): openPage(url)
+        case .open(let place): open(place)
         case .readAgain(let board): readAgain(board)
         case .showPairing: showPairing()
         case .setAppearance(let appearance): setAppearance(appearance)
@@ -41,8 +43,8 @@ public struct StudioActions: Sendable {
 }
 
 /// What one control of the Studio does: one of the four members of ``StudioActions``.
-public enum StudioAction: Equatable, Sendable {
-    case openPage(URL)
+public enum StudioAction: Hashable, Sendable {
+    case open(Place)
     case readAgain(BoardName)
     case showPairing
     case setAppearance(Appearance)

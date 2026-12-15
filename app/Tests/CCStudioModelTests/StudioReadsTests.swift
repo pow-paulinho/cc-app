@@ -93,7 +93,7 @@ import Testing
         let held = state.views[ccApp]?.view
         #expect(held?.requests?.rows.map(\.id) == ["REQ-4"])
         #expect(held?.inProgress?.rows.count == 2)
-        #expect(room(state).waiting?.requests?.text == "1 access request · Decide in the console")
+        #expect(room(state).waiting?.requests?.text == "1 access request")
     }
 
     // MARK: - A read again over a failure (T2)

@@ -69,8 +69,8 @@ export class Registry {
       if (held && same) {
         next.set(id, held);
       } else {
-        this.client.forget(id);
         const base = origin(credential.base);
+        this.client.forget(id, { ...credential, base });
         const service = this.services.get(base);
         next.set(id, {
           credential: { ...credential, base },

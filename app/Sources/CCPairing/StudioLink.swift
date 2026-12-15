@@ -1,3 +1,4 @@
+import CCBoardView
 import CCCoreLink
 import CCStudioModel
 import Foundation
@@ -17,6 +18,12 @@ public final class StudioLink {
     private let tries: Int
     /// Each board's ask under way, until the core has answered it.
     private var asking: [BoardName: Task<Void, Never>] = [:]
+    /// The pages last handed to the reader.
+    private var shownPages: [PageAddress] = []
+    /// The rows of each board last handed to the reader.
+    private var askedRows: [BoardName: BoardView.ListRows] = [:]
+    /// The last hand-over to the reader, which the next waits for: they arrive in order.
+    private var handing: Task<Void, Never>?
 
     /// A link through `reader`, told by `handOvers` when the core was handed the boards. An
     /// ask the core answers too_soon, its board's last read having started within 20
@@ -41,22 +48,28 @@ public final class StudioLink {
             closed: { await reader?.windowClosed() })
     }
 
-    /// The Studio's four actions: pages, the pairing window and the appearance as the app
+    /// The Studio's four actions: places, the pairing window and the appearance as the app
     /// gives them, and reading a board again through this link.
     public func actions(
-        openPage: @escaping @MainActor @Sendable (URL) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
+        open: @escaping @MainActor @Sendable (Place) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void
     ) -> StudioActions {
         StudioActions(
-            openPage: openPage, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
+            open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
             setAppearance: setAppearance)
     }
 
     /// Hands the model every change the reader publishes, the boards the core holds as each
-    /// of its rounds says them, and the end of each hand-over, from now on. Each stream ends
-    /// with what publishes it.
+    /// of its rounds says them, and the end of each hand-over, from now on; and hands the
+    /// reader the pages the window shows and the rows each room asked for, each time they
+    /// change. Each stream ends with what publishes it.
     public func feed(_ model: StudioModel) {
         self.model = model
+        model.observe { [weak self, weak model] in
+            guard let model else { return }
+            self?.follow(model.state)
+        }
+        follow(model.state)
         if let handOvers {
             Task { [weak model] in
                 for await boards in handOvers {
@@ -71,6 +84,7 @@ public final class StudioLink {
             for await change in changes {
                 switch change {
                 case .view(let view, _): model?.received(view)
+                case .page(let page, _): model?.received(page)
                 case .removed(let board): model?.removed(board)
                 }
             }
@@ -79,6 +93,38 @@ public final class StudioLink {
             for await boards in holdings {
                 model?.coreHolds(boards)
             }
+        }
+    }
+
+    /// Hands the reader what the window shows of the state, when it changed: the pages open
+    /// over the room, the one on top last, and how many rows each room's lists ask for.
+    private func follow(_ state: StudioState) {
+        guard let reader else { return }
+        let pages = state.openPages
+        if pages != shownPages {
+            shownPages = pages
+            let previous = handing
+            handing = Task {
+                await previous?.value
+                await reader.show(pages: pages)
+            }
+        }
+        for board in Set(state.rows.keys).union(askedRows.keys) where state.rows[board] != askedRows[board] {
+            let rows = state.rows[board]
+            askedRows[board] = rows
+            let previous = handing
+            handing = Task {
+                await previous?.value
+                await reader.rows(rows ?? BoardView.ListRows(), of: board.description)
+            }
+        }
+    }
+
+    /// Waits until the reader has been handed every page and row the model asked for.
+    public func pagesHanded() async {
+        while let current = handing {
+            await current.value
+            if handing == current { return }
         }
     }
 

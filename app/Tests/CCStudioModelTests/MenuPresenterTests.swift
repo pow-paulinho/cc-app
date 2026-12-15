@@ -59,31 +59,26 @@ import Testing
 
     // MARK: - Links
 
-    @Test func everyBoardRequestAndTaskRowOpensExactlyItsConsolePage() throws {
+    @Test func everyBoardRequestAndTaskRowOpensExactlyItsPageInTheStudio() throws {
         let shown = section(view())
         #expect(shown.header.text == "pow/cc-app · 7 waiting · 3 working")
-        #expect(shown.header.action == .openPage(URL(string: "https://dash.commitcycle.com/board?board=pow/cc-app")!))
+        #expect(shown.header.action == .open(.room(app)))
         #expect(shown.rows.map(\.text) == [
-            "2 access requests · Decide in the console",
+            "2 access requests",
             "CC-5 · Pair this Mac with a board · In Review",
             "CC-10 · The menu bar mark · In Review",
             "CC-11 · Signing · In Review",
             "CC-12 · Fonts · In Review",
             "CC-13 · The board reader · In Review",
-            "3 more in the console",
+            "3 more in the Studio",
         ])
-        #expect(shown.rows.map { $0.action.page?.absoluteString } == [
-            "https://dash.commitcycle.com/requests?board=pow/cc-app",
-            "https://dash.commitcycle.com/board?board=pow/cc-app#CC-5",
-            "https://dash.commitcycle.com/board?board=pow/cc-app#CC-10",
-            "https://dash.commitcycle.com/board?board=pow/cc-app#CC-11",
-            "https://dash.commitcycle.com/board?board=pow/cc-app#CC-12",
-            "https://dash.commitcycle.com/board?board=pow/cc-app#CC-13",
-            "https://dash.commitcycle.com/board?board=pow/cc-app",
+        #expect(shown.rows.map(\.action.place) == [
+            .requests(app), .task(app, "CC-5"), .task(app, "CC-10"), .task(app, "CC-11"), .task(app, "CC-12"),
+            .task(app, "CC-13"), .room(app),
         ])
     }
 
-    @Test func openCCOpensTheStudioAndPairUnpairAndQuitOpenNoConsolePage() {
+    @Test func openCCOpensTheStudioAndPairUnpairAndQuitOpenNoPlace() {
         var state = StudioState(core: .running(version: "0.4.0"))
         state.pair([app, commitcycle])
         state.receive(view())
@@ -97,21 +92,20 @@ import Testing
         ])
         #expect(menu.quit == MenuRow(text: "Quit CC", voiceOver: "Quit CC", action: .quit))
         for row in [menu.openStudio, menu.pairBoard, menu.quit] + menu.unpair {
-            #expect(row.action.page == nil, "\(row.text) opens a console page")
+            #expect(row.action.place == nil, "\(row.text) opens a place")
         }
-        // Every row that opens a page opens one of the console, on the board of its section.
+        // Every row that opens a place opens a page in the Studio, on the board of its section.
         for section in menu.sections {
             for row in [section.header] + section.rows {
-                let page = row.action.page
-                #expect(page != nil, "\(row.text) opens no page")
-                #expect(page?.absoluteString.hasPrefix("https://dash.commitcycle.com/") == true)
-                #expect(page?.query == "board=\(section.board.description)")
+                let place = row.action.place
+                #expect(place?.isInApp == true, "\(row.text) opens \(String(describing: place))")
+                #expect(place?.board == section.board)
             }
         }
         // A section per board the Studio lists, in its order, each opening its own board: the
         // name alone until the board has been read.
         #expect(menu.sections.map(\.header.text) == ["pow/cc-app · 7 waiting · 3 working", "pow/commitcycle"])
-        #expect(menu.sections.last?.header.action == .openPage(URL(string: "https://dash.commitcycle.com/board?board=pow/commitcycle")!))
+        #expect(menu.sections.last?.header.action == .open(.room(commitcycle)))
         #expect(menu.empty == nil)
     }
 
@@ -156,9 +150,9 @@ import Testing
     @Test func voiceOverReadsABoardAsNWaitingMWorkingAndATaskAsItsIdTitleAndState() {
         let shown = section(view())
         #expect(shown.header.voiceOver == "pow/cc-app, 7 waiting, 3 working")
-        #expect(shown.rows[0].voiceOver == "2 access requests. Decide in the console")
+        #expect(shown.rows[0].voiceOver == "2 access requests, waiting on a decision")
         #expect(shown.rows[1].voiceOver == "CC-5, Pair this Mac with a board, In Review")
-        #expect(shown.rows.last?.voiceOver == "3 more tasks, in the console")
+        #expect(shown.rows.last?.voiceOver == "3 more tasks, in the Studio")
         let task = MenuPresenter.taskRow(id: "CC-14", title: "The Studio window", state: "In Progress", board: app, context: context)
         #expect(task.voiceOver == "CC-14, The Studio window, In Progress")
         #expect(task.text == "CC-14 · The Studio window · In Progress")
@@ -170,7 +164,7 @@ import Testing
         few.counts?.inReview = 1
         let shown = section(few)
         #expect(shown.rows.map(\.text) == [
-            "2 access requests · Decide in the console",
+            "2 access requests",
             "CC-5 · Pair this Mac with a board · In Review",
             "CC-14 · The Studio window · In Progress",
             "CC-15 · The onboarding · In Progress",
@@ -180,7 +174,7 @@ import Testing
         var capped = view()
         capped.inProgress?.leftOut = 1_470
         capped.counts?.inProgress = 1_473
-        #expect(section(capped).rows.last?.text == "1,473 more in the console")
+        #expect(section(capped).rows.last?.text == "1,473 more in the Studio")
         #expect(section(capped).rows.filter { $0.text.contains(" · In ") }.count == MenuPresenter.tasksPerBoard)
         // Nothing waits and nothing is under way: no rows.
         var quiet = view()
@@ -212,7 +206,7 @@ import Testing
         #expect(loading.parts == nil)
         #expect(loading.status == "Reading for the first time…")
         #expect(loading.rows.isEmpty)
-        #expect(loading.header.action.page?.absoluteString == "https://dash.commitcycle.com/board?board=pow/cc-app")
+        #expect(loading.header.action.place == .room(app))
         var updating = view(status: .updating, lastOkAt: nil)
         updating.counts = nil
         updating.inProgress = nil
@@ -243,7 +237,7 @@ import Testing
         #expect(gone.parts == nil)
         #expect(gone.rows.isEmpty)
         #expect(gone.header.voiceOver == "pow/cc-app, not paired any more")
-        #expect(gone.header.action.page?.absoluteString == "https://dash.commitcycle.com/board?board=pow/cc-app")
+        #expect(gone.header.action.place == .room(app))
     }
 
     @Test func aBoardWhoseKeyStoppedWorkingStaysNotPairedWithNoCountsWhileTheCoreStartsAgain() {

@@ -71,6 +71,30 @@ public struct StudioState: Equatable, Sendable {
     public private(set) var asked: Set<BoardName> = []
     /// How many times a core has answered: from the second, a core started again.
     private var coreRuns = 0
+    /// How many rows each of a board's two lists that grow asks the core for, once a person
+    /// asked for more of it than the view's first ``StudioState/rowsAtFirst``: each list on
+    /// its own.
+    public private(set) var rows: [BoardName: BoardView.ListRows] = [:]
+
+    /// The pages a person opened over the shown board's room, the one shown last: each a
+    /// place inside the app on that board. Empty while the room shows. A room, a board
+    /// pressed in the sidebar, or a page of another board starts it again.
+    public private(set) var stack: [Place] = []
+    /// What the core last read of each page in the stack: held in memory only while the page
+    /// is in the stack, and never written anywhere.
+    public private(set) var pages: [PageAddress: PageView.Snapshot] = [:]
+    /// The page Back closed last to show the room again: the room's row that opened it
+    /// takes focus back. Nil once anything else is opened or pressed.
+    public private(set) var closedToRoom: Place?
+
+    /// The most pages the stack holds: opening one more lets go of the one opened first.
+    public static let stackAtMost = 8
+
+    /// The rows of each list a view holds unless the room asks for more: the core's 30.
+    public static let rowsAtFirst = 30
+    /// The most rows of each list a room asks for: the core's most, so that one board's view
+    /// stays under half of the app's 1 MiB line.
+    public static let rowsAtMost = 150
 
     public init(paired: [BoardName] = [], views: [BoardName: Held] = [:], core: StudioCore = .starting, selected: BoardName? = nil) {
         self.paired = paired
@@ -98,6 +122,21 @@ public struct StudioState: Equatable, Sendable {
     public mutating func pair(_ boards: [BoardName]) {
         handing.formUnion(boards.filter { !paired.contains($0) })
         paired = boards.sorted()
+        // A board unpaired takes its pages with it: paired again, it opens on its room.
+        for board in Set(stack.compactMap(\.board)).union(rows.keys) where !paired.contains(board) {
+            forget(board)
+        }
+    }
+
+    /// Lets go of what the window held of a board no longer paired: its pages, and the rows
+    /// its room asked for.
+    private mutating func forget(_ board: BoardName) {
+        if stack.contains(where: { $0.board == board }) || closedToRoom?.board == board {
+            stack = []
+            pages = [:]
+            closedToRoom = nil
+        }
+        rows[board] = nil
     }
 
     /// A board's view from the reader. A view with nothing read yet, a new core's after a
@@ -162,6 +201,7 @@ public struct StudioState: Equatable, Sendable {
     public mutating func remove(_ board: String) {
         guard let board = BoardName(board) else { return }
         views[board] = nil
+        forget(board)
     }
 
     /// The core's state. Once a core answers after another has, every room it read before
@@ -180,9 +220,82 @@ public struct StudioState: Equatable, Sendable {
         core = state
     }
 
-    /// Shows a board's room.
+    /// Shows a board's room, over no page.
     public mutating func select(_ board: BoardName) {
         selected = board
+        stack = []
+        pages = [:]
+        closedToRoom = nil
+    }
+
+    /// The page the window shows over the room: the last opened, while its board is shown.
+    public var page: Place? {
+        guard let last = stack.last, last.board == shown else { return nil }
+        return last
+    }
+
+    /// The pages the window holds open, as the core reads them: the stack's, while its board
+    /// is shown, the one shown last.
+    public var openPages: [PageAddress] {
+        guard page != nil else { return [] }
+        return stack.compactMap(\.page)
+    }
+
+    /// Opens a place inside the app: a room shows its board with no page over it; a page of
+    /// the board shown goes on top of the stack, or, when the stack holds it already, the
+    /// pages over it close; a page of another board shows that board with the page alone over
+    /// its room. The console is not a place in the window: nothing changes.
+    public mutating func open(_ place: Place) {
+        guard place.isInApp, let board = place.board else { return }
+        closedToRoom = nil
+        guard place.page != nil else {
+            select(board)
+            return
+        }
+        if page == nil || board != shown {
+            selected = board
+            stack = []
+        }
+        if let at = stack.firstIndex(of: place) {
+            stack.removeSubrange(stack.index(after: at)...)
+        } else {
+            stack.append(place)
+            if stack.count > Self.stackAtMost { stack.removeFirst(stack.count - Self.stackAtMost) }
+        }
+        forgetClosedPages()
+    }
+
+    /// Goes back: the page shown closes, and the one under it shows, or the room.
+    public mutating func back() {
+        guard page != nil else { return }
+        let closed = stack.removeLast()
+        closedToRoom = stack.isEmpty ? closed : nil
+        forgetClosedPages()
+    }
+
+    /// What the core read of a page. Kept only while the stack holds the page. A page the
+    /// core opened again, after the window closed or the core started again, says loading
+    /// with nothing read: what was read before stays, shown as being read again, until the
+    /// new read settles.
+    public mutating func receive(_ page: PageView.Snapshot) {
+        let address = PageAddress(board: page.board, place: page.place)
+        guard stack.contains(where: { $0.page == address }) else { return }
+        var incoming = page
+        if page.state == .loading, let held = pages[address], held.state != .loading {
+            incoming = held
+            incoming.updating = true
+        }
+        pages[address] = incoming
+    }
+
+    /// What the core last read of a place's page, if anything.
+    public func read(_ place: Place) -> PageView.Snapshot? {
+        place.page.flatMap { pages[$0] }
+    }
+
+    private mutating func forgetClosedPages() {
+        let open = Set(stack.compactMap(\.page))
+        pages = pages.filter { open.contains($0.key) }
     }
 
     /// The boards the core holds a key for, from the board reader: each round of its poll
@@ -208,6 +321,24 @@ public struct StudioState: Equatable, Sendable {
     public func isUnheld(_ board: BoardName) -> Bool {
         guard core.isRunning, views[board] == nil, let coreHolds else { return false }
         return !coreHolds.contains(board) && !handing.contains(board)
+    }
+
+    /// How many rows one of the board's lists that grow asks the core for.
+    public func rows(of board: BoardName, _ list: BoardView.GrowingList) -> Int {
+        let asked = rows[board] ?? BoardView.ListRows()
+        return (list == .inProgress ? asked.inProgress : asked.inReview) ?? Self.rowsAtFirst
+    }
+
+    /// A person asked for more of one of a board's lists: 'Show 30 more' under it. Up to
+    /// ``rowsAtMost``; the other list stays as it is.
+    public mutating func showMore(_ list: BoardView.GrowingList, of board: BoardName) {
+        var asked = rows[board] ?? BoardView.ListRows()
+        let more = min(rows(of: board, list) + Self.rowsAtFirst, Self.rowsAtMost)
+        switch list {
+        case .inProgress: asked.inProgress = more
+        case .inReview: asked.inReview = more
+        }
+        rows[board] = asked
     }
 
     /// A person asked to read a board again: ⌘R or Retry.

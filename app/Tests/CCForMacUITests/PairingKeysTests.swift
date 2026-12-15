@@ -21,7 +21,9 @@ extension WindowTests {
         let core = RecordingCore()
         let flow = PairingFlow(core: core, store: NoKeys(), base: "https://dash.commitcycle.com", label: { RecordingCore.label })
         let opened = OpenedPages()
-        flow.openURL = { opened.urls.append($0) }
+        flow.openConsole = { [base = flow.base] link in
+            if let url = StudioLinks(base: base)?.url(link) { opened.urls.append(url) }
+        }
         let controller = CCWindowController()
         let window = CCScreenRenderer.nested { controller.show(CCPairingPage.screen) { CCPairingView(model: flow) } }
         let pasteboard = PasteboardContents(of: .general)

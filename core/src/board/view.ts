@@ -374,9 +374,17 @@ export type ViewInput = {
   plans?: readonly PlanFacts[];
   /** The grant read for each task, by its id: none, or one. A task not here was not read yet. */
   grants: ReadonlyMap<string, GrantFacts | null>;
+  /**
+   * How many rows the list of tasks In Progress, and the list of tasks In Review, hold at
+   * most: the view's 30 each, or up to VIEW_ROWS_MOST when the room asked for more of one.
+   */
+  rows?: ViewRows;
 };
 
-function grantView(grant: GrantFacts | null | undefined): GrantView {
+/** How many rows each of a view's two lists the room can grow holds, when it asked for more. */
+export type ViewRows = { inProgress?: number; inReview?: number };
+
+export function grantView(grant: GrantFacts | null | undefined): GrantView {
   if (grant === undefined) return { state: "unread" };
   if (grant === null) return { state: "none" };
   return {
@@ -405,7 +413,7 @@ export function buildView(input: ViewInput): BoardView {
     }
     view.counts = counts;
     const inProgress = input.tasks.filter((task) => task.state === "In Progress");
-    const shown = shownInProgress(input.tasks);
+    const shown = shownInProgress(input.tasks, input.rows?.inProgress ?? ROWS.in_progress);
     view.in_progress = {
       rows: shown.map((task) => ({
         id: task.id,
@@ -419,7 +427,7 @@ export function buildView(input: ViewInput): BoardView {
     const inReview = input.tasks
       .filter((task) => task.state === "In Review")
       .sort((a, b) => newestFirst(a.updated, b.updated) || naturalCompare(a.id, b.id));
-    view.in_review = capped(inReview, ROWS.in_review, (task) => ({ id: task.id, title: task.title, updated_at: iso(task.updated) }));
+    view.in_review = capped(inReview, input.rows?.inReview ?? ROWS.in_review, (task) => ({ id: task.id, title: task.title, updated_at: iso(task.updated) }));
     const todo = input.tasks
       .filter((task) => task.state === "Todo")
       .sort(

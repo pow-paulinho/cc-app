@@ -53,6 +53,11 @@ public struct PairingScreen: Equatable, Sendable {
         public let enabled: Bool
         /// Its work is under way: it keeps its look, shows a spinner and does nothing.
         public let busy: Bool
+        /// Where it goes, when it leaves the app: Open Connect a machine's console link.
+        public var place: Place? = nil
+        /// What it does before it does it, under the buttons: 'Opens dash.commitcycle.com
+        /// in your browser', for a button that leaves the app.
+        public var hint: String? = nil
 
         public var id: PairingOperation { operation }
     }
@@ -88,7 +93,9 @@ public enum PairingPresenter {
 
     /// The screen for a phase, with what the person typed, whether a core runs, and the time
     /// now, for the minutes the code has left.
-    public static func screen(phase: PairingPhase, boardText: String, core: CoreAvailability, now: Date) -> PairingScreen {
+    public static func screen(
+        phase: PairingPhase, boardText: String, core: CoreAvailability, now: Date, console: StudioLinks? = nil
+    ) -> PairingScreen {
         var notices: [PairingScreen.Notice] = []
         let coreRuns = core == .running
         if case .notRunning(let reason) = core {
@@ -101,6 +108,13 @@ public enum PairingPresenter {
 
         func ask(_ label: String, busy: Bool = false, role: PairingScreen.Role = .primary) -> PairingScreen.Action {
             .init(operation: .askForCode, label: label, role: role, enabled: coreRuns && !typed.isEmpty, busy: busy)
+        }
+        /// Open Connect a machine: the console, for the board, with the line that says so.
+        func openConsole(_ board: BoardName) -> PairingScreen.Action {
+            .init(
+                operation: .openConsole, label: ConsoleLink.connectMachine(board).label, role: .primary, enabled: true,
+                busy: false, place: .console(.connectMachine(board)),
+                hint: console.map(ConsoleLink.opens) ?? "Opens the console in your browser")
         }
         func field(error: String? = nil, enabled: Bool = true) -> PairingScreen.Field {
             .init(
@@ -179,7 +193,7 @@ public enum PairingPresenter {
                     ]),
                 progress: "Asking \(board) every 2 seconds whether the code was typed.",
                 actions: [
-                    .init(operation: .openConsole, label: "Open Connect a machine", role: .primary, enabled: true, busy: false),
+                    openConsole(board),
                     .init(operation: .cancelPairing, label: "Cancel", role: .cancel, enabled: true, busy: false),
                 ],
                 announcement: "\(board) gave the code \(spoken(code)). Type it in the console.")
@@ -270,7 +284,7 @@ public enum PairingPresenter {
             return pairing(
                 notice: .init(tone: .danger, title: title, detail: detail),
                 actions: [
-                    .init(operation: .openConsole, label: "Open Connect a machine", role: .primary, enabled: true, busy: false),
+                    openConsole(board),
                     ask("Ask for a new code", role: .secondary),
                     .init(operation: .pairAnother, label: "Pair another board", role: .secondary, enabled: true, busy: false),
                 ])
@@ -308,14 +322,9 @@ public enum PairingPresenter {
 
     /// The console's Connect a machine, for a board: `<base>/settings?board=<tenant>/<repo>#connect`.
     /// Without a board, Settings opens on the board the console last showed.
+    /// The console link makes it, as it makes every URL of the app.
     public static func consoleURL(base: String, board: BoardName?) -> URL? {
-        guard var parts = URLComponents(string: base), let scheme = parts.scheme?.lowercased(),
-            scheme == "https" || scheme == "http", parts.host?.isEmpty == false
-        else { return nil }
-        parts.path = "/settings"
-        parts.queryItems = board.map { [URLQueryItem(name: "board", value: "\($0)")] }
-        parts.fragment = "connect"
-        return parts.url
+        StudioLinks(base: base)?.url(.connectMachine(board))
     }
 
     /// The time an ISO 8601 answer names, with or without fractions of a second.

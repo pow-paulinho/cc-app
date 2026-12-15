@@ -310,11 +310,13 @@ import Testing
 
     @Test func theConsoleLinkIsTheBoardsConnectAMachine() async throws {
         let flow = makeFlow(MemoryKeyStore())
-        var opened: [URL] = []
-        flow.openURL = { opened.append($0) }
+        var opened: [ConsoleLink] = []
+        flow.openConsole = { opened.append($0) }
         try await askForCode(flow)
         flow.perform(.openConsole)
-        #expect(opened.map(\.absoluteString) == ["https://dash.commitcycle.com/settings?board=pow/cc-app#connect"])
+        // Through the app's one route to the console, as a console link.
+        #expect(opened == [.connectMachine(board)])
+        #expect(flow.consoleURL?.absoluteString == "https://dash.commitcycle.com/settings?board=pow/cc-app#connect")
     }
 
     // MARK: - Unpair
