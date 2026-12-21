@@ -95,6 +95,7 @@
     {"color": "warning", "on": ["canvas", "bg-elev-1", "bg-hover", "warning-soft"], "use": "body", "note": "The Studio's pages (CC-21): a chip in warning on a row under the pointer: a pending request."},
     {"color": "danger", "on": ["canvas", "bg-elev-1", "bg-hover", "danger-soft"], "use": "body", "note": "The Studio's pages (CC-21): a chip in danger on a row under the pointer: a denied request."},
     {"color": "text-secondary", "on": ["canvas", "bg-elev-1", "bg-hover", "bg-elev-3"], "use": "body", "note": "The Studio's pages (CC-21): a neutral chip on a row under the pointer: a task's state on a plan's item."},
-    {"color": "success", "on": ["canvas", "bg-elev-1"], "use": "icon", "note": "The Studio's pages (CC-21): the check beside a criterion a person checked."}
+    {"color": "success", "on": ["canvas", "bg-elev-1"], "use": "icon", "note": "The Studio's pages (CC-21): the check beside a criterion a person checked."},
+    {"color": "primary", "on": ["canvas", "bg-elev-1"], "use": "icon", "note": "The Notifications window (CC-7): a switch that is on, its track tinted the brand's purple, on a board's card. A control's state, at 3:1 as an icon is."}
   ]
 }

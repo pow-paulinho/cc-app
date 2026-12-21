@@ -110,3 +110,39 @@ public enum NotificationsPresenter {
         }
     }
 }
+
+/// The Notifications window's model: the app's, around its notifier, or a fixture of the
+/// catalog. The view draws its screen, and hands it each switch flipped and each button pressed.
+@MainActor
+public protocol NotificationsViewModel: AnyObject {
+    /// The screen to draw now.
+    var screen: NotificationsScreen { get }
+    /// Does what a switch or the button does.
+    func perform(_ action: NotificationsAction)
+    /// Called after every change of the screen: the view's, to draw it again.
+    var onChange: (@MainActor () -> Void)? { get set }
+}
+
+/// The app's Notifications window: the notifier's screen, its switches set through the
+/// notifier, and Open System Settings handed to the app, which alone opens the pane.
+@MainActor
+public final class NotificationsWindowModel: NotificationsViewModel {
+    public var onChange: (@MainActor () -> Void)?
+    private let notifier: Notifier
+    private let openSystemSettings: @MainActor () -> Void
+
+    public init(notifier: Notifier, openSystemSettings: @escaping @MainActor () -> Void) {
+        self.notifier = notifier
+        self.openSystemSettings = openSystemSettings
+        notifier.observe { [weak self] in self?.onChange?() }
+    }
+
+    public var screen: NotificationsScreen { notifier.screen }
+
+    public func perform(_ action: NotificationsAction) {
+        switch action {
+        case .set(let kind, let on, let board): notifier.set(kind, on: on, for: board)
+        case .openSystemSettings: openSystemSettings()
+        }
+    }
+}

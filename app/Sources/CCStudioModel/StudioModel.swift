@@ -7,7 +7,7 @@ import Foundation
 public protocol StudioViewModel: AnyObject {
     /// The window's content now.
     var screen: StudioScreen { get }
-    /// The four things the window's controls do.
+    /// The five things the window's controls do.
     var actions: StudioActions { get }
     /// Shows a board's room: the window's own way between its boards, which leaves it for
     /// nothing.

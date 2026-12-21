@@ -100,18 +100,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var appearance = AppAppearance(defaults: .standard, windows: windows)
     /// The Studio window, and what feeds it. Its ``AppStudio/show()`` is every way in: Open
     /// CC, a reopen from Finder or the Dock, a launch with a board paired, and the onboarding.
-    lazy var studio = AppStudio(core: core, windows: windows, appearance: appearance) { [weak self] in
-        self?.pairing.showPairing()
+    lazy var studio = AppStudio(
+        core: core, windows: windows, appearance: appearance, showPairing: { [weak self] in self?.pairing.showPairing() },
+        showNotifications: { [weak self] in self?.notifications.show() })
+    /// CC's notifications (CC-7), on the Studio's model, and the Notifications window. macOS
+    /// asks whether CC may notify never while the onboarding is open.
+    lazy var notifications = AppNotifications(model: studio.model, windows: windows) { [weak self] in
+        self?.windows.window(for: CCOnboardingPage.screen) == nil
     }
+    /// A click on one of CC's notifications: its page, in the Studio.
+    private lazy var clicks = NotificationClicks { [weak self] place in self?.studio.open(place) }
     /// The onboarding's window: at launch while no board is paired, and from the menu's
     /// Set up CC for Mac…. Its Open CC opens the Studio.
     /// CC's menu, from the Studio's model: one state for the window and the menu.
-    lazy var menu = AppMenu(core: core, studio: studio, pairing: pairing)
+    lazy var menu = AppMenu(core: core, studio: studio, pairing: pairing, notifications: notifications)
     lazy var onboarding = AppOnboarding(core: core, pairing: pairing, appearance: appearance, windows: windows) { [weak self] in
         self?.studio.show()
     }
     private var terminationSignal: DispatchSourceSignal?
     private var windowSignals: [DispatchSourceSignal] = []
+
+    /// macOS hands the click that launched the app to the delegate set by now.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        AppNotifications.listen(clicks)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The bundle's Info.plist sets LSUIElement. Run with `swift run`, there is no
@@ -133,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = appearance
         _ = pairing
         _ = studio
+        _ = notifications
         _ = menu
         _ = onboarding
         core.start()

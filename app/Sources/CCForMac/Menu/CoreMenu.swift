@@ -11,14 +11,18 @@ final class AppMenu: ObservableObject {
     @Published private(set) var screen: MenuScreen
     private let studio: AppStudio
     private let pairing: AppPairing
+    private let notifications: AppNotifications
     private var keyed: [BoardName]
 
-    init(core: CoreModel, studio: AppStudio, pairing: AppPairing) {
+    init(core: CoreModel, studio: AppStudio, pairing: AppPairing, notifications: AppNotifications) {
         self.studio = studio
         self.pairing = pairing
+        self.notifications = notifications
         keyed = core.boards
-        screen = studio.model.menu(keyed: core.boards)
+        screen = studio.model.menu(keyed: core.boards, notificationsDenied: notifications.notifier.authorization == .denied)
         studio.model.observe { [weak self] in self?.update() }
+        // System Settings turned CC's notifications off or on: the menu says so.
+        notifications.notifier.observe { [weak self] in self?.update() }
         core.boardsChanged = { [weak self] boards in
             self?.keyed = boards
             self?.update()
@@ -26,7 +30,7 @@ final class AppMenu: ObservableObject {
     }
 
     private func update() {
-        let next = studio.model.menu(keyed: keyed)
+        let next = studio.model.menu(keyed: keyed, notificationsDenied: notifications.notifier.authorization == .denied)
         if next != screen { screen = next }
     }
 
@@ -38,6 +42,8 @@ final class AppMenu: ObservableObject {
         case .open(let place): studio.open(place)
         case .showPairing: pairing.showPairing()
         case .unpair(let board): pairing.showUnpair(board)
+        case .showNotifications: notifications.show()
+        case .openNotificationSettings: AppNotifications.openSystemSettings()
         case .quit: NSApplication.shared.terminate(nil)
         }
     }
@@ -45,7 +51,8 @@ final class AppMenu: ObservableObject {
 
 /// The menu of CC's menu bar item: Open CC first; a section per board, its row opening the
 /// board, its parts and what stops them being current, and its rows; Pair a board… and
-/// Unpair; the core's state, Set up CC for Mac… and Appearance; and Quit CC. macOS draws it
+/// Unpair; the core's state, Set up CC for Mac…, Notifications…, with a line while System
+/// Settings has them off, and Appearance; and Quit CC. macOS draws it
 /// and moves through it with the keyboard and VoiceOver; every word comes from the
 /// presenter, tested on Linux.
 struct CoreMenu: View {
@@ -86,6 +93,10 @@ struct CoreMenu: View {
         Divider()
         Text(core.status)
         Button(copy[.menuSetUp]) { onboarding.showFromTheStart() }
+        row(screen.notifications)
+        if let off = screen.notificationsOff {
+            row(off)
+        }
         // A submenu of the three appearances, the one chosen checked.
         Picker(copy[.menuAppearance], selection: $appearance.choice) {
             ForEach(Appearance.allCases, id: \.self) { choice in

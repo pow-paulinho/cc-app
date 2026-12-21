@@ -635,6 +635,29 @@ import Testing
         #expect(denied.empty != nil)
     }
 
+    @Test func theWindowsModelSetsAKindThroughTheNotifierAndHandsOpenSystemSettingsToTheApp() async {
+        let center = RecordingNotificationCenter(authorization: .denied)
+        let rig = Rig(boards: [ccApp], center: center)
+        var opened = 0
+        let window = NotificationsWindowModel(notifier: rig.notifier) { opened += 1 }
+        var changes = 0
+        window.onChange = { changes += 1 }
+        #expect(window.screen.boards.first?.switches.map(\.isOn) == [true, true, true])
+        let hand = window.screen.boards[0].switches[1]
+        window.perform(hand.action)
+        #expect(changes == 1)
+        #expect(window.screen.boards.first?.switches.map(\.isOn) == [true, false, true])
+        #expect(rig.settings.settings.isOn(.handIns, for: ccApp) == false)
+        // System Settings has them off: the window says so, and its button goes to the app.
+        await rig.notifier.refreshAuthorization()
+        #expect(changes == 2)
+        let denied = window.screen.denied
+        #expect(denied?.action == .openSystemSettings)
+        if let denied { window.perform(denied.action) }
+        #expect(opened == 1)
+        #expect(rig.settings.settings.isOn(.requests, for: ccApp))
+    }
+
     @Test func theMenuOpensTheNotificationsWindowAndSaysWhenSystemSettingsHasThemOff() {
         let context = StudioFixtures.model(StudioState()).context
         let state = StudioState(paired: [ccApp], core: .running(version: "0.1.0"))
