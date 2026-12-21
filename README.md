@@ -58,6 +58,10 @@ plan P-1 "CC for Mac".
 
 ## Build and test
 
+There is no CI any more (the owner's decision, 2026-12-21): GitHub Actions runs nothing
+for this repository. A change is merged on the Linux checks below, all of them green,
+and the owner checks it on their Mac afterwards with `tools/mac-check.sh`.
+
 You need bun 1.4.4 and Xcode 26 (Swift 6). From the repository root:
 
 ```bash
@@ -81,6 +85,72 @@ On Linux, run the same tests in the official Swift container, with the Linux cor
 ```bash
 docker run --rm -v "$PWD":/w -w /w -e CC_CORE_BIN=/w/core/dist/cc-core -e CC_STUB_BOARD_BIN=/w/core/dist/stub-board swift:6.4-noble swift test --package-path app
 ```
+
+A change to `tools/mac-check.sh`, or to the job in `.github/workflows/ci.yml` that
+calls it, passes the script's own checks on Linux too:
+
+```bash
+shellcheck tools/mac-check.sh tools/mac-check/*.sh
+tools/mac-check.sh --dry-run
+tools/mac-check/test.sh
+bun test ./tools/mac-check/drift.test.ts
+```
+
+`test.sh` runs the script with stand-ins for the Mac's commands on `PATH`, and checks
+that what it changes is put back after a pass, a failure, Ctrl-C and SIGTERM.
+`drift.test.ts` fails when a step is in the script and not in the `App on macOS` job
+of `ci.yml`, or the other way round, or the two differ in order, name or timeout.
+
+What only a Mac can check, the owner checks after the merge, from a clean clone at the
+merged commit, with one command:
+
+```bash
+tools/mac-check.sh
+```
+
+It runs what CI's `App on macOS` job ran, a step at a time and in the same order: it
+builds the core and the stub board for darwin-arm64, runs the Swift tests against
+them, draws and compares the pictures, builds the app and signs it ad hoc, checks the
+bundle, runs the smoke tests, `tools/check-no-keys.test.sh` and the menu captures,
+then the focus pictures and the UI tests with keyboard navigation on, and zips the
+app. It needs an Apple silicon Mac with Xcode 26 (Swift 6) selected, bun 1.4.4 and
+`jq`, which macOS 15 and later include. It uploads, pushes and sends nothing.
+`--dry-run` lists every step with what it runs and runs nothing, `--step <name>` runs
+one step alone, and `--prebuilt-cores` takes the core and the stub board already in
+`core/dist` and builds none.
+
+Each run writes one folder, `build/mac-check/<short sha>-<UTC time>/`, ignored by git:
+
+- `report.md`: the commit, the macOS, Xcode and bun versions, each step's result
+  (passed, failed or skipped, and why) and its time, and the last 40 lines of each
+  failed step's log. Nothing secret, and the home folder only as `~`.
+- `logs/<step>.log`: each step's whole output.
+- `screens/`, laid out as CI's `screens` artifact was, and `capture/`, as its
+  `menu-bar-capture` artifact was.
+- `CC-for-Mac.zip`: the app, zipped only when every step before it passed.
+
+At the end it prints the folder's path and one line: the commit, macOS, Xcode, how
+many steps passed, failed and were skipped, and the exit code. Send back `report.md`
+and that line, and the pictures when asked.
+
+It exits 0 only when every step passed. A step that fails makes it exit 1: the steps
+that need its output are skipped, and the rest still run. A skip is not a pass: when
+none failed and one was skipped, it exits 2. A step is skipped, and the report says
+why, when a tool it needs is missing, when the terminal may not do what it needs, or
+when macOS refused a capture while it ran. The reason names where to allow it, in
+System Settings › Privacy & Security: Accessibility, Automation (System Events under
+the terminal) or Screen Recording.
+
+The steps that open the app (`restart-smoke`, `smoke`, `appearance-smoke` and
+`capture-menu`) run only in a Mac user that holds none of CC for Mac's own data: no
+board paired in the Keychain, none of the app's defaults, and no CC for Mac or core
+running. Anywhere else they are skipped, so the check never meets the owner's boards,
+keys or settings: run it in a Mac user of its own to see every step pass.
+
+What it changes, it puts back when it ends, on a failure, on Ctrl-C and on SIGTERM:
+keyboard navigation (deleted again if it was not set), the Mac's appearance, the
+keychain search list and the app's defaults. What a step left running from this
+checkout, it ends by its pid, never by name.
 
 ## Design tokens
 

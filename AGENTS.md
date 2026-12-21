@@ -83,6 +83,10 @@ These hold in every task, whatever it touches.
 
 ## Before a hand-in
 
+There is no CI (the owner's decision, 2026-12-21): nothing runs on a push. These Linux
+checks, all green, gate a merge, and the owner runs `tools/mac-check.sh` on the Mac
+afterwards.
+
 ```bash
 cd core && bun install --frozen-lockfile && bun run typecheck && bun test
 ```
@@ -97,13 +101,27 @@ CC_CORE_BIN="$PWD/core/dist/cc-core" CC_STUB_BOARD_BIN="$PWD/core/dist/stub-boar
 
 Without `CC_STUB_BOARD_BIN`, the board reader's Swift tests are skipped.
 
-A task that changes what a screen shows draws the catalog on a Mac, or takes the
-`screens` artifact of its CI run, and looks at every picture it changed:
+A task that changes what a screen shows draws the catalog on a Mac, or takes `screens/`
+from the owner's run of `tools/mac-check.sh`, and looks at every picture it changed:
 
 ```bash
 swift build --package-path app --product RenderScreens && "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
 ```
 
-On Linux, the Swift tests run in the `swift:6.4-noble` container. The app itself
-builds only on macOS: CI builds, signs and uploads it, and what only a person at a
-Mac can see goes in the hand-in as the owner's check.
+On Linux, the Swift tests run in the `swift:6.4-noble` container. A change to
+`tools/mac-check.sh`, or to the CI job that calls it, also passes the script's own
+Linux checks. A step added to the one goes in the other: the drift test fails
+otherwise.
+
+```bash
+shellcheck tools/mac-check.sh tools/mac-check/*.sh && tools/mac-check.sh --dry-run && tools/mac-check/test.sh && bun test ./tools/mac-check/drift.test.ts
+```
+
+The app itself builds only on macOS, and no CI builds it any more. After the merge
+the owner runs `tools/mac-check.sh` from a clean clone on their Mac, with bun 1.4.4
+and Xcode 26: it runs what CI's `App on macOS` job ran, in the same order, and writes
+`build/mac-check/<short sha>-<UTC time>/` with `report.md`, `logs/`, `screens/`,
+`capture/` and `CC-for-Mac.zip`. The owner sends back `report.md` and the line it
+prints at the end, and the pictures when asked. It exits 0 only when every step
+passed; a skip is not a pass, so a run with none failed and one skipped exits 2. What
+only a person at a Mac can see goes in the hand-in as the owner's check, never as met.
