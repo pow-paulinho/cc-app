@@ -492,11 +492,12 @@ private let nb = "\u{00A0}"
     }
 }
 
-/// The appearance store, and the actions value's four members.
+/// The appearance store, and the actions value's five members.
 @Suite @MainActor struct StudioActionsTests {
-    @Test func theActionsValueHasExactlyFourMembers() {
+    @Test func theActionsValueHasExactlyFiveMembers() {
         let labels = Mirror(reflecting: StudioActions.none).children.compactMap(\.label)
-        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance"])
+        // The fifth, CC-7's: the Notifications window.
+        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance", "showNotifications"])
     }
 
     @Test func theAppearanceIsKeptUnderOneKeyAndOnlyThere() throws {
@@ -513,7 +514,8 @@ private let nb = "\u{00A0}"
         let keys = Set((defaults.persistentDomain(forName: suite) ?? [:]).keys)
         #expect(keys == ["appearance"])
         #expect(keys.isSubset(of: AppDefaults.owned))
-        #expect(AppDefaults.owned == ["appearance", "onboardingFinished"])
+        // The third, CC-7's: the kinds of notification turned off, board by board.
+        #expect(AppDefaults.owned == ["appearance", "onboardingFinished", "notifications"])
     }
 
     @Test func theModelKeepsTheChoiceThenHandsItToTheApp() {

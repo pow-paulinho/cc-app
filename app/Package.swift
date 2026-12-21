@@ -38,7 +38,7 @@ var targets: [Target] = [
     .target(name: "CCFixtures", dependencies: ["CCStudioModel", "CCBoardView"]),
     .testTarget(name: "CCStudioModelTests", dependencies: ["CCStudioModel", "CCBoardView", "CCFixtures"]),
     .target(name: "CCPairing", dependencies: ["CCCoreLink", "CCStudioModel", "CCBoardView"]),
-    .testTarget(name: "CCPairingTests", dependencies: ["CCPairing", "CCStudioModel", "CCCoreLink"]),
+    .testTarget(name: "CCPairingTests", dependencies: ["CCPairing", "CCStudioModel", "CCCoreLink", "CCFixtures", "CCBoardView"]),
 ]
 
 #if os(macOS)

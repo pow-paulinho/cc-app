@@ -1,9 +1,9 @@
 import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
-/// open the pairing window, and set the appearance. The Studio's views get one of these
-/// from their model, and every control calls one of its four members: the window decides
-/// nothing on the board, and every decision is the console's.
+/// open the pairing window, set the appearance, and open the Notifications window. The
+/// Studio's views get one of these from their model, and every control calls one of its five
+/// members: the window decides nothing on the board, and every decision is the console's.
 public struct StudioActions: Sendable {
     /// Opens a place: a page inside the app, or, for what writes, the console in the default
     /// browser. The one route every row and button of the Studio, the menu and the pages
@@ -15,17 +15,21 @@ public struct StudioActions: Sendable {
     public var showPairing: @MainActor @Sendable () -> Void
     /// Sets the app's appearance, in every window at once.
     public var setAppearance: @MainActor @Sendable (Appearance) -> Void
+    /// Opens the Notifications window, as This Mac's Notifications… does (CC-7).
+    public var showNotifications: @MainActor @Sendable () -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
         readAgain: @escaping @MainActor @Sendable (BoardName) -> Void,
         showPairing: @escaping @MainActor @Sendable () -> Void,
-        setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void
+        setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
+        showNotifications: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.open = open
         self.readAgain = readAgain
         self.showPairing = showPairing
         self.setAppearance = setAppearance
+        self.showNotifications = showNotifications
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -38,16 +42,18 @@ public struct StudioActions: Sendable {
         case .readAgain(let board): readAgain(board)
         case .showPairing: showPairing()
         case .setAppearance(let appearance): setAppearance(appearance)
+        case .showNotifications: showNotifications()
         }
     }
 }
 
-/// What one control of the Studio does: one of the four members of ``StudioActions``.
+/// What one control of the Studio does: one of the five members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
     case showPairing
     case setAppearance(Appearance)
+    case showNotifications
 }
 
 /// How the app looks: as the Mac does, or always light, or always dark.
@@ -70,8 +76,11 @@ public enum AppDefaults {
     public static let appearance = "appearance"
     /// Whether the onboarding has run to its end (CC-15).
     public static let onboardingFinished = "onboardingFinished"
+    /// The kinds of notification a person turned off, by board (CC-7): every kind is on
+    /// until then, and the key is written only once one is off.
+    public static let notifications = "notifications"
     /// Every key the app owns.
-    public static let owned: Set<String> = [appearance, onboardingFinished]
+    public static let owned: Set<String> = [appearance, onboardingFinished, notifications]
 }
 
 /// The appearance a person chose, kept in the app's defaults under one key, `appearance`.

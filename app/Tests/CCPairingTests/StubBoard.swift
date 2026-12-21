@@ -51,6 +51,7 @@ struct StubBoard {
 
     struct Hello: Decodable {
         let base: String
+        let key: String
     }
 
     struct Pairing: Decodable, Equatable {
@@ -69,6 +70,8 @@ struct StubBoard {
     let input: Pipe
     let lines: Lines
     let base: String
+    /// The key pow/cc-app takes, which a core handed it reads the board with.
+    let key: String
 
     static func start() async throws -> StubBoard {
         let url = try #require(executable)
@@ -83,7 +86,7 @@ struct StubBoard {
         process.standardError = FileHandle.nullDevice
         try process.run()
         let hello = try JSONDecoder().decode(Hello.self, from: try await lines.next())
-        return StubBoard(process: process, input: input, lines: lines, base: hello.base)
+        return StubBoard(process: process, input: input, lines: lines, base: hello.base, key: hello.key)
     }
 
     /// Sends one command, and answers the stub's line for it.
@@ -112,6 +115,26 @@ struct StubBoard {
     func next(_ method: String, _ path: String, status: Int, body: String? = nil) async throws {
         let body = body.map { #","body":\#($0)"# } ?? ""
         #expect(try await send(#"{"next":{"path":"\#(path)","method":"\#(method)","status":\#(status)\#(body)}}"#) == #"{"ok":true}"#)
+    }
+
+    /// The credential a core reads pow/cc-app with, as the Keychain hands it over.
+    var credential: BoardCredential {
+        BoardCredential(tenant: "pow", repo: "cc-app", base: base, key: key)
+    }
+
+    /// A task moves to `state`, and the board writes the move's event.
+    func move(task: String, to state: String) async throws {
+        #expect(try await send(#"{"move":{"task":"\#(task)","state":"\#(state)"}}"#) == #"{"ok":true}"#)
+    }
+
+    /// A task asks for access to a zone: a pending request, and the board's event for it.
+    func request(_ id: String, task: String, zone: String) async throws {
+        #expect(try await send(#"{"add_request":{"id":"\#(id)","task":"\#(task)","zone":"\#(zone)"}}"#) == #"{"ok":true}"#)
+    }
+
+    /// The gate issues a task's grant, ending at `expires`, and the board writes its event.
+    func grant(_ task: String, expires: String) async throws {
+        #expect(try await send(#"{"set_grant":{"task":"\#(task)","expires":"\#(expires)"}}"#) == #"{"ok":true}"#)
     }
 
     /// Whether the key opens a board.

@@ -18,11 +18,13 @@ final class AppStudio {
     private let link: StudioLink
     private let window: CCStudioWindow
 
-    /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`, and
-    /// whose appearance is the app's one choice.
+    /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`, whose
+    /// This Mac card's Notifications… calls `showNotifications`, and whose appearance is the
+    /// app's one choice.
     init(
         core: CoreModel, windows: CCWindowController, appearance: AppAppearance,
-        showPairing: @escaping @MainActor @Sendable () -> Void
+        showPairing: @escaping @MainActor @Sendable () -> Void,
+        showNotifications: @escaping @MainActor @Sendable () -> Void
     ) {
         guard let links = StudioLinks(base: CCAddress.base) else {
             preconditionFailure("CC's address is not a web address: \(CCAddress.base)")
@@ -40,7 +42,8 @@ final class AppStudio {
                 }
             },
             showPairing: showPairing,
-            setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) })
+            setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) },
+            showNotifications: showNotifications)
         let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model

@@ -458,8 +458,8 @@ enum RenderScreens {
         // Every stop of a board's room, from the first board in the sidebar round to it again.
         FocusWalk(screen: CCStudioPage.screen.id, state: "counts"),
         // To the button on the room's warning line, Retry: the two boards, This Mac's Pair a
-        // board…, the three appearances, New task in the console, then Retry.
-        FocusWalk(screen: CCStudioPage.screen.id, state: "cannot-be-reached", tabs: 7),
+        // board… and Notifications…, the three appearances, New task in the console, then Retry.
+        FocusWalk(screen: CCStudioPage.screen.id, state: "cannot-be-reached", tabs: 8),
         // The empty room's Pair a board….
         FocusWalk(screen: CCStudioPage.screen.id, state: "no-board-paired"),
         // The board's field and Ask for a code.
@@ -482,6 +482,9 @@ enum RenderScreens {
         FocusWalk(screen: CCStudioPages.screen(.requests).id, state: "content"),
         // A plan: its phases' items, indented under them, each opening its task.
         FocusWalk(screen: CCStudioPages.screen(.plan).id, state: "content"),
+        // The Notifications window (CC-7): Open System Settings on the canvas, then each
+        // board's switches on its card.
+        FocusWalk(screen: CCNotificationsPage.screen.id, state: "permission-denied"),
     ]
 
     /// The most Tabs a round may take before it fails for not coming back to its first stop.

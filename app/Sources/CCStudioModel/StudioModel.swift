@@ -7,7 +7,7 @@ import Foundation
 public protocol StudioViewModel: AnyObject {
     /// The window's content now.
     var screen: StudioScreen { get }
-    /// The four things the window's controls do.
+    /// The five things the window's controls do.
     var actions: StudioActions { get }
     /// Shows a board's room: the window's own way between its boards, which leaves it for
     /// nothing.
@@ -76,9 +76,10 @@ public final class StudioModel: StudioViewModel {
     }
 
     /// CC's menu, from the same state as the window. `keyed`: every board this Mac holds a
-    /// key for, which Unpair… lists.
-    public func menu(keyed: [BoardName]) -> MenuScreen {
-        MenuPresenter.screen(state, keyed: keyed, context: context)
+    /// key for, which Unpair… lists. `notificationsDenied`: System Settings has notifications
+    /// off for CC.
+    public func menu(keyed: [BoardName], notificationsDenied: Bool = false) -> MenuScreen {
+        MenuPresenter.screen(state, keyed: keyed, context: context, notificationsDenied: notificationsDenied)
     }
 
     /// Calls `observer` after every change of the state, from now on.
@@ -95,7 +96,7 @@ public final class StudioModel: StudioViewModel {
                 self?.appearance.appearance = appearance
                 app.setAppearance(appearance)
                 self?.onChange?()
-            })
+            }, showNotifications: app.showNotifications)
     }
 
     public func select(_ board: BoardName) {

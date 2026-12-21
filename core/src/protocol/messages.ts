@@ -52,6 +52,13 @@ export const VIEW_ROWS = {
   grant_zones: 4,
 } as const;
 
+/**
+ * The most ids of rows it left out that each of the lists notifications read carries, in
+ * the list's order: the tasks In Progress, the tasks In Review and the access requests
+ * (CC-7). The app then tells an item new, or gone, beyond the rows, up to this many.
+ */
+export const VIEW_LEFT_OUT_IDS = 100;
+
 /** The most UTF-16 code units each text of a view holds, its ellipsis included. */
 export const VIEW_TEXT = {
   /** Ids of tasks, requests, zones and plans, and a plan's item. */
@@ -204,6 +211,12 @@ const count = int({ min: 0, max: Number.MAX_SAFE_INTEGER });
 const revision = str({ max: 16, pattern: /^[0-9a-f]{16}$/ });
 const viewText = (max: number) => str({ max });
 const rows = (row: Schema, max: number): Schema => object({ rows: array(row, max), left_out: count });
+/** A list that carries the ids of the rows it left out, up to VIEW_LEFT_OUT_IDS (CC-7). */
+const rowsWithIds = (row: Schema, max: number): Schema =>
+  object(
+    { rows: array(row, max), left_out: count, left_out_ids: array(viewText(VIEW_TEXT.id), VIEW_LEFT_OUT_IDS) },
+    ["left_out_ids"],
+  );
 const counts = (keys: readonly string[]): Schema => object(Object.fromEntries(keys.map((key) => [key, count])));
 const mode = str({ values: ACCESS_MODES });
 
@@ -216,7 +229,7 @@ const boardView = object(
     until: isoTime,
     last_ok_at: isoTime,
     counts: counts(STATE_COUNTS),
-    in_progress: rows(
+    in_progress: rowsWithIds(
       object(
         {
           id: viewText(VIEW_TEXT.id),
@@ -243,7 +256,7 @@ const boardView = object(
       ),
       VIEW_ROWS_MOST,
     ),
-    in_review: rows(
+    in_review: rowsWithIds(
       object({ id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), updated_at: isoTime }, ["updated_at"]),
       VIEW_ROWS_MOST,
     ),
@@ -259,7 +272,7 @@ const boardView = object(
       ),
       VIEW_ROWS.todo,
     ),
-    requests: rows(
+    requests: rowsWithIds(
       object(
         {
           id: viewText(VIEW_TEXT.id),

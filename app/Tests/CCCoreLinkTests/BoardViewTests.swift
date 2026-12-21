@@ -417,6 +417,10 @@ extension BoardView.Snapshot {
         ])
         #expect(view.todo?.rows.first?.priority == .high)
         #expect(view.requests?.rows.first?.zoneName == "Release and signing")
+        // The ids of the requests the list left out (CC-7).
+        #expect(view.requests?.leftOutIds == ["REQ-3", "REQ-2"])
+        #expect(view.requests?.namesEveryRow == true)
+        #expect(view.inReview?.leftOutIds == nil)
         #expect(view.zones?.rows.first?.defaultPolicy == .deny)
         #expect(view.plans?.rows.first?.counts.items == 14)
     }

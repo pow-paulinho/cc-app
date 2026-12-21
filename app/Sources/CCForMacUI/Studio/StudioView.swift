@@ -400,7 +400,7 @@ public struct CCStudioContent: View {
     /// The This Mac card and the appearance control.
     private var footer: some View {
         VStack(alignment: .leading, spacing: CCSpace.space3) {
-            StudioThisMac(card: screen.thisMac) { actions.showPairing() }
+            StudioThisMac(card: screen.thisMac, pair: { actions.showPairing() }, notifications: { actions.showNotifications() })
             StudioAppearanceControl(selected: screen.appearance) { actions.setAppearance($0) }
         }
         .padding(CCSpace.space3)
@@ -537,11 +537,12 @@ private struct StudioBoardBody: View {
     }
 }
 
-/// This Mac: whether the core runs and which, what this Mac's keys can do, and Pair a
-/// board….
+/// This Mac: whether the core runs and which, what this Mac's keys can do, Pair a board…,
+/// and Notifications…, side by side where they fit and one over the other where they do not.
 struct StudioThisMac: View {
     let card: ThisMacCard
     let pair: () -> Void
+    let notifications: () -> Void
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusCard)
@@ -555,13 +556,24 @@ struct StudioThisMac: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
-            Button(card.pair, action: pair)
-                .buttonStyle(.cc(.outline, size: .small))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: CCSpace.space2) { buttons }
+                VStack(alignment: .leading, spacing: CCSpace.space2) { buttons }
+            }
         }
         .padding(CCSpace.space4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { shape.fill(CCColor.bgElev1) }
         .overlay { shape.strokeBorder(CCColor.border) }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button(card.pair, action: pair)
+            .buttonStyle(.cc(.outline, size: .small))
+            .fixedSize()
+        Button(card.notifications, action: notifications)
+            .buttonStyle(.cc(.outline, size: .small))
+            .fixedSize()
     }
 }
 
