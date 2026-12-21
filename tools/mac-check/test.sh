@@ -133,11 +133,17 @@ no_app_domain() { ! standin_defaults read com.commitcycle.mac >/dev/null 2>&1; }
 gone() { [ -s "$1" ] && ! kill -0 "$(cat "$1")" 2>/dev/null; }
 names_stray() { grep -qE 'smoke left .*CCForMac running \(pid [0-9]+\): ended' "$1"; }
 prints_send_back() {
-  grep -q "^The run folder: build/mac-check/" "$1" &&
+  local folder
+  folder="$(run_folder)"
+  folder="${folder%/}"
+  grep -qxF "The run folder: $folder" "$1" &&
+    grep -qxF "Send back $folder/report.md, and this line:" "$1" &&
     tail -1 "$1" | grep -q "^mac-check .* 24 passed, 0 failed, 0 skipped · exit 0$"
 }
 redacts_key() { has "$1" "ccm_<left out>" && lacks "$1" "ccm_0123456789abcdef0123456789abcdef"; }
 note_has() { row "$1" "$2" | grep -qF -- "$3"; }
+# skipped_after_running <report> <step> <reason>: it ran, for however long, and was skipped for the reason.
+skipped_after_running() { row "$1" "$2" | grep -qE '[|] skipped [|] [0-9]+:[0-9]{2} [|] ' && note_has "$1" "$2" "| $3 |"; }
 asks_only_whether() { ! grep -qE '^security .*(-w|-g)( |$)' "$1"; }
 
 echo "# --dry-run lists every step, in order, and runs nothing"
@@ -277,8 +283,8 @@ before=$failures
 mac_check STANDIN_CAPTURE_REFUSED=1
 report="$(run_folder)report.md"
 check "it answers 2: nothing failed, and a skip is not a pass" [ "$status" = 2 ]
-check "capture-menu is skipped with macOS's refusal" result_is "$report" capture-menu \
-  "skipped | 0:00 | macOS refused this run: System Events, which opens the menu (automation): not allowed: allow it in System Settings › Privacy & Security › Accessibility and Automation"
+check "capture-menu is skipped with macOS's refusal" skipped_after_running "$report" capture-menu \
+  "macOS refused this run: System Events, which opens the menu (automation): not allowed: allow it in System Settings › Privacy & Security › Accessibility and Automation"
 check "zip is skipped, as capture-menu was" result_is "$report" zip "skipped | — | capture-menu skipped"
 check "report.md says exit code 2" has "$report" "Exit code 2: none failed, and 2 skipped; a skip is not a pass."
 show_on_failure "$before"

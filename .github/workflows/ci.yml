@@ -143,6 +143,12 @@ jobs:
       - name: Build the core and the stub board for darwin-arm64, or take the ones already in core/dist
         run: tools/mac-check.sh --step cores
       - name: Test CCCoreLink against the real core and its board reader against the stub board, pairing against both, CCStudioModel, CCTokens, and CCDesign with the vendored fonts
+        # The script hands the tests these same two paths itself. They are here so the step
+        # names the core and the stub board its tests read, and drift.test.ts fails when the
+        # two disagree: without the stub board, the board reader's tests are skipped.
+        env:
+          CC_CORE_BIN: ${{ github.workspace }}/core/dist/cc-core-darwin-arm64
+          CC_STUB_BOARD_BIN: ${{ github.workspace }}/core/dist/stub-board-darwin-arm64
         run: tools/mac-check.sh --step swift-tests
       - name: Build RenderScreens, which links no core
         if: ${{ !cancelled() }}

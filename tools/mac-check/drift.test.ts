@@ -10,7 +10,14 @@ import { join } from "node:path";
 
 const root = join(import.meta.dir, "..", "..");
 
-type Step = { name?: string; run?: string; uses?: string; if?: string; "timeout-minutes"?: number };
+type Step = {
+  name?: string;
+  run?: string;
+  uses?: string;
+  if?: string;
+  env?: Record<string, string>;
+  "timeout-minutes"?: number;
+};
 type ScriptStep = { id: string; minutes: string; title: string };
 type JobStep = { id: string; name?: string; minutes?: number; if?: string };
 
@@ -112,6 +119,23 @@ describe("CI's App on macOS job and tools/mac-check.sh", () => {
     expect(core).toContain("bun run build:stub:darwin-arm64");
     expect(core).toContain("cc-core-darwin-arm64");
     expect(core).toContain("stub-board-darwin-arm64");
+  });
+
+  test("both Swift test steps hand the tests the stub board, the job's as the script does", () => {
+    const linux = workflow.jobs["link-linux"].steps.find((step) => (step.run ?? "").includes("swift test"));
+    expect(linux?.run).toContain('CC_STUB_BOARD_BIN="$GITHUB_WORKSPACE/core/dist/stub-board-linux-x64"');
+
+    const mac = job.steps.find((step) => step.run === "tools/mac-check.sh --step swift-tests");
+    expect(mac?.env).toEqual({
+      CC_CORE_BIN: "${{ github.workspace }}/core/dist/cc-core-darwin-arm64",
+      CC_STUB_BOARD_BIN: "${{ github.workspace }}/core/dist/stub-board-darwin-arm64",
+    });
+    const script = Bun.spawnSync(["bash", join(root, "tools/mac-check.sh"), "--dry-run", "--step", "swift-tests"]);
+    expect(script.exitCode).toBe(0);
+    const text = script.stdout.toString();
+    expect(text).toContain('CC_CORE_BIN="$CORE" CC_STUB_BOARD_BIN="$STUB"');
+    expect(text).toMatch(/^ {2}CORE=.*\/core\/dist\/cc-core-darwin-arm64$/m);
+    expect(text).toMatch(/^ {2}STUB=.*\/core\/dist\/stub-board-darwin-arm64$/m);
   });
 
   test("each step runs as it ran before the script: after the first test step even when one before it failed, and the zip only when every step passed", () => {

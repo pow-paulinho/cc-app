@@ -1081,7 +1081,7 @@ done
 wrap_up
 write_report
 say
-say "The run folder: $RUN"
-say "Send back $RUN/report.md, and this line:"
+say "The run folder: $OUT"
+say "Send back $OUT/report.md, and this line:"
 say "$SUMMARY"
 exit "$EXIT"
