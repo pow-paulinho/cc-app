@@ -49,8 +49,9 @@
 # two lists are one: tools/mac-check/drift.test.ts fails when a step is in one and not the
 # other. tools/mac-check/test.sh runs this script on Linux with stand-ins for the Mac's commands.
 # The steps' functions are called by their names (step_<name>), and on_signal and on_exit by
-# traps, which the linter cannot follow: SC2317 would call them unreachable.
-# shellcheck disable=SC2317
+# traps, which the linter cannot follow: SC2317 would call them unreachable, and SC2329, from
+# ShellCheck 0.10, never invoked.
+# shellcheck disable=SC2317,SC2329
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

@@ -122,57 +122,44 @@ jobs:
     name: App on macOS
     needs: core
     runs-on: macos-26
+    # Each step after the cores runs one step of tools/mac-check.sh, named as the script names it:
+    # the owner runs the same steps on a Mac with the script alone (CC-22), and
+    # tools/mac-check/drift.test.ts fails when a step is in one and not the other. The cores come
+    # from the Core job, so the script builds none. With --step, it writes screens/, capture/ and
+    # CC-for-Mac.zip at the repository root, where the uploads read them.
     # After the first test step, each step runs even when one before it failed, unless the
     # run was cancelled: one failure does not hide another, and the job still fails. The zip
     # and its upload come last and run only when every step before them passed.
+    env:
+      CC_MAC_CHECK_PREBUILT_CORES: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
-      - run: swift --version && uname -m && sw_vers
+      - name: Check Xcode 26 with Swift 6, and bun 1.4.4 when the core is built here, and show the Mac
+        run: tools/mac-check.sh --step toolchain
+      - name: Build the core and the stub board for darwin-arm64, or take the ones already in core/dist
+        run: tools/mac-check.sh --step cores
       - name: Test CCCoreLink against the real core and its board reader against the stub board, pairing against both, CCStudioModel, CCTokens, and CCDesign with the vendored fonts
-        shell: bash
-        run: |
-          CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" \
-          CC_STUB_BOARD_BIN="$PWD/core/dist/stub-board-darwin-arm64" \
-            swift test --package-path app --skip CCForMacUITests 2>&1 | tee swift-test.log
-          # A test process can exit with status 0 before its run has ended: every run that
-          # started must say it ended, and passed.
-          started=$(grep -c "Test run started" swift-test.log || true)
-          ended=$(grep -cE "Test run with [0-9]+ tests? .*passed" swift-test.log || true)
-          echo "Swift Testing runs started: $started; ended and passed: $ended"
-          test "$started" -ge 1 && test "$started" -eq "$ended"
+        run: tools/mac-check.sh --step swift-tests
       - name: Build RenderScreens, which links no core
         if: ${{ !cancelled() }}
-        run: swift build --package-path app --product RenderScreens
+        run: tools/mac-check.sh --step render-build
       - name: RenderScreens draws nothing when a face of Plus Jakarta Sans does not resolve, and names the face
         if: ${{ !cancelled() }}
-        shell: bash
         timeout-minutes: 5
-        run: |
-          bin="$(swift build --package-path app --show-bin-path)"
-          if "$bin/RenderScreens" --fonts "$(mktemp -d)" "$(mktemp -d)" 2>refusal.log; then
-            echo "RenderScreens drew without the fonts." >&2
-            exit 1
-          fi
-          cat refusal.log
-          grep -q "PlusJakartaSans-Light does not resolve after registering the fonts in" refusal.log
+        run: tools/mac-check.sh --step render-fonts
       # The Studio's pages (CC-21) add five entries of seven states each to what it draws.
       - name: Draw every catalog entry and state, light and dark, at the minimum size and 1440x960, into screens/
         if: ${{ !cancelled() }}
-        shell: bash
         timeout-minutes: 25
-        run: |
-          echo "Renders start at $(date -u +%H:%M:%S)."
-          "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
-          echo "Renders end at $(date -u +%H:%M:%S)."
-          ls -l screens
+        run: tools/mac-check.sh --step render-catalog
       - name: Capture the canary's live window, and draw it with cacheDisplay, beside its pictures
         if: ${{ !cancelled() }}
         timeout-minutes: 5
-        run: tools/render/compare.sh "$(swift build --package-path app --show-bin-path)/RenderScreens" screens
+        run: tools/mac-check.sh --step render-compare
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -182,73 +169,42 @@ jobs:
           retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
       - name: Build and sign the app
         if: ${{ !cancelled() }}
-        run: app/scripts/make-app.sh core/dist/cc-core-darwin-arm64 build
+        run: tools/mac-check.sh --step make-app
       - name: The app holds its own executable and its core, and never RenderScreens
         if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          ls -l "build/CC for Mac.app/Contents/MacOS"
-          test "$(ls "build/CC for Mac.app/Contents/MacOS" | LC_ALL=C sort | xargs)" = "CCForMac cc-core"
+        run: tools/mac-check.sh --step bundle-executables
       - name: The signed app holds the four weights and their licence, and nothing else, in Resources/Fonts
         if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          fonts="build/CC for Mac.app/Contents/Resources/Fonts"
-          ls -l "$fonts"
-          expected="OFL-PlusJakartaSans.txt PlusJakartaSans-Light.ttf PlusJakartaSans-Medium.ttf PlusJakartaSans-Regular.ttf PlusJakartaSans-SemiBold.ttf"
-          test "$(ls "$fonts" | LC_ALL=C sort | xargs)" = "$expected"
-          for file in $expected; do cmp "$fonts/$file" "vendor/design-system/fonts/$file"; done
-          codesign --verify --strict --verbose=2 "build/CC for Mac.app"
+        run: tools/mac-check.sh --step bundle-fonts
       - name: The signed app holds the onboarding's one strings file, as CCStudioModel's resources hold it
         if: ${{ !cancelled() }}
-        run: cmp "build/CC for Mac.app/Contents/Resources/Onboarding.strings" app/Sources/CCStudioModel/Resources/Onboarding.strings
+        run: tools/mac-check.sh --step bundle-strings
       - name: Show the signatures
         if: ${{ !cancelled() }}
-        run: |
-          codesign --display --verbose=2 "build/CC for Mac.app/Contents/MacOS/cc-core"
-          codesign --display --verbose=2 "build/CC for Mac.app"
+        run: tools/mac-check.sh --step signatures
       - name: The app starts its core again when it dies, three times a minute, then says why
         if: ${{ !cancelled() }}
-        run: app/scripts/restart-smoke.sh "build/CC for Mac.app"
+        run: tools/mac-check.sh --step restart-smoke
       - name: The signed core answers, and delivers every answer before it exits
         if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          core="build/CC for Mac.app/Contents/MacOS/cc-core"
-          answer=$(echo '{"id":1,"method":"hello"}' | "$core")
-          echo "$answer"
-          grep -q '"result":{"name":"cc-core"' <<<"$answer"
-          # A reader that waits a second: the answers back up in the pipe, and the
-          # core still has to deliver all of them once its stdin has closed.
-          count=$(for i in $(seq 1 5000); do echo "{\"id\":$i,\"method\":\"hello\"}"; done | "$core" | { sleep 1; wc -l | tr -d ' '; })
-          echo "$count of 5000 answers"
-          test "$count" -eq 5000
+        run: tools/mac-check.sh --step core-answers
       - name: The core starts with the app and ends with it, the menu bar shows the mark, the onboarding opens while no board is paired, a window opens and closes, and a reopen with no board opens the onboarding at step 1, and at step 2 once it was finished
         if: ${{ !cancelled() }}
-        run: app/scripts/smoke.sh "build/CC for Mac.app" capture
+        run: tools/mac-check.sh --step smoke
       - name: The signed app registered its bundled fonts at launch
         if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          log show --last 10m --style compact --predicate 'subsystem == "com.commitcycle.mac"' | grep "fonts:" | tee fonts.log
-          grep -q "fonts: registered PlusJakartaSans-Light, PlusJakartaSans-Regular, PlusJakartaSans-Medium, PlusJakartaSans-SemiBold" fonts.log
-          if grep -q "fonts: missing" fonts.log; then exit 1; fi
+        run: tools/mac-check.sh --step fonts-log
       - name: An appearance chosen in CC's menu applies to the open window at once and survives a restart, and System follows the Mac's setting
         if: ${{ !cancelled() }}
         timeout-minutes: 5
-        run: app/scripts/appearance-smoke.sh "build/CC for Mac.app"
+        run: tools/mac-check.sh --step appearance-smoke
       - name: tools/check-no-keys.sh names a machine key, a poll token and a stored key's value in each place it searches, and prints nothing when none is there
         if: ${{ !cancelled() }}
         timeout-minutes: 5
-        run: tools/check-no-keys.test.sh
+        run: tools/mac-check.sh --step check-no-keys
       - name: Show what the bundle holds, and the app's icon in Finder
         if: ${{ !cancelled() }}
-        run: |
-          ls -l "build/CC for Mac.app/Contents/Resources"
-          plutil -extract CFBundleIconFile raw "build/CC for Mac.app/Contents/Info.plist"
-          open -R "build/CC for Mac.app"
-          sleep 3
-          screencapture -x capture/finder.png || echo "macOS refused a screen capture to this process."
+        run: tools/mac-check.sh --step finder-icon
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -263,23 +219,21 @@ jobs:
       - name: Capture CC's menu, light and dark, while it loads, with counts, when the board cannot be reached, and when it is not paired any more
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: tools/capture-menu/capture.sh "build/CC for Mac.app" core/dist/stub-board-darwin-arm64 screens/menu
+        run: tools/mac-check.sh --step capture-menu
       # Keyboard navigation, as System Settings calls Full Keyboard Access: Tab reaches every
       # control, not only text, as the pairing view's Tab test needs. After the pictures, so
-      # that they show what a person sees with the settings macOS starts with.
+      # that they show what a person sees with the settings macOS starts with. Each --step puts
+      # the setting back as it ends, and the steps after this one turn it on for themselves.
       - name: Turn on keyboard navigation for the UI tests
         if: ${{ !cancelled() }}
-        run: defaults write -g AppleKeyboardUIMode -int 2 && defaults read -g AppleKeyboardUIMode
+        run: tools/mac-check.sh --step keyboard-navigation
       # The pictures above show no focus: keyboard navigation was off. These do, with it on:
       # the Studio, the pairing view and the onboarding as each opens, and after each Tab, round
       # their controls, each stop drawing the design system's focus outline (CC-20).
       - name: Draw the Studio, its pages, the pairing view and the onboarding with keyboard focus, light and dark, into screens/focus/
         if: ${{ !cancelled() }}
-        shell: bash
         timeout-minutes: 15
-        run: |
-          "$(swift build --package-path app --show-bin-path)/RenderScreens" --focus screens/focus
-          ls -l screens/focus
+        run: tools/mac-check.sh --step render-focus
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -293,22 +247,10 @@ jobs:
       # before the zip, so a build that fails them is never uploaded.
       - name: Test CCForMacUI's windows, keys and pictures
         if: ${{ !cancelled() }}
-        shell: bash
         timeout-minutes: 25
-        run: |
-          # The pairing view's, the Studio's and the onboarding's Tab tests fail, rather than
-          # skip, if keyboard navigation is off. The Studio's ⌘W test checks that the real core
-          # still answers.
-          CC_FULL_KEYBOARD_ACCESS=1 CC_CORE_BIN="$PWD/core/dist/cc-core-darwin-arm64" \
-            swift test --package-path app --filter CCForMacUITests 2>&1 | tee ui-tests.log
-          # A test process can exit with status 0 before its run has ended: every run that
-          # started must say it ended, and passed.
-          started=$(grep -c "Test run started" ui-tests.log || true)
-          ended=$(grep -cE "Test run with [0-9]+ tests? .*passed" ui-tests.log || true)
-          echo "Swift Testing runs started: $started; ended and passed: $ended"
-          test "$started" -ge 1 && test "$started" -eq "$ended"
+        run: tools/mac-check.sh --step ui-tests
       - name: Zip the app
-        run: ditto -c -k --keepParent "build/CC for Mac.app" CC-for-Mac.zip
+        run: tools/mac-check.sh --step zip
       - uses: actions/upload-artifact@v7
         with:
           path: CC-for-Mac.zip
@@ -317,6 +259,23 @@ jobs:
           # The build a person installs comes from main and stays two weeks; a branch's
           # build is only its check, kept three days.
           retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
+
+  mac-check:
+    name: The Mac check's script on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: shellcheck passes on tools/mac-check.sh and its test's scripts
+        run: shellcheck tools/mac-check.sh tools/mac-check/*.sh
+      - name: tools/mac-check.sh --dry-run lists every step, in order, with what it runs, and runs nothing
+        run: tools/mac-check.sh --dry-run
+      - name: The script, run with stand-ins for the Mac's commands, skips what it must and puts back every setting after a pass, a failure, SIGINT and SIGTERM
+        run: tools/mac-check/test.sh
+      - name: The App on macOS job runs every step of tools/mac-check.sh, in its order and under its name, and no other
+        run: bun test ./tools/mac-check/drift.test.ts
 
   guards:
     name: The app reaches the network only through its core
