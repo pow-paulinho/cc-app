@@ -104,7 +104,7 @@ step toolchain - "" "xcode bun" "" "" \
 step cores - "" "bun" "" "" \
   "Build the core and the stub board for darwin-arm64, or take the ones already in core/dist"
 step swift-tests - "cores" "xcode" "" "" \
-  "Test CCCoreLink against the real core and its board reader against the stub board, pairing against both, CCStudioModel, CCTokens, and CCDesign with the vendored fonts"
+  "Test CCCoreLink against the real core and its board reader against the stub board, pairing and notifications against both, the reader's budget with notifications on, CCStudioModel, CCTokens, and CCDesign with the vendored fonts"
 step render-build - "" "xcode" "" "" \
   "Build RenderScreens, which links no core"
 step render-fonts 5 "render-build" "xcode" "" "" \
@@ -143,7 +143,7 @@ step capture-menu 10 "make-app cores" "security keychains osascript screencaptur
 step keyboard-navigation - "" "defaults" "" "" \
   "Turn on keyboard navigation for the UI tests"
 step render-focus 15 "render-build keyboard-navigation" "xcode" "screen" "" \
-  "Draw the Studio, its pages, the pairing view and the onboarding with keyboard focus, light and dark, into screens/focus/"
+  "Draw the Studio, its pages, the pairing view, the onboarding and the Notifications window with keyboard focus, light and dark, into screens/focus/"
 step ui-tests 25 "cores keyboard-navigation" "xcode" "" "" \
   "Test CCForMacUI's windows, keys and pictures"
 step zip - "every" "ditto" "" "" \

@@ -112,7 +112,7 @@ jobs:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
       - run: swift --version
-      - name: Test CCCoreLink against the real core and its board reader against the stub board, pairing against both, CCStudioModel, and CCTokens against tokens.json and pairs.json
+      - name: Test CCCoreLink against the real core and its board reader against the stub board, pairing and notifications against both, the reader's budget with notifications on, CCStudioModel, and CCTokens against tokens.json and pairs.json
         run: >-
           CC_CORE_BIN="$GITHUB_WORKSPACE/core/dist/cc-core-linux-x64"
           CC_STUB_BOARD_BIN="$GITHUB_WORKSPACE/core/dist/stub-board-linux-x64"
@@ -144,7 +144,7 @@ jobs:
         run: tools/mac-check.sh --step toolchain
       - name: Build the core and the stub board for darwin-arm64, or take the ones already in core/dist
         run: tools/mac-check.sh --step cores
-      - name: Test CCCoreLink against the real core and its board reader against the stub board, pairing against both, CCStudioModel, CCTokens, and CCDesign with the vendored fonts
+      - name: Test CCCoreLink against the real core and its board reader against the stub board, pairing and notifications against both, the reader's budget with notifications on, CCStudioModel, CCTokens, and CCDesign with the vendored fonts
         # The script hands the tests these same two paths itself. They are here so the step
         # names the core and the stub board its tests read, and drift.test.ts fails when the
         # two disagree: without the stub board, the board reader's tests are skipped.
@@ -236,9 +236,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: tools/mac-check.sh --step keyboard-navigation
       # The pictures above show no focus: keyboard navigation was off. These do, with it on:
-      # the Studio, the pairing view and the onboarding as each opens, and after each Tab, round
-      # their controls, each stop drawing the design system's focus outline (CC-20).
-      - name: Draw the Studio, its pages, the pairing view and the onboarding with keyboard focus, light and dark, into screens/focus/
+      # the Studio, the pairing view, the onboarding and the Notifications window as each opens,
+      # and after each Tab, round their controls, each stop drawing the design system's focus
+      # outline (CC-20, CC-7).
+      - name: Draw the Studio, its pages, the pairing view, the onboarding and the Notifications window with keyboard focus, light and dark, into screens/focus/
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: tools/mac-check.sh --step render-focus
