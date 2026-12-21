@@ -138,6 +138,82 @@ import Testing
         }
     }
 
+    /// Notifications (CC-7, criterion 3): the presenter runs over every board view the
+    /// Studio's states hold, each request, hand-in and grant new to it, at clocks that post
+    /// some grants and schedule others, and over a burst that ends in a summary; every
+    /// notification it posts or schedules is walked. Each opens a page inside the app: a
+    /// task, a board's access requests or its room, and never a ``ConsoleLink``. The
+    /// Notifications window is walked too, in every state the catalog draws: its Open System
+    /// Settings button is an action, ``NotificationsAction/openSystemSettings``, not a place,
+    /// and no presenter value holds its address, which only the macOS layer writes out.
+    @Test func everyNotificationOpensAPageInTheAppAndNoneTheConsole() async {
+        var found = Found()
+        var notifications: [CCNotification] = []
+        for (name, state) in StudioFixtures.named {
+            var views: [BoardName: BoardView.Snapshot] = [:]
+            var ledger = NotificationLedger()
+            for (board, held) in state.views {
+                views[board] = held.view
+                // The lists were read before, empty: everything in them is new.
+                ledger.boards[board.description] = NotificationLedger.Board(requests: [:], inReview: [:])
+            }
+            for now in [StudioFixtures.now - 30 * 24 * 3_600, StudioFixtures.now, StudioFixtures.now + 3 * 3_600] {
+                let decision = NotificationPresenter.decide(
+                    views, ledger: ledger, settings: NotificationSettings(), launching: Set(views.keys), registered: [], now: now)
+                let shown = decision.post + decision.schedule.map(\.notification)
+                notifications += shown
+                found.walk(shown, from: "notifications, \(name), \(now)")
+            }
+            await Task.yield()
+        }
+        // A burst: more than five new at once, and the summary that opens the room.
+        let board = StudioFixtures.ccApp
+        let requests = (1...8).map {
+            BoardView.AccessRequest(id: "REQ-\($0)", taskId: "CC-1", zoneId: "schema", mode: .write, reason: "r", alternative: "a", requestedBy: "agent")
+        }
+        let burst = BoardView.Snapshot(
+            board: board.description, status: .ok, lastOkAt: "2026-12-12T09:59:00.000Z", inProgress: nil, inReview: nil,
+            requests: BoardView.Rows(rows: requests))
+        let decision = NotificationPresenter.decide(
+            [board: burst], ledger: NotificationLedger(boards: [board.description: NotificationLedger.Board(requests: [:])]),
+            settings: NotificationSettings(), launching: [board], registered: [], now: StudioFixtures.now)
+        notifications += decision.post
+        found.walk(decision.post, from: "notifications, a burst")
+
+        // The window, in every state the catalog draws: no place, and no address.
+        for state in NotificationFixtures.all {
+            found.walk(state.screen, from: "notifications window, \(state.name)")
+        }
+        #expect(!found.places.contains { $0.source.hasPrefix("notifications window") })
+
+        #expect(found.strays.isEmpty, "\(found.strays.prefix(10))")
+        #expect(found.places.count == notifications.count)
+        var kinds: Set<String> = []
+        for (source, place) in found.places {
+            switch place {
+            case .room: kinds.insert("room")
+            case .task(_, let id):
+                kinds.insert("task")
+                #expect(!id.isEmpty, "\(source): a task with no id")
+            case .requests: kinds.insert("requests")
+            case .zones, .plans, .plan, .console:
+                Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
+            }
+            #expect(place.isInApp && place.console == nil, "\(source): \(place)")
+        }
+        // Every kind of notification is reached: requests, hand-ins, grants posted and
+        // scheduled, and the summary.
+        #expect(kinds == ["room", "task", "requests"], "\(kinds.sorted())")
+        #expect(Set(notifications.compactMap(\.kind)) == Set(NotificationKind.allCases))
+        #expect(notifications.contains { $0.kind == nil })
+        #expect(notifications.contains { $0.kind == .grants && $0.title == "Grant ends in 15 minutes" })
+        #expect(notifications.contains { $0.kind == .grants && $0.title != "Grant ends in 15 minutes" })
+        // What the click reads back is the same page, as plain strings.
+        for notification in notifications {
+            #expect(NotificationPayload.place(notification.payload) == notification.place, "\(notification.id)")
+        }
+    }
+
     @Test func aWalkThatFindsAURLOrAnAddressFailsIt() {
         struct Smuggled { let row: LinkRow; let url: URL; let text: String }
         var found = Found()

@@ -193,6 +193,8 @@ public struct ThisMacCard: Equatable, Sendable {
     public let note: String
     /// Pair a board…, which opens the pairing window.
     public let pair: String
+    /// Notifications…, which opens the Notifications window (CC-7).
+    public let notifications: String
 }
 
 /// The room's place while no board is paired: what will be here, and how to start.

@@ -1,0 +1,112 @@
+import Foundation
+
+/// The Notifications window at one moment: per paired board, a switch for each kind, and,
+/// while System Settings has notifications off for CC, one line that says so with a button
+/// that opens System Settings at Notifications. ``NotificationsPresenter`` makes it; the view
+/// lays it out and decides nothing.
+public struct NotificationsScreen: Equatable, Sendable {
+    public let title: String
+    public let lede: String
+    /// While notifications are off for CC in System Settings: the line that says so.
+    public let denied: NotificationsDenied?
+    /// Each paired board, in order.
+    public let boards: [NotificationsBoard]
+    /// What the window says while no board is paired.
+    public let empty: String?
+}
+
+/// The line that says notifications are off for CC in System Settings, and its button.
+public struct NotificationsDenied: Equatable, Sendable {
+    public let text: String
+    /// 'Open System Settings': it opens the system's Notifications settings, a pane of the
+    /// Mac's own, never the console. It is not a ``Place``, and carries no address: the app
+    /// alone knows how to open the pane.
+    public let button: String
+    public let action: NotificationsAction
+}
+
+/// One board's switches.
+public struct NotificationsBoard: Equatable, Sendable, Identifiable {
+    public let board: BoardName
+    /// `tenant/repo`.
+    public let title: String
+    /// Requests, hand-ins and grants, in that order.
+    public let switches: [NotificationSwitch]
+
+    public var id: BoardName { board }
+}
+
+/// A kind of notification on a board, on or off.
+public struct NotificationSwitch: Equatable, Sendable, Identifiable {
+    public let kind: NotificationKind
+    public let label: String
+    /// What turns it on: 'A task moves to In Review'.
+    public let detail: String
+    public let isOn: Bool
+    /// What VoiceOver calls the switch: 'Hand-ins on pow/cc-app'.
+    public let voiceOver: String
+    /// What flipping it does: the other state.
+    public let action: NotificationsAction
+
+    public var id: NotificationKind { kind }
+}
+
+/// What a control of the Notifications window does: turn a kind on or off for a board, or
+/// open the system's Notifications settings. Nothing here reaches the board.
+public enum NotificationsAction: Hashable, Sendable {
+    case set(NotificationKind, on: Bool, BoardName)
+    case openSystemSettings
+}
+
+/// The Notifications window's words, from the boards paired, the settings and what System
+/// Settings allows.
+public enum NotificationsPresenter {
+    /// The window's title, and the menu's and This Mac's button that opens it.
+    public static let title = "Notifications"
+    /// The menu's row and This Mac's button.
+    public static let open = "Notifications…"
+    /// The line while notifications are off for CC, in the window and in the menu.
+    public static let deniedText = "Notifications are off for CC in System Settings"
+    /// Its button.
+    public static let openSettings = "Open System Settings"
+
+    public static func screen(
+        boards: [BoardName], settings: NotificationSettings, authorization: NotificationAuthorization
+    ) -> NotificationsScreen {
+        NotificationsScreen(
+            title: title,
+            lede: "What CC tells you about, board by board. A click on a notification opens its page in CC.",
+            denied: authorization == .denied
+                ? NotificationsDenied(text: deniedText, button: openSettings, action: .openSystemSettings) : nil,
+            boards: boards.sorted().map { board in
+                NotificationsBoard(
+                    board: board, title: board.description,
+                    switches: NotificationKind.allCases.map { toggle($0, on: settings.isOn($0, for: board), board: board) })
+            },
+            empty: boards.isEmpty ? "No board is paired yet. Pair a board, and choose here what CC tells you about it." : nil)
+    }
+
+    static func toggle(_ kind: NotificationKind, on: Bool, board: BoardName) -> NotificationSwitch {
+        NotificationSwitch(
+            kind: kind, label: label(kind), detail: detail(kind), isOn: on, voiceOver: "\(label(kind)) on \(board)",
+            action: .set(kind, on: !on, board))
+    }
+
+    /// A kind's name: 'Access requests', 'Hand-ins', 'Grants about to end'.
+    public static func label(_ kind: NotificationKind) -> String {
+        switch kind {
+        case .requests: "Access requests"
+        case .handIns: "Hand-ins"
+        case .grants: "Grants about to end"
+        }
+    }
+
+    /// What turns a kind on.
+    public static func detail(_ kind: NotificationKind) -> String {
+        switch kind {
+        case .requests: "A task asks for access to a zone"
+        case .handIns: "A task moves to In Review"
+        case .grants: "15 minutes before a task's grant ends"
+        }
+    }
+}
