@@ -982,13 +982,16 @@ function brokenServer(kind: "plain" | "dropping") {
 }
 
 test(`${COMPILED ? "the compiled core" : "the core run from source"} says in plain words why pair.start and pair.revoke reached no board, and sends neither again`, async () => {
+  // Both broken servers listen before the stub board frees its port: started after, either
+  // could be handed that port, and the refused case would then reach a live server (CC-23).
+  const plain = brokenServer("plain");
+  const dropping = brokenServer("dropping");
   const closed = startStubBoard({});
   const refusing = new URL(closed.base).host;
   closed.stop();
-  const plain = brokenServer("plain");
-  const dropping = brokenServer("dropping");
   const core = realCore();
   try {
+    expect([plain.host, dropping.host]).not.toContain(refusing);
     expect((await core.call("boards.set", { boards: [] })).result).toEqual({ boards: [] });
     const cases: [base: string, message: string][] = [
       [`http://${refusing}`, `Could not reach ${refusing}: it refused the connection, and nothing was sent again.`],
