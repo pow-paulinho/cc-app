@@ -89,22 +89,33 @@ public enum BoardView: Sendable {
         case unreachable
     }
 
-    /// At most so many rows, and how many were left out.
+    /// At most so many rows, and how many were left out. The lists notifications read, the
+    /// tasks In Progress and In Review and the access requests, carry the ids of the rows
+    /// they left out too, in the list's order, at most 100 (CC-7).
     public struct Rows<Row: Codable & Sendable & Equatable>: Codable, Sendable, Equatable {
         public var rows: [Row]
         public var leftOut: Int
+        /// The ids of the rows left out, in order, at most 100: nil when none was left out,
+        /// and for a list that carries none.
+        public var leftOutIds: [String]?
 
-        public init(rows: [Row], leftOut: Int = 0) {
+        public init(rows: [Row], leftOut: Int = 0, leftOutIds: [String]? = nil) {
             self.rows = rows
             self.leftOut = leftOut
+            self.leftOutIds = leftOutIds
         }
 
         /// Every row the board holds: those here, and those left out.
         public var total: Int { rows.count + leftOut }
 
+        /// Whether the list names every row the board holds: those here, and an id for each
+        /// one left out.
+        public var namesEveryRow: Bool { (leftOutIds?.count ?? 0) >= leftOut }
+
         enum CodingKeys: String, CodingKey {
             case rows
             case leftOut = "left_out"
+            case leftOutIds = "left_out_ids"
         }
     }
 

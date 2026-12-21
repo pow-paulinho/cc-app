@@ -15,7 +15,9 @@ plans and a plan (CC-14, CC-21, [The Studio](#the-studio)). Only deciding, Conne
 machine and New task still open the console, and each says so before it does.
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
-(CC-15, CC-18, [The onboarding](#the-onboarding)). Everything else is on the board `pow/cc-app`, in the
+(CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in and a
+grant about to end post a macOS notification, whose click opens its page in the Studio
+(CC-7, [Notifications](#notifications)). Everything else is on the board `pow/cc-app`, in the
 plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
@@ -324,7 +326,7 @@ and the other misses shows. The script needs
 `jq`, which macOS includes from 15; on 13 and 14, `brew install jq`.
 
 With `--focus <folder>` it draws keyboard focus instead, walking it through states of the
-Studio, its pages, the pairing view and the onboarding (`focusWalks` in RenderScreens), each at its
+Studio, its pages, the pairing view, the onboarding and the Notifications window (`focusWalks` in RenderScreens), each at its
 minimum size, in light and in dark: the window as it opens, then after each press of Tab,
 round the window's controls once, until focus is back on the first, or, for the Studio's
 warning line, as far as its Retry. Each picture is `<screen>-<state>-<theme>-focus-<n>.png`,
@@ -368,7 +370,7 @@ In the pairing view, with the app's own flow and a core that records what it is
 asked, ⌘V pastes a board's name, Return asks for a code, Escape takes the code back,
 and Tab moves through the view in order. In the Studio, in each of its catalog states,
 Tab reaches every control in reading order, and Space or Return on each calls one of
-its four actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
+its five actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
 window through the main menu's Close, and the menu bar item and the core carry on; and
 a session with its fixtures leaves only the app's own defaults, and no task title in
 the app's Application Support or Caches. On its pages, Return on a row opens the row's
@@ -525,7 +527,7 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   left with only an older key stays in the menu, to unpair), each its repo over its
   tenant, with **N waiting** when it has access requests pending or tasks In Review,
   and the This Mac card: whether the core runs and which, that this Mac's keys only
-  read, and **Pair a board…**. The appearance control at its foot, System, Light or
+  read, **Pair a board…** and **Notifications…** ([Notifications](#notifications)). The appearance control at its foot, System, Light or
   Dark, is kept under the one defaults key the Studio writes, `appearance`, and applies
   to every window at once.
 - A board's room shows its last read, its counts (Triage, Todo, In Progress, In Review
@@ -564,9 +566,9 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   console link. Each button says on its line what it does before it does it:
   'Opens dash.commitcycle.com in your browser'. The window decides nothing: its other
   controls open a page in the app, read a board again, list more rows, open the pairing
-  window or set the appearance.
+  window, set the appearance or open the Notifications window.
 - Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
-  its boards, the This Mac card and the appearance control, then through the room's
+  its boards, the This Mac card's two buttons and the appearance control, then through the room's
   rows from the top. The window opens with focus on the first board. Return opens the
   row that has focus, ⌘R reads the board shown again, and ⌘W closes the window, leaving
   the menu bar item and the core running. With keyboard navigation on, the page Return
@@ -628,8 +630,10 @@ The menu bar item's menu shows the same state as the Studio, from the same reade
   page in the Studio and read by VoiceOver as '<id>, <title>, <state>'; then **N more in
   the Studio**, which opens the board's room. Five keeps two boards' sections
   under ten rows each, so the whole menu opens without scrolling on a 13-inch Mac.
-- **Pair a board…**, **Unpair**, the core's state, **Set up CC for Mac…**, **Appearance**
-  and **Quit CC** open no console page. The menu decides nothing on the board.
+- **Pair a board…**, **Unpair**, the core's state, **Set up CC for Mac…**,
+  **Notifications…** (with 'Notifications are off · Open System Settings…' under it while
+  System Settings has them off for CC), **Appearance** and **Quit CC** open no console
+  page. The menu decides nothing on the board.
 
 Every row the menu opens goes through the Studio's own action, `StudioActions.open`,
 which brings the Studio forward at the row's page; only a `ConsoleLink` goes on to
@@ -646,6 +650,68 @@ minutes apart; every task is read again every 15 minutes.
 `tools/capture-menu/capture.sh` captures the menu on CI, light and dark, while it loads,
 with counts, when the board cannot be reached and when it is not paired any more, into
 the `screens` artifact under `menu/`.
+
+## Notifications
+
+CC posts a macOS notification for three things on each paired board (CC-7):
+
+- **Access requests**: a new pending access request, 'Access request on pow/cc-app ·
+  REQ-12: write to schema'. A click opens the board's access requests in the Studio.
+- **Hand-ins**: a task that moves to In Review, 'CC-123 is in review · <its title>', under
+  the board's name. A click opens the task's page.
+- **Grants about to end**: 15 minutes before the grant of a task In Progress ends, or one
+  of its zones' grants that ends sooner, whichever end is the earliest still ahead, 'Grant
+  ends in 15 minutes · CC-123 · <its title>'. It is scheduled on this Mac from the expiries
+  the board shows, posted at once when that end is already nearer, and never once every
+  expiry has passed. A renewal, of the grant or of a zone, or a zone added that ends sooner
+  moves it; once a zone's end has passed, the grant's own end has a notification of its
+  own; a task that leaves In Progress or holds no grant any more takes it back. A click
+  opens the task's page.
+
+Each notifies once, across restarts. What is pending or In Review at a board's first read
+is seen, and notifies nothing. A hand-in is a stay In Review, keyed by the task and the
+time CC first saw it there: a task sent back and handed in again while CC runs notifies
+again, an edit of a task in review does not, and nor does one sent back and handed in again
+while CC was closed, which CC never saw leave. What came while CC was closed notifies at
+the next launch, at most five requests and hand-ins per board, then one summary, '2 more on
+pow/cc-app since you last opened CC', which opens the board's room; a burst while CC runs is
+capped the same way. Grants are not counted: each shows. A click
+opens a page inside the app, through the Studio's own action, never the console; a
+notification has no buttons, and decides nothing.
+
+The notifications read nothing of their own: the notifier watches the Studio's model,
+which the board reader feeds, with no second cursor. The view's lists are capped, so the
+lists of tasks In Progress, tasks In Review and pending requests each carry the ids of up
+to 100 rows they left out (`left_out_ids`, [A board's view](core/PROTOCOL.md#a-boards-view)): an item
+beyond those, with more than 120 requests pending or 130 tasks In Review at once,
+notifies as it comes into them. While no window is open, the reader follows the board's
+events feed and reads a task's grant only when an event names it, as the gate issues it
+or an approval renews it: a grant issued before CC started is read once the Studio has
+been opened.
+
+- **Where it is kept**: what CC notified, by id and time only, never a title or a note, in
+  one file, `~/Library/Application Support/com.commitcycle.mac/notifications.json`; the
+  kinds turned off, per board, in the app's defaults under `notifications`, written only
+  once one is off. The core writes nothing.
+- **How to turn them off**: **Notifications…**, in CC's menu and on the Studio's This Mac
+  card, opens the Notifications window: a switch for each kind on each paired board, all
+  on until turned off, from the next refresh. System Settings › Notifications › CC turns
+  them all off, and their sound; while it has them off, the window and the menu say so,
+  with **Open System Settings**. macOS asks once whether CC may notify, at the first
+  notification or as a kind is turned on, never while the onboarding is open. Nothing
+  waits for the answer, which can come much later: what is scheduled or taken back goes to
+  macOS at once, and the grants still to show are handed to it again once it allows them;
+  what to post waits a minute at most, and is dropped after, stale.
+- **Unpairing a board** forgets what was kept of it and takes its notifications out of
+  Notification Center, shown or still to show; a click on one of a board no longer paired
+  opens nothing. The kinds turned off for it are kept, as the person's choice and not the
+  board's: paired again, the board has them off still.
+
+`NotificationPresenter` (CCStudioModel) decides it all from the views, what was kept, the
+settings and a clock, and is tested on Linux with a notification center that records what
+it is handed, and through the real core against the stub board. The app hands macOS's
+center what it decided (`SystemNotificationCenter`), and its click to the Studio
+(`NotificationClicks`).
 
 ## The onboarding
 

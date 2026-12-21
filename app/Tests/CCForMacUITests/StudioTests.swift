@@ -274,7 +274,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its four actions, a board's room asked for,
+/// What one press in the Studio did: one of its five actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -289,6 +289,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.readAgain(let board)): "read \(board) again"
         case .action(.showPairing): "open the pairing window"
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
+        case .action(.showNotifications): "open the Notifications window"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -296,7 +297,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The four actions, each recording its call and doing nothing else.
+/// The five actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -306,7 +307,8 @@ final class RecordedActions {
             open: { [weak self] in self?.presses.append(.action(.open($0))) },
             readAgain: { [weak self] in self?.presses.append(.action(.readAgain($0))) },
             showPairing: { [weak self] in self?.presses.append(.action(.showPairing)) },
-            setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) })
+            setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) },
+            showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) })
     }
 }
 
@@ -344,13 +346,14 @@ final class RecordedStudio: StudioViewModel {
 }
 
 /// Every control of a screen, in reading order, by what pressing it does: a column at a
-/// time, the sidebar's boards, then the This Mac card and the appearance control at its
-/// foot, then the room's top bar, its line and its rows from the top. The places are the
+/// time, the sidebar's boards, then the This Mac card's two buttons and the appearance
+/// control at its foot, then the room's top bar, its line and its rows from the top. The places are the
 /// presenters'.
 @MainActor
 func readingOrder(of screen: StudioScreen) -> [StudioPress] {
     var stops = screen.boards.map { StudioPress.select($0.board) }
     stops.append(.action(.showPairing))
+    stops.append(.action(.showNotifications))
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     if let room = screen.room {
         stops.append(.action(.open(room.newTask.place)))

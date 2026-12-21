@@ -5,8 +5,9 @@ import CCStudioModel
 /// pairing's Connect a machine and New task, the console's pages that write. Every other
 /// place opens inside the app, in the Studio. The Studio's buttons and every row of CC's
 /// menu come here through the Studio's own ``StudioActions/open``; the pairing window's
-/// Connect a machine through its flow's ``PairingFlow/openConsole``. Nothing opens a URL
-/// that a console link did not make.
+/// Connect a machine through its flow's ``PairingFlow/openConsole``. Nothing opens a web
+/// address that a console link did not make: the one other address the app opens is the
+/// system's Notifications settings, a pane of the Mac's own (``AppNotifications``).
 @MainActor
 enum ConsolePage {
     /// Opens a console link in the default browser.

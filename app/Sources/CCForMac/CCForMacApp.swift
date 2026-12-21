@@ -80,7 +80,7 @@ struct MenuBarLabel: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Where the machine keys live: the login keychain, and nowhere else.
     let keys = KeychainKeyStore()
-    lazy var core = CoreModel(keys: keys)
+    lazy var core: CoreModel = CoreModel(keys: keys)
     /// Every window the app opens, and the activation policy that goes with them.
     let windows = CCWindowController()
     /// The pairing view's window, and the flow behind it.
@@ -97,21 +97,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return pairing
     }()
     /// The app's appearance, which the Studio, the onboarding and the menu set.
-    lazy var appearance = AppAppearance(defaults: .standard, windows: windows)
+    lazy var appearance: AppAppearance = AppAppearance(defaults: .standard, windows: windows)
     /// The Studio window, and what feeds it. Its ``AppStudio/show()`` is every way in: Open
     /// CC, a reopen from Finder or the Dock, a launch with a board paired, and the onboarding.
-    lazy var studio = AppStudio(core: core, windows: windows, appearance: appearance) { [weak self] in
-        self?.pairing.showPairing()
+    // Each lazy property names its type: the Studio's closures and the notifications' refer to
+    // each other, and Swift cannot infer either type from the other.
+    lazy var studio: AppStudio = AppStudio(
+        core: core, windows: windows, appearance: appearance, showPairing: { [weak self] in self?.pairing.showPairing() },
+        showNotifications: { [weak self] in self?.notifications.show() })
+    /// CC's notifications (CC-7), on the Studio's model, and the Notifications window. macOS
+    /// asks whether CC may notify never while the onboarding is open.
+    lazy var notifications: AppNotifications = AppNotifications(model: studio.model, windows: windows) { [weak self] in
+        self?.windows.window(for: CCOnboardingPage.screen) == nil
     }
+    /// A click on one of CC's notifications: its page, in the Studio.
+    private lazy var clicks: NotificationClicks = NotificationClicks { [weak self] place in self?.clicked(place) }
+    /// A click that came before the app finished launching, opened once it has.
+    private var clickedAtLaunch: Place?
+    private var launched = false
+    /// CC's menu, from the Studio's model: one state for the window and the menu.
+    lazy var menu: AppMenu = AppMenu(core: core, studio: studio, pairing: pairing, notifications: notifications)
     /// The onboarding's window: at launch while no board is paired, and from the menu's
     /// Set up CC for Mac…. Its Open CC opens the Studio.
-    /// CC's menu, from the Studio's model: one state for the window and the menu.
-    lazy var menu = AppMenu(core: core, studio: studio, pairing: pairing)
-    lazy var onboarding = AppOnboarding(core: core, pairing: pairing, appearance: appearance, windows: windows) { [weak self] in
+    lazy var onboarding: AppOnboarding = AppOnboarding(
+        core: core, pairing: pairing, appearance: appearance, windows: windows
+    ) { [weak self] in
         self?.studio.show()
     }
     private var terminationSignal: DispatchSourceSignal?
     private var windowSignals: [DispatchSourceSignal] = []
+
+    /// macOS hands the click that launched the app to the delegate set by now.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        AppNotifications.listen(clicks)
+    }
+
+    /// A click on one of CC's notifications opens its page in the Studio, while its board is
+    /// paired; one of a board unpaired since opens nothing. One that launched the app waits
+    /// until the boards are read.
+    private func clicked(_ place: Place) {
+        guard launched else {
+            clickedAtLaunch = place
+            return
+        }
+        guard let opened = notifications.notifier.opens(place) else {
+            log.notice("notifications: a click on a board not paired any more opened nothing")
+            return
+        }
+        studio.open(opened)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The bundle's Info.plist sets LSUIElement. Run with `swift run`, there is no
@@ -133,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = appearance
         _ = pairing
         _ = studio
+        _ = notifications
         _ = menu
         _ = onboarding
         core.start()
@@ -148,6 +183,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onboarding.showAtLaunch()
         }
         appearance.logLaunch()
+        launched = true
+        if let place = clickedAtLaunch {
+            clickedAtLaunch = nil
+            clicked(place)
+        }
 
         // SIGTERM quits the way the menu does, so the core is stopped before the app goes.
         // The signal is caught by a handler that does nothing, not ignored: exec resets a

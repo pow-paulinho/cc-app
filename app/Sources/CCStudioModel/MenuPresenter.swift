@@ -17,6 +17,11 @@ public struct MenuScreen: Equatable, Sendable {
     public let unpair: [MenuRow]
     /// The submenu that holds the Unpair rows.
     public let unpairTitle: String
+    /// Notifications…: the Notifications window (CC-7).
+    public let notifications: MenuRow
+    /// While notifications are off for CC in System Settings, one line that says so and opens
+    /// System Settings at Notifications: never the console.
+    public let notificationsOff: MenuRow?
     /// Quit CC.
     public let quit: MenuRow
 }
@@ -61,6 +66,11 @@ public enum MenuAction: Equatable, Sendable {
     case showPairing
     /// Unpair…: the pairing window, at the board's unpairing.
     case unpair(BoardName)
+    /// Notifications…: the Notifications window.
+    case showNotifications
+    /// The system's Notifications settings, a pane of the Mac's own: not a place, and not the
+    /// console.
+    case openNotificationSettings
     /// Quit CC.
     case quit
 
@@ -85,7 +95,10 @@ public enum MenuPresenter {
     public static let titleLength = 48
 
     /// The whole menu. `keyed`: every board this Mac holds a key for, which Unpair… lists.
-    public static func screen(_ state: StudioState, keyed: [BoardName], context: StudioContext) -> MenuScreen {
+    /// `notificationsDenied`: System Settings has notifications off for CC.
+    public static func screen(
+        _ state: StudioState, keyed: [BoardName], context: StudioContext, notificationsDenied: Bool = false
+    ) -> MenuScreen {
         let sections = state.boards.map { board in
             section(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), context: context)
@@ -99,6 +112,13 @@ public enum MenuPresenter {
                 MenuRow(text: "\(board.description)…", voiceOver: "Unpair \(board.description)", action: .unpair(board))
             },
             unpairTitle: "Unpair",
+            notifications: MenuRow(
+                text: NotificationsPresenter.open, voiceOver: NotificationsPresenter.title, action: .showNotifications),
+            notificationsOff: notificationsDenied
+                ? MenuRow(
+                    text: "Notifications are off · \(NotificationsPresenter.openSettings)…",
+                    voiceOver: "\(NotificationsPresenter.deniedText). \(NotificationsPresenter.openSettings)",
+                    action: .openNotificationSettings) : nil,
             quit: MenuRow(text: "Quit CC", voiceOver: "Quit CC", action: .quit))
     }
 

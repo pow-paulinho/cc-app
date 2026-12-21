@@ -302,6 +302,7 @@ func tabAtOnce(_ keys: WindowKeys) async -> QuickTab {
 func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     var stops: [StudioPress?] = screen.boards.map { StudioPress.select($0.board) }
     stops.append(.action(.showPairing))
+    stops.append(.action(.showNotifications))
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     guard let page = screen.page else { return stops }
     stops.append(.back)
@@ -381,7 +382,8 @@ final class NavigatingStudio: StudioViewModel {
                 },
                 readAgain: { recorded.studio?.presses.append(.action(.readAgain($0))) },
                 showPairing: { recorded.studio?.presses.append(.action(.showPairing)) },
-                setAppearance: { recorded.studio?.presses.append(.action(.setAppearance($0))) }))
+                setAppearance: { recorded.studio?.presses.append(.action(.setAppearance($0))) },
+                showNotifications: { recorded.studio?.presses.append(.action(.showNotifications)) }))
         box.model = model
         recorded.studio = self
     }

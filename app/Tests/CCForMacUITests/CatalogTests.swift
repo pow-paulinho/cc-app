@@ -29,6 +29,14 @@ import Testing
         }
     }
 
+    @Test func theNotificationsWindowIsDrawnWithKindsOnKindsOffAndNotificationsDenied() throws {
+        let entry = try #require(CCCatalog.entry(CCNotificationsPage.screen.id))
+        #expect(entry.states.map(\.name) == ["kinds-on", "kinds-off", "permission-denied", "no-board-paired"])
+        #expect(entry.states.map(\.name) == NotificationFixtures.all.map(\.name))
+        #expect(entry.showsFocus && entry.screen.isResizable)
+        #expect(entry.screen.title == "Notifications")
+    }
+
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
         let ids = CCCatalog.entries.map(\.screen.id)
         #expect(Set(ids).count == ids.count)

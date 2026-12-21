@@ -11,6 +11,13 @@
 //   {"move": {"task": "CC-5", "state": "In Review"}}   → {"ok": true}; the task moves, and the
 //                                                        board writes its transition event
 //   {"requests": true}                                 → {"requests": [{"method", "path"}, …]}
+//   {"add_request": {"id": "REQ-2", "task": "CC-3", "zone": "core", "mode"?: "write"}}
+//                                                      → {"ok": true}; a pending access request
+//                                                        created now, and the board's
+//                                                        access_requested event (CC-7)
+//   {"set_grant": {"task": "CC-2", "expires": "…", "zones"?: [{"id", "mode", "expires"?}]}}
+//                                                      → {"ok": true}; the task's grant, and the
+//                                                        board's gate_passed event (CC-7)
 //
 // And the board's state as the menu shows it (CC-6), for every request to the board's routes:
 //
@@ -30,7 +37,7 @@
 //
 // It exits when its stdin closes.
 
-import { startStubBoard, stubEvent, stubGrant, stubNote, stubPlan, stubPr, stubRequest, stubTask, stubZone } from "./stub-board.ts";
+import { type StubGrant, startStubBoard, stubEvent, stubGrant, stubNote, stubPlan, stubPr, stubRequest, stubTask, stubZone } from "./stub-board.ts";
 
 const BOARD = "pow/cc-app";
 const KEY = "ccm_stubboard0123456789abcdef";
@@ -152,6 +159,25 @@ const answer = (line: string) => {
     task.updated_at = t;
     // gate.ts:885: the board writes the move with its own clock.
     facts.events.push(stubEvent({ task_id: task.id, t, type: "transition", reason: `${from} → ${move.state}`, actor: "owner@example.com" }));
+    write({ ok: true });
+    return;
+  }
+  const added = command.add_request as { id?: unknown; task?: unknown; zone?: unknown; mode?: unknown } | undefined;
+  if (added && typeof added.id === "string" && typeof added.task === "string" && typeof added.zone === "string") {
+    const t = new Date().toISOString();
+    const mode = added.mode === "read" ? "read" : "write";
+    facts.requests.push(stubRequest({ id: added.id, task_id: added.task, zone_id: added.zone, mode, reason: "It needs the zone.", created_at: t }));
+    // escalation.ts: the board writes the request with its own clock.
+    facts.events.push(stubEvent({ task_id: added.task, t, type: "access_requested", reason: `${mode} ${added.zone}`, actor: "agent" }));
+    write({ ok: true });
+    return;
+  }
+  const granted = command.set_grant as { task?: unknown; expires?: unknown; zones?: unknown } | undefined;
+  if (granted && typeof granted.task === "string" && typeof granted.expires === "string") {
+    const zones = Array.isArray(granted.zones) ? (granted.zones as StubGrant["zones"]) : [];
+    facts.grants.set(granted.task, stubGrant(BOARD, { task_id: granted.task, expires: granted.expires, zones }));
+    // The gate writes gate_passed as it issues a grant: the reader reads the grant again.
+    facts.events.push(stubEvent({ task_id: granted.task, t: new Date().toISOString(), type: "gate_passed", actor: "owner@example.com" }));
     write({ ok: true });
     return;
   }

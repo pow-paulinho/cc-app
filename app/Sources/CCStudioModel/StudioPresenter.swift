@@ -111,7 +111,8 @@ public enum StudioPresenter {
         }
         return ThisMacCard(
             title: "This Mac", core: status, coreTone: tone,
-            note: "This Mac's keys only read. You decide in the console.", pair: pairBoard)
+            note: "This Mac's keys only read. You decide in the console.", pair: pairBoard,
+            notifications: NotificationsPresenter.open)
     }
 
     // MARK: - A room
