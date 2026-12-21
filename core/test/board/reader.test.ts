@@ -21,7 +21,7 @@ import {
   type ZoneFacts,
 } from "../../src/board/view.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
-import { MESSAGE_TYPES, VIEW_MAX_BYTES, VIEW_ROWS, VIEW_TEXT } from "../../src/protocol/messages.ts";
+import { MESSAGE_TYPES, VIEW_LEFT_OUT_IDS, VIEW_MAX_BYTES, VIEW_ROWS, VIEW_TEXT } from "../../src/protocol/messages.ts";
 import { problems } from "../../src/protocol/schema.ts";
 import {
   type StubBoard,
@@ -971,7 +971,8 @@ describe("the view's size", () => {
     const time = Date.parse("2026-12-11T18:00:00.123Z");
     const tasks: TaskFacts[] = [];
     for (const [s, state] of ["In Progress", "In Review", "Todo"].entries()) {
-      for (let i = 0; i < 100; i++) {
+      // Enough that each list leaves out as many ids as it carries (CC-7).
+      for (let i = 0; i < VIEW_ROWS.in_review + VIEW_LEFT_OUT_IDS; i++) {
         tasks.push({
           // Unique, and three bytes a character like every other text.
           id: `${wide(VIEW_TEXT.id - 2)}${String.fromCharCode(0x4e00 + s)}${String.fromCharCode(0x4e00 + i)}`,
@@ -993,7 +994,7 @@ describe("the view's size", () => {
       zones: Array.from({ length: VIEW_ROWS.grant_zones }, () => ({ id: wide(VIEW_TEXT.id), mode: "write" as const, expires: time })),
       zonesLeftOut: Number.MAX_SAFE_INTEGER,
     };
-    const requests: RequestFacts[] = Array.from({ length: 100 }, () => ({
+    const requests: RequestFacts[] = Array.from({ length: VIEW_ROWS.requests + VIEW_LEFT_OUT_IDS }, () => ({
       id: wide(VIEW_TEXT.id),
       taskId: tasks[0]!.id,
       zoneId: wide(VIEW_TEXT.id),
@@ -1040,8 +1041,64 @@ describe("the view's size", () => {
   });
 });
 
+describe("the ids a list left out (CC-7)", () => {
+  const time = Date.parse("2026-12-11T18:00:00.000Z");
+  const task = (n: number, state: string): TaskFacts => ({
+    id: `CC-${n}`,
+    plain: true,
+    title: `Task ${n}`,
+    state,
+    priority: "none",
+    created: time,
+    // The higher the number, the more recently updated: the lists put it first.
+    updated: time + n,
+    updatedRaw: "",
+  });
+  const request = (n: number): RequestFacts => ({
+    id: `REQ-${n}`,
+    taskId: "CC-1",
+    zoneId: "core",
+    mode: "write",
+    reason: "",
+    alternative: "",
+    requestedBy: "agent",
+    created: time + n,
+  });
+
+  test("In Progress, In Review and the requests carry the ids of the rows they left out, in order, at most 100; the other lists, and a list that left none out, carry none", () => {
+    const tasks = [
+      ...Array.from({ length: 200 }, (_, i) => task(i + 1, "In Progress")),
+      ...Array.from({ length: 40 }, (_, i) => task(1_000 + i, "In Review")),
+      ...Array.from({ length: 50 }, (_, i) => task(2_000 + i, "Todo")),
+    ];
+    const requests = Array.from({ length: 21 }, (_, i) => request(i + 1));
+    const view = buildView({ board: "pow/cc-app", status: "ok", tasks, requests, grants: new Map() });
+
+    expect(view.in_progress?.rows).toHaveLength(VIEW_ROWS.in_progress);
+    expect(view.in_progress?.left_out).toBe(170);
+    // CC-200 to CC-171 are the rows; the next 100, CC-170 to CC-71, the ids; CC-70 and older, a count only.
+    expect(view.in_progress?.left_out_ids).toEqual(Array.from({ length: VIEW_LEFT_OUT_IDS }, (_, i) => `CC-${170 - i}`));
+    expect(view.in_review?.left_out).toBe(10);
+    expect(view.in_review?.left_out_ids).toEqual(Array.from({ length: 10 }, (_, i) => `CC-${1_009 - i}`));
+    expect(view.requests?.left_out_ids).toEqual(["REQ-1"]);
+    expect(view.todo?.left_out).toBe(20);
+    expect(view.todo).not.toHaveProperty("left_out_ids");
+
+    // Asked for more rows, the ids start after them.
+    const more = buildView({ board: "pow/cc-app", status: "ok", tasks, requests, grants: new Map(), rows: { inProgress: 150 } });
+    expect(more.in_progress?.left_out_ids).toEqual(Array.from({ length: 50 }, (_, i) => `CC-${50 - i}`));
+
+    // Nothing left out: no ids, and the view's JSON is what it was before the lists carried them.
+    const small = buildView({ board: "pow/cc-app", status: "ok", tasks: tasks.slice(195, 205), requests: requests.slice(0, 2), grants: new Map() });
+    expect(small.in_progress).not.toHaveProperty("left_out_ids");
+    expect(small.in_review).not.toHaveProperty("left_out_ids");
+    expect(small.requests).not.toHaveProperty("left_out_ids");
+    expect(problems(MESSAGE_TYPES["board.view.result"]!, { id: 1, result: { board: view.board, revision: revisionOf(view), view } })).toEqual([]);
+  });
+});
+
 /** The largest board.view answer, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_BYTES = 210_675;
+const LARGEST_VIEW_BYTES = 247_630;
 
 describe("text", () => {
   test("one line: whitespace and control characters one space, keys redacted, lone surrogates replaced, cut with an ellipsis", () => {

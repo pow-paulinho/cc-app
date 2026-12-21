@@ -19,6 +19,7 @@ import {
   PAGE_MAX_BYTES,
   PAGE_ROWS,
   PAGE_TEXT,
+  VIEW_LEFT_OUT_IDS,
   VIEW_MAX_BYTES,
   VIEW_MOST_MAX_BYTES,
   VIEW_ROWS,
@@ -1209,7 +1210,8 @@ describe("the room's 'Show 30 more'", () => {
     const time = Date.parse("2026-12-11T18:00:00.123Z");
     const tasks: TaskFacts[] = [];
     for (const [s, state] of ["In Progress", "In Review", "Todo"].entries()) {
-      for (let i = 0; i < VIEW_ROWS_MOST + 10; i++) {
+      // Enough that each list leaves out as many ids as it carries (CC-7).
+      for (let i = 0; i < VIEW_ROWS_MOST + VIEW_LEFT_OUT_IDS; i++) {
         tasks.push({
           id: `${wide(VIEW_TEXT.id - 2)}${String.fromCharCode(0x4e00 + s)}${String.fromCharCode(0x4e00 + i)}`,
           plain: false,
@@ -1237,7 +1239,7 @@ describe("the room's 'Show 30 more'", () => {
       until: new Date(time).toISOString(),
       lastOkAt: time,
       tasks,
-      requests: Array.from({ length: 100 }, () => ({
+      requests: Array.from({ length: VIEW_ROWS.requests + VIEW_LEFT_OUT_IDS }, () => ({
         id: wide(VIEW_TEXT.id),
         taskId: tasks[0]!.id,
         zoneId: wide(VIEW_TEXT.id),
@@ -1265,7 +1267,7 @@ describe("the room's 'Show 30 more'", () => {
 });
 
 /** The largest board.view answer at its most rows, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_AT_MOST_BYTES = 468_676;
+const LARGEST_VIEW_AT_MOST_BYTES = 505_630;
 
 describe("size", () => {
   test("the largest task page this core can build, every text at its length in three-byte characters, stays under 512 KiB", () => {

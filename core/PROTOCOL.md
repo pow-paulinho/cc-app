@@ -353,7 +353,12 @@ under way, when `message` and `until` are left out. `last_ok_at` is when the las
 read that worked ended, or the last refresh from the events feed that read the board to
 its present, but for what it owes: how old the lists are. Each list appears once it has been read,
 and keeps what the last good read found whatever the status. A list is
-`{rows, left_out}`: at most so many rows, and how many it left out.
+`{rows, left_out}`: at most so many rows, and how many it left out. The three lists the
+app's notifications read (CC-7), In Progress, In Review and the access requests, also carry
+`left_out_ids` when they left rows out: the ids of the rows left out, in the list's order,
+at most 100. So the app tells a request or a hand-in new, and a task gone from In Progress
+or In Review, beyond the rows it lists, for 100 more of each list, with no read of its own;
+past those, a list says only how many it left out.
 
 | List | Rows | Each row | Order |
 | --- | --- | --- | --- |
@@ -383,9 +388,9 @@ the board's is not a time. A priority, risk or policy the core does not know rea
 `write`, and a plan of another state, is left out.
 
 So no character takes more than 3 bytes of JSON, and the largest `board.view` answer,
-every list full and every text at its length in three-byte characters, is 210,675
-bytes: under 256 KiB, a quarter of the app's 1 MiB line. Asked for 150 rows, it is
-468,676 bytes: under 512 KiB, half the line. Tests build both.
+every list full, its 300 left-out ids among them, and every text at its length in
+three-byte characters, is 247,630 bytes: under 256 KiB, a quarter of the app's 1 MiB line.
+Asked for 150 rows, it is 505,630 bytes: under 512 KiB, half the line. Tests build both.
 
 `board.refresh` answers `{board, outcome}`:
 

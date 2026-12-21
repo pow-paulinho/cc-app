@@ -17,6 +17,7 @@ import {
   PRIORITIES,
   RISKS,
   type STATE_COUNTS,
+  VIEW_LEFT_OUT_IDS,
   VIEW_ROWS as ROWS,
   VIEW_TEXT as TEXT,
   type ViewStatus,
@@ -40,7 +41,12 @@ type Risk = (typeof RISKS)[number];
 type Policy = (typeof POLICIES)[number];
 type PlanState = (typeof PLAN_STATES)[number];
 
-export type Rows<Row> = { rows: Row[]; left_out: number };
+/**
+ * At most so many rows, and how many were left out. The lists notifications read (the tasks
+ * In Progress and In Review, and the access requests) carry the ids of the rows they left
+ * out too, in the list's order, at most VIEW_LEFT_OUT_IDS, and only when they left some out.
+ */
+export type Rows<Row> = { rows: Row[]; left_out: number; left_out_ids?: string[] };
 export type GrantZone = { id: string; mode: Mode; expires?: string };
 export type GrantView =
   | { state: "unread" }
@@ -350,12 +356,26 @@ function capped<Fact, Row>(facts: readonly Fact[], max: number, row: (fact: Fact
   return { rows: facts.slice(0, max).map(row), left_out: Math.max(facts.length - max, 0) };
 }
 
-/** The tasks In Progress, most recently updated first: the first `limit`, which a view lists. */
-export function shownInProgress(tasks: readonly TaskFacts[], limit: number = ROWS.in_progress): TaskFacts[] {
+/**
+ * As `capped`, with the ids of the first VIEW_LEFT_OUT_IDS facts it left out, in order, when
+ * it left any out: what the app's notifications tell new and gone by beyond the rows (CC-7).
+ */
+function cappedWithIds<Fact extends { id: string }, Row>(facts: readonly Fact[], max: number, row: (fact: Fact) => Row): Rows<Row> {
+  const list = capped(facts, max, row);
+  if (list.left_out > 0) list.left_out_ids = facts.slice(max, max + VIEW_LEFT_OUT_IDS).map((fact) => fact.id);
+  return list;
+}
+
+/** The tasks In Progress, most recently updated first: every one, which a view lists the first of. */
+function sortedInProgress(tasks: readonly TaskFacts[]): TaskFacts[] {
   return tasks
     .filter((task) => task.state === "In Progress")
-    .sort((a, b) => newestFirst(a.updated, b.updated) || naturalCompare(a.id, b.id))
-    .slice(0, limit);
+    .sort((a, b) => newestFirst(a.updated, b.updated) || naturalCompare(a.id, b.id));
+}
+
+/** The tasks In Progress, most recently updated first: the first `limit`, which a view lists. */
+export function shownInProgress(tasks: readonly TaskFacts[], limit: number = ROWS.in_progress): TaskFacts[] {
+  return sortedInProgress(tasks).slice(0, limit);
 }
 
 // --- The view ---------------------------------------------------------------------------
@@ -412,22 +432,17 @@ export function buildView(input: ViewInput): BoardView {
       if (key) counts[key] += 1;
     }
     view.counts = counts;
-    const inProgress = input.tasks.filter((task) => task.state === "In Progress");
-    const shown = shownInProgress(input.tasks, input.rows?.inProgress ?? ROWS.in_progress);
-    view.in_progress = {
-      rows: shown.map((task) => ({
-        id: task.id,
-        title: task.title,
-        plan_id: task.planId,
-        plan_item: task.planItem,
-        grant: grantView(input.grants.get(task.id)),
-      })),
-      left_out: inProgress.length - shown.length,
-    };
+    view.in_progress = cappedWithIds(sortedInProgress(input.tasks), input.rows?.inProgress ?? ROWS.in_progress, (task) => ({
+      id: task.id,
+      title: task.title,
+      plan_id: task.planId,
+      plan_item: task.planItem,
+      grant: grantView(input.grants.get(task.id)),
+    }));
     const inReview = input.tasks
       .filter((task) => task.state === "In Review")
       .sort((a, b) => newestFirst(a.updated, b.updated) || naturalCompare(a.id, b.id));
-    view.in_review = capped(inReview, input.rows?.inReview ?? ROWS.in_review, (task) => ({ id: task.id, title: task.title, updated_at: iso(task.updated) }));
+    view.in_review = cappedWithIds(inReview, input.rows?.inReview ?? ROWS.in_review, (task) => ({ id: task.id, title: task.title, updated_at: iso(task.updated) }));
     const todo = input.tasks
       .filter((task) => task.state === "Todo")
       .sort(
@@ -446,7 +461,7 @@ export function buildView(input: ViewInput): BoardView {
     const tasks = new Map((input.tasks ?? []).map((task) => [task.id, task]));
     const zones = new Map((input.zones ?? []).map((zone) => [zone.id, zone]));
     const requests = [...input.requests].sort((a, b) => newestFirst(a.created, b.created) || naturalCompare(b.id, a.id));
-    view.requests = capped(requests, ROWS.requests, (request) => {
+    view.requests = cappedWithIds(requests, ROWS.requests, (request) => {
       const task = tasks.get(request.taskId);
       return {
         id: request.id,
