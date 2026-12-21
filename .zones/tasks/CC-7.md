@@ -1,7 +1,7 @@
 ---
 id: CC-7
 title: Notifications for access requests, hand-ins and grants about to expire, each opening the console
-state: In Progress
+state: In Review
 plan_task: P-1#7
 owner: agent
 mode: standard
@@ -70,5 +70,5 @@ None (unprotected paths).
 
 | When | State | Note |
 |---|---|---|
-| 2026-12-21 | In Progress | Recorded from the board |
+| 2026-12-21 | In Review | Recorded from the board |
 
