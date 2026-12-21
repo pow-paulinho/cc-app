@@ -60,6 +60,10 @@ plan P-1 "CC for Mac".
 
 ## Build and test
 
+There is no CI any more (the owner's decision, 2026-12-21): GitHub Actions runs nothing
+for this repository. A change is merged on the Linux checks below, all of them green,
+and the owner checks it on their Mac afterwards with `tools/mac-check.sh`.
+
 You need bun 1.4.4 and Xcode 26 (Swift 6). From the repository root:
 
 ```bash
@@ -83,6 +87,97 @@ On Linux, run the same tests in the official Swift container, with the Linux cor
 ```bash
 docker run --rm -v "$PWD":/w -w /w -e CC_CORE_BIN=/w/core/dist/cc-core -e CC_STUB_BOARD_BIN=/w/core/dist/stub-board swift:6.4-noble swift test --package-path app
 ```
+
+A change to `tools/mac-check.sh`, or to the job in `.github/workflows/ci.yml` that
+calls it, passes the script's own checks on Linux too:
+
+```bash
+shellcheck tools/mac-check.sh tools/mac-check/*.sh
+tools/mac-check.sh --dry-run
+tools/mac-check/test.sh
+bun test ./tools/mac-check/drift.test.ts
+```
+
+`test.sh` runs the script with stand-ins for the Mac's commands on `PATH`, and checks
+that what it changes is put back after a pass, a failure, Ctrl-C and SIGTERM.
+`drift.test.ts` fails when a step is in the script and not in the `App on macOS` job
+of `ci.yml`, or the other way round, or the two differ in order, name or timeout.
+
+What only a Mac can check, the owner checks after the merge, from a clean clone at the
+merged commit, with one command:
+
+```bash
+tools/mac-check.sh --app-steps
+```
+
+Run it from a Mac user of its own, an Administrator, that has never used CC for Mac,
+and leave the Mac alone until it ends. With `--app-steps`, five steps drive the
+desktop: they open CC for Mac and the Finder, send keys and clicks through System
+Events, change dark mode and take whole-screen pictures, into `capture/` and
+`screens/menu/`. Without it, those five are skipped, so the run cannot exit 0. Set
+up that Mac user once:
+
+- Xcode 26 (Swift 6), opened once and selected with `sudo xcode-select -s`;
+- bun 1.4.4 (`curl -fsSL https://bun.sh/install | bash -s bun-v1.4.4`), and `jq`,
+  which macOS 15 and later include;
+- for the terminal it runs in, in System Settings › Privacy & Security:
+  Accessibility, Screen Recording, and Automation of System Events (macOS asks for
+  the last one when the run starts).
+
+It runs what CI's `App on macOS` job ran, a step at a time and in the same order: it
+builds the core and the stub board for darwin-arm64, runs the Swift tests against
+them, draws and compares the pictures, builds the app and signs it ad hoc, checks the
+bundle, runs the smoke tests, `tools/check-no-keys.test.sh` and the menu captures,
+then the focus pictures and the UI tests with keyboard navigation on, and zips the
+app. It keeps the Mac awake with `caffeinate` while it runs, and uploads, pushes and
+sends nothing. `--dry-run` lists every step with what it runs and runs nothing, and
+`--prebuilt-cores` takes the core and the stub board already in `core/dist` and
+builds none. `--step <name>` runs one step alone, as CI runs it: it writes
+`screens/`, `capture/` and the zip at the repository root, and does not check that
+the steps before it passed. One run at a time holds `build/mac-check/.lock`.
+
+Each run writes one folder, `build/mac-check/<short sha>-<UTC time>/`, ignored by git:
+
+- `report.md`: the commit, the macOS, Xcode and bun versions, each step's result
+  (passed, failed or skipped, and why) and its time, and the last 40 lines of each
+  failed step's log. Nothing secret, and the home folder only as `~`.
+- `logs/<step>.log`: each step's whole output, with the shape of a key left out, and
+  `logs/preflight.log`: what macOS lets the terminal do, and the settings as the run
+  found them.
+- `screens/`, laid out as CI's `screens` artifact was, and `capture/`, as its
+  `menu-bar-capture` artifact was.
+- `CC-for-Mac.zip`: the app, zipped only when every step before it passed.
+
+At the end it prints the folder's path and one line: the commit, macOS, Xcode, how
+many steps passed, failed and were skipped, and the exit code. Send back `report.md`
+and that line, and the pictures or a log when asked.
+
+It exits 0 only when every step passed. A step that fails makes it exit 1: the steps
+that need its output are skipped, and the rest still run. A skip is not a pass: when
+none failed and one was skipped, it exits 2. A step is skipped, and the report says
+why, when a tool it needs is missing, when it reads the unified log and the Mac user
+is not an Administrator, when the terminal may not do what it needs, or when macOS
+refused a capture while it ran. The reason names where to allow it, in System
+Settings › Privacy & Security: Accessibility, Automation (System Events under the
+terminal) or Screen Recording. Every step is skipped in a shell under Rosetta. It
+exits 129, 130 or 143 when closing the terminal, Ctrl-C or SIGTERM ends it, still
+writing the report, and 75 when another run holds the lock.
+
+The steps that open the app (`restart-smoke`, `smoke`, `appearance-smoke` and
+`capture-menu`) run only in a Mac user that holds none of CC for Mac's own data: no
+board paired in the Keychain and none of the app's defaults, with no CC for Mac or
+core running in any Mac user. Anywhere else they are skipped, so the check never
+meets the owner's boards, keys or settings.
+
+What it changes, it puts back when it ends, on a failure, on Ctrl-C, on SIGTERM and
+when the terminal closes: keyboard navigation (deleted again if it was not set), the
+Mac's appearance, the run's own keychains in the keychain search list (it never
+empties the list, and leaves it alone if it cannot read it), and the app's defaults,
+but only after a step that opens the app ran, and never while a CC for Mac it did not
+start runs. It prints the settings as it found them first, with how to put each back
+by hand should it be killed. What a step started from this checkout's own builds and
+left running, it ends by its pid: only this Mac user's processes that were not there
+before the step, never by name.
 
 ## Design tokens
 
