@@ -121,6 +121,9 @@ public protocol CCNotificationCenter: Sendable {
     func schedule(_ notification: CCNotification, at date: Date)
     /// Takes back the notifications scheduled under these identifiers that have not shown.
     func cancel(_ identifiers: [String])
+    /// Takes back every notification of a board, those still to show and those shown, in
+    /// Notification Center: the board was unpaired.
+    func removeAll(of board: BoardName) async
     /// Asks the person whether CC may notify them: macOS asks once, and answers the same
     /// after. Answers whether it may.
     func requestAuthorization() async -> Bool

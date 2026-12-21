@@ -564,19 +564,23 @@ CC posts a macOS notification for three things on each paired board (CC-7):
   REQ-12: write to schema'. A click opens the board's access requests in the Studio.
 - **Hand-ins**: a task that moves to In Review, 'CC-123 is in review · <its title>', under
   the board's name. A click opens the task's page.
-- **Grants about to end**: 15 minutes before the grant of a task In Progress ends, or the
-  earliest of its zones' grants, 'Grant ends in 15 minutes · CC-123 · <its title>'. It is
-  scheduled on this Mac from the expiry the board shows, posted at once when the expiry
-  is already nearer, and never once it has passed; a renewed grant moves it, and a task
-  that leaves In Progress or holds no grant any more takes it back. A click opens the
-  task's page.
+- **Grants about to end**: 15 minutes before the grant of a task In Progress ends, or one
+  of its zones' grants that ends sooner, whichever end is the earliest still ahead, 'Grant
+  ends in 15 minutes · CC-123 · <its title>'. It is scheduled on this Mac from the expiries
+  the board shows, posted at once when that end is already nearer, and never once every
+  expiry has passed. A renewal, of the grant or of a zone, or a zone added that ends sooner
+  moves it; once a zone's end has passed, the grant's own end has a notification of its
+  own; a task that leaves In Progress or holds no grant any more takes it back. A click
+  opens the task's page.
 
 Each notifies once, across restarts. What is pending or In Review at a board's first read
 is seen, and notifies nothing. A hand-in is a stay In Review, keyed by the task and the
-time CC first saw it there: a task sent back and handed in again notifies again, an edit
-of a task in review does not. What came while CC was closed notifies at the next launch,
-at most five per board, then one summary, '2 more on pow/cc-app since you last opened
-CC', which opens the board's room; a burst while CC runs is capped the same way. A click
+time CC first saw it there: a task sent back and handed in again while CC runs notifies
+again, an edit of a task in review does not, and nor does one sent back and handed in again
+while CC was closed, which CC never saw leave. What came while CC was closed notifies at
+the next launch, at most five requests and hand-ins per board, then one summary, '2 more on
+pow/cc-app since you last opened CC', which opens the board's room; a burst while CC runs is
+capped the same way. Grants are not counted: each shows. A click
 opens a page inside the app, through the Studio's own action, never the console; a
 notification has no buttons, and decides nothing.
 
@@ -599,8 +603,14 @@ been opened.
   on until turned off, from the next refresh. System Settings › Notifications › CC turns
   them all off, and their sound; while it has them off, the window and the menu say so,
   with **Open System Settings**. macOS asks once whether CC may notify, at the first
-  notification or as a kind is turned on, never while the onboarding is open. Unpairing a
-  board forgets what was kept of it.
+  notification or as a kind is turned on, never while the onboarding is open. Nothing
+  waits for the answer, which can come much later: what is scheduled or taken back goes to
+  macOS at once, and the grants still to show are handed to it again once it allows them;
+  what to post waits a minute at most, and is dropped after, stale.
+- **Unpairing a board** forgets what was kept of it and takes its notifications out of
+  Notification Center, shown or still to show; a click on one of a board no longer paired
+  opens nothing. The kinds turned off for it are kept, as the person's choice and not the
+  board's: paired again, the board has them off still.
 
 `NotificationPresenter` (CCStudioModel) decides it all from the views, what was kept, the
 settings and a clock, and is tested on Linux with a notification center that records what

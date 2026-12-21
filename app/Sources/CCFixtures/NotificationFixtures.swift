@@ -56,6 +56,7 @@ public final class RecordingNotificationCenter: CCNotificationCenter, @unchecked
     private var _scheduled: [Scheduled] = []
     private var _cancelled: [String] = []
     private var _pending: [String: Scheduled] = [:]
+    private var _removed: [BoardName] = []
     private var _asks = 0
     private var _authorization: NotificationAuthorization
     private let answer: NotificationAuthorization
@@ -80,6 +81,8 @@ public final class RecordingNotificationCenter: CCNotificationCenter, @unchecked
     public var cancelled: [String] { locked { _cancelled } }
     /// What is scheduled and not taken back, by identifier: the newest of each.
     public var pending: [String: Scheduled] { locked { _pending } }
+    /// Every board whose notifications were all taken back, shown ones included, in order.
+    public var removed: [BoardName] { locked { _removed } }
     /// How many times the person was asked.
     public var asks: Int { locked { _asks } }
 
@@ -94,6 +97,7 @@ public final class RecordingNotificationCenter: CCNotificationCenter, @unchecked
             _posted = []
             _scheduled = []
             _cancelled = []
+            _removed = []
         }
     }
 
@@ -113,6 +117,13 @@ public final class RecordingNotificationCenter: CCNotificationCenter, @unchecked
         locked {
             _cancelled += identifiers
             for id in identifiers { _pending[id] = nil }
+        }
+    }
+
+    public func removeAll(of board: BoardName) async {
+        locked {
+            _removed.append(board)
+            _pending = _pending.filter { $0.value.notification.board != board }
         }
     }
 

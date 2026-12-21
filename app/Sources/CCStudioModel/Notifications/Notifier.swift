@@ -9,13 +9,18 @@ import Foundation
 ///
 /// It asks the person once whether CC may notify them, at the first notification, or when
 /// they turn a kind on, and never while `mayAsk` says no: the app's says no while the
-/// onboarding is open.
+/// onboarding is open. Nothing waits on the answer, which may come an hour later: what to
+/// take back and schedule goes to the center at once, and the grants still to show are handed
+/// to it again once it allows them. Only what to post waits, for a minute at most: posted
+/// once the person allows it within a minute of it, and dropped after, stale.
 @MainActor
 public final class Notifier {
     /// What System Settings allows, as last read: not determined until it is read.
     public var authorization: NotificationAuthorization { read ?? .notDetermined }
     /// The settings, which the Notifications window sets through ``set(_:on:for:)``.
     public let settings: NotificationSettingsStore
+    /// How long what to post waits for the person's answer, while macOS asks: a minute.
+    public static let postsWaitAtMost: TimeInterval = 60
 
     private let center: any CCNotificationCenter
     private let store: any NotificationLedgerStore
@@ -31,6 +36,10 @@ public final class Notifier {
     private var paired: Set<BoardName>?
     /// Whether the person was asked since the app started.
     private var asked = false
+    /// While macOS asks the person: what to post, decided since it asked, with when.
+    private var waiting: [(notification: CCNotification, at: Date)]?
+    /// The ask under way, if any: nothing else waits on it.
+    private var asking: Task<Void, Never>?
     private var stopped = false
     /// The last hand-over to the center, which the next waits for: they arrive in order.
     private var delivery: Task<Void, Never>?
@@ -82,42 +91,48 @@ public final class Notifier {
         NotificationsPresenter.screen(boards: boards, settings: settings.settings, authorization: authorization)
     }
 
+    /// What a click on one of CC's notifications opens: its place, while its board is paired;
+    /// nothing once it is not, as after an unpair, and nothing but a place a notification opens.
+    public func opens(_ place: Place) -> Place? {
+        guard NotificationPayload.strings(place) != nil, let board = place.board, boards.contains(board) else { return nil }
+        return place
+    }
+
     /// Turns a kind on or off for a board, from the next decision, which it makes now. Turning
-    /// one on asks the person whether CC may notify them, if macOS has not asked yet.
+    /// one on asks the person whether CC may notify them, if macOS has not asked yet and
+    /// `mayAsk` says it may.
     public func set(_ kind: NotificationKind, on: Bool, for board: BoardName) {
         var next = settings.settings
         next.set(kind, on: on, for: board)
         guard next != settings.settings else { return }
         settings.settings = next
-        if on, authorization == .notDetermined, !asked {
-            asked = true
-            hand { [weak self] center in
-                _ = await center.requestAuthorization()
-                await self?.refreshAuthorization()
-            }
-        }
+        if on, authorization == .notDetermined, !asked, mayAsk() { ask() }
         decide()
         changed()
     }
 
-    /// Reads again what System Settings allows: as the window opens, and as the app comes
-    /// forward, back from System Settings perhaps.
+    /// Reads again what System Settings allows: as the window opens, as the menu opens, and as
+    /// the app comes forward, back from System Settings perhaps.
     public func refreshAuthorization() async {
-        let now = await center.authorization()
-        let before = read
-        read = now
-        guard now != before else { return }
-        if now == .allowed, before != nil {
-            // macOS refuses what it is handed before it allows it: the grants still to show
-            // are handed to it again.
-            registered.removeAll()
-            decide()
-        }
-        changed()
+        apply(await center.authorization())
     }
 
-    /// Waits until the center has been handed everything decided so far.
+    /// Reads again what System Settings allows, without waiting for it: from the app's
+    /// observers.
+    public func rereadAuthorization() {
+        Task { await refreshAuthorization() }
+    }
+
+    /// Waits until the center has been handed everything decided so far, what waits for the
+    /// person's answer included: until they answer, if macOS asks them.
     public func settled() async {
+        if let asking { await asking.value }
+        await handed()
+    }
+
+    /// Waits until the center has been handed everything decided so far, but what waits for
+    /// the person's answer.
+    public func handed() async {
         while let current = delivery {
             await current.value
             if delivery == current { return }
@@ -154,17 +169,24 @@ public final class Notifier {
         deliver(decision)
     }
 
-    /// Forgets a board: its ledger, and its grants still to show.
+    /// Forgets a board: its ledger, its grants still to show, and every notification of it in
+    /// Notification Center. Its settings are kept: they are the person's, not the board's.
     private func forget(_ board: BoardName, now: Date) {
-        guard let record = ledger.boards[board.description] else { return }
-        let pending = record.grants.filter { $0.value.fires > now }.keys.sorted()
-            .map { NotificationPresenter.grantID(board, $0) }
-        var next = ledger
-        next.boards[board.description] = nil
-        keep(next)
+        waiting?.removeAll { $0.notification.board == board }
         decided.remove(board)
+        let record = ledger.boards[board.description]
+        let pending = (record?.grants ?? [:]).filter { $0.value.fires > now }.keys.sorted()
+            .map { NotificationPresenter.grantID(board, $0) }
+        if record != nil {
+            var next = ledger
+            next.boards[board.description] = nil
+            keep(next)
+        }
         registered.subtract(pending)
-        if !pending.isEmpty { hand { $0.cancel(pending) } }
+        hand { center in
+            if !pending.isEmpty { center.cancel(pending) }
+            await center.removeAll(of: board)
+        }
     }
 
     private func keep(_ next: NotificationLedger) {
@@ -178,22 +200,71 @@ public final class Notifier {
         }
     }
 
-    /// Hands a decision to the center, after what was handed before it, asking first whether
-    /// CC may notify, if macOS has not asked yet and it may ask now.
+    /// Hands a decision to the center, after what was handed before it; asks whether CC may
+    /// notify, if macOS has not asked yet and it may ask now. While macOS asks, what to post
+    /// waits for the answer; what to take back and schedule does not.
     private func deliver(_ decision: NotificationPresenter.Decision) {
         guard !decision.isEmpty else { return }
         let shows = !decision.post.isEmpty || !decision.schedule.isEmpty
-        let ask = shows && authorization == .notDetermined && !asked && mayAsk()
-        if ask { asked = true }
-        hand { [weak self] center in
-            if ask {
-                _ = await center.requestAuthorization()
-                await self?.refreshAuthorization()
-            }
-            if !decision.cancel.isEmpty { center.cancel(decision.cancel) }
-            for notification in decision.post { center.post(notification) }
-            for scheduled in decision.schedule { center.schedule(scheduled.notification, at: scheduled.at) }
+        if shows, authorization == .notDetermined, !asked, mayAsk() { ask() }
+        var posts = decision.post
+        if waiting != nil {
+            let now = clock()
+            waiting?.append(contentsOf: posts.map { (notification: $0, at: now) })
+            posts = []
         }
+        let cancel = decision.cancel
+        let schedule = decision.schedule
+        guard !cancel.isEmpty || !posts.isEmpty || !schedule.isEmpty else { return }
+        hand { center in
+            if !cancel.isEmpty { center.cancel(cancel) }
+            for notification in posts { center.post(notification) }
+            for scheduled in schedule { center.schedule(scheduled.notification, at: scheduled.at) }
+        }
+    }
+
+    /// Asks the person whether CC may notify them, on its own: nothing handed to the center
+    /// waits for the answer, but what to post from now until it comes.
+    private func ask() {
+        asked = true
+        waiting = []
+        let center = center
+        asking = Task { [weak self] in
+            let before = await center.authorization()
+            let allowed = await center.requestAuthorization()
+            let now = await center.authorization()
+            self?.answered(allowed: allowed, prompted: before == .notDetermined, now: now)
+        }
+    }
+
+    /// The person answered, or macOS answered for them: what System Settings allows now, and
+    /// whether macOS `prompted` the person, which it does only while it had not asked. Once
+    /// allowed, the grants still to show are handed again, and what waited to be posted is,
+    /// if it waited a minute at most: past that it is stale, and dropped.
+    private func answered(allowed: Bool, prompted: Bool, now: NotificationAuthorization) {
+        let held = waiting ?? []
+        waiting = nil
+        apply(now, handAgain: allowed && prompted)
+        guard allowed, !stopped else { return }
+        let time = clock()
+        let posts = held.filter { time.timeIntervalSince($0.at) <= Self.postsWaitAtMost }.map(\.notification)
+        guard !posts.isEmpty else { return }
+        hand { center in
+            for notification in posts { center.post(notification) }
+        }
+    }
+
+    /// What System Settings allows, as just read. macOS refuses what it is handed before it
+    /// allows it: once it allows it, after it did not, or after it asked, the grants still to
+    /// show are handed to it again.
+    private func apply(_ now: NotificationAuthorization, handAgain: Bool = false) {
+        let before = read
+        read = now
+        if now == .allowed, handAgain || (before != nil && before != .allowed) {
+            registered.removeAll()
+            decide()
+        }
+        if now != before { changed() }
     }
 
     /// Runs `work` with the center once the work handed before it is done.

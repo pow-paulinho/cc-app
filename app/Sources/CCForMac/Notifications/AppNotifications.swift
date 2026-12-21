@@ -22,7 +22,9 @@ final class AppNotifications {
     /// The Notifications window's model.
     let window: NotificationsWindowModel
     private let windows: CCWindowController
-    private var cameForward: (any NSObjectProtocol)?
+    /// What makes it read again what System Settings allows: the app coming forward, a menu
+    /// opening, CC's among them, and another app coming forward, System Settings left.
+    private var rereads: [any NSObjectProtocol] = []
 
     /// The app's identifier, under which the ledger is kept in Application Support.
     static let bundleIdentifier = "com.commitcycle.mac"
@@ -63,15 +65,26 @@ final class AppNotifications {
         self.notifier = notifier
         window = NotificationsWindowModel(notifier: notifier, openSystemSettings: { AppNotifications.openSystemSettings() })
         notifier.watch(model)
-        // Back from System Settings, perhaps: what it allows now, for the window and the menu.
-        cameForward = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak notifier] _ in
-            MainActor.assumeIsolated {
-                guard let notifier else { return }
-                Task { await notifier.refreshAuthorization() }
-            }
-        }
+        // What System Settings allows now, for the window and the menu: as the app comes
+        // forward; as a menu opens, since opening the menu bar item's does not make CC the
+        // active app; and as another app comes forward, which it does as System Settings is left.
+        rereads = [
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak notifier] _ in
+                MainActor.assumeIsolated { notifier?.rereadAuthorization() }
+            },
+            NotificationCenter.default.addObserver(
+                forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
+            ) { [weak notifier] _ in
+                MainActor.assumeIsolated { notifier?.rereadAuthorization() }
+            },
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { [weak notifier] _ in
+                MainActor.assumeIsolated { notifier?.rereadAuthorization() }
+            },
+        ]
     }
 
     /// Opens the Notifications window, or brings it forward: from CC's menu and from the
@@ -79,8 +92,7 @@ final class AppNotifications {
     func show() {
         let model = window
         windows.show(CCNotificationsPage.screen) { CCNotificationsView(model: model) }
-        let notifier = notifier
-        Task { await notifier.refreshAuthorization() }
+        notifier.rereadAuthorization()
         log.notice("notifications: the window opened; System Settings has them \(self.notifier.authorization.rawValue, privacy: .public)")
     }
 

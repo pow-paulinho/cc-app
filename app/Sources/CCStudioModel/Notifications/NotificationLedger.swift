@@ -31,13 +31,13 @@ public struct NotificationLedger: Codable, Equatable, Sendable {
         }
     }
 
-    /// A grant's notification: the expiry it is for, the grant's key, and when it shows, or
-    /// showed.
+    /// A grant's notification: the end it announces, its key, and when it shows, or showed.
     public struct Grant: Codable, Equatable, Sendable {
-        /// The grant's `expires`, as the view gave it, or its earliest zone's when it has none.
+        /// The end it announces, as the view gave it: the earliest of the grant's and its
+        /// zones' expiries that was still ahead when it was decided.
         public var expires: String
-        /// When its notification shows: 15 minutes before the earliest expiry, or at once
-        /// when it was first seen closer than that.
+        /// When its notification shows: 15 minutes before that end, or at once when it was
+        /// first seen closer than that.
         public var fires: Date
 
         public init(expires: String, fires: Date) {

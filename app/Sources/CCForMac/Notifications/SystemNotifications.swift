@@ -35,6 +35,20 @@ final class SystemNotificationCenter: CCNotificationCenter, @unchecked Sendable 
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
+    /// Every request of the board still to show, and every notification of it shown, in
+    /// Notification Center: each carries the board as its thread.
+    func removeAll(of board: BoardName) async {
+        let thread = board.description
+        let pending = await center.pendingNotificationRequests()
+            .filter { $0.content.threadIdentifier == thread }
+            .map(\.identifier)
+        if !pending.isEmpty { center.removePendingNotificationRequests(withIdentifiers: pending) }
+        let delivered = await center.deliveredNotifications()
+            .filter { $0.request.content.threadIdentifier == thread }
+            .map(\.request.identifier)
+        if !delivered.isEmpty { center.removeDeliveredNotifications(withIdentifiers: delivered) }
+    }
+
     func requestAuthorization() async -> Bool {
         do {
             // Banners and the system's sound, which System Settings turns off as it does any
@@ -79,6 +93,11 @@ final class SystemNotificationCenter: CCNotificationCenter, @unchecked Sendable 
 ///
 /// Not isolated to the main actor: macOS calls it on a queue of its own. It reads the
 /// notification's strings there, and hands the main actor only the place, which is Sendable.
+///
+/// Owner's check on the Mac: with the macOS 15 SDK the delegate protocol is tied to no actor,
+/// and these methods are right as they are. If a newer SDK (Xcode 26's) ties it to the main
+/// actor and Swift 6 rejects them, make the class `@MainActor` and mark both methods
+/// `nonisolated`, reading the strings in them as now and handing `open` the place.
 final class NotificationClicks: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     private let open: @MainActor @Sendable (Place) -> Void
 
@@ -110,6 +129,7 @@ struct NoNotificationCenter: CCNotificationCenter {
     func post(_ notification: CCNotification) {}
     func schedule(_ notification: CCNotification, at date: Date) {}
     func cancel(_ identifiers: [String]) {}
+    func removeAll(of board: BoardName) async {}
     func requestAuthorization() async -> Bool { false }
     func authorization() async -> NotificationAuthorization { .notDetermined }
 }

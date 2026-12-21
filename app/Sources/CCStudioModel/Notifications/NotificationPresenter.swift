@@ -10,10 +10,13 @@ import Foundation
 ///   was not at the last view the app saw, which the ledger keeps across restarts. The view
 ///   carries no time a task entered In Review, and its `updated_at` moves on any edit, so a
 ///   hand-in is keyed by the task and the time the app first saw it there this time.
-/// - A grant notifies once per expiry, keyed by the task and `grant.expires`: 15 minutes
-///   before the earliest of the grant's and its zones' expiries, scheduled ahead; at once
-///   when that is closer than 15 minutes as it is first seen; never once it has passed. A
-///   new expiry moves the one scheduled, and a task that leaves In Progress takes it back.
+/// - A grant notifies once per end, keyed by the task and the end it announces: the earliest
+///   of the grant's and its zones' expiries still ahead. 15 minutes before it, scheduled
+///   ahead; at once when that is closer than 15 minutes as it is first seen; never once every
+///   expiry has passed. A new earliest end moves the one scheduled, under the same identifier:
+///   a renewal, a zone added that ends sooner, a zone renewed. Once the end announced passes,
+///   the next one ahead, the grant's own, has a notification of its own. A task that leaves
+///   In Progress takes it back.
 /// - A board's first read, with nothing kept for it, records what is pending and In Review
 ///   as seen and notifies none of it.
 /// - At most five requests and hand-ins of a board notify from one read, then one summary
@@ -72,7 +75,7 @@ public enum NotificationPresenter {
         launching: Set<BoardName>, registered: Set<String>, now: Date
     ) -> Decision {
         // Whole seconds: what the ledger keeps reads back the same.
-        let now = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        let now = wholeSeconds(now)
         var decision = Decision(ledger: ledger)
         for board in views.keys.sorted() {
             guard let view = views[board], view.requests != nil || view.inReview != nil || view.inProgress != nil else {
@@ -131,15 +134,25 @@ public enum NotificationPresenter {
         "grant|\(board)|\(task)"
     }
 
-    /// A grant's key, its `expires`, or its earliest zone's when it has none, and the earliest
-    /// of all its expiries, when it shows any.
-    static func expiry(_ expires: String?, _ zones: BoardView.Rows<BoardView.GrantZone>) -> (key: String, date: Date)? {
-        let times = ([expires] + zones.rows.map(\.expires)).compactMap { text in
-            text.flatMap { text in PairingPresenter.date(text).map { (text: text, date: $0) } }
+    /// The end a grant's notification announces: the earliest of the grant's `expires` and its
+    /// zones' still ahead of `now`, its text the key. A zone's counts only while it ends before
+    /// the grant's: none outlasts the grant. Nil once none is ahead, the grant's own included,
+    /// or none can be read: a zone that ended stops nothing.
+    static func expiry(
+        _ expires: String?, _ zones: BoardView.Rows<BoardView.GrantZone>, now: Date
+    ) -> (key: String, date: Date)? {
+        func read(_ text: String?) -> (key: String, date: Date)? {
+            text.flatMap { text in PairingPresenter.date(text).map { (key: text, date: $0) } }
         }
-        guard let earliest = times.min(by: { $0.date < $1.date }) else { return nil }
-        let key = expires.flatMap { PairingPresenter.date($0) == nil ? nil : $0 } ?? earliest.text
-        return (key, earliest.date)
+        let grant = read(expires)
+        let zoneEnds = zones.rows.compactMap { read($0.expires) }.filter { zone in grant.map { zone.date < $0.date } ?? true }
+        let ends = (grant.map { [$0] } ?? []) + zoneEnds
+        return ends.filter { $0.date > now }.min { $0.date < $1.date }
+    }
+
+    /// A time to the whole second below, as the ledger keeps it: what it keeps reads back the same.
+    static func wholeSeconds(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
     }
 }
 
@@ -219,9 +232,9 @@ private struct BoardDecision {
         }
     }
 
-    /// Each listed task's grant: scheduled 15 minutes before its earliest expiry, posted at
-    /// once when that is closer, never once it has passed; moved when the expiry changes,
-    /// taken back when the task holds no grant or leaves In Progress.
+    /// Each listed task's grant: scheduled 15 minutes before the earliest of its expiries still
+    /// ahead, posted at once when that is closer, never once every one has passed; moved when
+    /// that end changes, taken back when the task holds no grant or leaves In Progress.
     private mutating func readGrants(_ list: BoardView.Rows<BoardView.InProgressTask>) {
         let on = settings.isOn(.grants, for: board)
         let lead = NotificationPresenter.grantLead
@@ -240,7 +253,8 @@ private struct BoardDecision {
                 drop(row.id)
                 continue
             case .granted(let expires, let zones):
-                guard let found = NotificationPresenter.expiry(expires, zones) else {
+                guard let found = NotificationPresenter.expiry(expires, zones, now: now) else {
+                    // Every expiry passed: it never notifies.
                     drop(row.id)
                     continue
                 }
@@ -252,25 +266,25 @@ private struct BoardDecision {
                 if pending { drop(row.id) }
                 continue
             }
-            if let held, held.expires == end.key {
-                // Decided already. At a launch, one still to show is handed to the center
-                // again, in place of the one it holds.
+            if let held, PairingPresenter.date(held.expires) == end.date {
+                // Decided already for this end. At a launch, one still to show is handed to the
+                // center again, in place of the one it holds.
                 if pending, !registered.contains(id) {
                     schedule.append(.init(notice(row, minutes: Int(lead / 60)), at: held.fires))
                 }
                 continue
             }
+            // Another end: the first seen, a renewal, a zone that ends sooner or was renewed, or
+            // the next once the one announced passed. One still to show moves, under the same
+            // identifier.
             let left = end.date.timeIntervalSince(now)
-            if left <= 0 {
-                // Past: it never notifies.
-                drop(row.id)
-            } else if left <= lead {
+            if left <= lead {
                 if pending { cancel.append(id) }
                 record.grants[row.id] = NotificationLedger.Grant(expires: end.key, fires: now)
                 // To the nearest minute, and 1 at least: a grant set to end in 10 minutes reads 10.
                 post.append(notice(row, minutes: max(1, Int((left / 60).rounded()))))
             } else {
-                let fires = end.date.addingTimeInterval(-lead)
+                let fires = NotificationPresenter.wholeSeconds(end.date.addingTimeInterval(-lead))
                 record.grants[row.id] = NotificationLedger.Grant(expires: end.key, fires: fires)
                 // In place of the one scheduled under the task's identifier, if any.
                 schedule.append(.init(notice(row, minutes: Int(lead / 60)), at: fires))

@@ -64,7 +64,10 @@ import Testing
     /// The app's notifier, on a model the test hands views to, with a clock it sets.
     @MainActor final class Rig {
         let model: StudioModel
+        /// What the center was handed.
         let center: RecordingNotificationCenter
+        /// The center the notifier hands it to: `center`, or one in front of it.
+        let through: any CCNotificationCenter
         let store: NotificationLedgerStore
         let settings: NotificationSettingsStore
         var now: Date
@@ -73,6 +76,7 @@ import Testing
 
         init(
             boards: [BoardName], center: RecordingNotificationCenter = RecordingNotificationCenter(),
+            through: (any CCNotificationCenter)? = nil,
             store: NotificationLedgerStore = NotificationLedgerMemory(), settings: NotificationSettingsStore = NotificationSettingsStore(),
             now: Date = NotificationTests.start
         ) {
@@ -80,6 +84,7 @@ import Testing
                 links: StudioLinks(base: "https://dash.commitcycle.com")!, appearance: AppearanceStore(holding: .system),
                 actions: .none, state: StudioState(paired: boards, core: .running(version: "0.1.0")))
             self.center = center
+            self.through = through ?? center
             self.store = store
             self.settings = settings
             self.now = now
@@ -89,7 +94,7 @@ import Testing
         /// The app starts: a new notifier, on what the store keeps.
         func launch() {
             notifier?.stop()
-            let notifier = Notifier(center: center, store: store, settings: settings, clock: { [unowned self] in self.now }, mayAsk: { [unowned self] in self.mayAsk })
+            let notifier = Notifier(center: through, store: store, settings: settings, clock: { [unowned self] in self.now }, mayAsk: { [unowned self] in self.mayAsk })
             self.notifier = notifier
             notifier.watch(model)
         }
@@ -321,8 +326,8 @@ import Testing
         #expect(scheduled?.at == Self.start + 2 * 3_600 - 15 * 60)
         #expect(scheduled?.notification.line == "Grant ends in 15 minutes · CC-2 · Title of CC-2")
         #expect(scheduled?.notification.place == .task(ccApp, "CC-2"))
-        // Keyed by grant.expires.
-        #expect(rig.ledger?.boards["pow/cc-app"]?.grants["CC-2"]?.expires == Self.iso(Self.start + 8 * 3_600))
+        // Keyed by the end it announces: the zone's.
+        #expect(rig.ledger?.boards["pow/cc-app"]?.grants["CC-2"]?.expires == Self.iso(Self.start + 2 * 3_600))
         #expect(rig.center.posted.isEmpty)
     }
 
@@ -415,6 +420,85 @@ import Testing
         #expect(rig.center.posted.isEmpty)
     }
 
+    @Test func aZoneAddedThatEndsSoonerMovesTheGrantsNotificationUnderTheSameIdentifier() async {
+        let rig = Rig(boards: [ccApp])
+        // The grant ends at 18:00: its notification at 17:45.
+        var lists = Lists(inProgress: [("CC-2", granted(in: 8 * 3_600))])
+        await rig.receive(view(lists))
+        #expect(rig.center.pending["grant|pow/cc-app|CC-2"]?.at == Self.start + 8 * 3_600 - 15 * 60)
+        // An approval adds a zone that ends at 12:00: the notification moves to 11:45.
+        rig.now = Self.start + 60
+        lists.inProgress = [("CC-2", granted(in: 8 * 3_600, zones: [2 * 3_600]))]
+        await rig.receive(view(lists))
+        #expect(rig.center.pending.keys.sorted() == ["grant|pow/cc-app|CC-2"])
+        #expect(rig.center.pending["grant|pow/cc-app|CC-2"]?.at == Self.start + 2 * 3_600 - 15 * 60)
+        #expect(rig.center.cancelled.isEmpty)
+        #expect(rig.center.posted.isEmpty)
+    }
+
+    @Test func aZoneRenewedMovesItsNotificationToTheNewEndAndNoneShowsAtTheOldOne() async {
+        let rig = Rig(boards: [ccApp])
+        // The schema zone ends at 12:00: its notification at 11:45.
+        var lists = Lists(inProgress: [("CC-2", granted(in: 8 * 3_600, zones: [2 * 3_600]))])
+        await rig.receive(view(lists))
+        #expect(rig.center.pending["grant|pow/cc-app|CC-2"]?.at == Self.start + 2 * 3_600 - 15 * 60)
+        // Renewed to 16:00: the notification moves to 15:45.
+        rig.now = Self.start + 60
+        lists.inProgress = [("CC-2", granted(in: 8 * 3_600, zones: [6 * 3_600]))]
+        await rig.receive(view(lists))
+        #expect(rig.center.pending["grant|pow/cc-app|CC-2"]?.at == Self.start + 6 * 3_600 - 15 * 60)
+        // 11:45 comes and goes: nothing shows, and the one at 15:45 stays.
+        rig.now = Self.start + 2 * 3_600 - 15 * 60 + 1
+        rig.notifier.decide()
+        await rig.notifier.settled()
+        #expect(rig.center.posted.isEmpty)
+        #expect(rig.center.pending["grant|pow/cc-app|CC-2"]?.at == Self.start + 6 * 3_600 - 15 * 60)
+        #expect(rig.center.scheduled.count == 2)
+    }
+
+    @Test func aZoneThatEndedStopsNothingTheEarliestEndStillAheadIsTheOneScheduled() async {
+        let rig = Rig(boards: [ccApp])
+        // CC-2: the schema zone ended an hour ago, the core zone ends in 3 hours, the grant in 8.
+        // CC-3: its grant ended a minute ago, and a zone of it would end in an hour, which no
+        // zone does after its grant.
+        let lists = Lists(inProgress: [
+            ("CC-2", granted(in: 8 * 3_600, zones: [-3_600, 3 * 3_600])), ("CC-3", granted(in: -60, zones: [3_600])),
+        ])
+        await rig.receive(view(lists))
+        #expect(rig.center.pending.keys.sorted() == ["grant|pow/cc-app|CC-2"])
+        #expect(rig.center.pending["grant|pow/cc-app|CC-2"]?.at == Self.start + 3 * 3_600 - 15 * 60)
+        #expect(rig.ledger?.boards["pow/cc-app"]?.grants["CC-2"]?.expires == Self.iso(Self.start + 3 * 3_600))
+        #expect(rig.ledger?.boards["pow/cc-app"]?.grants["CC-3"] == nil)
+        // The core zone's notification showed and its end passed: the grant's own end has one of its own.
+        rig.now = Self.start + 3 * 3_600 + 60
+        rig.notifier.decide()
+        await rig.notifier.settled()
+        #expect(rig.center.pending["grant|pow/cc-app|CC-2"]?.at == Self.start + 8 * 3_600 - 15 * 60)
+        #expect(rig.center.posted.isEmpty)
+        // Every expiry passed: nothing more, and it is forgotten.
+        rig.now = Self.start + 8 * 3_600 + 60
+        rig.notifier.decide()
+        await rig.notifier.settled()
+        #expect(rig.center.posted.isEmpty)
+        #expect(rig.center.scheduled.count == 2)
+        #expect(rig.ledger?.boards["pow/cc-app"]?.grants["CC-2"] == nil)
+    }
+
+    @Test func atALaunchAGrantWhoseEndMovedWhileCCWasClosedIsScheduledAtTheNewEnd() async {
+        let store = NotificationLedgerMemory()
+        let rig = Rig(boards: [ccApp], store: store)
+        await rig.receive(view(Lists(inProgress: [("CC-2", granted(in: 8 * 3_600))])))
+        rig.notifier.stop()
+        // While CC was closed: a zone that ends sooner.
+        rig.now = Self.start + 60
+        rig.model.received(view(Lists(inProgress: [("CC-2", granted(in: 8 * 3_600, zones: [2 * 3_600]))])))
+        rig.launch()
+        await rig.notifier.settled()
+        #expect(rig.center.scheduled.count == 2)
+        #expect(rig.center.scheduled.last?.at == Self.start + 2 * 3_600 - 15 * 60)
+        #expect(rig.ledger?.boards["pow/cc-app"]?.grants["CC-2"]?.fires == Self.start + 2 * 3_600 - 15 * 60)
+    }
+
     // MARK: - Settings
 
     @Test func turningAKindOffForABoardStopsItFromTheNextRefreshAndTurningItOnAgainBringsNoFlood() async {
@@ -452,6 +536,91 @@ import Testing
         #expect(rig.center.pending.keys.sorted() == ["grant|pow/cc-app|CC-2", "grant|pow/commitcycle|CC-2"])
     }
 
+    @Test func turningHandInsOffForABoardStopsThemFromTheNextRefreshAndTurningThemOnAgainBringsNoFlood() async {
+        let rig = Rig(boards: [ccApp, commitcycle])
+        var lists = Lists(requests: ["REQ-1"], inReview: ["CC-4"])
+        await rig.receive(view(lists))
+        await rig.receive(view(lists, board: commitcycle))
+        rig.notifier.set(.handIns, on: false, for: ccApp)
+        await rig.notifier.settled()
+
+        // The next refresh: a request and a hand-in on each board.
+        lists.requests = ["REQ-2", "REQ-1"]
+        lists.inReview = ["CC-5", "CC-4"]
+        rig.now = Self.start + 60
+        await rig.receive(view(lists))
+        await rig.receive(view(lists, board: commitcycle))
+        let since = Int((Self.start + 60).timeIntervalSince1970)
+        #expect(rig.center.posted.map(\.id) == [
+            "request|pow/cc-app|REQ-2", "request|pow/commitcycle|REQ-2", "hand-in|pow/commitcycle|CC-5|\(since)",
+        ])
+
+        // On again: CC-5, handed in while it was off, was recorded as seen, and does not notify.
+        rig.notifier.set(.handIns, on: true, for: ccApp)
+        await rig.notifier.settled()
+        rig.now = Self.start + 120
+        await rig.receive(view(lists))
+        #expect(rig.center.posted.count == 3)
+        // The next hand-in does.
+        lists.inReview = ["CC-6", "CC-5", "CC-4"]
+        rig.now = Self.start + 180
+        await rig.receive(view(lists))
+        #expect(rig.center.posted.last?.id == "hand-in|pow/cc-app|CC-6|\(Int((Self.start + 180).timeIntervalSince1970))")
+    }
+
+    @Test func twoBoardsBurstingInTheSameReadAreEachCappedAtFiveWithASummaryOfTheirOwn() async {
+        let store = NotificationLedgerMemory()
+        let rig = Rig(boards: [ccApp, commitcycle], store: store)
+        await rig.receive(view(Lists(requests: ["REQ-1"], inReview: ["CC-1"])))
+        await rig.receive(view(Lists(requests: ["REQ-1"], inReview: ["CC-1"]), board: commitcycle))
+        rig.notifier.stop()
+
+        // While CC was closed: seven requests on pow/cc-app; four requests and four hand-ins on
+        // pow/commitcycle. The launch decides on both boards' views at once.
+        rig.now = Self.start + 3_600
+        rig.model.received(view(Lists(requests: (1...8).reversed().map { "REQ-\($0)" }, inReview: ["CC-1"])))
+        rig.model.received(view(
+            Lists(requests: (1...5).reversed().map { "REQ-\($0)" }, inReview: (1...5).reversed().map { "CC-\($0)" }), board: commitcycle))
+        rig.launch()
+        await rig.notifier.settled()
+
+        let posted = rig.center.posted
+        #expect(posted.map(\.board) == Array(repeating: ccApp, count: 6) + Array(repeating: commitcycle, count: 6))
+        let app = posted.filter { $0.board == ccApp }
+        #expect(app.prefix(5).map(\.id) == (4...8).reversed().map { "request|pow/cc-app|REQ-\($0)" })
+        #expect(app.last?.line == "2 more on pow/cc-app since you last opened CC")
+        #expect(app.last?.place == .room(ccApp))
+        let other = posted.filter { $0.board == commitcycle }
+        #expect(other.prefix(5).map(\.kind) == [.requests, .requests, .requests, .requests, .handIns])
+        #expect(other.last?.line == "3 more on pow/commitcycle since you last opened CC")
+        #expect(other.last?.place == .room(commitcycle))
+    }
+
+    @Test func aLedgerFileThatCannotBeReadAtALaunchMakesTheNextReadAFirstReadThatNotifiesNothing() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cc-ledger-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = NotificationLedgerFile(url: folder.appendingPathComponent("notifications.json"))
+        let rig = Rig(boards: [ccApp], store: file)
+        await rig.receive(view(Lists(requests: ["REQ-1"], inReview: ["CC-4"])))
+        rig.notifier.stop()
+
+        // The file is damaged while CC is closed, and new items come.
+        try Data("{\"version\":1,\"boards\":".utf8).write(to: file.url)
+        rig.now = Self.start + 3_600
+        let lists = Lists(requests: ["REQ-3", "REQ-2", "REQ-1"], inReview: ["CC-6", "CC-5", "CC-4"])
+        rig.model.received(view(lists))
+        rig.launch()
+        await rig.notifier.settled()
+        // What it finds is seen, and notifies nothing: never a flood of old items.
+        #expect(rig.center.posted.isEmpty)
+        // The file is written again, whole, and reads back.
+        #expect(file.load()?.boards["pow/cc-app"]?.requests?.keys.sorted() == ["REQ-1", "REQ-2", "REQ-3"])
+        // What comes next notifies, once.
+        rig.now = Self.start + 3_660
+        await rig.receive(view(Lists(requests: ["REQ-4", "REQ-3", "REQ-2", "REQ-1"], inReview: ["CC-6", "CC-5", "CC-4"])))
+        #expect(rig.center.posted.map(\.id) == ["request|pow/cc-app|REQ-4"])
+    }
+
     @Test func theSettingsAreKeptInTheAppsDefaultsUnderOneKeyOnlyOnceAKindIsOff() throws {
         let suite = "cc-notifications-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -471,18 +640,33 @@ import Testing
     }
 
     @Test func aBoardUnpairedIsForgottenAndPairedAgainItsNextReadIsAFirstRead() async {
-        let rig = Rig(boards: [ccApp])
+        let settings = NotificationSettingsStore(holding: NotificationSettings(off: [ccApp: [.handIns]]))
+        let rig = Rig(boards: [ccApp], settings: settings)
         let lists = Lists(requests: ["REQ-1"], inProgress: [("CC-2", granted(in: 3 * 3_600))])
         await rig.receive(view(lists))
+        // While it is paired, a click opens a notification's page; never another place.
+        #expect(rig.notifier.opens(.task(ccApp, "CC-2")) == .task(ccApp, "CC-2"))
+        #expect(rig.notifier.opens(.requests(ccApp)) == .requests(ccApp))
+        #expect(rig.notifier.opens(.zones(ccApp)) == nil)
+        #expect(rig.notifier.opens(.console(.newTask(ccApp))) == nil)
         // Unpaired: the Keychain lists it no more, and the core drops it.
         rig.model.paired([])
         rig.model.removed("pow/cc-app")
         await rig.notifier.settled()
         #expect(rig.ledger?.boards["pow/cc-app"] == nil)
         #expect(rig.center.cancelled == ["grant|pow/cc-app|CC-2"])
+        // Its notifications leave Notification Center, shown or still to show.
+        #expect(rig.center.removed == [ccApp])
+        #expect(rig.center.pending.isEmpty)
+        // A click on one left in a banner opens nothing.
+        #expect(rig.notifier.opens(.task(ccApp, "CC-2")) == nil)
+        #expect(rig.notifier.opens(.room(ccApp)) == nil)
+        // Its settings are the person's, and are kept.
+        #expect(rig.settings.settings.isOn(.handIns, for: ccApp) == false)
         rig.model.paired([ccApp])
         await rig.receive(view(Lists(requests: ["REQ-2", "REQ-1"])))
         #expect(rig.center.posted.isEmpty)
+        #expect(rig.notifier.opens(.room(ccApp)) == .room(ccApp))
     }
 
     // MARK: - Asking
@@ -515,6 +699,79 @@ import Testing
         #expect(center.asks == 1)
         #expect(rig.notifier.authorization == .denied)
         #expect(rig.notifier.screen.denied?.text == "Notifications are off for CC in System Settings")
+    }
+
+    @Test func turningAKindOnAsksNothingWhileTheAppMayNotAsk() async {
+        let center = RecordingNotificationCenter(authorization: .notDetermined)
+        let settings = NotificationSettingsStore(holding: NotificationSettings(off: [ccApp: [.grants]]))
+        let rig = Rig(boards: [ccApp], center: center, settings: settings)
+        // The onboarding is open.
+        rig.mayAsk = false
+        rig.notifier.set(.grants, on: true, for: ccApp)
+        await rig.notifier.settled()
+        #expect(center.asks == 0)
+        #expect(rig.settings.settings.isOn(.grants, for: ccApp))
+        // It closed: the next kind turned on asks.
+        rig.mayAsk = true
+        rig.notifier.set(.grants, on: false, for: ccApp)
+        rig.notifier.set(.grants, on: true, for: ccApp)
+        await rig.notifier.settled()
+        #expect(center.asks == 1)
+    }
+
+    @Test func nothingWaitsOnThePersonsAnswerButWhatToPostAndThatAMinuteAtMost() async {
+        let record = RecordingNotificationCenter(authorization: .notDetermined)
+        let slow = SlowAskCenter(record)
+        let rig = Rig(boards: [ccApp, commitcycle], center: record, through: slow)
+        // The first read of each board: a grant ahead, which asks. The person leaves the prompt open.
+        var lists = Lists(requests: ["REQ-1"], inProgress: [("CC-2", granted(in: 3 * 3_600))])
+        rig.model.received(view(lists))
+        rig.model.received(view(Lists(inProgress: [("CC-7", granted(in: 3 * 3_600))]), board: commitcycle))
+        await rig.notifier.handed()
+        #expect(record.pending.keys.sorted() == ["grant|pow/cc-app|CC-2", "grant|pow/commitcycle|CC-7"])
+
+        // CC-2 is handed in and CC-3 granted, and a request comes: what to take back and to
+        // schedule reaches the center at once; the request waits for the answer.
+        rig.now = Self.start + 60
+        lists.inProgress = [("CC-3", granted(in: 2 * 3_600))]
+        lists.requests = ["REQ-2", "REQ-1"]
+        rig.model.received(view(lists))
+        await rig.notifier.handed()
+        #expect(record.cancelled == ["grant|pow/cc-app|CC-2"])
+        #expect(record.pending.keys.sorted() == ["grant|pow/cc-app|CC-3", "grant|pow/commitcycle|CC-7"])
+        #expect(record.posted.isEmpty)
+
+        // pow/commitcycle is unpaired: taken back at once too.
+        rig.model.paired([ccApp])
+        await rig.notifier.handed()
+        #expect(record.cancelled == ["grant|pow/cc-app|CC-2", "grant|pow/commitcycle|CC-7"])
+        #expect(record.removed == [commitcycle])
+
+        rig.now = Self.start + 100
+        lists.requests = ["REQ-3", "REQ-2", "REQ-1"]
+        rig.model.received(view(lists))
+        await rig.notifier.handed()
+        #expect(record.posted.isEmpty)
+        #expect(record.asks == 0)
+
+        // The person allows it at 130 seconds: REQ-2 waited 70 and is stale, so dropped; REQ-3
+        // waited 30, and is posted. The grant still to show, which macOS refused before, is
+        // handed again.
+        rig.now = Self.start + 130
+        slow.answer()
+        await rig.notifier.settled()
+        #expect(record.asks == 1)
+        #expect(rig.notifier.authorization == .allowed)
+        #expect(record.posted.map(\.id) == ["request|pow/cc-app|REQ-3"])
+        #expect(record.scheduled.map(\.notification.id) == [
+            "grant|pow/cc-app|CC-2", "grant|pow/commitcycle|CC-7", "grant|pow/cc-app|CC-3", "grant|pow/cc-app|CC-3",
+        ])
+        // Asked once: the next notification goes straight to the center.
+        rig.now = Self.start + 160
+        lists.requests = ["REQ-4", "REQ-3", "REQ-2", "REQ-1"]
+        await rig.receive(view(lists))
+        #expect(record.posted.map(\.id) == ["request|pow/cc-app|REQ-3", "request|pow/cc-app|REQ-4"])
+        #expect(record.asks == 1)
     }
 
     @Test func notificationsAllowedInSystemSettingsLaterGetTheGrantsStillToShowAgain() async {
@@ -669,5 +926,53 @@ import Testing
             text: "Notifications are off · Open System Settings…",
             voiceOver: "Notifications are off for CC in System Settings. Open System Settings", action: .openNotificationSettings))
         #expect(StudioPresenter.thisMac(.running(version: "0.1.0")).notifications == "Notifications…")
+    }
+}
+
+/// A notification center whose ask comes back only once the test answers, as macOS's prompt
+/// waits for the person: in front of a center that records what it is handed.
+final class SlowAskCenter: CCNotificationCenter, @unchecked Sendable {
+    private let record: RecordingNotificationCenter
+    private let lock = NSLock()
+    private var answered = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(_ record: RecordingNotificationCenter) {
+        self.record = record
+    }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+
+    /// The person answers: every ask under way comes back, and any after at once.
+    func answer() {
+        let asks = locked { () -> [CheckedContinuation<Void, Never>] in
+            answered = true
+            let asks = waiting
+            waiting = []
+            return asks
+        }
+        for ask in asks { ask.resume() }
+    }
+
+    func post(_ notification: CCNotification) { record.post(notification) }
+    func schedule(_ notification: CCNotification, at date: Date) { record.schedule(notification, at: date) }
+    func cancel(_ identifiers: [String]) { record.cancel(identifiers) }
+    func removeAll(of board: BoardName) async { await record.removeAll(of: board) }
+    func authorization() async -> NotificationAuthorization { await record.authorization() }
+
+    func requestAuthorization() async -> Bool {
+        await withCheckedContinuation { (ask: CheckedContinuation<Void, Never>) in
+            let now = locked { () -> Bool in
+                if answered { return true }
+                waiting.append(ask)
+                return false
+            }
+            if now { ask.resume() }
+        }
+        return await record.requestAuthorization()
     }
 }
