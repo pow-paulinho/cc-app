@@ -909,7 +909,7 @@ ours_running() {
 }
 
 # snapshot_before <index> <log>: what of ours runs before the step, which it leaves alone after.
-STRAYS=() STRAY_PIDS=() BEFORE_STEP=" " SWEPT=1 SWEEP_INDEX="" SWEEP_LOG=""
+STRAYS=() BEFORE_STEP=" " SWEPT=1 SWEEP_INDEX="" SWEEP_LOG=""
 snapshot_before() {
   BEFORE_STEP=" $(ours_running | cut -f1 | tr '\n' ' ')"
   SWEEP_INDEX="$1" SWEEP_LOG="$2" SWEPT=""
@@ -923,7 +923,6 @@ end_strays() {
     [ -n "$pid" ] || continue
     case "$BEFORE_STEP" in *" $pid "*) continue ;; esac
     found+=("$pid")
-    STRAY_PIDS+=("$pid")
     STRAYS+=("${IDS[$1]} left ${command%% -*} running (pid $pid): ended")
     if [ "$2" = - ]; then
       warn "${IDS[$1]} left ${command%% -*} running (pid $pid): ending it"
@@ -1011,7 +1010,9 @@ take_lock() {
   mkdir -p "$ROOT/build/mac-check" || exit 1
   if ! mkdir "$LOCK" 2>/dev/null; then
     holder="$(cat "$LOCK/pid" 2>/dev/null)"
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+    # ps as well as kill -0: kill -0 fails on another Mac user's process, which still runs.
+    # BusyBox's ps has no -p, so kill -0 alone answers there.
+    if [ -n "$holder" ] && ! ps -p "$holder" >/dev/null 2>&1 && ! kill -0 "$holder" 2>/dev/null; then
       warn "build/mac-check/.lock was left by pid $holder, which runs no more: taking it"
       rm -rf "$LOCK"
     fi
@@ -1028,7 +1029,9 @@ release_lock() {
 }
 
 # redact: the shape of a machine key or a poll token left out, should a log have held one.
-redact() { sed -E -e 's/(ccm|pair)_[A-Za-z0-9_-]{8,}/\1_<left out>/g'; }
+# LC_ALL=C: BSD sed in a UTF-8 locale stops at a byte that is not UTF-8, and would leave the rest
+# of the log as it was.
+redact() { LC_ALL=C sed -E -e 's/(ccm|pair)_[A-Za-z0-9_-]{8,}/\1_<left out>/g'; }
 redact_logs() {
   local file
   [ -n "${LOGS:-}" ] || return 0
@@ -1041,15 +1044,15 @@ redact_logs() {
 # wrap_up: ends whatever still runs, sweeps what a step cut short left running, and puts back
 # what the steps changed; once.
 wrap_up() {
-  local line pid
+  local line
   [ -z "${WRAPPED:-}" ] || return 0
   WRAPPED=1
   trap '' INT TERM HUP
   end_under_me
+  # end_pids has already waited for each stray to go, by TERM and then KILL. A pid still found
+  # among ours now is most likely one macOS gave again to a process this run did not start, so
+  # nothing here signals it twice.
   if [ -z "$SWEPT" ] && [ -n "$SWEEP_INDEX" ]; then end_strays "$SWEEP_INDEX" "$SWEEP_LOG"; fi
-  for pid in ${STRAY_PIDS[@]+"${STRAY_PIDS[@]}"}; do
-    if ours_running | cut -f1 | grep -qx "$pid"; then kill -KILL "$pid" 2>/dev/null; fi
-  done
   put_back_settings
   if [ "$MODE" = run ]; then redact_logs; fi
   if [ "$MODE" = step ] && [ "${#PUT_BACK[@]}" -gt 0 ]; then
