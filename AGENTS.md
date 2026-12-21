@@ -118,10 +118,12 @@ shellcheck tools/mac-check.sh tools/mac-check/*.sh && tools/mac-check.sh --dry-r
 ```
 
 The app itself builds only on macOS, and no CI builds it any more. After the merge
-the owner runs `tools/mac-check.sh` from a clean clone on their Mac, with bun 1.4.4
-and Xcode 26: it runs what CI's `App on macOS` job ran, in the same order, and writes
-`build/mac-check/<short sha>-<UTC time>/` with `report.md`, `logs/`, `screens/`,
-`capture/` and `CC-for-Mac.zip`. The owner sends back `report.md` and the line it
-prints at the end, and the pictures when asked. It exits 0 only when every step
-passed; a skip is not a pass, so a run with none failed and one skipped exits 2. What
-only a person at a Mac can see goes in the hand-in as the owner's check, never as met.
+the owner runs `tools/mac-check.sh --app-steps` from a clean clone on their Mac, in a
+Mac user of its own that is an Administrator, with bun 1.4.4 and Xcode 26, and leaves
+the Mac alone while it runs: it runs what CI's `App on macOS` job ran, in the same
+order, and writes `build/mac-check/<short sha>-<UTC time>/` with `report.md`,
+`logs/`, `screens/`, `capture/` and `CC-for-Mac.zip`. The owner sends back
+`report.md` and the line it prints at the end, and the pictures when asked. It exits
+0 only when every step passed; a skip is not a pass, so a run with none failed and
+one skipped exits 2. What only a person at a Mac can see goes in the hand-in as the
+owner's check, never as met.

@@ -7,12 +7,14 @@
 #   tools/capture-menu/capture.sh "<path to CC for Mac.app>" <stub board> <directory>
 #
 # It runs only on the CI runner (GITHUB_ACTIONS=true), or from tools/mac-check.sh (CC_MAC_CHECK=1),
-# which runs it only in a Mac user with no board paired and none of the app's defaults (CC-22),
-# against the app's own menu, with no window open. The board is the stub board (core/test/stub-board-main.ts) on this machine's
-# loopback, whose commands hold its answers, answer 503 and stop taking its key. Its key is
-# the stub's own, never a real one: it goes into a keychain this script makes, which the
-# user's search list holds only while the script runs, and which it deletes at the end, with
-# the app, the stub and the Mac's appearance put back as they were.
+# which runs it only with --app-steps, in a Mac user with no board paired and none of the app's
+# defaults (CC-22); there it refuses itself too when the Keychain holds a key of the app's. It
+# runs against the app's own menu, with no window open. The board is the stub board
+# (core/test/stub-board-main.ts) on this machine's loopback, whose commands hold its answers,
+# answer 503 and stop taking its key. Its key is the stub's own, never a real one: it goes into a
+# keychain this script makes, which the user's search list holds only while the script runs, and
+# which it deletes at the end, with the app, the stub and the Mac's appearance put back as they
+# were.
 #
 # macOS may refuse this process what it needs: System Events (accessibility), the screen
 # (screen recording), or the stub's key to the app (the Keychain). The script then says
@@ -35,6 +37,13 @@ if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CC_MAC_CHECK:-}" != 1 ]; then
 fi
 if pgrep -x CCForMac >/dev/null || pgrep -x cc-core >/dev/null; then
   echo "A core or the app is already running. Quit CC for Mac first." >&2
+  exit 1
+fi
+# Outside CI, never beside a board paired with the app: this asks the Keychain only whether such
+# a key is there, and prints nothing of it.
+if [ "${GITHUB_ACTIONS:-}" != true ] &&
+  security find-generic-password -s com.commitcycle.mac.machine-key >/dev/null 2>&1; then
+  echo "capture-menu does not run beside a board paired with CC for Mac: this Mac user's Keychain holds a key for it. Run the check from a Mac user of its own." >&2
   exit 1
 fi
 

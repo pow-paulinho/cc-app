@@ -112,6 +112,10 @@ describe("CI's App on macOS job and tools/mac-check.sh", () => {
     expect(drift(swapped, scriptSteps)[0]).toStartWith("the job runs the steps in another order");
   });
 
+  test("CI runs the steps that drive the desktop, on a runner of the job's own", () => {
+    expect(job.env?.CC_MAC_CHECK_DEDICATED_USER).toBe("1");
+  });
+
   test("CI takes the cores the Core job built, and the Core job builds both for darwin-arm64", () => {
     expect(job.env?.CC_MAC_CHECK_PREBUILT_CORES).toBe("1");
     const core = workflow.jobs.core.steps.map((step) => step.run ?? "").join("\n");

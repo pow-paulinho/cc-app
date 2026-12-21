@@ -125,13 +125,15 @@ jobs:
     # Each step after the cores runs one step of tools/mac-check.sh, named as the script names it:
     # the owner runs the same steps on a Mac with the script alone (CC-22), and
     # tools/mac-check/drift.test.ts fails when a step is in one and not the other. The cores come
-    # from the Core job, so the script builds none. With --step, it writes screens/, capture/ and
+    # from the Core job, so the script builds none, and the runner is a Mac user of the job's own,
+    # so the steps that drive the desktop run. With --step, it writes screens/, capture/ and
     # CC-for-Mac.zip at the repository root, where the uploads read them.
     # After the first test step, each step runs even when one before it failed, unless the
     # run was cancelled: one failure does not hide another, and the job still fails. The zip
     # and its upload come last and run only when every step before them passed.
     env:
       CC_MAC_CHECK_PREBUILT_CORES: "1"
+      CC_MAC_CHECK_DEDICATED_USER: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -278,7 +280,7 @@ jobs:
         run: shellcheck tools/mac-check.sh tools/mac-check/*.sh
       - name: tools/mac-check.sh --dry-run lists every step, in order, with what it runs, and runs nothing
         run: tools/mac-check.sh --dry-run
-      - name: The script, run with stand-ins for the Mac's commands, skips what it must and puts back every setting after a pass, a failure, SIGINT and SIGTERM
+      - name: The script, run with stand-ins for the Mac's commands, skips what it must, ends only what it started and puts back every setting after a pass, a failure, SIGINT, SIGTERM and SIGHUP
         run: tools/mac-check/test.sh
       - name: The App on macOS job runs every step of tools/mac-check.sh, in its order and under its name, and no other
         run: bun test ./tools/mac-check/drift.test.ts

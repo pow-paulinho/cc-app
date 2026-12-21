@@ -7,43 +7,59 @@
 #     report.md        what to send back: the commit, macOS, Xcode and bun; each step's result,
 #                      passed, failed or skipped and why, and its time; the last 40 lines of each
 #                      failed step's log. Nothing secret, and the home folder only as ~.
-#     logs/<step>.log  each step's whole output
+#     logs/<step>.log  each step's whole output, with the shape of a key left out; preflight.log,
+#                      what macOS lets the terminal do and the settings as the run found them
 #     screens/         the pictures, as CI's screens artifact held them: the catalog, the canary's
-#                      live captures, menu/ and focus/
-#     capture/         the smoke test's screen captures and the Finder's, as CI's menu-bar-capture
-#                      artifact held them
+#                      live captures, menu/ (whole-screen) and focus/
+#     capture/         the smoke test's whole-screen captures and the Finder's, as CI's
+#                      menu-bar-capture artifact held them
 #     CC-for-Mac.zip   the app, zipped only when every step before it passed
 #
-# From the repository root:
+# From the repository root, in a Mac user of its own, an Administrator, with the Mac left alone
+# while it runs:
 #
-#   tools/mac-check.sh                every step, in order
+#   tools/mac-check.sh --app-steps    every step, in order
+#   tools/mac-check.sh                every step but the five that drive the desktop
 #   tools/mac-check.sh --dry-run      every step, in order, with what it runs; nothing runs
 #   tools/mac-check.sh --step <name>  one step, as CI's job runs it, its output here and no
-#                                     report; it answers with the step's status, 2 when skipped
+#                                     report; it answers with the step's status, 2 when skipped.
+#                                     It writes at the repository root, and runs whether or not
+#                                     the steps before it passed
 #   tools/mac-check.sh --list         a step a line: its name, CI's timeout in minutes or -, its title
+#   --app-steps                       run the steps that open CC for Mac or the Finder, send keys
+#                                     through System Events, change dark mode and take whole-screen
+#                                     pictures; or CC_MAC_CHECK_DEDICATED_USER=1, as CI sets it
 #   --prebuilt-cores                  take the core and the stub board already in core/dist and
 #                                     build none, as CI takes the Core job's; or
 #                                     CC_MAC_CHECK_PREBUILT_CORES=1
 #
 # A run exits 0 when every step passed, 1 when one failed, 2 when none failed and one was
-# skipped (a skip is not a pass), and 130 or 143 when Ctrl-C or SIGTERM ended it.
+# skipped (a skip is not a pass), 129, 130 or 143 when SIGHUP (the terminal closed), Ctrl-C or
+# SIGTERM ended it, 64 on a usage error, and 75 when another run of it holds
+# build/mac-check/.lock. A full run keeps the Mac awake with caffeinate while it runs.
 #
 # A step is skipped, and the report says why, when:
+#   - this shell is not arm64 (Rosetta), for every step;
 #   - a step whose output it needs did not pass; the zip needs every step before it;
-#   - a tool it needs is missing: Xcode 26 with Swift 6, bun 1.4.4 to build the core, jq;
-#   - it opens the app, and CC for Mac or a core is running (the check never quits it), or this
-#     Mac user holds CC for Mac's own data: a board paired in the Keychain, or the app's defaults.
-#     Those steps run only in a Mac user that holds none, so they never meet the owner's boards,
-#     keys or settings: the board they read is the stub board, as in CI;
+#   - it drives the desktop, and the run was not given --app-steps;
+#   - a tool it needs is missing: Xcode 26 with Swift 6, bun 1.4.4 to build the core, jq; or it
+#     reads the unified log, which takes an Administrator;
+#   - it opens the app, and CC for Mac or a core is running in any Mac user (the check never quits
+#     it), or this Mac user holds CC for Mac's own data: a board paired in the Keychain, or the
+#     app's defaults. Those steps run only in a Mac user that holds none, so they never meet the
+#     owner's boards, keys or settings: the board they read is the stub board, as in CI;
 #   - the terminal may not do what it needs: Accessibility, Automation of System Events or Screen
 #     Recording, each named with where to allow it; or macOS refused a capture while it ran.
 #
-# What it changes it puts back, on exit, on a failure, on Ctrl-C and on SIGTERM: keyboard
+# What it changes it puts back, on exit, on a failure, on Ctrl-C, SIGTERM and SIGHUP: keyboard
 # navigation (AppleKeyboardUIMode: as macOS starts, which is off, for the steps before CI turned
-# it on, and on for the steps after), the Mac's appearance, the user's keychain search list, and
-# the app's defaults, which the smoke scripts write. What a step left running from this
-# checkout's own builds, the app, its core, the stub board or RenderScreens, it ends by pid, never
-# by name. It uploads, pushes and sends nothing: the owner sends report.md.
+# it on, and on for the steps after), the Mac's appearance, the run's own keychains in the user's
+# keychain search list, and the app's defaults, which the steps that open it write. A full run
+# prints the settings as it found them first, into logs/preflight.log too, to put back by hand
+# should the run be killed. What a step started from this checkout's own builds and left
+# running, the app, its core, the stub board or RenderScreens, it ends by pid: only this Mac
+# user's processes that were not there before the step. It uploads, pushes and sends nothing:
+# the owner sends report.md.
 #
 # CI's App on macOS job runs each step with --step, under the step's title as its name, so the
 # two lists are one: tools/mac-check/drift.test.ts fails when a step is in one and not the
@@ -54,7 +70,8 @@
 # shellcheck disable=SC2317,SC2329
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The physical path: macOS starts the app by it, and /tmp, for one, is a link to /private/tmp.
+ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 CORE="$ROOT/core/dist/cc-core-darwin-arm64"
 STUB="$ROOT/core/dist/stub-board-darwin-arm64"
 APP="$ROOT/build/CC for Mac.app"
@@ -65,22 +82,24 @@ DEFAULT_MINUTES=60
 
 usage() {
   cat <<'EOF'
-usage: tools/mac-check.sh [--prebuilt-cores]                run every step, into build/mac-check/
-       tools/mac-check.sh --dry-run [--step <name>]         list the steps and what they run
-       tools/mac-check.sh --step <name> [--prebuilt-cores]  run one step, as CI runs it
-       tools/mac-check.sh --list                            name, CI timeout and title of each step
+usage: tools/mac-check.sh [--app-steps] [--prebuilt-cores]                run every step, into build/mac-check/
+       tools/mac-check.sh --dry-run [--step <name>]                       list the steps and what they run
+       tools/mac-check.sh --step <name> [--app-steps] [--prebuilt-cores]  run one step, as CI runs it
+       tools/mac-check.sh --list                                          name, CI timeout and title of each step
 EOF
 }
 
 # The steps, in CI's order: name, CI's timeout in minutes (- for none), the steps whose output it
 # needs ("every": every step before it), the tools and permissions it needs, flags, and its
-# title, which is the name of its step in CI. Flags: "app", it opens the app; "capture", a
-# capture macOS refused while it ran skips it.
+# title, which is the name of its step in CI. Tools: commands, or "xcode", "bun", "jq", "admin"
+# (it reads the unified log) and "keychains" (the user's search list could be read). Flags: "app",
+# it opens the app; "desktop", it drives the desktop and runs only with --app-steps; "capture", a
+# capture macOS refused while it ran skips it. Every step needs an arm64 shell.
 IDS=() MINUTES=() AFTER=() TOOLS=() PERMS=() FLAGS=() TITLES=()
 step() {
   IDS+=("$1") MINUTES+=("$2") AFTER+=("$3") TOOLS+=("$4") PERMS+=("$5") FLAGS+=("$6") TITLES+=("$7")
 }
-step toolchain - "" "arm64 xcode bun" "" "" \
+step toolchain - "" "xcode bun" "" "" \
   "Check Xcode 26 with Swift 6, and bun 1.4.4 when the core is built here, and show the Mac"
 step cores - "" "bun" "" "" \
   "Build the core and the stub board for darwin-arm64, or take the ones already in core/dist"
@@ -104,22 +123,22 @@ step bundle-strings - "make-app" "cmp" "" "" \
   "The signed app holds the onboarding's one strings file, as CCStudioModel's resources hold it"
 step signatures - "make-app" "codesign" "" "" \
   "Show the signatures"
-step restart-smoke - "make-app" "open pgrep log" "" "app" \
+step restart-smoke - "make-app" "open pgrep log admin" "" "app desktop" \
   "The app starts its core again when it dies, three times a minute, then says why"
 step core-answers - "make-app" "" "" "" \
   "The signed core answers, and delivers every answer before it exits"
-step smoke - "make-app" "open pgrep log osascript screencapture defaults" "" "app" \
+step smoke - "make-app" "open pgrep log admin osascript screencapture defaults" "automation" "app desktop" \
   "The core starts with the app and ends with it, the menu bar shows the mark, the onboarding opens while no board is paired, a window opens and closes, and a reopen with no board opens the onboarding at step 1, and at step 2 once it was finished"
-step fonts-log - "smoke" "log" "" "" \
+step fonts-log - "smoke" "log admin" "" "" \
   "The signed app registered its bundled fonts at launch"
-step appearance-smoke 5 "make-app" "open pgrep log osascript defaults" "accessibility automation" "app" \
+step appearance-smoke 5 "make-app" "open pgrep log admin osascript defaults" "accessibility automation" "app desktop" \
   "An appearance chosen in CC's menu applies to the open window at once and survives a restart, and System follows the Mac's setting"
-step check-no-keys 5 "" "security swiftc uuidgen plutil log" "" "" \
+step check-no-keys 5 "" "security swiftc uuidgen plutil log admin" "" "" \
   "tools/check-no-keys.sh names a machine key, a poll token and a stored key's value in each place it searches, and prints nothing when none is there"
-step finder-icon - "make-app" "plutil open screencapture" "screen" "capture" \
+step finder-icon - "make-app" "plutil open screencapture" "screen" "desktop capture" \
   "Show what the bundle holds, and the app's icon in Finder"
-step capture-menu 10 "make-app cores" "security osascript screencapture plutil codesign mkfifo open pgrep" \
-  "accessibility automation screen" "app capture" \
+step capture-menu 10 "make-app cores" "security keychains osascript screencapture plutil codesign mkfifo open pgrep log admin" \
+  "accessibility automation screen" "app desktop capture" \
   "Capture CC's menu, light and dark, while it loads, with counts, when the board cannot be reached, and when it is not paired any more"
 step keyboard-navigation - "" "defaults" "" "" \
   "Turn on keyboard navigation for the UI tests"
@@ -360,7 +379,7 @@ tree_of() {
 
 # end_pids <pid…>: TERM to each, then KILL to any still there 20 s later.
 end_pids() {
-  local pid left tries=0
+  local pid left still tries=0
   [ $# -gt 0 ] || return 0
   kill -TERM "$@" 2>/dev/null
   while [ "$tries" -lt 100 ]; do
@@ -374,6 +393,18 @@ end_pids() {
   done
   # shellcheck disable=SC2086 # the pids, one word each
   kill -KILL $left 2>/dev/null
+  # Gone within 2 s, so that what comes next does not see them.
+  tries=0
+  while [ "$tries" -lt 10 ]; do
+    still=""
+    for pid in $left; do
+      if kill -0 "$pid" 2>/dev/null; then still="$still $pid"; fi
+    done
+    [ -n "$still" ] || return 0
+    left="$still"
+    sleep 0.2
+    tries=$((tries + 1))
+  done
   return 0
 }
 
@@ -440,10 +471,31 @@ tool_reason() {
       TOOL_REASON="$BUN_REASON"
       ;;
     arm64)
-      local arch
-      arch="$(uname -m 2>/dev/null)"
-      if [ "$arch" != arm64 ]; then
-        TOOL_REASON="this shell runs as ${arch:-an unknown machine}, not arm64: run the check on an Apple silicon Mac, in a terminal that does not run under Rosetta"
+      if [ -z "${ARM64_CHECKED:-}" ]; then
+        local arch
+        arch="$(uname -m 2>/dev/null)"
+        ARM64_REASON=""
+        if [ "$arch" != arm64 ]; then
+          ARM64_REASON="this shell runs as ${arch:-an unknown machine}, not arm64: run the check on an Apple silicon Mac, in a terminal that does not run under Rosetta"
+        fi
+        ARM64_CHECKED=1
+      fi
+      TOOL_REASON="$ARM64_REASON"
+      ;;
+    admin)
+      if [ -z "${ADMIN_CHECKED:-}" ]; then
+        ADMIN_REASON=""
+        case " $(id -Gn 2>/dev/null) " in
+          *" admin "*) ;;
+          *) ADMIN_REASON="it reads the unified log (log show), which takes an Administrator, and this Mac user is not one: run the check from a Mac user that is (System Settings › Users & Groups)" ;;
+        esac
+        ADMIN_CHECKED=1
+      fi
+      TOOL_REASON="$ADMIN_REASON"
+      ;;
+    keychains)
+      if [ "$KEYCHAINS_READ" != 1 ]; then
+        TOOL_REASON="security listed no keychain in this Mac user's search list at the start, and capture.sh would leave the list holding its own alone: security list-keychains -d user shows the list"
       fi
       ;;
     jq)
@@ -461,13 +513,35 @@ domain_holds_data() {
   text="$(defaults read "$DOMAIN" 2>/dev/null)" || return 1
   [ -n "$(printf '%s' "$text" | tr -d '{}()[:space:]')" ]
 }
+# running_here <name>: whether a process of that name runs in this Mac user.
+running_here() { pgrep -U "$(id -u)" -x "$1" >/dev/null 2>&1; }
+# running_elsewhere <name>: the Mac user another process of that name runs in, if one does.
+running_elsewhere() {
+  local pid user
+  for pid in $(pgrep -x "$1" 2>/dev/null); do
+    if ! pgrep -U "$(id -u)" -x "$1" 2>/dev/null | grep -qx "$pid"; then
+      user="$(ps -o user= -p "$pid" 2>/dev/null | tr -d ' ')"
+      echo "${user:-a Mac user ps did not name}"
+      return 0
+    fi
+  done
+  return 1
+}
 app_reason() {
-  local status=0
+  local status=0 name user
   APP_REASON=""
-  if pgrep -x CCForMac >/dev/null 2>&1 || pgrep -x cc-core >/dev/null 2>&1; then
-    APP_REASON="CC for Mac, or a core, is running: quit CC for Mac, then run the check again; the check never quits it for you"
-    return
-  fi
+  for name in CCForMac cc-core; do
+    if running_here "$name"; then
+      APP_REASON="CC for Mac, or a core ($name), is running in this Mac user: quit CC for Mac, then run the check again; the check never quits it for you"
+      return
+    fi
+  done
+  for name in CCForMac cc-core; do
+    if user="$(running_elsewhere "$name")"; then
+      APP_REASON="CC for Mac, or a core ($name), is running in another Mac user, $user, and the smoke scripts count every Mac user's processes: quit CC for Mac there, or log that user out, then run the check again"
+      return
+    fi
+  done
   bounded 20 security find-generic-password -s "$SERVICE" >/dev/null 2>&1 || status=$?
   case "$status" in
     0)
@@ -560,9 +634,15 @@ perm_reason() {
 }
 
 # why_skip <index>: why the step does not run, in REASON, or nothing.
+DESKTOP_REASON="it drives the desktop: it opens CC for Mac or the Finder, sends keys and clicks through System Events, changes dark mode or takes whole-screen pictures. It runs only with --app-steps (or CC_MAC_CHECK_DEDICATED_USER=1), in a Mac user of its own, an Administrator, with the Mac left alone"
 why_skip() {
   local i="$1" dep j tool perm
   REASON=""
+  tool_reason arm64
+  if [ -n "$TOOL_REASON" ]; then
+    REASON="$TOOL_REASON"
+    return
+  fi
   if [ "$MODE" = run ]; then
     for dep in ${AFTER[$i]}; do
       if [ "$dep" = every ]; then
@@ -580,6 +660,10 @@ why_skip() {
         fi
       fi
     done
+  fi
+  if has_flag "$i" desktop && [ "$APP_STEPS" != 1 ]; then
+    REASON="$DESKTOP_REASON"
+    return
   fi
   for tool in ${TOOLS[$i]}; do
     tool_reason "$tool"
@@ -626,16 +710,65 @@ write_default() {
   esac
 }
 shown() { case "$1" in absent) echo "not set" ;; *) echo "${1#* }" ;; esac; }
-keychains() { security list-keychains -d user 2>/dev/null; }
+is_dark() { [ "$1" = "string Dark" ]; }
+appearance_of() { if is_dark "$1"; then echo dark; else echo light; fi; }
+
+# keychain_list: the user's keychain search list, a path a line; it fails when security does.
+keychain_list() {
+  local text line
+  text="$(security list-keychains -d user 2>/dev/null)" || return 1
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line#\"}"
+    line="${line%\"}"
+    [ -z "$line" ] || printf '%s\n' "$line"
+  done <<<"$text"
+}
+# The keychains the steps make in folders of their own, and delete: capture.sh's and
+# check-no-keys.test.sh's. Only these leave the search list at the end, and only when the run
+# put them there.
+RUN_KEYCHAINS="capture-menu.keychain-db check-no-keys.keychain-db"
 
 PUT_BACK=()
+KEYCHAINS_READ=0
 remember_settings() {
   KEYBOARD_BEFORE="$(read_default -g AppleKeyboardUIMode)"
   STYLE_BEFORE="$(read_default -g AppleInterfaceStyle)"
   AUTO_BEFORE="$(read_default -g AppleInterfaceStyleSwitchesAutomatically)"
-  KEYCHAINS_BEFORE="$(keychains)"
+  KEYCHAINS_READ=0
+  if KEYCHAINS_BEFORE="$(keychain_list)" && [ -n "$KEYCHAINS_BEFORE" ]; then KEYCHAINS_READ=1; fi
   if domain_holds_data; then DOMAIN_WAS_EMPTY=0; else DOMAIN_WAS_EMPTY=1; fi
+  APP_STEP_RAN=""
   REMEMBERED=1
+}
+
+# settings_before: the settings as the run found them, and how to put each back by hand, should
+# the run be killed before it can.
+settings_before() {
+  local entry list=""
+  echo "The settings this run may change, as it found them, and how to put each back by hand should it be killed:"
+  case "$KEYBOARD_BEFORE" in
+    absent) echo "  keyboard navigation (AppleKeyboardUIMode): not set; defaults delete -g AppleKeyboardUIMode" ;;
+    "integer "*) echo "  keyboard navigation (AppleKeyboardUIMode): ${KEYBOARD_BEFORE#integer }; defaults write -g AppleKeyboardUIMode -int ${KEYBOARD_BEFORE#integer }" ;;
+    *) echo "  keyboard navigation (AppleKeyboardUIMode): $(shown "$KEYBOARD_BEFORE"); System Settings › Keyboard › Keyboard navigation" ;;
+  esac
+  echo "  the Mac's appearance: $(appearance_of "$STYLE_BEFORE"); System Settings › Appearance"
+  if [ "$AUTO_BEFORE" = "boolean 1" ]; then
+    echo "  automatic appearance (AppleInterfaceStyleSwitchesAutomatically): on; choose Auto in System Settings › Appearance"
+  else
+    echo "  automatic appearance (AppleInterfaceStyleSwitchesAutomatically): $(shown "$AUTO_BEFORE")"
+  fi
+  if [ "$KEYCHAINS_READ" = 1 ]; then
+    while IFS= read -r entry; do list="$list \"$entry\""; done <<<"$KEYCHAINS_BEFORE"
+    echo "  the keychain search list:$list; security list-keychains -d user -s$list"
+  else
+    echo "  the keychain search list: security listed none, so the run leaves it as it is"
+  fi
+  if [ "$DOMAIN_WAS_EMPTY" = 1 ]; then
+    echo "  CC for Mac's defaults ($DOMAIN): none; defaults delete $DOMAIN"
+  else
+    echo "  CC for Mac's defaults ($DOMAIN): some, so no step opens the app"
+  fi
 }
 
 # keyboard_for <index>: keyboard navigation as macOS starts, which is off, before the step that
@@ -651,14 +784,17 @@ keyboard_for() {
   fi
 }
 
-# clear_app_domain <index>: the app's defaults, which a step that opens it writes, deleted again
-# when there were none before.
+# clear_app_domain: the app's defaults, which the steps that open it write, deleted when there
+# were none at the start and such a step ran; never while a CC for Mac the run did not start runs.
 clear_app_domain() {
-  [ "$DOMAIN_WAS_EMPTY" = 1 ] || return 0
-  if defaults read "$DOMAIN" >/dev/null 2>&1; then
-    defaults delete "$DOMAIN" 2>/dev/null || true
-    NOTE_DOMAIN="the app's defaults ($DOMAIN), which the steps that open it write: deleted after each, as there were none before"
+  [ "$DOMAIN_WAS_EMPTY" = 1 ] && [ -n "$APP_STEP_RAN" ] || return 0
+  defaults read "$DOMAIN" >/dev/null 2>&1 || return 0
+  if running_here CCForMac; then
+    NOTE_DOMAIN="the app's defaults ($DOMAIN) were left as they are: a CC for Mac this run did not start is running in this Mac user, and they may be its"
+    return 0
   fi
+  defaults delete "$DOMAIN" 2>/dev/null || true
+  NOTE_DOMAIN="the app's defaults ($DOMAIN), which the steps that open it write: deleted after each, as there were none before"
 }
 
 # set_dark <true|false>: the Mac's appearance, through System Events, which applies it at once.
@@ -666,8 +802,49 @@ set_dark() {
   bounded 20 osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1" >/dev/null 2>&1
 }
 
+# put_back_keychains: the run's own keychains out of the search list, and the rest of it as it
+# is now; never an empty list, and nothing when the list cannot be read.
+put_back_keychains() {
+  local now entry name names="" keep=() taken=() missing=""
+  if [ "$KEYCHAINS_READ" != 1 ]; then
+    PUT_BACK+=("the keychain search list: security listed none at the start, so it was left as it is: security list-keychains -d user shows it")
+    return
+  fi
+  if ! now="$(keychain_list)"; then
+    PUT_BACK+=("the keychain search list could not be read at the end, so it was left as it is: security list-keychains -d user shows it")
+    return
+  fi
+  [ "$now" != "$KEYCHAINS_BEFORE" ] || return 0
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    name="${entry##*/}"
+    if ! printf '%s\n' "$KEYCHAINS_BEFORE" | grep -qxF -- "$entry" && case " $RUN_KEYCHAINS " in *" $name "*) true ;; *) false ;; esac; then
+      taken+=("$entry")
+      names="${names:+$names, }$name"
+    else
+      keep+=("$entry")
+    fi
+  done <<<"$now"
+  while IFS= read -r entry; do
+    printf '%s\n' "$now" | grep -qxF -- "$entry" || missing="$missing \"$entry\""
+  done <<<"$KEYCHAINS_BEFORE"
+  if [ "${#taken[@]}" -gt 0 ]; then
+    if [ "${#keep[@]}" -eq 0 ]; then
+      PUT_BACK+=("the keychain search list holds only the run's own keychains ($names), and was left so, as taking them out would empty it: logs/preflight.log shows the list as the run found it")
+    elif security list-keychains -d user -s "${keep[@]}" >/dev/null 2>&1 &&
+      [ "$(keychain_list)" = "$(printf '%s\n' "${keep[@]}")" ]; then
+      PUT_BACK+=("the keychain search list: the run's own keychains ($names) taken out, and the rest kept as it is")
+    else
+      PUT_BACK+=("the keychain search list still holds the run's own keychains ($names), which could not be taken out: security list-keychains -d user shows it")
+    fi
+  fi
+  if [ -n "$missing" ]; then
+    PUT_BACK+=("the keychain search list held$missing at the start, and does not now; the check adds no keychain back: logs/preflight.log shows the list as the run found it")
+  fi
+}
+
 put_back_settings() {
-  local now entries line
+  local now wanted changed=""
   [ -n "${REMEMBERED:-}" ] || return 0
   [ -z "${PUT_BACK_DONE:-}" ] || return 0
   PUT_BACK_DONE=1
@@ -680,69 +857,82 @@ put_back_settings() {
     fi
   fi
   now="$(read_default -g AppleInterfaceStyle)"
-  if [ "$now" != "$STYLE_BEFORE" ]; then
-    if [ "$STYLE_BEFORE" = absent ]; then set_dark false; else set_dark true; fi
-    if [ "$(read_default -g AppleInterfaceStyle)" = "$STYLE_BEFORE" ]; then
-      PUT_BACK+=("the Mac's appearance (AppleInterfaceStyle): $(shown "$now") at the end, put back to $(shown "$STYLE_BEFORE")")
-    elif write_default -g AppleInterfaceStyle "$STYLE_BEFORE"; then
-      PUT_BACK+=("the Mac's appearance (AppleInterfaceStyle): $(shown "$now") at the end, written back as $(shown "$STYLE_BEFORE"), which System Events would not apply: choose it in System Settings › Appearance to see it now")
+  if [ "$(appearance_of "$now")" != "$(appearance_of "$STYLE_BEFORE")" ]; then
+    changed=1
+    if is_dark "$STYLE_BEFORE"; then set_dark true; else set_dark false; fi
+    if [ "$(appearance_of "$(read_default -g AppleInterfaceStyle)")" = "$(appearance_of "$STYLE_BEFORE")" ]; then
+      PUT_BACK+=("the Mac's appearance: $(appearance_of "$now") at the end, put back to $(appearance_of "$STYLE_BEFORE")")
     else
-      PUT_BACK+=("the Mac's appearance could not be put back to $(shown "$STYLE_BEFORE"): choose it in System Settings › Appearance")
+      if is_dark "$STYLE_BEFORE"; then wanted="string Dark"; else wanted=absent; fi
+      if write_default -g AppleInterfaceStyle "$wanted"; then
+        PUT_BACK+=("the Mac's appearance: $(appearance_of "$now") at the end, written back as $(appearance_of "$STYLE_BEFORE"), which System Events would not apply: choose it in System Settings › Appearance to see it now")
+      else
+        PUT_BACK+=("the Mac's appearance could not be put back to $(appearance_of "$STYLE_BEFORE"): choose it in System Settings › Appearance")
+      fi
     fi
   fi
   now="$(read_default -g AppleInterfaceStyleSwitchesAutomatically)"
   if [ "$now" != "$AUTO_BEFORE" ]; then
     write_default -g AppleInterfaceStyleSwitchesAutomatically "$AUTO_BEFORE" || true
-    PUT_BACK+=("the Mac's automatic appearance (AppleInterfaceStyleSwitchesAutomatically): put back to $(shown "$AUTO_BEFORE")")
-  fi
-  if [ "$(keychains)" != "$KEYCHAINS_BEFORE" ]; then
-    entries=()
-    while IFS= read -r line; do
-      line="${line#"${line%%[![:space:]]*}"}"
-      line="${line#\"}"
-      line="${line%\"}"
-      [ -z "$line" ] || entries+=("$line")
-    done <<<"$KEYCHAINS_BEFORE"
-    if security list-keychains -d user -s ${entries[@]+"${entries[@]}"} >/dev/null 2>&1 &&
-      [ "$(keychains)" = "$KEYCHAINS_BEFORE" ]; then
-      PUT_BACK+=("the keychain search list: put back as it was")
+    if [ "$AUTO_BEFORE" = "boolean 1" ]; then
+      PUT_BACK+=("automatic appearance (AppleInterfaceStyleSwitchesAutomatically): on at the start, and written back on, which macOS does not apply at once: choose Auto again in System Settings › Appearance")
     else
-      PUT_BACK+=("the keychain search list could not be put back: security list-keychains -d user shows it")
+      PUT_BACK+=("automatic appearance (AppleInterfaceStyleSwitchesAutomatically): put back to $(shown "$AUTO_BEFORE")")
     fi
+  elif [ "$AUTO_BEFORE" = "boolean 1" ] && [ -n "$changed" ]; then
+    PUT_BACK+=("automatic appearance was on at the start, and the run changed the appearance: should the Mac not follow the time of day again, choose Auto again in System Settings › Appearance")
   fi
-  if [ "$DOMAIN_WAS_EMPTY" = 1 ] && defaults read "$DOMAIN" >/dev/null 2>&1; then
-    defaults delete "$DOMAIN" 2>/dev/null || true
-    NOTE_DOMAIN="the app's defaults ($DOMAIN): deleted, as there were none before"
-  fi
+  put_back_keychains
+  clear_app_domain
   if [ -n "${NOTE_DOMAIN:-}" ]; then PUT_BACK+=("$NOTE_DOMAIN"); fi
 }
 
-# end_strays <index> <log>: ends what the step left running from this checkout's own builds, by
-# pid: the app and its core, the cores and stub board in core/dist, RenderScreens. Never by
-# name: CC for Mac installed elsewhere is not this checkout's.
-STRAYS=()
-end_strays() {
-  local line pid command found=()
+# ours_running: this Mac user's processes started from this checkout's own builds, the app and
+# its core, the cores and the stub board in core/dist, RenderScreens: "<pid><tab><command>" a line.
+TAB="$(printf '\t')"
+ours_running() {
+  local list line pid command
+  # BusyBox's ps, which the test on Linux may meet, selects no user: every process there is the test's.
+  list="$(ps -U "$(id -u)" -o pid= -o args= 2>/dev/null)" || list="$(ps -A -o pid= -o args= 2>/dev/null)"
   while IFS= read -r line; do
     line="${line#"${line%%[![:space:]]*}"}"
+    [ -n "$line" ] || continue
     pid="${line%% *}"
     command="${line#* }"
-    # BusyBox's ps, which the test on Linux may meet, puts the process's name in braces first.
+    # BusyBox's ps puts the process's name in braces first.
     command="${command#\{*\} }"
     [ "$pid" != "$$" ] || continue
     case "$command" in
-      "$APP/Contents/MacOS/"* | "$ROOT/core/dist/"* | "$ROOT/app/.build/"*) ;;
-      *) continue ;;
+      "$APP/Contents/MacOS/"* | "$ROOT/core/dist/"* | "$ROOT/app/.build/"*) printf '%s\t%s\n' "$pid" "$command" ;;
     esac
+  done <<<"$list"
+}
+
+# snapshot_before <index> <log>: what of ours runs before the step, which it leaves alone after.
+STRAYS=() STRAY_PIDS=() BEFORE_STEP=" " SWEPT=1 SWEEP_INDEX="" SWEEP_LOG=""
+snapshot_before() {
+  BEFORE_STEP=" $(ours_running | cut -f1 | tr '\n' ' ')"
+  SWEEP_INDEX="$1" SWEEP_LOG="$2" SWEPT=""
+}
+
+# end_strays <index> <log, or ->: ends, by pid, what of ours runs now and did not before the step.
+# Never by name, and never what was running before it: the owner's own, or another run's.
+end_strays() {
+  local pid command found=()
+  while IFS="$TAB" read -r pid command; do
+    [ -n "$pid" ] || continue
+    case "$BEFORE_STEP" in *" $pid "*) continue ;; esac
     found+=("$pid")
+    STRAY_PIDS+=("$pid")
     STRAYS+=("${IDS[$1]} left ${command%% -*} running (pid $pid): ended")
     if [ "$2" = - ]; then
       warn "${IDS[$1]} left ${command%% -*} running (pid $pid): ending it"
     else
       echo "mac-check: this step left ${command%% -*} running (pid $pid): ending it" >>"$2"
     fi
-  done < <(ps -A -o pid= -o args= 2>/dev/null)
+  done < <(ours_running)
   end_pids ${found[@]+"${found[@]}"}
+  SWEPT=1
 }
 
 # run_step <index> <log, or - for this terminal>: runs the step, in STATUS its status, in TOOK
@@ -754,6 +944,8 @@ run_step() {
   limit="${MINUTES[$i]}"
   [ "$limit" != - ] || limit="$DEFAULT_MINUTES"
   keyboard_for "$i"
+  if has_flag "$i" app; then APP_STEP_RAN=1; fi
+  snapshot_before "$i" "$log"
   TIMED_OUT=""
   start=$SECONDS
   if [ "$log" = - ]; then
@@ -803,15 +995,63 @@ on_signal() {
   if [ -n "$STEP_PID" ]; then warn "SIG$1: ending ${CURRENT:-the step} and putting back what it changed"; fi
   end_under_me
 }
+signal_status() {
+  case "$1" in
+    HUP) echo 129 ;;
+    INT) echo 130 ;;
+    *) echo 143 ;;
+  esac
+}
 
-# wrap_up: ends whatever still runs, and puts back what the steps changed; once.
+# The lock: one run of the check at a time in a checkout, a full run or a step.
+LOCK="" LOCKED=""
+take_lock() {
+  local holder
+  LOCK="$ROOT/build/mac-check/.lock"
+  mkdir -p "$ROOT/build/mac-check" || exit 1
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    holder="$(cat "$LOCK/pid" 2>/dev/null)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+      warn "build/mac-check/.lock was left by pid $holder, which runs no more: taking it"
+      rm -rf "$LOCK"
+    fi
+    if ! mkdir "$LOCK" 2>/dev/null; then
+      warn "another run of the check (pid ${holder:-not known yet}) holds build/mac-check/.lock: wait for it to end; if none runs, remove that folder"
+      exit 75
+    fi
+  fi
+  echo "$$" >"$LOCK/pid"
+  LOCKED=1
+}
+release_lock() {
+  if [ -n "$LOCKED" ]; then rm -rf "$LOCK"; fi
+}
+
+# redact: the shape of a machine key or a poll token left out, should a log have held one.
+redact() { sed -E -e 's/(ccm|pair)_[A-Za-z0-9_-]{8,}/\1_<left out>/g'; }
+redact_logs() {
+  local file
+  [ -n "${LOGS:-}" ] || return 0
+  for file in "$LOGS"/*.log; do
+    [ -f "$file" ] || continue
+    redact <"$file" >"$file.tmp" && mv "$file.tmp" "$file"
+  done
+}
+
+# wrap_up: ends whatever still runs, sweeps what a step cut short left running, and puts back
+# what the steps changed; once.
 wrap_up() {
-  local line
+  local line pid
   [ -z "${WRAPPED:-}" ] || return 0
   WRAPPED=1
-  trap '' INT TERM
+  trap '' INT TERM HUP
   end_under_me
+  if [ -z "$SWEPT" ] && [ -n "$SWEEP_INDEX" ]; then end_strays "$SWEEP_INDEX" "$SWEEP_LOG"; fi
+  for pid in ${STRAY_PIDS[@]+"${STRAY_PIDS[@]}"}; do
+    if ours_running | cut -f1 | grep -qx "$pid"; then kill -KILL "$pid" 2>/dev/null; fi
+  done
   put_back_settings
+  if [ "$MODE" = run ]; then redact_logs; fi
   if [ "$MODE" = step ] && [ "${#PUT_BACK[@]}" -gt 0 ]; then
     for line in "${PUT_BACK[@]}"; do warn "put back: $line"; done
   fi
@@ -819,6 +1059,7 @@ wrap_up() {
 on_exit() {
   wrap_up
   [ -z "${WORK:-}" ] || rm -rf "$WORK"
+  release_lock
 }
 
 # tidy <file>: the report as it may leave the Mac: the home folder as ~, and the shape of a
@@ -829,7 +1070,7 @@ tidy() {
   home="${home%/}"
   # bash 3.2, macOS's own, takes a pattern in quotes only as a plain variable.
   if [ -n "$home" ]; then text="${text//"$home"/$tilde}"; fi
-  printf '%s\n' "$text" | sed -E -e 's/ccm_[0-9A-Fa-f]{32}/ccm_<left out>/g' -e 's/pair_[0-9A-Fa-f]{32}/pair_<left out>/g'
+  printf '%s\n' "$text" | redact
 }
 cell() {
   local text="$1"
@@ -846,7 +1087,7 @@ write_report() {
     esac
   done
   if [ -n "$INTERRUPTED" ]; then
-    EXIT=$((128 + $([ "$INTERRUPTED" = INT ] && echo 2 || echo 15)))
+    EXIT="$(signal_status "$INTERRUPTED")"
   elif [ "$failed" -gt 0 ]; then
     EXIT=1
   elif [ "$skipped" -gt 0 ]; then
@@ -867,6 +1108,11 @@ write_report() {
     echo "- Swift: $SWIFT_LINE"
     echo "- bun: $BUN_LINE"
     echo "- The terminal may use Accessibility: $PERM_ACCESSIBILITY; record the screen: $PERM_SCREEN; control System Events: $PERM_AUTOMATION"
+    if [ "$APP_STEPS" = 1 ]; then
+      echo "- The steps that drive the desktop: run, as the run was given --app-steps"
+    else
+      echo "- The steps that drive the desktop: skipped, as the run was not given --app-steps"
+    fi
     case "$EXIT" in
       0) echo "- Exit code 0: every step passed." ;;
       1) echo "- Exit code 1: $failed failed." ;;
@@ -910,8 +1156,9 @@ write_report() {
 
 # --- Arguments ---
 
-MODE=run ONLY="" DRY="" PREBUILT=0
+MODE=run ONLY="" DRY="" PREBUILT=0 APP_STEPS=0
 case "${CC_MAC_CHECK_PREBUILT_CORES:-}" in 1 | true | yes) PREBUILT=1 ;; esac
+case "${CC_MAC_CHECK_DEDICATED_USER:-}" in 1 | true | yes) APP_STEPS=1 ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -925,6 +1172,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --prebuilt-cores) PREBUILT=1 ;;
+    --app-steps) APP_STEPS=1 ;;
     -h | --help)
       usage
       exit 0
@@ -964,6 +1212,12 @@ if [ -n "$DRY" ]; then
   else
     say "  PREBUILT=0: the core and the stub board are built here, with bun"
   fi
+  if [ "$APP_STEPS" = 1 ]; then
+    say "  APP_STEPS=1: the steps that drive the desktop run"
+  else
+    say "  APP_STEPS=0: the steps that drive the desktop are skipped; --app-steps runs them"
+  fi
+  say "Every step needs an arm64 shell, not one under Rosetta. One run at a time holds build/mac-check/.lock."
   for ((i = 0; i < ${#IDS[@]}; i++)); do
     [ -z "$ONLY" ] || [ "$ONLY" = "${IDS[$i]}" ] || continue
     if [ "$i" -lt "$turn" ]; then keyboard="off, as macOS starts"; elif [ "$i" -gt "$turn" ]; then keyboard=on; else keyboard="turned on here"; fi
@@ -971,7 +1225,8 @@ if [ -n "$DRY" ]; then
     say "$((i + 1)). ${IDS[$i]}: ${TITLES[$i]}"
     say "   after: ${AFTER[$i]:-nothing} · tools: ${TOOLS[$i]:-none} · permissions: ${PERMS[$i]:-none} · keyboard navigation: $keyboard"
     [ "${MINUTES[$i]}" = - ] || say "   timeout: ${MINUTES[$i]} minutes, as in CI"
-    if has_flag "$i" app; then say "   opens the app: only in a Mac user with no board paired and no CC for Mac defaults, and CC for Mac not running"; fi
+    if has_flag "$i" desktop; then say "   drives the desktop: only with --app-steps, in a Mac user of its own, with the Mac left alone"; fi
+    if has_flag "$i" app; then say "   opens the app: only in a Mac user with no board paired and no CC for Mac defaults, and CC for Mac not running in any Mac user"; fi
     if has_flag "$i" capture; then say "   skipped, not passed, when macOS refuses its capture"; fi
     declare -f "step_${IDS[$i]//-/_}" | sed -e '1,2d' -e '$d' -e 's/^/   /'
   done
@@ -981,10 +1236,12 @@ fi
 # --- A step, or a run ---
 
 cd "$ROOT" || exit 1
+take_lock
 WORK="$(mktemp -d)"
 trap on_exit EXIT
 trap 'on_signal INT' INT
 trap 'on_signal TERM' TERM
+trap 'on_signal HUP' HUP
 remember_settings
 
 RESULT=() NOTE=() SECS=()
@@ -999,12 +1256,10 @@ if [ "$MODE" = step ]; then
     warn "$ONLY is skipped: $REASON"
     exit 2
   fi
+  if [ -n "$INTERRUPTED" ]; then exit "$(signal_status "$INTERRUPTED")"; fi
   run_step "$i" -
   if [ -n "$TIMED_OUT" ]; then warn "$ONLY ran out of time after ${MINUTES[$i]} minutes"; fi
-  if [ -n "$INTERRUPTED" ]; then
-    [ "$INTERRUPTED" = INT ] && exit 130
-    exit 143
-  fi
+  if [ -n "$INTERRUPTED" ]; then exit "$(signal_status "$INTERRUPTED")"; fi
   exit "$STATUS"
 fi
 
@@ -1039,7 +1294,18 @@ else
   BUN_LINE="missing; core/package.json pins $(bun_pin)"
 fi
 
+# Awake until the run ends: a Mac asleep stops a step halfway.
+if command -v caffeinate >/dev/null 2>&1; then caffeinate -dimsu -w "$$" >/dev/null 2>&1 & fi
+
 say "CC for Mac: the Mac check, at $SHORT$DIRTY, into $RUN"
+say "Run it from a Mac user of its own, an Administrator, and leave the Mac alone until it ends."
+if [ "$APP_STEPS" = 1 ]; then
+  say "With --app-steps, steps open CC for Mac and the Finder, send keys and clicks through System Events,"
+  say "change dark mode and take whole-screen pictures, into capture/ and screens/menu/."
+else
+  say "Without --app-steps, the five steps that drive the desktop are skipped, so the run cannot exit 0."
+fi
+settings_before | tee -a "$LOGS/preflight.log"
 say "Asking what macOS lets the terminal do. If macOS asks whether the terminal may control System Events, choose OK."
 check_permissions
 say "  Accessibility: $PERM_ACCESSIBILITY · Screen Recording: $PERM_SCREEN · Automation of System Events: $PERM_AUTOMATION"

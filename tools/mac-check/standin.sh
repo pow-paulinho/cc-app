@@ -10,7 +10,16 @@
 #                              yes (the default) or no: what macOS lets the terminal do
 #   STANDIN_PAIRED=1           the Keychain holds a key of CC for Mac's
 #   STANDIN_CAPTURE_REFUSED=1  capture.sh says macOS refused it, as it does, and exits 0
-#   STANDIN_LEAVE_KEYCHAIN=1   check-no-keys.test.sh adds a keychain to the search list, and dies
+#   STANDIN_LEAVE_KEYCHAIN=1   check-no-keys.test.sh adds its keychain to the search list, and dies
+#   STANDIN_ADD_KEYCHAIN=1     check-no-keys.test.sh adds another keychain, which is not the run's
+#   STANDIN_KEYCHAINS_FAIL=1   security cannot list the keychains
+#   STANDIN_RUNNING=here|elsewhere
+#                              CC for Mac runs in this Mac user, or in another
+#   STANDIN_OWNER_OPENS_APP=1  the owner opens CC for Mac while smoke.sh runs
+#   STANDIN_OWNER_WRITES_DEFAULTS=1
+#                              the owner's CC for Mac writes its defaults while the catalog is drawn
+#   STANDIN_STANDARD_USER=1    this Mac user is not an Administrator
+#   STANDIN_ARCH=<machine>     what uname -m answers; arm64 by default
 #
 # The names a swift call answers to for STANDIN_FAIL and STANDIN_HANG: swift-test, the tests
 # before the UI tests, and swift-ui-tests.
@@ -114,10 +123,17 @@ case "$name" in
       *"set dark mode to true"*)
         [ "${STANDIN_AUTOMATION:-yes}" = yes ] || exit 1
         defaults_cmd write -g AppleInterfaceStyle -string Dark
+        # As choosing Light or Dark does: Auto is off after it.
+        if defaults_cmd read -g AppleInterfaceStyleSwitchesAutomatically >/dev/null 2>&1; then
+          defaults_cmd write -g AppleInterfaceStyleSwitchesAutomatically -bool false
+        fi
         ;;
       *"set dark mode to false"*)
         [ "${STANDIN_AUTOMATION:-yes}" = yes ] || exit 1
         defaults_cmd delete -g AppleInterfaceStyle 2>/dev/null || true
+        if defaults_cmd read -g AppleInterfaceStyleSwitchesAutomatically >/dev/null 2>&1; then
+          defaults_cmd write -g AppleInterfaceStyleSwitchesAutomatically -bool false
+        fi
         ;;
     esac
     ;;
@@ -142,6 +158,7 @@ EOF
       *"--product RenderScreens"*)
         mkdir -p "$PWD/app/.build/debug"
         ln -sf "$0" "$PWD/app/.build/debug/RenderScreens"
+        echo "A poll token's shape, which the logs leave out: pair_Zx9-Qw8_Lm7Kp6"
         echo "Build of product 'RenderScreens' complete!"
         ;;
       *"--skip CCForMacUITests"*)
@@ -186,6 +203,10 @@ EOF
         ;;
       *)
         fail_if render-catalog
+        # The owner's own CC for Mac, which writes its defaults while the check runs.
+        if [ "${STANDIN_OWNER_WRITES_DEFAULTS:-0}" = 1 ]; then
+          defaults_cmd write com.commitcycle.mac onboardingFinished -bool true
+        fi
         keyboard_is_off || {
           echo "keyboard navigation is $(keyboard) for the catalog's pictures"
           exit 1
@@ -206,7 +227,23 @@ EOF
     esac
     ;;
   uname)
-    if [ "${1:-}" = -m ]; then echo arm64; else exec /bin/uname "$@"; fi
+    if [ "${1:-}" = -m ]; then echo "${STANDIN_ARCH:-arm64}"; else exec /bin/uname "$@"; fi
+    ;;
+  id)
+    if [ "${1:-}" = -Gn ]; then
+      if [ "${STANDIN_STANDARD_USER:-0}" = 1 ]; then echo "staff everyone"; else echo "staff everyone admin"; fi
+      exit 0
+    fi
+    for real in /usr/bin/id /bin/id; do
+      if [ -x "$real" ]; then exec "$real" "$@"; fi
+    done
+    exit 1
+    ;;
+  caffeinate)
+    # caffeinate -dimsu -w <pid>: awake until that process ends.
+    echo "$$" >"$state/caffeinate"
+    while [ $# -gt 0 ] && [ "$1" != -w ]; do shift; done
+    while kill -0 "${2:-0}" 2>/dev/null; do sleep 0.2; done
     ;;
   bun)
     fail_if bun
@@ -251,6 +288,7 @@ EOF
         exit 44
         ;;
       list-keychains)
+        [ "${STANDIN_KEYCHAINS_FAIL:-0}" = 1 ] && exit 1
         if [ "${4:-}" = -s ]; then
           shift 4
           : >"$state/keychains"
@@ -261,7 +299,20 @@ EOF
         ;;
     esac
     ;;
-  pgrep) exit 1 ;;
+  pgrep)
+    # pgrep [-U <uid>] -x <name>: CC for Mac as STANDIN_RUNNING says, or as the owner opened it.
+    mine=""
+    if [ "${1:-}" = -U ]; then mine=1; fi
+    for last in "$@"; do :; done
+    [ "$last" = CCForMac ] || exit 1
+    if [ "${STANDIN_RUNNING:-}" = here ] || [ -f "$state/owner-app" ]; then
+      echo 4242
+    elif [ "${STANDIN_RUNNING:-}" = elsewhere ] && [ -z "$mine" ]; then
+      echo 1
+    else
+      exit 1
+    fi
+    ;;
   log)
     echo "2026-12-21 18:00:00.000 I  CCForMac[4242:4243] [com.commitcycle.mac:lifecycle] fonts: registered PlusJakartaSans-Light, PlusJakartaSans-Regular, PlusJakartaSans-Medium, PlusJakartaSans-SemiBold"
     ;;
@@ -305,23 +356,30 @@ EOF
     ;;
   smoke.sh)
     fail_if smoke.sh
-    hang_if smoke.sh
     mkdir -p "$2"
     : >"$2/menu-bar.png"
     # As the app does: a key of its own in its defaults, which nothing puts back but the check.
     defaults_cmd write com.commitcycle.mac "NSStatusItem Preferred Position Item-0" -float 1352
     # As smoke.sh does: the menu bar in dark mode, then light, whatever the Mac was before.
     osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
-    # As an app smoke.sh failed to end would: still running once the script is gone.
-    "$1/Contents/MacOS/CCForMac" -c 'while :; do sleep 1; done' </dev/null >/dev/null 2>&1 &
-    echo "$!" >"$state/stray"
+    # As an app smoke.sh failed to end would: still running once the script is gone, and started
+    # as open starts it, outside the script's own processes.
+    (
+      "$1/Contents/MacOS/CCForMac" -c 'while :; do sleep 1; done' </dev/null >/dev/null 2>&1 &
+      echo "$!" >"$state/stray"
+    )
+    if [ "${STANDIN_OWNER_OPENS_APP:-0}" = 1 ]; then : >"$state/owner-app"; fi
+    hang_if smoke.sh
     if [ "${STANDIN_SCREEN:-yes}" = no ]; then echo "macOS refused a screen capture to this process."; fi
     echo "smoke.sh: the stand-in passed"
     ;;
   check-no-keys.test.sh)
     fail_if check-no-keys.test.sh
+    if [ "${STANDIN_ADD_KEYCHAIN:-0}" = 1 ]; then
+      printf '    "%s"\n' "/Users/owner/Library/Keychains/added-during-the-run.keychain-db" >>"$state/keychains"
+    fi
     if [ "${STANDIN_LEAVE_KEYCHAIN:-0}" = 1 ]; then
-      printf '    "%s"\n' "/tmp/check-no-keys.keychain-db" >>"$state/keychains"
+      printf '    "%s"\n' "/private/var/folders/xy/T/tmp.check/check-no-keys.keychain-db" >>"$state/keychains"
       kill -KILL $$
     fi
     echo "With nothing planted, check-no-keys.sh printed nothing and answered 0."

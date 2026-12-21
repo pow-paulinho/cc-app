@@ -6,16 +6,17 @@
 # tools/mac-check/standin.sh, which writes each call down and keeps the defaults in files.
 #
 # It checks that a run lists every step, writes its folder and report.md, skips what it must
-# with the reason, runs the rest, and answers 0, 1 or 2 as the report says; and that it puts
+# with the reason, runs the rest, and answers 0, 1 or 2 as the report says; that it puts
 # keyboard navigation and every other setting back as it found them after a pass, a failure, a
-# skip, Ctrl-C (SIGINT) and SIGTERM, and ends what a step left running.
+# skip, Ctrl-C (SIGINT), SIGTERM and SIGHUP; that it ends, by pid, what a step left running and
+# nothing that ran before the step; and that one run at a time holds the checkout.
 #
 #   tools/mac-check/test.sh
 set -uo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(cd "$here/../.." && pwd)"
-work="$(mktemp -d)"
+here="$(cd "$(dirname "$0")" && pwd -P)"
+repo="$(cd "$here/../.." && pwd -P)"
+work="$(cd "$(mktemp -d)" && pwd -P)"
 home="$work/home"
 tree="$home/cc-app"
 bin="$work/standins"
@@ -24,9 +25,9 @@ out="$work/out"
 failures=0
 
 cleanup() {
-  # A stand-in app a failed check left running, by its path in the stand-in checkout.
+  # What a failed check left running from the stand-in checkout, by its path.
   local pids
-  pids="$(ps -A -o pid= -o args= 2>/dev/null | awk -v tree="$tree" 'index($0, tree "/build/") { print $1 }')"
+  pids="$(ps -A -o pid= -o args= 2>/dev/null | awk -v tree="$tree" 'index($0, tree "/") { print $1 }')"
   # shellcheck disable=SC2086 # the pids, one word each
   [ -z "$pids" ] || kill -KILL $pids 2>/dev/null
   rm -rf "$work"
@@ -70,11 +71,12 @@ fresh() {
     (cd "$tree" && git init -q && git add -A &&
       git -c user.name=test -c user.email=test@example.com commit -q -m "the stand-in checkout") || true
   fi
-  for name in defaults osascript swift swiftc xcodebuild xcode-select sw_vers uname bun codesign security \
-    pgrep log plutil screencapture ditto open iconutil sips sample uuidgen jq mkfifo; do
+  for name in defaults osascript swift swiftc xcodebuild xcode-select sw_vers uname id caffeinate bun codesign \
+    security pgrep log plutil screencapture ditto open iconutil sips sample uuidgen jq mkfifo; do
     ln -s "$here/standin.sh" "$bin/$name"
   done
-  ln -s "$(command -v bash)" "$bin/bash"
+  # The bash this test runs in, which the script and the stand-ins then run in too.
+  ln -s "${BASH:-$(command -v bash)}" "$bin/bash"
   printf '    "%s"\n' "/Users/owner/Library/Keychains/login.keychain-db" >"$state/keychains"
   : >"$state/calls.log"
 }
@@ -101,7 +103,7 @@ mac_check() {
     ${vars[@]+"${vars[@]}"} tools/mac-check.sh "$@") >"$out" 2>&1
   status=$?
 }
-run_folder() { find "$tree/build/mac-check" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1 | sed 's|$|/|'; }
+run_folder() { find "$tree/build/mac-check" -mindepth 1 -maxdepth 1 -type d ! -name '.*' 2>/dev/null | sort | tail -1 | sed 's|$|/|'; }
 row() { grep -F "| \`$2\`: " "$1"; }
 result_is() { row "$1" "$2" | grep -qF "| $3"; }
 steps() { "$tree/tools/mac-check.sh" --list | cut -f1; }
@@ -141,11 +143,24 @@ prints_send_back() {
     tail -1 "$1" | grep -q "^mac-check .* 24 passed, 0 failed, 0 skipped · exit 0$"
 }
 redacts_key() { has "$1" "ccm_<left out>" && lacks "$1" "ccm_0123456789abcdef0123456789abcdef"; }
+redacts_token() { has "$1" "pair_<left out>" && lacks "$1" "pair_Zx9-Qw8_Lm7Kp6"; }
+keychains_are() { [ "$(sed -e 's/^ *"//' -e 's/"$//' "$state/keychains" | xargs)" = "$*" ]; }
+never_set_empty() { ! grep -qxE 'security list-keychains -d user -s ?' "$state/calls.log"; }
+alive() { kill -0 "$1" 2>/dev/null; }
+no_lock() { [ ! -e "$tree/build/mac-check/.lock" ]; }
+# owner_process: a process of the owner's from the same checkout, started before the run.
+owner_process() {
+  mkdir -p "$tree/app/.build/debug"
+  cp "${BASH:-$(command -v bash)}" "$tree/app/.build/debug/RenderScreens-owner"
+  "$tree/app/.build/debug/RenderScreens-owner" -c 'while :; do sleep 1; done' </dev/null >/dev/null 2>&1 &
+  owner=$!
+}
 note_has() { row "$1" "$2" | grep -qF -- "$3"; }
 # skipped_after_running <report> <step> <reason>: it ran, for however long, and was skipped for the reason.
 skipped_after_running() { row "$1" "$2" | grep -qE '[|] skipped [|] [0-9]+:[0-9]{2} [|] ' && note_has "$1" "$2" "| $3 |"; }
 asks_only_whether() { ! grep -qE '^security .*(-w|-g)( |$)' "$1"; }
 
+echo "# bash $BASH_VERSION runs this test, the script and the stand-ins"
 echo "# --dry-run lists every step, in order, and runs nothing"
 fresh
 before=$failures
@@ -159,12 +174,14 @@ check "it calls no command" [ ! -s "$state/calls.log" ]
 check "it writes no folder" [ ! -e "$tree/build" ]
 show_on_failure "$before"
 
-echo "# A pass, on a Mac whose owner has keyboard navigation on and dark mode"
+echo "# A pass with --app-steps, on a Mac whose owner has keyboard navigation on, dark mode and Auto"
 fresh
 before=$failures
 standin_defaults write -g AppleKeyboardUIMode -int 2
 standin_defaults write -g AppleInterfaceStyle -string Dark
-mac_check
+standin_defaults write -g AppleInterfaceStyleSwitchesAutomatically -bool true
+owner_process
+mac_check -- --app-steps
 folder="$(run_folder)"
 report="${folder}report.md"
 check "it answers 0" [ "$status" = 0 ]
@@ -177,6 +194,7 @@ done
 check "report.md says exit code 0" has "$report" "exit 0"
 check "report.md names macOS, Xcode and bun" names_versions "$report"
 check "report.md names the commit" names_commit "$report"
+check "report.md says the steps that drive the desktop ran" has "$report" "The steps that drive the desktop: run"
 check "the pictures are in screens/, as CI's artifact held them" holds_screens "$folder"
 check "the smoke test's and the Finder's captures are in capture/" holds_captures "$folder"
 check "CC-for-Mac.zip is there" [ -s "${folder}CC-for-Mac.zip" ]
@@ -184,19 +202,52 @@ check "the catalog's pictures saw keyboard navigation off, the focus pictures an
   keyboard_as_wanted "$folder"
 check "keyboard navigation is on again, as the owner had it" [ "$(global AppleKeyboardUIMode)" = "integer 2" ]
 check "the Mac is dark again, as the owner had it" [ "$(global AppleInterfaceStyle)" = "string Dark" ]
-check "report.md says the appearance was put back" has "$report" "the Mac's appearance (AppleInterfaceStyle): not set at the end, put back to Dark"
+check "report.md says the appearance was put back" has "$report" "the Mac's appearance: light at the end, put back to dark"
+check "Auto is written back on" [ "$(global AppleInterfaceStyleSwitchesAutomatically)" = "boolean 1" ]
+check "report.md says to choose Auto again" has "$report" "choose Auto again in System Settings › Appearance"
 check "the app's defaults, which the smoke test left, are gone" no_app_domain
-check "what smoke.sh left running was ended" gone "$state/stray"
+check "what smoke.sh left running, outside the script's processes, was ended" gone "$state/stray"
 check "report.md names what it ended, by pid" names_stray "$report"
+check "the owner's process from the same checkout, there before the run, still runs" alive "$owner"
+check "report.md does not name it" lacks "$report" "RenderScreens-owner"
 check "report.md shows the home folder only as ~" lacks "$report" "$home"
 check "it prints the folder and the line to send back" prints_send_back "$out"
+check "it says to run from a Mac user of its own, and leave the Mac alone" has "$out" "Run it from a Mac user of its own, an Administrator, and leave the Mac alone until it ends."
+check "it says the pictures are whole-screen" has "$out" "take whole-screen pictures"
+check "it prints the settings as it found them" has "$out" "keyboard navigation (AppleKeyboardUIMode): 2; defaults write -g AppleKeyboardUIMode -int 2"
+check "logs/preflight.log holds them too" has "${folder}logs/preflight.log" "the keychain search list: \"/Users/owner/Library/Keychains/login.keychain-db\"; security list-keychains -d user -s \"/Users/owner/Library/Keychains/login.keychain-db\""
 check "the step before CI's turns it on deleted keyboard navigation, as macOS starts" has "$state/calls.log" "defaults delete -g AppleKeyboardUIMode"
+check "the logs leave out a token's shape" redacts_token "${folder}logs/render-build.log"
+check "caffeinate kept the Mac awake while the run ran" grep -qE '^caffeinate -dimsu -w [0-9]+$' "$state/calls.log"
+check "and ended with it" gone "$state/caffeinate"
+check "the lock is gone" no_lock
+kill -KILL "$owner" 2>/dev/null
+show_on_failure "$before"
+
+echo "# Without --app-steps: the steps that drive the desktop are skipped, and the owner's app's defaults stay"
+fresh
+before=$failures
+mac_check STANDIN_OWNER_WRITES_DEFAULTS=1
+report="$(run_folder)report.md"
+check "it answers 2: a skip is not a pass" [ "$status" = 2 ]
+for id in restart-smoke smoke appearance-smoke finder-icon capture-menu; do
+  check "$id is skipped, and says how to run it" note_has "$report" "$id" "| skipped | — | it drives the desktop: it opens CC for Mac or the Finder, sends keys and clicks through System Events, changes dark mode or takes whole-screen pictures. It runs only with --app-steps (or CC_MAC_CHECK_DEDICATED_USER=1), in a Mac user of its own, an Administrator, with the Mac left alone |"
+done
+check "fonts-log is skipped, as smoke was" result_is "$report" fonts-log "skipped | — | it needs what smoke makes, and smoke skipped"
+check "zip is skipped" result_is "$report" zip "skipped | — | restart-smoke skipped"
+check "the other steps passed" result_is "$report" ui-tests passed
+check "no step opened the app or the Finder" lacks "$state/calls.log" "smoke.sh"
+check "nor took a whole-screen picture" lacks "$state/calls.log" "screencapture -x"
+check "report.md says so" has "$report" "The steps that drive the desktop: skipped, as the run was not given --app-steps"
+check "it says it cannot exit 0 so" has "$out" "Without --app-steps, the five steps that drive the desktop are skipped, so the run cannot exit 0."
+check "the defaults the owner's own app wrote during the run are still there" \
+  [ "$(standin_defaults read com.commitcycle.mac onboardingFinished)" = 1 ]
 show_on_failure "$before"
 
 echo "# A failure: make-app.sh fails"
 fresh
 before=$failures
-mac_check STANDIN_FAIL=make-app.sh
+mac_check STANDIN_FAIL=make-app.sh -- --app-steps
 folder="$(run_folder)"
 report="${folder}report.md"
 check "it answers 1" [ "$status" = 1 ]
@@ -213,74 +264,115 @@ for id in toolchain cores swift-tests render-build render-fonts render-catalog r
 done
 check "report.md holds the end of make-app's log" has "$report" "make-app.sh: the stand-in fails, as asked, in ~/cc-app"
 check "report.md leaves out the key's shape the log held" redacts_key "$report"
+check "so does logs/make-app.log" redacts_key "${folder}logs/make-app.log"
 check "report.md shows the home folder only as ~" lacks "$report" "$home"
 check "keyboard navigation is not set again, as before" [ "$(global AppleKeyboardUIMode)" = absent ]
 show_on_failure "$before"
 
-# interrupted <signal> <keyboard navigation before> <status>: a run ended by a signal while the
-# UI tests run, with keyboard navigation on for them.
+# interrupted <signal> <keyboard navigation before> <status> <step that hangs> <keychains: login or none>:
+# a run with --app-steps ended by a signal while a step runs, on a dark Mac.
 interrupted() {
-  local signal="$1" seed="$2" want="$3" pid marker="$state/hanging-swift-ui-tests" waited=0
-  echo "# $signal while the UI tests run"
+  local signal="$1" seed="$2" want="$3" hang="$4" keychains="$5" pid marker waited=0 stopped=""
+  local id="ui-tests"
+  [ "$hang" = smoke.sh ] && id=smoke
+  echo "# $signal while $id runs, with the keychain search list $keychains"
   fresh
+  marker="$state/hanging-$hang"
   before=$failures
   standin_defaults write -g AppleKeyboardUIMode -int "$seed"
+  standin_defaults write -g AppleInterfaceStyle -string Dark
+  [ "$keychains" = login ] || : >"$state/keychains"
   # A background job of a script ignores SIGINT, unless job control puts it in a group of its own,
   # as a terminal runs a command.
   set -m
   (cd "$tree" && exec env -i PATH="$bin:/usr/bin:/bin" HOME="$home" STANDIN_STATE="$state" \
-    STANDIN_HANG=swift-ui-tests tools/mac-check.sh) >"$out" 2>&1 &
+    STANDIN_HANG="$hang" tools/mac-check.sh --app-steps) >"$out" 2>&1 &
   pid=$!
   set +m
   while [ ! -s "$marker" ] && [ "$waited" -lt 600 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
-  check "the UI tests started" [ -s "$marker" ]
-  check "keyboard navigation was on while they ran" [ "$(global AppleKeyboardUIMode)" = "integer 2" ]
+  check "$id started" [ -s "$marker" ]
+  if [ "$id" = ui-tests ]; then
+    check "keyboard navigation was on while they ran" [ "$(global AppleKeyboardUIMode)" = "integer 2" ]
+  fi
   kill "-$signal" "$pid"
+  waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge 300 ]; then
+      stopped=1
+      kill -KILL "$pid" 2>/dev/null
+      break
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
   wait "$pid"
   status=$?
+  check "it ended within 30 s of SIG$signal" [ -z "$stopped" ]
   folder="$(run_folder)"
   report="${folder}report.md"
   check "it answers $want" [ "$status" = "$want" ]
   check "keyboard navigation is back to $seed" [ "$(global AppleKeyboardUIMode)" = "integer $seed" ]
-  check "report.md says ui-tests failed, ended by SIG$signal" result_is "$report" ui-tests "failed"
-  check "report.md says why" note_has "$report" ui-tests "SIG$signal ended it"
+  check "the Mac is dark again" [ "$(global AppleInterfaceStyle)" = "string Dark" ]
+  check "the app's defaults are gone" no_app_domain
+  check "report.md says $id failed, ended by SIG$signal" result_is "$report" "$id" "failed"
+  check "report.md says why" note_has "$report" "$id" "SIG$signal ended it"
   check "zip is skipped, the run being over" result_is "$report" zip "skipped | — | SIG$signal ended the run before this step"
-  check "report.md says keyboard navigation was put back" has "$report" "keyboard navigation (AppleKeyboardUIMode): 2 at the end, put back to $seed"
-  check "the UI tests' process is gone" gone "$marker"
+  check "the step's process is gone" gone "$marker"
+  check "what smoke.sh left running is gone" gone "$state/stray"
+  check "the lock is gone" no_lock
+  check "security never set an empty keychain search list" never_set_empty
+  if [ "$keychains" = login ]; then
+    check "the keychain search list is as it was" keychains_are "/Users/owner/Library/Keychains/login.keychain-db"
+  else
+    check "the keychain search list is still empty" [ ! -s "$state/keychains" ]
+    check "report.md says it was left as it is" has "$report" "the keychain search list: security listed none at the start, so it was left as it is"
+    check "capture-menu, which would leave the list holding its own keychain, is skipped" note_has "$report" capture-menu "security listed no keychain in this Mac user's search list at the start"
+  fi
   show_on_failure "$before"
 }
-interrupted INT 0 130
-interrupted TERM 3 143
+interrupted INT 0 130 swift-ui-tests login
+interrupted TERM 3 143 swift-ui-tests none
+interrupted HUP 2 129 smoke.sh login
 
-echo "# Skips: no Screen Recording, no Automation of System Events, macOS refusing a capture"
+echo "# Skips: no Screen Recording; a step leaves its keychain in the search list, and another is added"
 fresh
 before=$failures
-mac_check STANDIN_SCREEN=no STANDIN_AUTOMATION=no STANDIN_LEAVE_KEYCHAIN=1
+mac_check STANDIN_SCREEN=no STANDIN_LEAVE_KEYCHAIN=1 STANDIN_ADD_KEYCHAIN=1 -- --app-steps
 folder="$(run_folder)"
 report="${folder}report.md"
 check "it answers 1: check-no-keys.test.sh died" [ "$status" = 1 ]
-for id in render-catalog render-focus finder-icon; do
+for id in render-catalog render-focus finder-icon capture-menu; do
   check "$id is skipped for Screen Recording" result_is "$report" "$id" \
     "skipped | — | the terminal may not record the screen: allow it in System Settings › Privacy & Security › Screen Recording, then quit and reopen the terminal"
 done
 check "render-compare is skipped, as render-catalog was" result_is "$report" render-compare "skipped | — | it needs what render-catalog makes, and render-catalog skipped"
-for id in appearance-smoke capture-menu; do
+check "smoke passed, and says macOS refused its capture" result_is "$report" smoke "passed"
+check "smoke's note names the refusal" note_has "$report" smoke "its checks passed, and macOS refused a screen capture to this process."
+check "the run's own keychain is out of the search list, and the rest kept" \
+  keychains_are /Users/owner/Library/Keychains/login.keychain-db /Users/owner/Library/Keychains/added-during-the-run.keychain-db
+check "report.md says so" has "$report" "the keychain search list: the run's own keychains (check-no-keys.keychain-db) taken out, and the rest kept as it is"
+show_on_failure "$before"
+
+echo "# Skips: no Automation of System Events"
+fresh
+before=$failures
+mac_check STANDIN_AUTOMATION=no -- --app-steps
+report="$(run_folder)report.md"
+check "it answers 2" [ "$status" = 2 ]
+for id in smoke appearance-smoke capture-menu; do
   check "$id is skipped for Automation" result_is "$report" "$id" \
     "skipped | — | the terminal may not control System Events: allow it in System Settings › Privacy & Security › Automation, System Events under the terminal"
 done
-check "smoke passed, and says macOS refused its capture" result_is "$report" smoke "passed"
-check "smoke's note names the refusal" note_has "$report" smoke "its checks passed, and macOS refused a screen capture to this process."
-check "the keychain search list is put back" [ "$(cat "$state/keychains")" = '    "/Users/owner/Library/Keychains/login.keychain-db"' ]
-check "report.md says so" has "$report" "the keychain search list: put back as it was"
+check "restart-smoke, which needs none, passed" result_is "$report" restart-smoke passed
 show_on_failure "$before"
 
 echo "# Skips: capture.sh says macOS refused it"
 fresh
 before=$failures
-mac_check STANDIN_CAPTURE_REFUSED=1
+mac_check STANDIN_CAPTURE_REFUSED=1 -- --app-steps
 report="$(run_folder)report.md"
 check "it answers 2: nothing failed, and a skip is not a pass" [ "$status" = 2 ]
 check "capture-menu is skipped with macOS's refusal" skipped_after_running "$report" capture-menu \
@@ -292,7 +384,7 @@ show_on_failure "$before"
 echo "# Skips: a board is paired in this Mac user's Keychain"
 fresh
 before=$failures
-mac_check STANDIN_PAIRED=1
+mac_check STANDIN_PAIRED=1 -- --app-steps
 report="$(run_folder)report.md"
 check "it answers 2" [ "$status" = 2 ]
 for id in restart-smoke smoke appearance-smoke capture-menu; do
@@ -302,14 +394,60 @@ check "no step opened the app" lacks "$state/calls.log" "smoke.sh"
 check "the Keychain was asked only whether a key is there, never for one" asks_only_whether "$state/calls.log"
 show_on_failure "$before"
 
+echo "# Skips: CC for Mac runs, in this Mac user or in another"
+fresh
+before=$failures
+mac_check STANDIN_RUNNING=here -- --app-steps
+report="$(run_folder)report.md"
+check "smoke is skipped, as it runs in this Mac user" note_has "$report" smoke "| skipped | — | CC for Mac, or a core (CCForMac), is running in this Mac user: quit CC for Mac"
+fresh
+mac_check STANDIN_RUNNING=elsewhere -- --app-steps
+report="$(run_folder)report.md"
+check "smoke is skipped, as it runs in another Mac user, and says what to do" note_has "$report" smoke "is running in another Mac user, "
+check "the reason says to quit it there or log that user out" note_has "$report" smoke "quit CC for Mac there, or log that user out"
+show_on_failure "$before"
+
+echo "# The owner opens CC for Mac while smoke runs: its defaults are left, and the app steps after it skip"
+fresh
+before=$failures
+mac_check STANDIN_OWNER_OPENS_APP=1 -- --app-steps
+report="$(run_folder)report.md"
+check "smoke passed" result_is "$report" smoke passed
+check "appearance-smoke is skipped, CC for Mac running" note_has "$report" appearance-smoke "is running in this Mac user"
+check "the app's defaults are still there" standin_defaults read com.commitcycle.mac
+check "report.md says why they were left" has "$report" "were left as they are: a CC for Mac this run did not start is running in this Mac user"
+show_on_failure "$before"
+
 echo "# Skips: the app's own defaults are on this Mac"
 fresh
 before=$failures
 standin_defaults write com.commitcycle.mac appearance -string dark
-mac_check
+mac_check -- --app-steps
 report="$(run_folder)report.md"
 check "smoke is skipped" note_has "$report" smoke "this Mac user holds CC for Mac's own settings (defaults com.commitcycle.mac)"
 check "the app's appearance is as it was" [ "$(standin_defaults read com.commitcycle.mac appearance)" = dark ]
+show_on_failure "$before"
+
+echo "# Skips: this Mac user is not an Administrator"
+fresh
+before=$failures
+mac_check STANDIN_STANDARD_USER=1 -- --app-steps
+report="$(run_folder)report.md"
+for id in restart-smoke smoke appearance-smoke check-no-keys capture-menu; do
+  check "$id, which reads the unified log, is skipped" note_has "$report" "$id" "| skipped | — | it reads the unified log (log show), which takes an Administrator"
+done
+check "fonts-log is skipped, as smoke was" result_is "$report" fonts-log "skipped | — | it needs what smoke makes, and smoke skipped"
+show_on_failure "$before"
+
+echo "# Skips: the shell runs under Rosetta"
+fresh
+before=$failures
+mac_check STANDIN_ARCH=x86_64 -- --app-steps
+report="$(run_folder)report.md"
+check "it answers 2" [ "$status" = 2 ]
+for id in $(steps); do
+  check "$id is skipped for it" note_has "$report" "$id" "| skipped | — | this shell runs as x86_64, not arm64"
+done
 show_on_failure "$before"
 
 echo "# Skips: bun is missing"
@@ -335,14 +473,51 @@ check "it answers 0" [ "$status" = 0 ]
 check "it shows what the step printed" has "$out" "2"
 check "it says what it put back" has "$out" "put back: keyboard navigation (AppleKeyboardUIMode): 2 at the end, put back to not set"
 check "keyboard navigation is not set again" [ "$(global AppleKeyboardUIMode)" = absent ]
-check "it writes no run folder" [ ! -e "$tree/build/mac-check" ]
+check "it writes no run folder" [ -z "$(run_folder)" ]
+check "the lock is gone" no_lock
 mac_check -- --step render-catalog
 check "--step needs no step before it: render-catalog answers RenderScreens' status" [ "$status" != 0 ]
-mac_check STANDIN_PAIRED=1 -- --step capture-menu
+mac_check CC_MAC_CHECK_DEDICATED_USER=1 STANDIN_PAIRED=1 -- --step capture-menu
 check "--step skips what it must, and answers 2" [ "$status" = 2 ]
 check "it says why" has "$out" "capture-menu is skipped: this Mac user has a board paired with CC for Mac"
+mac_check -- --step capture-menu
+check "--step without the opt-in skips a step that drives the desktop" [ "$status" = 2 ]
+check "it says how to run it" has "$out" "capture-menu is skipped: it drives the desktop"
 mac_check -- --step no-such-step
 check "--step with no such step answers 64" [ "$status" = 64 ]
+show_on_failure "$before"
+
+echo "# One run at a time: the lock"
+fresh
+before=$failures
+mkdir -p "$tree/build/mac-check/.lock"
+sleep 60 &
+holder=$!
+echo "$holder" >"$tree/build/mac-check/.lock/pid"
+mac_check -- --step keyboard-navigation
+check "a run another holds the lock of answers 75" [ "$status" = 75 ]
+check "it says which" has "$out" "another run of the check (pid $holder) holds build/mac-check/.lock"
+check "and changes nothing" [ "$(global AppleKeyboardUIMode)" = absent ]
+check "it leaves the other's lock" [ -s "$tree/build/mac-check/.lock/pid" ]
+kill "$holder" 2>/dev/null
+wait "$holder" 2>/dev/null
+mac_check -- --step keyboard-navigation
+check "a lock whose run is gone is taken" [ "$status" = 0 ]
+check "it says so" has "$out" "was left by pid $holder, which runs no more: taking it"
+check "and is gone after" no_lock
+show_on_failure "$before"
+
+echo "# capture.sh, run from the check outside CI, refuses beside a paired board"
+fresh
+before=$failures
+capture_status=0
+env -i PATH="$bin:/usr/bin:/bin" HOME="$home" STANDIN_STATE="$state" CC_MAC_CHECK=1 STANDIN_PAIRED=1 \
+  bash "$repo/tools/capture-menu/capture.sh" "$tree/CC for Mac.app" "$tree/stub" "$work/menu" >"$out" 2>&1 || capture_status=$?
+check "it answers 1" [ "$capture_status" = 1 ]
+check "it says why" has "$out" "capture-menu does not run beside a board paired with CC for Mac"
+check "it asked the Keychain only whether a key is there" asks_only_whether "$state/calls.log"
+check "it printed nothing of the key" lacks "$out" "login.keychain-db"
+check "it made no keychain" lacks "$state/calls.log" "create-keychain"
 show_on_failure "$before"
 
 if [ "$failures" -gt 0 ]; then
