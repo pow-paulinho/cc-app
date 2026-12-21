@@ -6,8 +6,9 @@
 #
 #   tools/capture-menu/capture.sh "<path to CC for Mac.app>" <stub board> <directory>
 #
-# It runs only on the CI runner (GITHUB_ACTIONS=true), against the app's own menu, with no
-# window open. The board is the stub board (core/test/stub-board-main.ts) on this machine's
+# It runs only on the CI runner (GITHUB_ACTIONS=true), or from tools/mac-check.sh (CC_MAC_CHECK=1),
+# which runs it only in a Mac user with no board paired and none of the app's defaults (CC-22),
+# against the app's own menu, with no window open. The board is the stub board (core/test/stub-board-main.ts) on this machine's
 # loopback, whose commands hold its answers, answer 503 and stop taking its key. Its key is
 # the stub's own, never a real one: it goes into a keychain this script makes, which the
 # user's search list holds only while the script runs, and which it deletes at the end, with
@@ -28,8 +29,8 @@ out="${3:?usage: capture.sh <path to CC for Mac.app> <stub board> <directory>}"
 
 app="$(cd "$(dirname "$app")" && pwd)/$(basename "$app")"
 
-if [ "${GITHUB_ACTIONS:-}" != true ]; then
-  echo "capture-menu runs only on the CI runner: it puts a key in a keychain of its own and drives System Events." >&2
+if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CC_MAC_CHECK:-}" != 1 ]; then
+  echo "capture-menu runs only on the CI runner, or from tools/mac-check.sh: it puts a key in a keychain of its own and drives System Events." >&2
   exit 2
 fi
 if pgrep -x CCForMac >/dev/null || pgrep -x cc-core >/dev/null; then

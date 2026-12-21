@@ -12,6 +12,7 @@ app/.build/
 app/.swiftpm/
 app/build/
 .swiftpm/
+/build/
 /CC-for-Mac.zip
 /cores.tar
 /screens/
