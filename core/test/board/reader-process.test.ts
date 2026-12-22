@@ -3,6 +3,7 @@
 // loopback with HOME, TMPDIR and its working directory new and empty, and leaves all
 // three empty: nothing it reads is written to disk, and none of it reaches stderr. The
 // app's pages (CC-21) the same: a task, the access requests, the zones, the plans and a plan.
+// And find (CC-24), which answers from what it read and logs no query.
 
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -38,6 +39,8 @@ const MARKERS = {
   event: "MARKER-EVENT-b5c3f9",
   pr: "MARKER-PR-0a7d62",
   phase: "MARKER-PHASE-e81c4a",
+  /** What find is asked: in no title, and never in its log line. */
+  query: "MARKER-QUERY-7e3d50",
 };
 
 type Answer = { id: number; result?: any; error?: { code: string; message: string } };
@@ -161,6 +164,17 @@ test(
     expect(first.plans.rows[0].title).toBe(MARKERS.plan);
     expect((await call("board.refresh", { board: BOARD })).result.outcome).toBe("too_soon");
 
+    // Find, in what the first read holds: no request goes for it.
+    const sentBefore = stub.requests.length;
+    const found = await call("find", { query: `${MARKERS.title} 1`, limit: 5 });
+    expect(found.result.matches.map((match: any) => match.id)).toEqual(["CC-1", "CC-10", "CC-11", "CC-12"]);
+    expect(found.result).toMatchObject({ left_out: 0, paired: [BOARD], unread: [], stale: [] });
+    expect((await call("find", { query: MARKERS.query })).result).toEqual({ matches: [], left_out: 0, paired: [BOARD], unread: [], stale: [] });
+    expect((await call("find", { query: MARKERS.zone.toLowerCase() })).result.matches).toEqual([
+      { board: BOARD, kind: "zone", id: "core", title: MARKERS.zone },
+    ]);
+    expect(stub.requests.length).toBe(sentBefore);
+
     // Pages: each reads what it shows, and holds it in memory only. The first read and its
     // grants took 7 requests; the pages' 8 fit under the pages' 15.
     const pages: Record<string, string> = {};
@@ -213,6 +227,7 @@ test(
     const log = await stderr;
     expect(log.match(/^cc-core: read pow\/cc-app: 12 tasks, \d+ bytes, \d+ ms$/gm)).toHaveLength(2);
     expect(log.match(/^cc-core: page pow\/cc-app (task: ok, 4|requests: ok, 1|zones: ok, 1|plans: ok, 1|plan: ok, 1) of [14] reads, \d+ ms$/gm)).toHaveLength(5);
+    expect(log.match(/^cc-core: find: \d+ of \d+ matches, 1 of 1 boards searched, 0 stale, \d+\.\d ms$/gm)).toHaveLength(3);
     for (const marker of Object.values(MARKERS)) expect(log).not.toContain(marker);
     expect(log).not.toContain(KEY);
     for (const request of stub.requests) expect(request.method).toBe("GET");

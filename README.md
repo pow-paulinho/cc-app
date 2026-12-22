@@ -609,10 +609,28 @@ minute ([Pages](core/PROTOCOL.md#pages)). `CCStudioModel` holds the presenters, 
 words, VoiceOver label and link from a view, at a clock, a locale and a time zone, and
 are tested on Linux.
 
+## Find
+
+⌘K in the Studio, or **Find…** (⌘K) in CC's menu or in the File menu, opens the find
+panel over the Studio (CC-24). It finds, across every paired board, tasks by id or title,
+zones by name or id and plans by title or id, at most 50, each with its board while more
+than one is paired and a task with its state; an empty field lists what waits for you,
+then what is in progress. Up and Down choose, Return opens the match's page inside the
+Studio through `StudioActions.open`, and Escape or a click elsewhere closes the panel. It
+searches only what the app has already read: the core answers from what its reader holds,
+with no read of its own, no request, no history and nothing on disk, and logs how many
+matched and how long it took, never the query. A board paired but not read yet is named
+under the field: 'pow/x has not been read yet'; one whose reads fail after one worked is
+searched in that last good read, and named too: 'pow/x cannot be reached: its matches are
+from its last good read'. The order is in
+[Find](core/PROTOCOL.md#find); `FindPresenter` and `FindModel` (CCStudioModel) make every
+row and decide every key, and are tested on Linux.
+
 ## The menu
 
 The menu bar item's menu shows the same state as the Studio, from the same reader
-(CC-6): **Open CC** first, then a section for each board the Studio lists.
+(CC-6): **Open CC** first, **Find…** (see [Find](#find)), then a section for each board
+the Studio lists.
 
 - The board's row, '<tenant>/<repo> · N waiting · M working', opens the board at
   `<base>/board?board=<t>/<r>`: N is its pending access requests and its tasks In Review,

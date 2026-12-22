@@ -179,6 +179,16 @@ export const PLAN_COUNTS = [
 /** What board.refresh did. */
 export const REFRESH_OUTCOMES = ["reading", "too_soon", "paused", "not_paired", "hidden"] as const;
 
+/**
+ * What find finds (CC-24): a task, a zone or a plan; and, in the list an empty query gives,
+ * a pending access request.
+ */
+export const FIND_KINDS = ["task", "zone", "plan", "request"] as const;
+/** The most matches one find answers, over every board, and how many it answers unless asked for fewer. */
+export const FIND_ROWS = 50;
+/** The longest query find takes, in UTF-16 code units. */
+export const FIND_QUERY_MAX = 200;
+
 export const ERROR_CODES = [
   "malformed",
   "unknown_method",
@@ -573,6 +583,7 @@ export const params = {
   "pair.wait": object({ pairing: pairingId }),
   "pair.cancel": object({ pairing: pairingId }),
   "pair.revoke": object({ base: baseUrl, key: machineKey }),
+  find: object({ query: str({ max: FIND_QUERY_MAX }), limit: int({ min: 1, max: FIND_ROWS }) }, ["limit"]),
 } satisfies Record<string, Schema>;
 
 export type Method = keyof typeof params;
@@ -635,6 +646,26 @@ export const results = {
     object({ status: literal("revoked"), tenant: boardName, repo: boardName }, ["tenant", "repo"]),
     object({ status: str({ values: ["not_held", "failed"] }), message }),
   ),
+  find: object({
+    matches: array(
+      object(
+        {
+          board: boardId,
+          kind: str({ values: FIND_KINDS }),
+          id: viewText(VIEW_TEXT.id),
+          title: viewText(VIEW_TEXT.title),
+          state: pageText(PAGE_TEXT.name),
+          task_id: viewText(VIEW_TEXT.id),
+        },
+        ["state", "task_id"],
+      ),
+      FIND_ROWS,
+    ),
+    left_out: count,
+    paired: array(boardId, MAX_BOARDS),
+    unread: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
+    stale: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
+  }),
 } satisfies Record<Method, Schema>;
 
 /**

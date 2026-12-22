@@ -18,6 +18,32 @@ import os
         TestApplication.running = nil
     }
 
+    /// Find…, Command-K, after Close in the File menu once the app has set it, once only, its
+    /// target the app's (CC-24).
+    @Test func findIsKeptInTheFileMenuOnceTheAppSetsIt() throws {
+        let application = NSApplication.shared
+        let saved = (menu: application.mainMenu, find: CCMainMenu.find)
+        defer {
+            application.mainMenu = saved.menu
+            CCMainMenu.find = saved.find
+        }
+        application.mainMenu = NSMenu()
+        CCMainMenu.find = nil
+        CCMainMenu.keepFileMenu(in: application)
+        #expect(CCMainMenu.hasClose(application.mainMenu) && !CCMainMenu.hasFind(application.mainMenu))
+
+        let command = CCMenuCommand {}
+        CCMainMenu.find = command
+        CCMainMenu.keepFileMenu(in: application)
+        CCMainMenu.keepFileMenu(in: application)
+        let file = application.mainMenu?.items.first { $0.submenu?.title == "File" }?.submenu
+        let items = file?.items ?? []
+        #expect(items.map(\.title) == ["Close", "Find…"], "\(CCMainMenu.describe(application.mainMenu))")
+        let find = try #require(items.last)
+        #expect(CCMainMenu.hasFind(application.mainMenu))
+        #expect(find.target === command && find.action == #selector(CCMenuCommand.run(_:)))
+    }
+
     @Test func aWindowMakesTheAppRegularUntilTheLastOneCloses() async throws {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)

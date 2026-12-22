@@ -39,6 +39,7 @@ final class AppMenu: ObservableObject {
     func perform(_ action: MenuAction) {
         switch action {
         case .openStudio: studio.show()
+        case .find: studio.find()
         case .open(let place): studio.open(place)
         case .showPairing: pairing.showPairing()
         case .unpair(let board): pairing.showUnpair(board)
@@ -65,6 +66,10 @@ struct CoreMenu: View {
         let screen = menu.screen
         let copy = onboarding.model.copy
         row(screen.openStudio)
+        // Find…: the find panel over the Studio, the app brought forward first (CC-24). ⌘K
+        // works while the menu is open; it is no shortcut outside the app.
+        row(screen.find)
+            .keyboardShortcut("k")
         Divider()
         if let empty = screen.empty {
             Text(empty)

@@ -8,6 +8,7 @@
 // request states has passed; the core never sends anything unasked.
 
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
+import { find } from "../board/find.ts";
 import { Pages, type PlaceParam, validPlace } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
@@ -18,6 +19,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   ENVELOPE_FIELDS,
   type ErrorCode,
+  FIND_ROWS,
   MAX_TIMEOUT_MS,
   type Method,
   MIN_TIMEOUT_MS,
@@ -85,6 +87,7 @@ export class Core {
       "pair.wait": (params, signal) => this.waitForPairing(params, signal),
       "pair.cancel": (params, signal) => this.cancelPairing(params, signal),
       "pair.revoke": (params, signal) => this.revokeKey(params, signal),
+      find: (params) => this.find(params),
     };
   }
 
@@ -288,6 +291,27 @@ export class Core {
   private closePage(params: Record<string, unknown>) {
     const id = params.page as string;
     return { page: id, closed: this.pages.close(id) };
+  }
+
+  /**
+   * Finds tasks, zones and plans in what the reader holds of every board the core holds a
+   * key for (CC-24): it reads nothing, writes nothing, and keeps neither the query nor what
+   * it found. Its log line has how many it found and the time it took, never the query.
+   */
+  private find(params: Record<string, unknown>) {
+    const started = this.runtime.monotonic();
+    const boards = this.registry.ids().map((board) => ({
+      board,
+      status: this.registry.state(board)?.status ?? "unchecked",
+      ...this.reader.held(board),
+    }));
+    const result = find(boards, params.query as string, (params.limit as number | undefined) ?? FIND_ROWS);
+    const ms = this.runtime.monotonic() - started;
+    const found = result.matches.length + result.left_out;
+    this.runtime.log(
+      `find: ${result.matches.length} of ${found} matches, ${boards.length - result.unread.length} of ${boards.length} boards searched, ${result.stale.length} stale, ${ms.toFixed(1)} ms`,
+    );
+    return result;
   }
 
   private async startPairing(params: Record<string, unknown>, signal: AbortSignal) {

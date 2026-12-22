@@ -11,12 +11,14 @@ import CCStudioModel
 /// reads the boards.
 ///
 /// ``show()`` is every way in: Open CC, a reopen from Finder or the Dock, a launch with a
-/// board paired, and the end of the onboarding.
+/// board paired, and the end of the onboarding. ``find()`` opens the find panel over it:
+/// ⌘K in the window, Find… in the main menu and in CC's menu (CC-24).
 @MainActor
 final class AppStudio {
     let model: StudioModel
     private let link: StudioLink
     private let window: CCStudioWindow
+    private let findPanel: CCFindPanel
 
     /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`, whose
     /// This Mac card's Notifications… calls `showNotifications`, and whose appearance is the
@@ -55,6 +57,13 @@ final class AppStudio {
             model?.open(place)
             window?.show()
         }
+        // ⌘K: the find panel, its model asking the core's find, which answers from what the
+        // core already read. Return opens a place through the Studio's own action, above.
+        let holder = FindPanelHolder()
+        let find = FindLink.model(asking: core.supervisor, studio: model, close: { holder.panel?.hide() })
+        let findPanel = CCFindPanel(model: find, over: { [weak window] in window?.window })
+        holder.panel = findPanel
+        self.findPanel = findPanel
 
         // The boards with a key in use: those the core is handed, and reads.
         model.paired(core.boardsInUse)
@@ -65,6 +74,19 @@ final class AppStudio {
         // CC's menu shows every board whenever the app runs: the poll follows from launch,
         // and the core keeps each board current from its events feed while no window is open.
         if let reader = link.reader { Task { await reader.follow(true) } }
+        // ⌘K in the window, and Find… with ⌘K in the main menu while any window is open.
+        window.onFind = { [weak self] in self?.find() }
+        CCMainMenu.find = CCMenuCommand { [weak self] in self?.find() }
+    }
+
+    /// Opens the find panel over the Studio, or over the screen the pointer is on while the
+    /// Studio is closed: the app comes forward first, so the panel takes the keyboard, as
+    /// Find… in CC's menu needs. Unsure until it is seen on a Mac: should the panel ever open
+    /// without the keyboard after Find… in CC's menu, give it the nonactivatingPanel style,
+    /// which takes keys without the app being active.
+    func find() {
+        CCWindowController.bringForward(NSApplication.shared)
+        findPanel.show()
     }
 
     /// Opens a place through the Studio's own action, as its rows do: the menu's rows come
@@ -83,4 +105,10 @@ final class AppStudio {
 @MainActor
 private final class InAppPlaces {
     var show: ((Place) -> Void)?
+}
+
+/// The find panel, for its model's close: set once the panel exists, which needs the model.
+@MainActor
+private final class FindPanelHolder {
+    weak var panel: CCFindPanel?
 }

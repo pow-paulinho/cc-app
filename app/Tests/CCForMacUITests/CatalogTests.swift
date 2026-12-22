@@ -37,6 +37,15 @@ import Testing
         #expect(entry.screen.title == "Notifications")
     }
 
+    @Test func theFindPanelIsDrawnWithMatchesNoneAndABoardNotReadYet() throws {
+        let entry = try #require(CCCatalog.entry(CCFindPage.screen.id))
+        #expect(entry.states.map(\.name) == FindFixtures.all.map(\.name))
+        #expect(["matches", "no-matches", "not-read-yet"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCFindPage.size)
+        #expect(entry.screen.title == "Find")
+    }
+
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
         let ids = CCCatalog.entries.map(\.screen.id)
         #expect(Set(ids).count == ids.count)
@@ -58,10 +67,10 @@ import Testing
     @Test func everyStateIsDrawnInBothThemesAtBothSizes() {
         let pictures = CCCatalog.pictures
         // A window a person can resize is drawn at its minimum size and at 1440x960; the one
-        // that keeps one size, the onboarding's, at that size only.
+        // that keeps one size, the onboarding's or the find panel's, at that size only.
         let resizable = CCCatalog.entries.filter(\.screen.isResizable).reduce(0) { $0 + $1.states.count }
         let fixed = CCCatalog.entries.filter { !$0.screen.isResizable }.reduce(0) { $0 + $1.states.count }
-        #expect(CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == ["onboarding"])
+        #expect(CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == ["onboarding", "find"])
         #expect(pictures.count == resizable * 2 * 2 + fixed * 2)
         for entry in CCCatalog.entries {
             let sizes = CCCatalog.sizes(of: entry.screen).map(\.name)

@@ -88,6 +88,12 @@ import Testing
             await Task.yield()
         }
 
+        // Find (CC-24): every state the catalog draws, and the menu's Find… row.
+        for fixture in FindFixtures.all {
+            found.walk(FindFixtures.screen(fixture), from: "find, \(fixture.name)")
+            await Task.yield()
+        }
+
         // Pairing: every phase the catalog draws.
         for state in PairingFixtures.all {
             let screen = PairingPresenter.screen(
@@ -98,8 +104,12 @@ import Testing
         }
 
         // Each presenter yielded places: a presenter the test did not reach would yield none.
-        for source in ["Studio", "page", "menu", "pairing"] {
+        for source in ["Studio", "page", "menu", "find", "pairing"] {
             #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
+        }
+        // Find opens pages in the app, and never the console: nothing in its panel writes.
+        for (source, place) in found.places where source.hasPrefix("find") {
+            #expect(place.isInApp, "\(source): \(place)")
         }
         #expect(found.places.count > 100, "only \(found.places.count) places")
         // Nothing but a place leads anywhere: no URL, and no address written out as text.
