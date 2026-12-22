@@ -225,7 +225,7 @@ describe("what an answer holds", () => {
     const five = find(boards, "task", 5);
     expect(five.matches.map((match) => match.id)).toEqual(["CC-1", "CC-2", "CC-3", "CC-4", "CC-5"]);
     expect(five.left_out).toBe(85);
-    expect(find(boards, "nothing like it")).toEqual({ matches: [], left_out: 0, paired: ["pow/a", "pow/b", "pow/c"], unread: [] });
+    expect(find(boards, "nothing like it")).toEqual({ matches: [], left_out: 0, paired: ["pow/a", "pow/b", "pow/c"], unread: [], stale: [] });
   });
 
   test("a board not read yet, one whose reads all failed, and one whose key stopped working are named and not searched", () => {
@@ -247,6 +247,53 @@ describe("what an answer holds", () => {
     ]);
     expect(answer.paired).toEqual(["pow/a", "pow/b", "pow/c", "pow/d", "pow/e"]);
     expect(find(boards, "").unread).toEqual(answer.unread);
+    expect(answer.stale).toEqual([{ board: "pow/e", status: "unreachable" }]);
+  });
+
+  test("a board whose reads fail after one worked is searched in that read, and named as stale, whatever the failure", () => {
+    const tasks = [task("CC-1", "The reader", "In Review", 1)];
+    const failures = ["unreachable", "paused", "wrong_board", "too_old", "outside_perimeter", "rejected"] as const;
+    const boards: FindBoard[] = [
+      board("pow/a", { tasks }),
+      // Never read: unread, whatever its status, and so not stale.
+      { board: "pow/b", status: "rejected" },
+      ...failures.map((status, i) => board(`pow/f${i}`, { status, tasks })),
+      // Not known to fail: a board the core has not checked since it started, or reads now.
+      board("pow/u", { status: "unchecked", tasks }),
+    ];
+    const stale = failures.map((status, i) => ({ board: `pow/f${i}`, status }));
+    for (const query of ["reader", "cc-1", "", "nothing like it"]) {
+      const answer = find(boards, query);
+      expect(answer.stale).toEqual(stale);
+      expect(answer.unread).toEqual([{ board: "pow/b", status: "rejected" }]);
+      expect(problems(MESSAGE_TYPES["find.result"]!, { id: 1, result: answer })).toEqual([]);
+    }
+    expect(named(boards, "reader")).toEqual([
+      "pow/a task CC-1",
+      ...failures.map((_, i) => `pow/f${i} task CC-1`),
+      "pow/u task CC-1",
+    ]);
+  });
+
+  test("a task, zone, plan or request whose id the reader holds empty is never answered, nor counted", () => {
+    const boards = [
+      board("pow/a", {
+        tasks: [task("", "The reader", "In Review", 1), task("CC-1", "The reader", "In Review", 2), task("", "The reader", "In Progress", 3)],
+        zones: [zone("", "The reader zone"), zone("reader", "Reading")],
+        plans: [plan("", "The reader plan"), plan("P-1", "Reader plan")],
+        requests: [request("", "CC-1", 1), request("REQ-1", "CC-1", 2), request("", "CC-1", 3)],
+      }),
+    ];
+    // The zone by its id, the plan by its first word, the task by a word of its title.
+    expect(named(boards, "reader")).toEqual(["pow/a zone reader", "pow/a plan P-1", "pow/a task CC-1"]);
+    expect(find(boards, "reader").left_out).toBe(0);
+    expect(named(boards, "")).toEqual(["pow/a task CC-1", "pow/a request REQ-1"]);
+    expect(find(boards, "").left_out).toBe(0);
+    for (const query of ["", "reader", "the", "e"]) {
+      const ids = find(boards, query).matches.map((match) => `${match.kind} ${match.id}`);
+      expect(ids.every((id) => !id.endsWith(" "))).toBe(true);
+      expect(new Set(ids).size).toBe(ids.length);
+    }
   });
 
   test("every answer fits the protocol's schema, text at its longest included", () => {
@@ -319,7 +366,13 @@ describe("find through the core", () => {
 
     // Not read yet: the board is named, and nothing is found on it.
     const before = await t.call("find", { query: "quokka" });
-    expect(before.result).toEqual({ matches: [], left_out: 0, paired: [BOARD], unread: [{ board: BOARD, status: "unchecked" }] });
+    expect(before.result).toEqual({
+      matches: [],
+      left_out: 0,
+      paired: [BOARD],
+      unread: [{ board: BOARD, status: "unchecked" }],
+      stale: [],
+    });
 
     await t.call("reader.visible", { visible: true });
     await t.clock.advance(0);
@@ -338,6 +391,7 @@ describe("find through the core", () => {
       left_out: 0,
       paired: [BOARD],
       unread: [],
+      stale: [],
     });
     const waiting = await t.call("find", { query: "", limit: 2 });
     expect(waiting.result.matches.map((match: { id: string }) => match.id)).toEqual(["CC-2", "REQ-1"]);
@@ -349,8 +403,8 @@ describe("find through the core", () => {
 
     const lines = t.logged.filter((line) => line.startsWith("find:"));
     expect(lines).toHaveLength(8);
-    expect(lines[1]).toMatch(/^find: 4 of 4 matches, 1 of 1 boards searched, \d+\.\d ms$/);
-    expect(lines[0]).toMatch(/^find: 0 of 0 matches, 0 of 1 boards searched, \d+\.\d ms$/);
+    expect(lines[1]).toMatch(/^find: 4 of 4 matches, 1 of 1 boards searched, 0 stale, \d+\.\d ms$/);
+    expect(lines[0]).toMatch(/^find: 0 of 0 matches, 0 of 1 boards searched, 0 stale, \d+\.\d ms$/);
     expect(t.logged.some((line) => /quokka/i.test(line))).toBe(false);
 
     // The next read's titles are what find searches: a title changed on the board is found
@@ -365,6 +419,32 @@ describe("find through the core", () => {
       { board: BOARD, kind: "task", id: "CC-3", title: "Wombat notes", state: "Done" },
     ]);
     expect((await t.call("find", { query: "other" })).result.matches).toEqual([]);
+  });
+
+  test("a board that cannot be reached after a good read is searched in that read, and named as stale", async () => {
+    const t = setup();
+    t.stub.facts(BOARD).tasks.push(stubTask(BOARD, { id: "CC-1", title: "The quokka reader", state: "In Progress" }));
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const good = await t.call("find", { query: "quokka" });
+    expect(good.result).toMatchObject({ unread: [], stale: [] });
+    expect(good.result.matches.map((match: { id: string }) => match.id)).toEqual(["CC-1"]);
+
+    // The next full read, a minute on, gets no answer: the read and its two retries.
+    for (let i = 0; i < 3; i++) t.stub.next(`/v1/${BOARD}/tasks`, { status: 503, body: { error: "down" } });
+    await t.clock.advance(60_000);
+    await t.clock.advance(2_000);
+    const stale = await t.call("find", { query: "quokka" });
+    expect(problems(MESSAGE_TYPES["find.result"]!, stale)).toEqual([]);
+    expect(stale.result).toEqual({
+      matches: [{ board: BOARD, kind: "task", id: "CC-1", title: "The quokka reader", state: "In Progress" }],
+      left_out: 0,
+      paired: [BOARD],
+      unread: [],
+      stale: [{ board: BOARD, status: "unreachable" }],
+    });
+    expect(t.logged.at(-1)).toMatch(/^find: 1 of 1 matches, 1 of 1 boards searched, 1 stale, \d+\.\d ms$/);
   });
 
   test("a query longer than 200 characters, or a limit outside 1 to 50, is refused before anything is searched", async () => {

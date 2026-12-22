@@ -4,8 +4,9 @@ import Foundation
 
 /// ⌘K's panel in each state the catalog draws (CC-24), with the fixture data a reviewer needs
 /// to see each: matches of every kind on two boards, what waits for an empty query, a query
-/// that finds nothing, a board not read yet, a long title, and the core stopped. Foundation
-/// only: the catalog draws them, and the link test walks them on Linux.
+/// that finds nothing, a board not read yet, a board searched in its last good read, a long
+/// title, and the core stopped. Foundation only: the catalog draws them, and the link test
+/// walks them on Linux.
 public enum FindFixtures {
     /// One state: its name, what the panel holds, and the core's state.
     public struct State: Sendable {
@@ -52,7 +53,15 @@ public enum FindFixtures {
             Find.Match(board: ccApp, kind: .zone, id: "core", title: "The core"),
             task(ccApp, "CC-2", "The core: the app's only link to CC", "Done"),
         ],
-        paired: [ccApp, website], unread: [Find.Unread(board: website, status: .unchecked)])
+        paired: [ccApp, website], unread: [Find.Board(board: website, status: .unchecked)])
+
+    /// 'reader' with pow/commitcycle unreachable since its last good read: searched in that read.
+    public static let stale = Find.Answer(
+        matches: [
+            task(commitcycle, "CC-1513", "Reader routes for the Mac: what the core reads, in one call", "In Progress"),
+            task(ccApp, "CC-13", "The board reader: the core reads each paired board while a window shows it", "Done"),
+        ],
+        paired: [ccApp, commitcycle], stale: [Find.Board(board: commitcycle, status: .unreachable)])
 
     /// A title as long as the core sends, and an id as long.
     public static let long = Find.Answer(
@@ -74,6 +83,7 @@ public enum FindFixtures {
             core: running),
         State(
             name: "not-read-yet", state: FindState(query: "core", answer: notReadYet, answeredQuery: "core"), core: running),
+        State(name: "stale-board", state: FindState(query: "reader", answer: stale, answeredQuery: "reader"), core: running),
         State(
             name: "long-title", state: FindState(query: "companion", answer: long, answeredQuery: "companion"), core: running),
         State(name: "core-stopped", state: FindState(query: "reader"), core: .stopped),

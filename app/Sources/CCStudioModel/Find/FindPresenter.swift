@@ -24,6 +24,9 @@ public struct FindScreen: Equatable, Sendable {
     public let empty: String?
     /// One line per board the core could not search: 'pow/x has not been read yet'.
     public let unread: [String]
+    /// One line per board searched in its last good read, as its reads since failed: 'pow/x
+    /// cannot be reached: its matches are from its last good read'.
+    public let stale: [String]
     /// One line while the core cannot be asked, or did not answer: the panel then asks nothing
     /// until it can. Nil while the core answers.
     public let notice: String?
@@ -128,6 +131,7 @@ public enum FindPresenter {
             more: answer.flatMap { $0.leftOut > 0 ? "and \(StudioPresenter.number($0.leftOut, context)) more" : nil },
             empty: answer.flatMap { empty($0, emptyQuery: isEmptyQuery, rows: rows) },
             unread: answer?.unread.map(unreadLine) ?? [],
+            stale: answer?.stale.map(staleLine) ?? [],
             notice: notice(core, failed: state.failed),
             summary: answer.map { summary($0, context: context) })
     }
@@ -188,7 +192,7 @@ public enum FindPresenter {
 
     /// Why a board was not searched: it has not been read yet, and why when a read failed;
     /// or its key stopped working.
-    public static func unreadLine(_ unread: Find.Unread) -> String {
+    public static func unreadLine(_ unread: Find.Board) -> String {
         let board = unread.board
         switch unread.status {
         case .unchecked, .ok, .updating: return "\(board) has not been read yet"
@@ -200,6 +204,26 @@ public enum FindPresenter {
         case .outsidePerimeter: return "\(board) has not been read yet: something stands between this Mac and the board"
         case .rejected: return "\(board) has not been read yet: it refused this Mac's read"
         }
+    }
+
+    /// The line of a board the core searched in its last good read, as its reads since
+    /// failed: why, in the words of the Studio's line for the board, and that its matches are
+    /// from that read.
+    public static func staleLine(_ stale: Find.Board) -> String {
+        let board = stale.board
+        let why =
+            switch stale.status {
+            case .unreachable: "\(board) cannot be reached"
+            case .paused: "\(board) asked this Mac to slow down"
+            case .wrongBoard: "\(board) is not a board at this address"
+            case .tooOld: "\(board) needs a newer CC"
+            case .outsidePerimeter: "Something stands between this Mac and \(board)"
+            case .rejected: "\(board) refused this Mac's read"
+            // The core names only a board whose last read failed; for any other, the line still
+            // says its matches are older.
+            case .unchecked, .ok, .updating, .notPaired: "\(board) is not current"
+            }
+        return "\(why): its matches are from its last good read"
     }
 
     /// Why an answer holds no row, unless every board is one it could not search, whose lines

@@ -309,7 +309,7 @@ export class Core {
     const ms = this.runtime.monotonic() - started;
     const found = result.matches.length + result.left_out;
     this.runtime.log(
-      `find: ${result.matches.length} of ${found} matches, ${boards.length - result.unread.length} of ${boards.length} boards searched, ${ms.toFixed(1)} ms`,
+      `find: ${result.matches.length} of ${found} matches, ${boards.length - result.unread.length} of ${boards.length} boards searched, ${result.stale.length} stale, ${ms.toFixed(1)} ms`,
     );
     return result;
   }

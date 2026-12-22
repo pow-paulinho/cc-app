@@ -114,7 +114,7 @@ The message is plain English, fit to show a person.
 | `pair.revoke.request` | app → core | **yes** | Revoke a machine `key` at `base` (`DELETE /v1/pair`). |
 | `pair.revoke.result` | core → app | no | `revoked`, with the board's `tenant` and `repo`; or `not_held` (a 401) or `failed`, with the `message`. |
 | `find.request` | app → core | no | Find tasks, zones and plans on every board the core holds a key for, in what the reader holds: `query`, and `limit`, 1 to 50, when given. |
-| `find.result` | core → app | no | The `matches`, best first, at most 50, how many it `left_out`, every board the core holds a key for, `paired`, and those it could not search, `unread`, each with its `status`. |
+| `find.result` | core → app | no | The `matches`, best first, at most 50, how many it `left_out`, every board the core holds a key for, `paired`, those it could not search, `unread`, and those it searched in a read its later reads failed to replace, `stale`, each with its `status`. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -522,17 +522,20 @@ writes nothing, and keeps neither the query nor what it found: it is one pass ov
 The first find after a read lowers that read's titles, and keeps them lowered for as long
 as the reader holds that read; over 2,000 tasks on each of 20 boards it answers in about
 20 ms then, and in a few milliseconds after that (`test/board/find.test.ts`). Its log line
-says how many it found, of how many boards, and the milliseconds, never the query
-(`find: 12 of 30 matches, 3 of 3 boards searched, 0.4 ms`).
+says how many it found, of how many boards, how many of those it searched were stale, and
+the milliseconds, never the query (`find: 12 of 30 matches, 3 of 3 boards searched, 1 stale,
+0.4 ms`).
 
-- **`find`** `{query, limit?}` answers `{matches, left_out, paired, unread}`. `query` is
+- **`find`** `{query, limit?}` answers `{matches, left_out, paired, unread, stale}`. `query` is
   up to 200 characters; `limit`, from 1 to 50, how many matches to answer, 50 when left out.
   `matches` holds at most that many, over every board, and `left_out` how many more there
   were. `paired` names every board the core holds a key for, by name, at most 20.
 - **A match** is `{board, kind, id, title, state?, task_id?}`: `kind` is `task`, `zone`,
   `plan` or `request`; a task has its `state`, and a request the `task_id` of the task that
   asks, with that task's `title` when the reader holds it, else an empty one. Text is cut
-  as in a view: ids 40, titles and a zone's name 120 and 60, a state 100.
+  as in a view: ids 40, titles and a zone's name 120 and 60, a state 100. A task, zone,
+  plan or request whose id the reader holds empty, as a view holds an id it could not read,
+  is never answered nor counted: the id is what tells two matches apart.
 - **What it matches**, case and diacritics aside ("cafe" finds "Café"), the query trimmed
   and its spaces one space: a task by its id, or by its number for a query of digits only
   (`24` finds CC-24 on each board, and not CC-124), or by its title; a zone by its id or
@@ -549,9 +552,12 @@ says how many it found, of how many boards, and the milliseconds, never the quer
   `boards.status` gives it: one the reader has read no tasks of yet (`unchecked` before its
   first read, or the status that stopped every read so far), and one whose key no longer
   works (`not_paired`), whose earlier reads find does not search, as the app shows none of
-  them. A board whose reads fail after one worked is searched in that last good read.
-  Zones and plans are read only while a window shows boards: until one has, find holds
-  none of them, and finds tasks alone.
+  them. Zones and plans are read only while a window shows boards: until one has, find
+  holds none of them, and finds tasks alone.
+- **`stale`** names, by board, each board whose reads fail after one worked, with the
+  status of its last read: `unreachable`, `paused`, `wrong_board`, `too_old`,
+  `outside_perimeter` or `rejected`. Find searches it in that last good read, and the app
+  says its matches are from that read.
 
 ## Pairing
 

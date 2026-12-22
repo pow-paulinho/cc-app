@@ -664,6 +664,7 @@ export const results = {
     left_out: count,
     paired: array(boardId, MAX_BOARDS),
     unread: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
+    stale: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
   }),
 } satisfies Record<Method, Schema>;
 

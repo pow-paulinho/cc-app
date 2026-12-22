@@ -17,8 +17,10 @@ import Testing
         Find.Match(board: board, kind: .task, id: id, title: title, state: state)
     }
 
-    func answer(_ matches: [Find.Match], leftOut: Int = 0, paired: [String]? = nil, unread: [Find.Unread] = []) -> Find.Answer {
-        Find.Answer(matches: matches, leftOut: leftOut, paired: paired ?? ["pow/cc-app"], unread: unread)
+    func answer(
+        _ matches: [Find.Match], leftOut: Int = 0, paired: [String]? = nil, unread: [Find.Board] = [], stale: [Find.Board] = []
+    ) -> Find.Answer {
+        Find.Answer(matches: matches, leftOut: leftOut, paired: paired ?? ["pow/cc-app"], unread: unread, stale: stale)
     }
 
     // MARK: - The presenter
@@ -56,7 +58,7 @@ import Testing
 
     @Test func aBoardNotReadYetIsNamedAndNotCalledEmpty() {
         let unread = answer(
-            [], paired: [app, "pow/website"], unread: [Find.Unread(board: "pow/website", status: .unchecked)])
+            [], paired: [app, "pow/website"], unread: [Find.Board(board: "pow/website", status: .unchecked)])
         let screen = FindPresenter.screen(FindState(query: "core", answer: unread, answeredQuery: "core"), core: .running(version: "1"), context: context)
         #expect(screen.unread == ["pow/website has not been read yet"])
         // pow/cc-app was searched, and holds nothing that matches: said of it alone.
@@ -64,16 +66,50 @@ import Testing
 
         // Every board unread: no 'No matches' at all, only why.
         let none = answer(
-            [], paired: ["pow/website"], unread: [Find.Unread(board: "pow/website", status: .unreachable)])
+            [], paired: ["pow/website"], unread: [Find.Board(board: "pow/website", status: .unreachable)])
         let unreadOnly = FindPresenter.screen(FindState(query: "core", answer: none, answeredQuery: "core"), core: .running(version: "1"), context: context)
         #expect(unreadOnly.empty == nil)
         #expect(unreadOnly.unread == ["pow/website has not been read yet: it cannot be reached"])
 
-        #expect(FindPresenter.unreadLine(Find.Unread(board: "pow/x", status: .unchecked)) == "pow/x has not been read yet")
-        #expect(FindPresenter.unreadLine(Find.Unread(board: "pow/x", status: .notPaired)) == "pow/x is not paired any more: pair it again to search it")
+        #expect(FindPresenter.unreadLine(Find.Board(board: "pow/x", status: .unchecked)) == "pow/x has not been read yet")
+        #expect(FindPresenter.unreadLine(Find.Board(board: "pow/x", status: .notPaired)) == "pow/x is not paired any more: pair it again to search it")
         for status in BoardView.Status.allCases {
-            #expect(FindPresenter.unreadLine(Find.Unread(board: "pow/x", status: status)).hasPrefix("pow/x "))
+            #expect(FindPresenter.unreadLine(Find.Board(board: "pow/x", status: status)).hasPrefix("pow/x "))
         }
+    }
+
+    @Test func aBoardWhoseReadsFailNowIsSearchedAndSaysItsMatchesAreFromItsLastGoodRead() {
+        let commitcycle = "pow/commitcycle"
+        let stale = answer(
+            [task("CC-24", on: app), task("CC-1513", on: commitcycle)], paired: [app, commitcycle],
+            stale: [Find.Board(board: commitcycle, status: .unreachable)])
+        let screen = FindPresenter.screen(FindState(query: "a", answer: stale, answeredQuery: "a"), core: .running(version: "1"), context: context)
+        #expect(screen.stale == ["pow/commitcycle cannot be reached: its matches are from its last good read"])
+        #expect(screen.unread.isEmpty)
+        // Its matches are rows as any others: what it held at its last good read.
+        #expect(screen.rows.map(\.code) == ["CC-24", "CC-1513"])
+        #expect(screen.empty == nil)
+
+        let lines: [(BoardView.Status, String)] = [
+            (.unreachable, "pow/x cannot be reached"),
+            (.paused, "pow/x asked this Mac to slow down"),
+            (.wrongBoard, "pow/x is not a board at this address"),
+            (.tooOld, "pow/x needs a newer CC"),
+            (.outsidePerimeter, "Something stands between this Mac and pow/x"),
+            (.rejected, "pow/x refused this Mac's read"),
+        ]
+        for (status, why) in lines {
+            #expect(FindPresenter.staleLine(Find.Board(board: "pow/x", status: status)) == "\(why): its matches are from its last good read")
+        }
+        for status in BoardView.Status.allCases {
+            #expect(FindPresenter.staleLine(Find.Board(board: "pow/x", status: status)).hasSuffix(": its matches are from its last good read"))
+        }
+        // Found nothing on it, or anywhere: still said, under 'No matches'.
+        let none = FindPresenter.screen(
+            FindState(query: "quokka", answer: answer([], paired: [commitcycle], stale: [Find.Board(board: commitcycle, status: .paused)]), answeredQuery: "quokka"),
+            core: .running(version: "1"), context: context)
+        #expect(none.empty == "No matches on pow/commitcycle")
+        #expect(none.stale == ["pow/commitcycle asked this Mac to slow down: its matches are from its last good read"])
     }
 
     @Test func theLinesForNothingFoundLeftOutAndAnEmptyQuery() {
@@ -116,12 +152,17 @@ import Testing
     }
 
     @Test func everyFixtureDrawsAndEachKindOfPlaceIsInTheApp() {
-        #expect(FindFixtures.all.map(\.name) == ["matches", "waiting", "no-matches", "not-read-yet", "long-title", "core-stopped"])
+        #expect(FindFixtures.all.map(\.name) == [
+            "matches", "waiting", "no-matches", "not-read-yet", "stale-board", "long-title", "core-stopped",
+        ])
         for fixture in FindFixtures.all {
             let screen = FindFixtures.screen(fixture)
             #expect(screen.rows.allSatisfy { $0.place.isInApp }, "\(fixture.name)")
         }
         #expect(FindFixtures.screen(FindFixtures.state(named: "not-read-yet")!).unread == ["pow/website has not been read yet"])
+        #expect(FindFixtures.screen(FindFixtures.state(named: "stale-board")!).stale == [
+            "pow/commitcycle cannot be reached: its matches are from its last good read"
+        ])
         #expect(FindFixtures.screen(FindFixtures.state(named: "no-matches")!).empty == "No matches on 2 boards")
         #expect(FindFixtures.screen(FindFixtures.state(named: "matches")!).more == "and 12 more")
     }
@@ -387,7 +428,7 @@ import Testing
         // The Studio changed twice while 'core' was asked: one more find, once it answered.
         rig.model.studioChanged()
         rig.model.studioChanged()
-        let website = Find.Unread(board: "pow/website", status: .unchecked)
+        let website = Find.Board(board: "pow/website", status: .unchecked)
         try await rig.answer(answer([], paired: [app, "pow/website"], unread: [website]))
         #expect(rig.model.screen.unread == ["pow/website has not been read yet"])
         try await rig.until { rig.core.asked == ["", "core", "core"] }

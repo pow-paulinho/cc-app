@@ -43,9 +43,10 @@ public enum Find: Sendable {
         }
     }
 
-    /// A board the core could not search: it has read nothing of it yet, or its key stopped
-    /// working. The status is the board's, as `boards.status` gives it.
-    public struct Unread: Codable, Sendable, Equatable, Hashable {
+    /// A board and its status, as `boards.status` gives it: in ``Answer/unread``, one the
+    /// core could not search, as it has read nothing of it yet or its key stopped working; in
+    /// ``Answer/stale``, one it searched in its last good read, as its reads since failed.
+    public struct Board: Codable, Sendable, Equatable, Hashable {
         public var board: String
         public var status: BoardView.Status
 
@@ -56,23 +57,28 @@ public enum Find: Sendable {
     }
 
     /// The core's answer: the matches, best first, at most 50; how many it left out; every
-    /// board it holds a key for, by name; and the boards it could not search.
+    /// board it holds a key for, by name; the boards it could not search; and those it searched
+    /// in a read its later reads failed to replace.
     public struct Answer: Codable, Sendable, Equatable {
         public var matches: [Match]
         public var leftOut: Int
         /// `tenant/repo`, every board the core holds a key for, by name: at most 20.
         public var paired: [String]
-        public var unread: [Unread]
+        /// The boards the core could not search.
+        public var unread: [Board]
+        /// The boards whose reads fail after one worked: their matches are from that read.
+        public var stale: [Board]
 
-        public init(matches: [Match], leftOut: Int = 0, paired: [String], unread: [Unread] = []) {
+        public init(matches: [Match], leftOut: Int = 0, paired: [String], unread: [Board] = [], stale: [Board] = []) {
             self.matches = matches
             self.leftOut = leftOut
             self.paired = paired
             self.unread = unread
+            self.stale = stale
         }
 
         enum CodingKeys: String, CodingKey {
-            case matches, paired, unread
+            case matches, paired, unread, stale
             case leftOut = "left_out"
         }
     }

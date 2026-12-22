@@ -168,8 +168,8 @@ test(
     const sentBefore = stub.requests.length;
     const found = await call("find", { query: `${MARKERS.title} 1`, limit: 5 });
     expect(found.result.matches.map((match: any) => match.id)).toEqual(["CC-1", "CC-10", "CC-11", "CC-12"]);
-    expect(found.result).toMatchObject({ left_out: 0, paired: [BOARD], unread: [] });
-    expect((await call("find", { query: MARKERS.query })).result).toEqual({ matches: [], left_out: 0, paired: [BOARD], unread: [] });
+    expect(found.result).toMatchObject({ left_out: 0, paired: [BOARD], unread: [], stale: [] });
+    expect((await call("find", { query: MARKERS.query })).result).toEqual({ matches: [], left_out: 0, paired: [BOARD], unread: [], stale: [] });
     expect((await call("find", { query: MARKERS.zone.toLowerCase() })).result.matches).toEqual([
       { board: BOARD, kind: "zone", id: "core", title: MARKERS.zone },
     ]);
@@ -227,7 +227,7 @@ test(
     const log = await stderr;
     expect(log.match(/^cc-core: read pow\/cc-app: 12 tasks, \d+ bytes, \d+ ms$/gm)).toHaveLength(2);
     expect(log.match(/^cc-core: page pow\/cc-app (task: ok, 4|requests: ok, 1|zones: ok, 1|plans: ok, 1|plan: ok, 1) of [14] reads, \d+ ms$/gm)).toHaveLength(5);
-    expect(log.match(/^cc-core: find: \d+ of \d+ matches, 1 of 1 boards searched, \d+\.\d ms$/gm)).toHaveLength(3);
+    expect(log.match(/^cc-core: find: \d+ of \d+ matches, 1 of 1 boards searched, 0 stale, \d+\.\d ms$/gm)).toHaveLength(3);
     for (const marker of Object.values(MARKERS)) expect(log).not.toContain(marker);
     expect(log).not.toContain(KEY);
     for (const request of stub.requests) expect(request.method).toBe("GET");

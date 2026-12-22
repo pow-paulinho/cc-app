@@ -23,7 +23,8 @@ public enum CCFindPage {
     public static let screen = CCScreen(id: "find", title: FindPresenter.fieldLabel, minimumSize: size, isResizable: false)
 
     /// Every state of the panel, with fixture data, for RenderScreens: matches of every kind,
-    /// what waits, none, a board not read yet, a long title, and the core stopped.
+    /// what waits, none, a board not read yet, a board searched in its last good read, a long
+    /// title, and the core stopped.
     public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true)
 
     static let states: [CCCatalogState] = FindFixtures.all.map { fixture in
@@ -126,6 +127,9 @@ struct CCFindContent: View {
                     ForEach(screen.unread, id: \.self) { line in
                         FindLine(text: line, icon: .alertCircle, tone: CCColor.warning)
                     }
+                    ForEach(screen.stale, id: \.self) { line in
+                        FindLine(text: line, icon: .alertCircle, tone: CCColor.warning)
+                    }
                     if let caption = screen.caption {
                         Text(caption)
                             .ccTextStyle(.small, color: CCColor.textSecondary)
@@ -168,8 +172,9 @@ struct CCFindContent: View {
     }
 }
 
-/// A line that says why the panel shows less than it might: the core not running, a board not
-/// read yet. Its icon and its words, never colour alone.
+/// A line that says why the panel shows less than it might, or older matches: the core not
+/// running, a board not read yet, a board searched in its last good read. Its icon and its
+/// words, never colour alone.
 struct FindLine: View {
     let text: String
     let icon: CCIcon

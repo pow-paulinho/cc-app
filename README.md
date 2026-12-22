@@ -620,7 +620,9 @@ Studio through `StudioActions.open`, and Escape or a click elsewhere closes the 
 searches only what the app has already read: the core answers from what its reader holds,
 with no read of its own, no request, no history and nothing on disk, and logs how many
 matched and how long it took, never the query. A board paired but not read yet is named
-under the field: 'pow/x has not been read yet'. The order is in
+under the field: 'pow/x has not been read yet'; one whose reads fail after one worked is
+searched in that last good read, and named too: 'pow/x cannot be reached: its matches are
+from its last good read'. The order is in
 [Find](core/PROTOCOL.md#find); `FindPresenter` and `FindModel` (CCStudioModel) make every
 row and decide every key, and are tested on Linux.
 

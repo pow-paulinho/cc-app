@@ -10,6 +10,8 @@
 // the most recently updated task first, then zones by name and plans by title. Case and
 // diacritics do not count: "cafe" finds "Café". An empty query lists what waits for the
 // owner, the tasks In Review and the pending access requests, then the tasks In Progress.
+// A thing whose id the reader holds empty, as a view holds one it could not read, is never
+// answered nor counted: an id is what tells two matches apart.
 
 import { BOARD_STATUSES, FIND_KINDS, FIND_ROWS, PAGE_TEXT } from "../protocol/messages.ts";
 import { line, naturalCompare, type PlanFacts, type RequestFacts, type TaskFacts, type ZoneFacts } from "./view.ts";
@@ -30,11 +32,21 @@ export type FindBoard = {
 /** One match, as find answers it: a task with its state, a request with its task's id. */
 export type FindMatch = { board: string; kind: FindKind; id: string; title: string; state?: string; task_id?: string };
 
-/** A board find could not search: nothing read of it yet, or its key no longer works. */
+/**
+ * A board and its status: in `unread`, one find could not search, nothing read of it yet or
+ * its key no longer works; in `stale`, one find searched in its last good read, as its reads
+ * since have failed.
+ */
 export type FindUnread = { board: string; status: Status };
 
-/** The matches, how many were left out, every paired board by name, and those it could not search. */
-export type FindResult = { matches: FindMatch[]; left_out: number; paired: string[]; unread: FindUnread[] };
+/**
+ * The matches, how many were left out, every paired board by name, those find could not
+ * search, and those it searched in a read its later reads failed to replace.
+ */
+export type FindResult = { matches: FindMatch[]; left_out: number; paired: string[]; unread: FindUnread[]; stale: FindUnread[] };
+
+/** The statuses of a board whose last read failed: what the reader holds of it is from before. */
+const FAILED: ReadonlySet<Status> = new Set<Status>(["unreachable", "paused", "wrong_board", "too_old", "outside_perimeter", "rejected"]);
 
 /** How well a thing matches, best first. */
 const EXACT = 0;
@@ -196,6 +208,9 @@ function searchable(board: FindBoard): boolean {
   return board.tasks !== undefined && board.status !== "not_paired";
 }
 
+/** Whether a thing has an id to answer it by. */
+const hasId = (thing: { id: string }) => thing.id !== "";
+
 /**
  * The matches of `query` among what the reader holds of `boards`, in order, at most `limit`
  * of them, with how many it left out, every board by name, and the boards it could not
@@ -205,6 +220,7 @@ export function find(boards: readonly FindBoard[], query: string, limit: number 
   const most = Math.max(0, Math.min(limit, FIND_ROWS));
   const unread = boards.filter((board) => !searchable(board)).map(({ board, status }) => ({ board, status }));
   const searched = boards.filter(searchable);
+  const stale = searched.filter((board) => FAILED.has(board.status)).map(({ board, status }) => ({ board, status }));
   const q = fold(query);
   const groups = q === "" ? waiting(searched) : ranked(searched, q);
   const matches: FindMatch[] = [];
@@ -214,7 +230,7 @@ export function find(boards: readonly FindBoard[], query: string, limit: number 
     total += size(g);
     if (matches.length < most) matches.push(...answer(g, most - matches.length));
   }
-  return { matches, left_out: total - matches.length, paired: boards.map((board) => board.board), unread };
+  return { matches, left_out: total - matches.length, paired: boards.map((board) => board.board), unread, stale };
 }
 
 /** The groups of a query, by rank, then board; a group is made when something falls in it. */
@@ -234,6 +250,7 @@ function ranked(boards: readonly FindBoard[], q: string): (Group | undefined)[] 
     const tasks = board.tasks ?? [];
     const titles = foldedList(tasks, (task) => task.title);
     tasks.forEach((task, i) => {
+      if (!hasId(task)) return;
       const exact = isId(task.id, q) || (number !== undefined && numberOf(task.id) === number);
       const rank = exact ? EXACT : titleRank(titles[i]!, q);
       if (rank !== NONE) at(rank).tasks.push(task);
@@ -241,12 +258,14 @@ function ranked(boards: readonly FindBoard[], q: string): (Group | undefined)[] 
     const zones = board.zones ?? [];
     const names = foldedList(zones, (zone) => zone.name);
     zones.forEach((zone, i) => {
+      if (!hasId(zone)) return;
       const rank = namedRank(zone.id, names[i]!, q);
       if (rank !== NONE) at(rank).zones.push(zone);
     });
     const plans = board.plans ?? [];
     const planTitles = foldedList(plans, (plan) => plan.title);
     plans.forEach((plan, i) => {
+      if (!hasId(plan)) return;
       const rank = namedRank(plan.id, planTitles[i]!, q);
       if (rank !== NONE) at(rank).plans.push(plan);
     });
@@ -264,10 +283,11 @@ function waiting(boards: readonly FindBoard[]): Group[] {
   const inProgress = boards.map(group);
   boards.forEach((board, index) => {
     for (const task of board.tasks ?? []) {
+      if (!hasId(task)) continue;
       if (task.state === "In Review") inReview[index]!.tasks.push(task);
       else if (task.state === "In Progress") inProgress[index]!.tasks.push(task);
     }
-    requests[index]!.requests.push(...(board.requests ?? []));
+    requests[index]!.requests.push(...(board.requests ?? []).filter(hasId));
   });
   return [...inReview, ...requests, ...inProgress];
 }
