@@ -382,10 +382,21 @@ export class Reader {
     return { view: state.memo.view, revision: state.memo.revision };
   }
 
-  /** What the reader holds of a board's tasks and zones, which a page names its rows by. */
-  held(id: string): { tasks?: readonly TaskFacts[]; zones?: readonly ZoneFacts[] } | undefined {
+  /**
+   * What the reader holds of a board from its last good reads: its tasks and zones, which a
+   * page names its rows by, and its pending requests and plans, which find searches with
+   * them (CC-24). Each is undefined until it has been read once; nothing is read for it.
+   */
+  held(id: string):
+    | {
+        tasks?: readonly TaskFacts[];
+        requests?: readonly RequestFacts[];
+        zones?: readonly ZoneFacts[];
+        plans?: readonly PlanFacts[];
+      }
+    | undefined {
     const state = this.boards.get(id);
-    return state && { tasks: state.tasks, zones: state.zones };
+    return state && { tasks: state.tasks, requests: state.requests, zones: state.zones, plans: state.plans };
   }
 
   /** A task's grant as the reader last read it: none, one, or undefined when it has not read it. */
