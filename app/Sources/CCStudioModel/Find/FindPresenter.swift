@@ -116,7 +116,7 @@ public enum FindPresenter {
     /// The panel. `core`: the core's state, which decides whether it can be asked.
     public static func screen(_ state: FindState, core: StudioCore, context: StudioContext) -> FindScreen {
         let answer = state.answer
-        let rows = answer.map { rows($0) } ?? []
+        let rows = answer.map { Self.rows($0) } ?? []
         let selected = state.selected.flatMap { key in rows.contains { $0.key == key } ? key : nil } ?? rows.first?.key
         let isEmptyQuery = (state.answeredQuery ?? state.query).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return FindScreen(
