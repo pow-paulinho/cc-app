@@ -191,11 +191,11 @@ public final class FindModel: FindViewModel {
         next.answer = answer
         next.answeredQuery = query
         next.failed = false
-        let keys = FindPresenter.rows(answer).map(\.key)
-        if let selected = state.selected, keys.contains(selected) {
-            next.selected = selected
-        } else {
-            next.selected = keys.first
+        // The row the person chose stays selected while the answer holds it. Until they choose
+        // one, the selection is the first row of each answer, the best match; a choice the
+        // answer no longer holds is forgotten, and the first row is selected again.
+        if let selected = state.selected, !FindPresenter.rows(answer).contains(where: { $0.key == selected }) {
+            next.selected = nil
         }
         state = next
         if again {

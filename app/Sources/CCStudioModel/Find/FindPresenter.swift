@@ -86,7 +86,9 @@ public struct FindState: Equatable, Sendable {
     public var answer: Find.Answer?
     /// The query ``answer`` answered.
     public var answeredQuery: String?
-    /// The row Return opens.
+    /// The row the person chose, with Up, Down or a click: Return opens it while it is found.
+    /// Nil until they choose one, and again once an answer no longer holds it: the first row
+    /// is selected then.
     public var selected: FindRow.Key?
     /// The core did not answer the latest query: an error, or its five seconds passed.
     public var failed: Bool

@@ -293,6 +293,44 @@ import Testing
         #expect(rig.model.screen.selected == FindRow.Key(board: app, kind: .task, id: "CC-3"))
     }
 
+    @Test func untilThePersonChoosesARowTheBestMatchIsSelectedAndAForgottenChoiceStaysForgotten() async throws {
+        let rig = Rig()
+        let plans = FindRow.Key(board: app, kind: .task, id: "CC-30")
+        let zone = FindRow.Key(board: app, kind: .zone, id: "core")
+        let reads = Find.Match(board: app, kind: .task, id: "CC-30", title: "Core reads plans", state: "In Review")
+        rig.model.opened()
+        // The empty query: CC-30, In Review, first.
+        try await rig.answer(answer([reads, task("CC-24")]))
+        #expect(rig.model.screen.selected == plans)
+
+        // 'core': the zone by its id, then CC-30 by its title. Nobody chose CC-30: the zone is
+        // selected, and Return opens it.
+        rig.model.type("core")
+        try await rig.answer(answer([Find.Match(board: app, kind: .zone, id: "core", title: "The core"), reads]))
+        #expect(rig.model.screen.rows.map(\.code) == ["core", "CC-30"])
+        #expect(rig.model.screen.selected == zone)
+        rig.model.openSelected()
+        #expect(rig.did == ["close", "open \(Place.zones(appBoard))"])
+
+        // Chosen with Down, CC-30 stays selected while answers hold it, wherever it comes.
+        rig.model.opened()
+        try await rig.answer(answer([task("CC-24"), reads]))
+        rig.model.move(.down)
+        #expect(rig.model.screen.selected == plans)
+        rig.model.type("co")
+        try await rig.answer(answer([Find.Match(board: app, kind: .zone, id: "core", title: "The core"), reads]))
+        #expect(rig.model.screen.selected == plans)
+
+        // An answer without it: the first row, and the choice is forgotten. When CC-30 comes
+        // back, second, the best match is selected, not it.
+        rig.model.type("cor")
+        try await rig.answer(answer([Find.Match(board: app, kind: .zone, id: "core", title: "The core")]))
+        #expect(rig.model.screen.selected == zone)
+        rig.model.type("core")
+        try await rig.answer(answer([Find.Match(board: app, kind: .zone, id: "core", title: "The core"), reads]))
+        #expect(rig.model.screen.selected == zone)
+    }
+
     @Test func anAnswerToAnOlderQueryIsDroppedAndTypingAsksOncePerAnswer() async throws {
         let rig = Rig()
         rig.model.opened()
