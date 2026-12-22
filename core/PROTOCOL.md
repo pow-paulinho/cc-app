@@ -114,7 +114,7 @@ The message is plain English, fit to show a person.
 | `pair.revoke.request` | app → core | **yes** | Revoke a machine `key` at `base` (`DELETE /v1/pair`). |
 | `pair.revoke.result` | core → app | no | `revoked`, with the board's `tenant` and `repo`; or `not_held` (a 401) or `failed`, with the `message`. |
 | `find.request` | app → core | no | Find tasks, zones and plans on every board the core holds a key for, in what the reader holds: `query`, and `limit`, 1 to 50, when given. |
-| `find.result` | core → app | no | The `matches`, best first, at most 50, how many it `left_out`, the `board_count` and the boards it could not search, `unread`, each with its `status`. |
+| `find.result` | core → app | no | The `matches`, best first, at most 50, how many it `left_out`, every board the core holds a key for, `paired`, and those it could not search, `unread`, each with its `status`. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -525,10 +525,10 @@ as the reader holds that read; over 2,000 tasks on each of 20 boards it answers 
 says how many it found, of how many boards, and the milliseconds, never the query
 (`find: 12 of 30 matches, 3 of 3 boards searched, 0.4 ms`).
 
-- **`find`** `{query, limit?}` answers `{matches, left_out, board_count, unread}`. `query` is
+- **`find`** `{query, limit?}` answers `{matches, left_out, paired, unread}`. `query` is
   up to 200 characters; `limit`, from 1 to 50, how many matches to answer, 50 when left out.
   `matches` holds at most that many, over every board, and `left_out` how many more there
-  were. `board_count` is how many boards the core holds a key for.
+  were. `paired` names every board the core holds a key for, by name, at most 20.
 - **A match** is `{board, kind, id, title, state?, task_id?}`: `kind` is `task`, `zone`,
   `plan` or `request`; a task has its `state`, and a request the `task_id` of the task that
   asks, with that task's `title` when the reader holds it, else an empty one. Text is cut

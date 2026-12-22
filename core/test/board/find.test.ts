@@ -225,7 +225,7 @@ describe("what an answer holds", () => {
     const five = find(boards, "task", 5);
     expect(five.matches.map((match) => match.id)).toEqual(["CC-1", "CC-2", "CC-3", "CC-4", "CC-5"]);
     expect(five.left_out).toBe(85);
-    expect(find(boards, "nothing like it")).toEqual({ matches: [], left_out: 0, board_count: 3, unread: [] });
+    expect(find(boards, "nothing like it")).toEqual({ matches: [], left_out: 0, paired: ["pow/a", "pow/b", "pow/c"], unread: [] });
   });
 
   test("a board not read yet, one whose reads all failed, and one whose key stopped working are named and not searched", () => {
@@ -245,7 +245,7 @@ describe("what an answer holds", () => {
       { board: "pow/c", status: "unreachable" },
       { board: "pow/d", status: "not_paired" },
     ]);
-    expect(answer.board_count).toBe(5);
+    expect(answer.paired).toEqual(["pow/a", "pow/b", "pow/c", "pow/d", "pow/e"]);
     expect(find(boards, "").unread).toEqual(answer.unread);
   });
 
@@ -319,7 +319,7 @@ describe("find through the core", () => {
 
     // Not read yet: the board is named, and nothing is found on it.
     const before = await t.call("find", { query: "quokka" });
-    expect(before.result).toEqual({ matches: [], left_out: 0, board_count: 1, unread: [{ board: BOARD, status: "unchecked" }] });
+    expect(before.result).toEqual({ matches: [], left_out: 0, paired: [BOARD], unread: [{ board: BOARD, status: "unchecked" }] });
 
     await t.call("reader.visible", { visible: true });
     await t.clock.advance(0);
@@ -336,7 +336,7 @@ describe("find through the core", () => {
         { board: BOARD, kind: "plan", id: "P-1", title: "A quokka plan" },
       ],
       left_out: 0,
-      board_count: 1,
+      paired: [BOARD],
       unread: [],
     });
     const waiting = await t.call("find", { query: "", limit: 2 });

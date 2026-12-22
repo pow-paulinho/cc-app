@@ -168,8 +168,8 @@ test(
     const sentBefore = stub.requests.length;
     const found = await call("find", { query: `${MARKERS.title} 1`, limit: 5 });
     expect(found.result.matches.map((match: any) => match.id)).toEqual(["CC-1", "CC-10", "CC-11", "CC-12"]);
-    expect(found.result).toMatchObject({ left_out: 0, board_count: 1, unread: [] });
-    expect((await call("find", { query: MARKERS.query })).result).toEqual({ matches: [], left_out: 0, board_count: 1, unread: [] });
+    expect(found.result).toMatchObject({ left_out: 0, paired: [BOARD], unread: [] });
+    expect((await call("find", { query: MARKERS.query })).result).toEqual({ matches: [], left_out: 0, paired: [BOARD], unread: [] });
     expect((await call("find", { query: MARKERS.zone.toLowerCase() })).result.matches).toEqual([
       { board: BOARD, kind: "zone", id: "core", title: MARKERS.zone },
     ]);

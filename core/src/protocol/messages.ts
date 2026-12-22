@@ -662,7 +662,7 @@ export const results = {
       FIND_ROWS,
     ),
     left_out: count,
-    board_count: int({ min: 0, max: MAX_BOARDS }),
+    paired: array(boardId, MAX_BOARDS),
     unread: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
   }),
 } satisfies Record<Method, Schema>;

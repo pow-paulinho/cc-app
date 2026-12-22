@@ -33,7 +33,8 @@ export type FindMatch = { board: string; kind: FindKind; id: string; title: stri
 /** A board find could not search: nothing read of it yet, or its key no longer works. */
 export type FindUnread = { board: string; status: Status };
 
-export type FindResult = { matches: FindMatch[]; left_out: number; board_count: number; unread: FindUnread[] };
+/** The matches, how many were left out, every paired board by name, and those it could not search. */
+export type FindResult = { matches: FindMatch[]; left_out: number; paired: string[]; unread: FindUnread[] };
 
 /** How well a thing matches, best first. */
 const EXACT = 0;
@@ -197,8 +198,8 @@ function searchable(board: FindBoard): boolean {
 
 /**
  * The matches of `query` among what the reader holds of `boards`, in order, at most `limit`
- * of them, with how many it left out, how many boards there are, and the boards it could
- * not search. `boards` in the order find answers them: by name.
+ * of them, with how many it left out, every board by name, and the boards it could not
+ * search. `boards` in the order find answers them: by name.
  */
 export function find(boards: readonly FindBoard[], query: string, limit: number = FIND_ROWS): FindResult {
   const most = Math.max(0, Math.min(limit, FIND_ROWS));
@@ -213,7 +214,7 @@ export function find(boards: readonly FindBoard[], query: string, limit: number 
     total += size(g);
     if (matches.length < most) matches.push(...answer(g, most - matches.length));
   }
-  return { matches, left_out: total - matches.length, board_count: boards.length, unread };
+  return { matches, left_out: total - matches.length, paired: boards.map((board) => board.board), unread };
 }
 
 /** The groups of a query, by rank, then board; a group is made when something falls in it. */
