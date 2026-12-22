@@ -41,7 +41,7 @@ import os
         #expect(items.map(\.title) == ["Close", "Find…"], "\(CCMainMenu.describe(application.mainMenu))")
         let find = try #require(items.last)
         #expect(CCMainMenu.hasFind(application.mainMenu))
-        #expect(find.target === command && find.action == #selector(CCMenuCommand.perform(_:)))
+        #expect(find.target === command && find.action == #selector(CCMenuCommand.run(_:)))
     }
 
     @Test func aWindowMakesTheAppRegularUntilTheLastOneCloses() async throws {

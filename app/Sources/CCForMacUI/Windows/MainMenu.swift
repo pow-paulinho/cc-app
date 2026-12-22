@@ -32,7 +32,7 @@ public enum CCMainMenu {
     /// already answers Command-K.
     public static func addFindIfMissing(in application: NSApplication, command: CCMenuCommand) {
         guard let menu = application.mainMenu, !hasFind(menu) else { return }
-        let find = item(MenuPresenter.findText, #selector(CCMenuCommand.perform(_:)), "k")
+        let find = item(MenuPresenter.findText, #selector(CCMenuCommand.run(_:)), "k")
         find.target = command
         if let file = menu.items.first(where: { $0.submenu?.title == "File" })?.submenu {
             file.addItem(find)
@@ -172,17 +172,18 @@ public enum CCMainMenu {
 }
 
 /// A menu item's target that runs what the app gave it: Find… in the main menu. AppKit sends
-/// a menu item's action on the main thread.
+/// a menu item's action on the main thread. Its action is `run(_:)`: NSObject already has a
+/// `perform(_:)`, which a selector of that name would make ambiguous.
 @MainActor
 public final class CCMenuCommand: NSObject {
-    private let run: @MainActor () -> Void
+    private let action: @MainActor () -> Void
 
-    public init(_ run: @escaping @MainActor () -> Void) {
-        self.run = run
+    public init(_ action: @escaping @MainActor () -> Void) {
+        self.action = action
         super.init()
     }
 
-    @objc public func perform(_ sender: Any?) {
-        run()
+    @objc public func run(_ sender: Any?) {
+        action()
     }
 }
