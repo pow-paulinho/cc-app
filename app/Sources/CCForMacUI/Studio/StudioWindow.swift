@@ -6,8 +6,9 @@ import SwiftUI
 /// heard here and only here, once each: it opened, it came forward after being behind,
 /// and it closed. The app hands them on to the board reader, which reads boards only while
 /// the window shows them, one at a time and in the order they came. The window's keys are
-/// here too: ⌘R reads the board shown again, ⌘[ and Escape go back from a page, and Return
-/// presses the control that has focus, as Space does, so that a row opens its page.
+/// here too: ⌘R reads the board shown again, ⌘[ and Escape go back from a page, ⌘K opens the
+/// find panel over it (CC-24), and Return presses the control that has focus, as Space does,
+/// so that a row opens its page.
 ///
 /// ``show()`` is every way in: Open CC, a reopen from Finder or the Dock, a launch with a
 /// board paired, and the end of the onboarding.
@@ -18,6 +19,8 @@ public final class CCStudioWindow {
     public typealias Events = StudioWindowEvents
 
     public let model: any StudioViewModel
+    /// ⌘K: opens the find panel over the window. Nil leaves ⌘K to the main menu.
+    public var onFind: (@MainActor () -> Void)?
     private let windows: CCWindowController
     private let events: Events
     private var observers: [any NSObjectProtocol] = []
@@ -118,9 +121,9 @@ public final class CCStudioWindow {
     }
 
     /// ⌘R reads the board shown again. ⌘[ and Escape go back from a page, to the page under
-    /// it or the room, as Back does. Return and Enter press the control that has focus, as
-    /// Space does. ⌘W finds Close in the main menu, which closes the window. Every other key
-    /// goes on as it came.
+    /// it or the room, as Back does. ⌘K opens the find panel. Return and Enter press the
+    /// control that has focus, as Space does. ⌘W finds Close in the main menu, which closes
+    /// the window. Every other key goes on as it came.
     private func key(_ event: NSEvent) -> NSEvent? {
         // Caps Lock changes no shortcut: ⌘R, ⌘[ and Return work with it on.
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
@@ -136,6 +139,10 @@ public final class CCStudioWindow {
             if event.type == .keyDown, let board = model.screen.room?.board {
                 model.actions.readAgain(board)
             }
+            return nil
+        }
+        if modifiers == .command, letter == "k", let onFind {
+            if event.type == .keyDown { onFind() }
             return nil
         }
         if modifiers == .command, letter == "w" {

@@ -102,6 +102,7 @@ import Testing
         let before = FindPresenter.screen(FindState(query: "re"), core: running, context: context)
         #expect(before.rows.isEmpty && before.empty == nil && before.summary == nil && before.notice == nil)
         #expect(before.placeholder == "Find tasks, zones and plans")
+        #expect(FindPresenter.keys == "↑ ↓ to choose · Return to open · Esc to close")
     }
 
     @Test func theCoreNotRunningIsOneLine() {

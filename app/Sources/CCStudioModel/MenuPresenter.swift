@@ -7,6 +7,8 @@ import Foundation
 public struct MenuScreen: Equatable, Sendable {
     /// Open CC, first: the Studio.
     public let openStudio: MenuRow
+    /// Find…, with ⌘K: the Studio's find panel, over it (CC-24).
+    public let find: MenuRow
     /// A section per board the Studio lists, in its order.
     public let sections: [MenuSection]
     /// What the menu says while no board is paired.
@@ -60,6 +62,8 @@ public struct MenuRow: Equatable, Sendable {
 public enum MenuAction: Equatable, Sendable {
     /// Open CC: the Studio.
     case openStudio
+    /// Find…: the find panel, over the Studio, with the app brought forward first.
+    case find
     /// A place: the Studio, forward, at its page.
     case open(Place)
     /// Pair a board…: the pairing window.
@@ -94,6 +98,9 @@ public enum MenuPresenter {
     /// as its widest row.
     public static let titleLength = 48
 
+    /// The Find… row's words, which ⌘K opens too.
+    public static let findText = "Find…"
+
     /// The whole menu. `keyed`: every board this Mac holds a key for, which Unpair… lists.
     /// `notificationsDenied`: System Settings has notifications off for CC.
     public static func screen(
@@ -105,6 +112,7 @@ public enum MenuPresenter {
         }
         return MenuScreen(
             openStudio: MenuRow(text: "Open CC", voiceOver: "Open CC", action: .openStudio),
+            find: MenuRow(text: findText, voiceOver: FindPresenter.placeholder, action: .find),
             sections: sections,
             empty: sections.isEmpty ? StudioPresenter.emptyRoom.title : nil,
             pairBoard: MenuRow(text: StudioPresenter.pairBoard, voiceOver: "Pair a board", action: .showPairing),

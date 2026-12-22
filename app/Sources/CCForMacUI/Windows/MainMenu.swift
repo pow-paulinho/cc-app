@@ -1,4 +1,5 @@
 import AppKit
+import CCStudioModel
 
 /// The menus the app has while it is a regular app, with a window open: the app menu, Edit
 /// with the standard shortcuts, and Window. AppKit's text fields answer Command-X, -C, -V,
@@ -10,9 +11,46 @@ import AppKit
 /// scene is a menu bar extra, as this app's: SwiftUI puts Close in a File menu it makes for
 /// window scenes. So the controller also adds a File menu with Close, Command-W, to any main
 /// menu without it, again each time SwiftUI makes its menu anew while a window is open, and
-/// the window closes as every Mac window does.
+/// the window closes as every Mac window does. Once the app has set ``find``, the File menu
+/// keeps Find…, Command-K, after Close the same way: the find panel (CC-24).
 @MainActor
 public enum CCMainMenu {
+    /// Find…, Command-K: what opens the find panel over the Studio. The app sets it once, and
+    /// the window controller keeps it in the File menu from then on. Nil adds nothing.
+    public static var find: CCMenuCommand?
+
+    /// What the window controller keeps in the main menu while a window is open: Close and,
+    /// once the app set ``find``, Find….
+    public static func keepFileMenu(in application: NSApplication) {
+        addCloseIfMissing(in: application)
+        if let find {
+            addFindIfMissing(in: application, command: find)
+        }
+    }
+
+    /// Adds Find…, Command-K, to the File menu, after Close, unless an item of the main menu
+    /// already answers Command-K.
+    public static func addFindIfMissing(in application: NSApplication, command: CCMenuCommand) {
+        guard let menu = application.mainMenu, !hasFind(menu) else { return }
+        let find = item(MenuPresenter.findText, #selector(CCMenuCommand.perform(_:)), "k")
+        find.target = command
+        if let file = menu.items.first(where: { $0.submenu?.title == "File" })?.submenu {
+            file.addItem(find)
+            return
+        }
+        let file = NSMenu()
+        file.addItem(find)
+        menu.insertItem(submenu(file, title: "File"), at: min(1, menu.numberOfItems))
+    }
+
+    /// Whether a menu, or a menu in it, answers Command-K.
+    public static func hasFind(_ menu: NSMenu?) -> Bool {
+        guard let menu else { return false }
+        return allItems(menu).contains { item in
+            item.keyEquivalent == "k" && item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+        }
+    }
+
     /// The Edit menu's actions and their shortcuts, as every Mac app has them.
     public static let editShortcuts: [(action: Selector, key: String, modifiers: NSEvent.ModifierFlags)] = [
         (Selector(("undo:")), "z", [.command]),
@@ -130,5 +168,21 @@ public enum CCMainMenu {
         menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
         menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
         return menu
+    }
+}
+
+/// A menu item's target that runs what the app gave it: Find… in the main menu. AppKit sends
+/// a menu item's action on the main thread.
+@MainActor
+public final class CCMenuCommand: NSObject {
+    private let run: @MainActor () -> Void
+
+    public init(_ run: @escaping @MainActor () -> Void) {
+        self.run = run
+        super.init()
+    }
+
+    @objc public func perform(_ sender: Any?) {
+        run()
     }
 }

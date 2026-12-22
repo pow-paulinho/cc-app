@@ -8,6 +8,8 @@ import Foundation
 public protocol FindViewModel: AnyObject {
     /// The panel's content now.
     var screen: FindScreen { get }
+    /// The panel opened: an empty field, and what waits listed under it.
+    func opened()
     /// The field changed.
     func type(_ query: String)
     /// Up or Down: the selection moves one row, and stops at the first and the last.
@@ -22,6 +24,11 @@ public protocol FindViewModel: AnyObject {
     func close()
     /// Called after every change of the screen: the panel's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
+}
+
+extension FindViewModel {
+    /// A panel held in one state, the catalog's, has nothing to ask as it opens.
+    public func opened() {}
 }
 
 /// ⌘K's model (CC-24). It asks the core's `find` for the query typed and shows its answer;

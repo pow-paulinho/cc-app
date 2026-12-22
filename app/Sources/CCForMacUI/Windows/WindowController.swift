@@ -42,7 +42,7 @@ public final class CCWindowController {
             application.setActivationPolicy(.regular)
         }
         CCMainMenu.installIfMissing(in: application)
-        CCMainMenu.addCloseIfMissing(in: application)
+        CCMainMenu.keepFileMenu(in: application)
         keepClose()
         window.makeKeyAndOrderFront(nil)
         Self.bringForward(application)
@@ -112,18 +112,19 @@ public final class CCWindowController {
         }
     }
 
-    /// Keeps Close, Command-W, in the main menu while any of these windows is open. SwiftUI
+    /// Keeps Close, Command-W, in the main menu while any of these windows is open, and Find…,
+    /// Command-K, once the app has set it (``CCMainMenu/find``). SwiftUI
     /// makes its main menu again as the app runs, as the app comes forward for one, and the
     /// menu it makes has no File menu: each time the main run loop has done its work and is
-    /// about to wait, after SwiftUI's own updates, Close goes back in if it went, so it is
-    /// there for the next key and the next look at the menu bar.
+    /// about to wait, after SwiftUI's own updates, Close and Find… go back in if they went,
+    /// so they are there for the next key and the next look at the menu bar.
     private func keepClose() {
         guard closeKeeper == nil else { return }
         let keeper = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max
         ) { _, _ in
             MainActor.assumeIsolated {
-                CCMainMenu.addCloseIfMissing(in: NSApplication.shared)
+                CCMainMenu.keepFileMenu(in: NSApplication.shared)
             }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), keeper, .defaultMode)

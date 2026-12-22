@@ -110,6 +110,8 @@ public enum FindPresenter {
     public static let fieldLabel = "Find"
     /// Over what an empty query lists.
     public static let waitingCaption = "Waiting for you, then in progress"
+    /// What the panel's keys do, in its foot.
+    public static let keys = "↑ ↓ to choose · Return to open · Esc to close"
 
     /// The panel. `core`: the core's state, which decides whether it can be asked.
     public static func screen(_ state: FindState, core: StudioCore, context: StudioContext) -> FindScreen {
