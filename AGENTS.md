@@ -119,7 +119,7 @@ shellcheck tools/mac-check.sh tools/mac-check/*.sh && tools/mac-check.sh --dry-r
 
 The app itself builds only on macOS, and no CI builds it any more. After the merge
 the owner runs `tools/mac-check.sh --app-steps` from a clean clone on their Mac, in a
-Mac user of its own that is an Administrator, with bun 1.4.4 and Xcode 26, and leaves
+Mac user of its own that is an Administrator, with bun 1.4.4 and Xcode 26 or 27, and leaves
 the Mac alone while it runs: it runs what CI's `App on macOS` job ran, in the same
 order, and writes `build/mac-check/<short sha>-<UTC time>/` with `report.md`,
 `logs/`, `screens/`, `capture/` and `CC-for-Mac.zip`. The owner sends back

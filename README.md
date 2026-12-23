@@ -64,7 +64,7 @@ There is no CI any more (the owner's decision, 2026-12-21): GitHub Actions runs 
 for this repository. A change is merged on the Linux checks below, all of them green,
 and the owner checks it on their Mac afterwards with `tools/mac-check.sh`.
 
-You need bun 1.4.4 and Xcode 26 (Swift 6). From the repository root:
+You need bun 1.4.4 and Xcode 26 or 27 (Swift 6). From the repository root:
 
 ```bash
 cd core && bun install --frozen-lockfile && bun run typecheck && bun test && bun run build && bun run build:stub && cd ..
@@ -117,7 +117,7 @@ Events, change dark mode and take whole-screen pictures, into `capture/` and
 `screens/menu/`. Without it, those five are skipped, so the run cannot exit 0. Set
 up that Mac user once:
 
-- Xcode 26 (Swift 6), opened once and selected with `sudo xcode-select -s`;
+- Xcode 26 or 27 (Swift 6), opened once and selected with `sudo xcode-select -s`;
 - bun 1.4.4 (`curl -fsSL https://bun.sh/install | bash -s bun-v1.4.4`), and `jq`,
   which macOS 15 and later include;
 - for the terminal it runs in, in System Settings › Privacy & Security:

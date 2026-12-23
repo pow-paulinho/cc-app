@@ -140,7 +140,7 @@ jobs:
         with:
           name: cores
       - run: mkdir -p core/dist && tar -xf cores.tar -C core/dist
-      - name: Check Xcode 26 with Swift 6, and bun 1.4.4 when the core is built here, and show the Mac
+      - name: Check Xcode 26 or 27 with Swift 6, and bun 1.4.4 when the core is built here, and show the Mac
         run: tools/mac-check.sh --step toolchain
       - name: Build the core and the stub board for darwin-arm64, or take the ones already in core/dist
         run: tools/mac-check.sh --step cores
