@@ -3,6 +3,7 @@ import CCBoardView
 import CCDesign
 import CCFixtures
 import CCStudioModel
+import CCTokens
 import SwiftUI
 
 /// ⌘K's panel as the catalog and the app know it (CC-24): its size, and its states with
