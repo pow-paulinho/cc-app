@@ -42,7 +42,7 @@
 #   - this shell is not arm64 (Rosetta), for every step;
 #   - a step whose output it needs did not pass; the zip needs every step before it;
 #   - it drives the desktop, and the run was not given --app-steps;
-#   - a tool it needs is missing: Xcode 26 with Swift 6, bun 1.4.4 to build the core, jq; or it
+#   - a tool it needs is missing: Xcode 26 or 27 with Swift 6, bun 1.4.4 to build the core, jq; or it
 #     reads the unified log, which takes an Administrator;
 #   - it opens the app, and CC for Mac or a core is running in any Mac user (the check never quits
 #     it), or this Mac user holds CC for Mac's own data: a board paired in the Keychain, or the
@@ -100,7 +100,7 @@ step() {
   IDS+=("$1") MINUTES+=("$2") AFTER+=("$3") TOOLS+=("$4") PERMS+=("$5") FLAGS+=("$6") TITLES+=("$7")
 }
 step toolchain - "" "xcode bun" "" "" \
-  "Check Xcode 26 with Swift 6, and bun 1.4.4 when the core is built here, and show the Mac"
+  "Check Xcode 26 or 27 with Swift 6, and bun 1.4.4 when the core is built here, and show the Mac"
 step cores - "" "bun" "" "" \
   "Build the core and the stub board for darwin-arm64, or take the ones already in core/dist"
 step swift-tests - "cores" "xcode" "" "" \
@@ -417,26 +417,31 @@ end_under_me() {
 }
 
 # The tools: why one is not there as the steps need it, in TOOL_REASON, or nothing.
+# Xcode 26 or 27: the steps were run with 26 in CI, and the owner's Mac compiled them with 27.3
+# (CC-26). Another major version is refused until someone has run the steps with it on a Mac.
 xcode_reason() {
   local dir version
   if ! dir="$(xcode-select -p 2>/dev/null)"; then
-    echo "Xcode 26 is not installed: install it from the App Store, open it once, then run sudo xcode-select -s /Applications/Xcode.app"
+    echo "Xcode 26 or 27 is not installed: install it from the App Store, open it once, then run sudo xcode-select -s /Applications/Xcode.app"
     return
   fi
   case "$dir" in
     */CommandLineTools*)
-      echo "only the Command Line Tools are selected, and the steps need Xcode 26: install it, then run sudo xcode-select -s /Applications/Xcode.app"
+      echo "only the Command Line Tools are selected, and the steps need Xcode 26 or 27: install one, then run sudo xcode-select -s /Applications/Xcode.app"
       return
       ;;
   esac
   version="$(xcodebuild -version 2>/dev/null | sed -n 's/^Xcode \([0-9][0-9]*\).*/\1/p' | head -1)"
-  if [ "$version" != 26 ]; then
-    echo "the steps need Xcode 26, and xcode-select names ${version:+Xcode }${version:-an Xcode that does not answer}: install Xcode 26, then run sudo xcode-select -s with its path"
-    return
-  fi
+  case "$version" in
+    26 | 27) ;;
+    *)
+      echo "the steps need Xcode 26 or 27, and xcode-select names ${version:+Xcode }${version:-an Xcode that does not answer}: install Xcode 26 or 27, then run sudo xcode-select -s with its path"
+      return
+      ;;
+  esac
   version="$(swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9][0-9]*\)\..*/\1/p' | head -1)"
   if [ "$version" != 6 ]; then
-    echo "the steps need Swift 6, and swift says ${version:+Swift }${version:-nothing}: select Xcode 26 with sudo xcode-select -s"
+    echo "the steps need Swift 6, and swift says ${version:+Swift }${version:-nothing}: select Xcode 26 or 27 with sudo xcode-select -s"
   fi
 }
 bun_pin() { sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' "$ROOT/core/package.json"; }
@@ -1287,7 +1292,7 @@ if [ -z "$TOOL_REASON" ]; then
   XCODE_SHORT="$(xcodebuild -version 2>/dev/null | head -1)"
   SWIFT_LINE="$(swift --version 2>/dev/null | grep -m1 'Swift version' || echo unknown)"
 else
-  XCODE_LINE="missing: $TOOL_REASON" XCODE_SHORT="no Xcode 26" SWIFT_LINE="missing, with Xcode"
+  XCODE_LINE="missing: $TOOL_REASON" XCODE_SHORT="no Xcode 26 or 27" SWIFT_LINE="missing, with Xcode"
 fi
 if [ "$PREBUILT" = 1 ]; then
   BUN_LINE="not used: the core and the stub board came from core/dist"

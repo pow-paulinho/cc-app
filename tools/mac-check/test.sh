@@ -450,6 +450,35 @@ for id in $(steps); do
 done
 show_on_failure "$before"
 
+echo "# Xcode 26 or 27, with Swift 6 (CC-26): 27.3, as on the owner's Mac, passes; 25, 28 and Swift 5 are refused"
+fresh
+before=$failures
+mac_check STANDIN_XCODE=27.3 STANDIN_SWIFT=6.4.4
+report="$(run_folder)report.md"
+check "with Xcode 27.3 and Swift 6.4.4, toolchain passed" result_is "$report" toolchain passed
+for id in swift-tests render-build make-app ui-tests; do
+  check "and $id, which needs Xcode, passed" result_is "$report" "$id" passed
+done
+check "report.md names Xcode 27.3" has "$report" "Xcode 27.3 Build version 27C47"
+for xcode in 25.4 28.0; do
+  fresh
+  mac_check STANDIN_XCODE="$xcode"
+  report="$(run_folder)report.md"
+  for id in toolchain swift-tests render-build make-app ui-tests; do
+    check "with Xcode $xcode, $id is skipped, and names the Xcodes it takes" note_has "$report" "$id" \
+      "| skipped | — | the steps need Xcode 26 or 27, and xcode-select names Xcode ${xcode%%.*}: install Xcode 26 or 27, then run sudo xcode-select -s with its path"
+  done
+  check "with Xcode $xcode, report.md says no Xcode 26 or 27" has "$report" "missing: the steps need Xcode 26 or 27"
+done
+fresh
+mac_check STANDIN_XCODE=27.3 STANDIN_SWIFT=5.10
+report="$(run_folder)report.md"
+for id in toolchain swift-tests ui-tests; do
+  check "with Xcode 27.3 and Swift 5.10, $id is skipped, and says it needs Swift 6" note_has "$report" "$id" \
+    "| skipped | — | the steps need Swift 6, and swift says Swift 5: select Xcode 26 or 27 with sudo xcode-select -s"
+done
+show_on_failure "$before"
+
 echo "# Skips: bun is missing"
 fresh
 before=$failures

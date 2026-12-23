@@ -20,6 +20,8 @@
 #                              the owner's CC for Mac writes its defaults while the catalog is drawn
 #   STANDIN_STANDARD_USER=1    this Mac user is not an Administrator
 #   STANDIN_ARCH=<machine>     what uname -m answers; arm64 by default
+#   STANDIN_XCODE=<version>    the Xcode xcodebuild -version names; 26.1 (17B55) by default
+#   STANDIN_SWIFT=<version>    the Swift swift --version names; 6.2.1 by default
 #
 # The names a swift call answers to for STANDIN_FAIL and STANDIN_HANG: swift-test, the tests
 # before the UI tests, and swift-ui-tests.
@@ -153,7 +155,7 @@ EOF
     ;;
   swift)
     case "$*" in
-      --version) printf '%s\n' "Apple Swift version 6.2.1 (swiftlang-6.2.1.4.8 clang-1700.4.4.1)" "Target: arm64-apple-macosx26.0" ;;
+      --version) printf '%s\n' "Apple Swift version ${STANDIN_SWIFT:-6.2.1} (swiftlang-6.2.1.4.8 clang-1700.4.4.1)" "Target: arm64-apple-macosx26.0" ;;
       *--show-bin-path*) echo "$PWD/app/.build/debug" ;;
       *"--product RenderScreens"*)
         mkdir -p "$PWD/app/.build/debug"
@@ -217,7 +219,13 @@ EOF
         ;;
     esac
     ;;
-  xcodebuild) printf '%s\n' "Xcode 26.1" "Build version 17B55" ;;
+  xcodebuild)
+    case "${STANDIN_XCODE:-26.1}" in
+      26.1) printf '%s\n' "Xcode 26.1" "Build version 17B55" ;;
+      27.3) printf '%s\n' "Xcode 27.3" "Build version 27C47" ;;
+      *) printf '%s\n' "Xcode $STANDIN_XCODE" "Build version 99A1" ;;
+    esac
+    ;;
   xcode-select) echo "/Applications/Xcode.app/Contents/Developer" ;;
   sw_vers)
     case "${1:-}" in
