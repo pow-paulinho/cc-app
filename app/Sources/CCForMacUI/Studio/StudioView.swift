@@ -5,8 +5,8 @@ import CCStudioModel
 import CCTokens
 import SwiftUI
 
-/// The Studio's window: one room for each paired board, read-only, where every row opens
-/// its page inside the app, and only what writes opens the console.
+/// The Studio's window: one room for each paired board, where every row opens its page inside
+/// the app, and nothing opens the console (CC-41).
 public enum CCStudioPage {
     /// The console's frame: a 250-point sidebar beside the room, wide enough that every row
     /// of the room reads whole. The console folds its sidebar away under 880 points; the

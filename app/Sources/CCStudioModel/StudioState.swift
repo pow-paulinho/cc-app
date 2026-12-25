@@ -290,7 +290,7 @@ public struct StudioState: Equatable, Sendable {
     /// Opens a place inside the app: a room shows its board with no page over it; a page of
     /// the board shown, its Board page among them, goes on top of the stack, or, when the
     /// stack holds it already, the pages over it close; a page of another board shows that
-    /// board with the page alone over its room. The console is not a place in the window:
+    /// board with the page alone over its room. github.com is not a place in the window:
     /// nothing changes.
     public mutating func open(_ place: Place) {
         guard place.isInApp, let board = place.board else { return }

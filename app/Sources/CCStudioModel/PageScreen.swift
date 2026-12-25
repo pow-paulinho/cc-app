@@ -1,10 +1,10 @@
 import Foundation
 
 /// A page of the Studio at one moment: a task, a board's access requests, its zones, its
-/// plans or a plan, as ``PagePresenter`` words what the core read of it. Read-only: every
-/// row opens another page inside the app, and the one button that leaves it, where a
-/// page has one, opens the console for a decision and says so first. The view lays it out
-/// and decides nothing.
+/// plans or a plan, as ``PagePresenter`` words what the core read of it. Every row opens
+/// another page inside the app, or a pull request or a commit on github.com (CC-36); what the
+/// page writes opens the confirmation sheet or a form, and nothing opens the console (CC-41).
+/// The view lays it out and decides nothing.
 public struct PageScreen: Equatable, Sendable {
     /// The place the page is of.
     public let place: Place

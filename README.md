@@ -20,8 +20,11 @@ task, files one on a plan's item, answers a task's four questions before the gat
 task from Triage to Todo, and asks for access, each through the same sheet (CC-38). It moves
 a task on: starts it, pauses it, cancels it, hands it in, renews its grant and sends it back,
 each through the same sheet, and, as the person signed in, checks its criteria and closes
-it, with an override when the closing gate asks for one (CC-40). Connect a machine still
-opens the console, and says so before it does.
+it, with an override when the closing gate asks for one (CC-40). An owner also changes a
+board's settings and its copy of the zone map, its organization's members and the machines
+paired with it, confirms a pairing code, and makes an invite ticket or a connector, each as
+the person signed in and through the same sheet (CC-41). The app opens no console page for
+a decision.
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
 (CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
@@ -403,8 +406,8 @@ through the accessibility API, and a session of pages writes nothing it showed t
 (CC-21).
 SwiftUI keeps a proxy view of its own over
 each button it draws, which AppKit cannot name, so the test tells each stop by where
-it lies and names it by what Space does there: asks for a code, opens the console's
-page, or takes the code back. Tab reaches buttons only with keyboard navigation on
+it lies and names it by what Space does there: asks for a code, confirms the code
+(CC-41), or takes the code back. Tab reaches buttons only with keyboard navigation on
 (System Settings › Keyboard), which CI turns on, with
 `defaults write -g AppleKeyboardUIMode -int 2`, and requires, with
 `CC_FULL_KEYBOARD_ACCESS=1`; without it, the test says the Tab order was not checked.
@@ -465,14 +468,16 @@ person pairs this Mac with it (CC-5). Choose **Pair a board…** in the menu and
 the board, `tenant/repo`:
 
 1. The core asks the board for a code, with `POST /v1/pair`. The label it sends, which
-   the console's Connect a machine table shows, names this Mac by its model and the
-   day only, as in `CC for Mac · Mac15,6 · 2026-12-12`: never its name or its user's.
-2. The view shows the code, `XXXX-XXXX`, the minutes it has left, and **Open Connect a
-   machine**, which opens the console at
-   `https://dash.commitcycle.com/settings?board=<tenant>/<repo>#connect`.
-3. In the console, under Settings › Connect a machine › From an editor, type the code
-   and press Connect.
-4. The core asks the board every 2 seconds whether the code was typed. Once it was,
+   the board's machines list shows, in the Studio's Machines and in the console, names
+   this Mac by its model and the day only, as in `CC for Mac · Mac15,6 · 2026-12-12`:
+   never its name or its user's.
+2. The view shows the code, `XXXX-XXXX`, and the minutes it has left. Signed in (CC-37),
+   it offers **Confirm the code**, which opens the Studio's confirmation sheet; behind
+   Touch ID or the Mac's password, the core sends `pair.approve` once, with the person's
+   session (CC-41). Signed out, it says to sign in from **Sign in…** in CC's menu, or, in
+   words, to type the code in the console under Settings › Connect a machine › From an
+   editor: the app opens no console page for it.
+3. The core asks the board every 2 seconds whether the code was confirmed. Once it was,
    the core collects the key, once, and hands it to the app in its answer to
    `pair.wait`, then forgets it. The app stores it in the Keychain, hands the core
    every board again, and only then says Paired.
@@ -498,7 +503,8 @@ found, the connection refused, reset or timed out, or the secure connection fail
 When the board answers 410 for a code, expired or unknown, the view shows the board's words
 and offers a new code. When its 410 says the pairing was already collected, the board
 made a key whose answer never reached this Mac: the view says so, names the machine to
-revoke in the console, and offers a new code.
+revoke, offers **Open Machines**, the board's machines in the Studio, where an owner signed
+in revokes it (CC-41), and offers a new code.
 
 **Cancel** takes the code back. If a poll is on its way, whose answer may carry the key,
 Cancel stays busy until that answer comes: a key it brings is stored and shown, and a key
@@ -578,17 +584,16 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   does; a page of a board nothing reads, or not paired any more, shows nothing of what was
   read, and no time. A task's goal and non-goals are prose on the page's ground, the rest
   of each page's parts in cards.
-- Only one thing opens the console, for something that writes, until the board has a way
-  for this app to do it (`ConsoleLink`, a closed list the link test pins): the pairing
-  view's **Open Connect a machine**, at `<base>/settings?board=<t>/<r>#connect`, which its
-  flow hands the app as a console link too. **Decide in the console** went with CC-40: a
-  task in review is closed or sent back in the app. No access request is decided in the
-  console: where the app cannot decide one (its core is not running, or its board refused a
-  decision from this Mac and nobody who may decide it is signed in), the page says why, and
-  how to sign in (CC-37). Only `ConsolePage` opens the console, and only for a console link;
-  the one other web address the app opens in the browser is a pull request or a commit of
-  the board's repository on github.com, through `GitHubPage` (CC-36). Each button says on
-  its line what it does before it does it: 'Opens dash.commitcycle.com in your browser', or
+- The app opens no console page for a decision (CC-41), and `Place` has no case for the
+  console: **Decide in the console** went with CC-40, as a task in review is closed or
+  sent back in the app, and the pairing view's **Open Connect a machine** went once the app
+  confirms a pairing code itself. The link test walks every presenter and pins that no
+  place opens the console and no console link's words come back. No access request is
+  decided in the console: where the app cannot decide one (its core is not running, or its
+  board refused a decision from this Mac and nobody who may decide it is signed in), the
+  page says why, and how to sign in (CC-37). The one web address the app opens in the
+  browser is a pull request or a commit of the board's repository on github.com, through
+  `GitHubPage` (CC-36), whose button says on its line what it does before it does it:
   'Opens github.com in your browser'. The window's decisions are a pending request's
   **Approve** or **Deny**, which open the confirmation sheet ([Decisions from the
   Mac](#decisions-from-the-mac)), and, since CC-38, its forms' writes, which open it too:
@@ -717,15 +722,12 @@ shows (see [The Island](#the-island)), then a section for each board the Studio 
   <address>…** once somebody is, [Signing in](#signing-in)), **Set up CC for Mac…**,
   **Notifications…** (with 'Notifications are off · Open System Settings…' under it while
   System Settings has them off for CC), **Show the Island**, **Appearance** and **Quit CC**
-  open no console
-  page. The menu decides nothing on the board.
+  open no console page. The menu decides nothing on the board.
 
 Every row the menu opens goes through the Studio's own action, `StudioActions.open`,
-which brings the Studio forward at the row's page; only a `ConsoleLink` goes on to
-`ConsolePage`, the one place that decides how a page of the console opens: today, in
-the default browser. `MenuPresenter` (CCStudioModel) makes every row's words, VoiceOver
-label and action, and is tested on Linux with each link checked exactly; macOS draws the
-menu. With no window open, the board reader polls the core every 5 seconds and the core
+which brings the Studio forward at the row's page; no row opens the console (CC-41).
+`MenuPresenter` (CCStudioModel) makes every row's words, VoiceOver label and action, and
+is tested on Linux with each link checked exactly; macOS draws the menu. With no window open, the board reader polls the core every 5 seconds and the core
 follows each board's events feed every 30 seconds, so the menu is current within a
 refresh of a change on the board. What the board itself writes late, dated up to 15
 minutes before it lands, its scheduled work's and its queue's, is read by the feed's
@@ -963,9 +965,9 @@ the board has, so its input stays open a moment):
   environment filter is what keeps other code out. The core, for its part, writes
   nothing that answers no request: a line it cannot answer (not JSON, or without a
   usable id) gets no answer, only a note on stderr.
-- The app reaches CC only through its core, and opens with `NSWorkspace` console pages
-  and, of github.com, only a pull request or a commit of the repository a board names
-  (CC-36). The one file it writes from a board is the export, where the person chooses in
+- The app reaches CC only through its core, and opens with `NSWorkspace`, of github.com,
+  only a pull request or a commit of the repository a board names (CC-36): no console page
+  (CC-41). The one file it writes from a board is the export, where the person chooses in
   a save panel; the core writes nothing to disk. CI fails if any source under
   `app/Sources`, in any target, imports `Network` or uses `URLSession`,
   `NSURLConnection` or CFNetwork: `tools/guards/no-network-in-app/check.sh`.
@@ -987,8 +989,10 @@ The app reads, and makes the decisions its tasks name, each confirmed by the per
 behind Touch ID or the Mac's password (CC-29): approve or deny an access request, as the
 paired Mac on a board with one member (CC-29), or as the zone's owner, signed in, on any
 board of their organizations (CC-37, [Signing in](#signing-in)); and, since CC-38, a task's
-writes before the gate and an access request; and, since CC-40, the moves of a task, a
-reviewer's check and close as the person signed in.
+writes before the gate and an access request; since CC-40, the moves of a task, a
+reviewer's check and close as the person signed in; and, since CC-41, an owner's changes to
+a board's settings, members and machines, a pairing code confirmed, and an invite ticket or
+a connector made, each as the person signed in. None of them opens the console.
 
 - On the board's access requests' page, a pending request carries **Approve** and
   **Deny**. Each opens one confirmation sheet over the Studio, `WriteConfirmation`: the

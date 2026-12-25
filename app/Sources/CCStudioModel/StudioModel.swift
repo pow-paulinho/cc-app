@@ -120,7 +120,7 @@ public final class StudioModel: StudioViewModel {
     }
 
     /// Shows a place inside the app: a room, or a page over the room of its board. The app's
-    /// ``StudioActions/open`` comes here for every place but the console.
+    /// ``StudioActions/open`` comes here for every place but github.com's.
     public func open(_ place: Place) {
         state.open(place)
     }
