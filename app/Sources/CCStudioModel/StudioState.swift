@@ -86,6 +86,9 @@ public struct StudioState: Equatable, Sendable {
     /// The page Back closed last to show the room again: the room's row that opened it
     /// takes focus back. Nil once anything else is opened or pressed.
     public private(set) var closedToRoom: Place?
+    /// What each board said of the decisions sent from this Mac (CC-29), in memory only, for
+    /// as long as the app runs and the board stays paired with the same key.
+    public private(set) var decisions: [BoardName: BoardDecisions] = [:]
 
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
@@ -122,6 +125,9 @@ public struct StudioState: Equatable, Sendable {
     public mutating func pair(_ boards: [BoardName]) {
         handing.formUnion(boards.filter { !paired.contains($0) })
         paired = boards.sorted()
+        for board in decisions.keys where !paired.contains(board) {
+            decisions[board] = nil
+        }
         // A board unpaired takes its pages with it: paired again, it opens on its room.
         for board in Set(stack.compactMap(\.board)).union(rows.keys) where !paired.contains(board) {
             forget(board)
@@ -189,6 +195,8 @@ public struct StudioState: Equatable, Sendable {
     /// refused until the core says anything else of it.
     public mutating func keyStored(_ board: BoardName) {
         views[board]?.isNotPairedFromBefore = false
+        // Another key may be another person's: what the board said of the last one is not its.
+        decisions[board] = nil
     }
 
     /// Whether a read again keeps a status's line until it settles: every status the room
@@ -349,5 +357,37 @@ public struct StudioState: Equatable, Sendable {
     /// The ask is done: the read it started is over, or the core started none.
     public mutating func answered(_ board: BoardName) {
         asked.remove(board)
+    }
+
+    /// How a decision sent from this Mac ended (CC-29). Done, the board's answer named who it
+    /// recorded: the next sheet for the board says it. Refused with 403, the board does not
+    /// take this Mac's decisions, as on a board with more than one member: its pages send its
+    /// pending requests to the console again, with the board's words.
+    public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+        var said = decisions[write.board] ?? BoardDecisions()
+        switch outcome {
+        case .done(let recordedBy):
+            if let recordedBy { said.recordedBy = recordedBy }
+        case .refused(let http, let message):
+            if http == 403 { said.refusal = message }
+        case .failed:
+            return
+        }
+        decisions[write.board] = said
+    }
+}
+
+/// What a board said of the decisions sent from this Mac (CC-29).
+public struct BoardDecisions: Equatable, Sendable {
+    /// The board's own words when it refused a decision from this Mac with 403: on a board with
+    /// more than one member, a paired Mac's key cannot be the one that says yes. Until then,
+    /// nil, and the pages offer Approve and Deny.
+    public var refusal: String?
+    /// The name the board recorded for a decision from this Mac: whoever paired it.
+    public var recordedBy: String?
+
+    public init(refusal: String? = nil, recordedBy: String? = nil) {
+        self.refusal = refusal
+        self.recordedBy = recordedBy
     }
 }

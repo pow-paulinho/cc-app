@@ -48,16 +48,18 @@ public final class StudioLink {
             closed: { await reader?.windowClosed() })
     }
 
-    /// The Studio's five actions: places, the pairing window, the appearance and the
-    /// Notifications window as the app gives them, and reading a board again through this link.
+    /// The Studio's six actions: places, the pairing window, the appearance, the
+    /// Notifications window and the confirmation of a decision as the app gives them, and
+    /// reading a board again through this link.
     public func actions(
         open: @escaping @MainActor @Sendable (Place) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
-        showNotifications: @escaping @MainActor @Sendable () -> Void = {}
+        showNotifications: @escaping @MainActor @Sendable () -> Void = {},
+        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in }
     ) -> StudioActions {
         StudioActions(
             open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
-            setAppearance: setAppearance, showNotifications: showNotifications)
+            setAppearance: setAppearance, showNotifications: showNotifications, decide: decide)
     }
 
     /// Hands the model every change the reader publishes, the boards the core holds as each
