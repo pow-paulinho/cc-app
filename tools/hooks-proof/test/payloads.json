@@ -1,0 +1,174 @@
+{
+  "_about": "Hook inputs shaped like the examples in Claude Code's hooks reference (https://code.claude.com/docs/en/hooks), one a label, for the proof's tests (CC-9). Every value is made up, and each string a session could carry holds a CANARY that must never reach a record. {{SESSION}}, {{CWD}} and {{TRANSCRIPT}} are filled in by the test.",
+  "SessionStart": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "SessionStart",
+    "source": "startup",
+    "model": "CANARY-model-name"
+  },
+  "UserPromptSubmit": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "permission_mode": "default",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "CANARY-prompt: write a function to calculate the factorial of a number"
+  },
+  "PreToolUse:AskUserQuestion": {
+    "session_id": "{{SESSION}}",
+    "prompt_id": "CANARY-prompt-id",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "tool_input": {
+      "questions": [
+        {
+          "question": "CANARY-question: which framework?",
+          "header": "Framework",
+          "options": [
+            { "label": "CANARY-option-react", "description": "Component library" },
+            { "label": "CANARY-option-vue", "description": "Progressive framework" }
+          ],
+          "multiSelect": false
+        }
+      ]
+    },
+    "tool_use_id": "CANARY-toolu-ask"
+  },
+  "PreToolUse:ExitPlanMode": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "permission_mode": "plan",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "ExitPlanMode",
+    "tool_input": {
+      "plan": "## CANARY-plan\n1. Extract the thing",
+      "planFilePath": "/CANARY-plans/refactor.md"
+    },
+    "tool_use_id": "CANARY-toolu-plan"
+  },
+  "PermissionRequest": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "permission_mode": "default",
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "Bash",
+    "tool_input": { "command": "CANARY-command rm -rf node_modules", "description": "CANARY-description" },
+    "permission_suggestions": [
+      {
+        "type": "addRules",
+        "rules": [{ "toolName": "Bash", "ruleContent": "CANARY-rule" }],
+        "behavior": "allow",
+        "destination": "localSettings"
+      }
+    ]
+  },
+  "PostToolUse": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Write",
+    "tool_input": { "file_path": "/CANARY-path/file.txt", "content": "CANARY-file-content" },
+    "tool_response": { "filePath": "/CANARY-path/file.txt", "type": "create" },
+    "tool_use_id": "CANARY-toolu-write",
+    "duration_ms": 12
+  },
+  "PostToolUseFailure": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "tool_input": { "command": "CANARY-npm test", "description": "Run test suite" },
+    "tool_use_id": "CANARY-toolu-bash",
+    "error": "Exit code 1\nCANARY-error: Cannot find module 'express'",
+    "is_interrupt": false,
+    "duration_ms": 4187
+  },
+  "Notification:permission_prompt": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "Notification",
+    "message": "CANARY-message: Claude needs your permission",
+    "notification_type": "permission_prompt"
+  },
+  "Notification:idle_prompt": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "Notification",
+    "message": "CANARY-message: Claude is waiting for your input",
+    "title": "CANARY-title",
+    "notification_type": "idle_prompt"
+  },
+  "Notification:elicitation_dialog": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "Notification",
+    "message": "CANARY-message: an MCP server asks for input",
+    "notification_type": "elicitation_dialog"
+  },
+  "Elicitation": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "Elicitation",
+    "mcp_server_name": "CANARY-server",
+    "message": "CANARY-message: please provide your username",
+    "mode": "form",
+    "requested_schema": {
+      "type": "object",
+      "properties": { "username": { "type": "string", "title": "CANARY-username" } }
+    }
+  },
+  "Stop": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "permission_mode": "default",
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "CANARY-reply: I've completed the refactoring.",
+    "background_tasks": [
+      { "id": "task-001", "type": "shell", "status": "running", "description": "CANARY-tail logs", "command": "CANARY-tail -f /var/log/syslog" }
+    ],
+    "session_crons": []
+  },
+  "StopFailure": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "StopFailure",
+    "error": "rate_limit",
+    "error_details": "CANARY-details: 429 Too Many Requests",
+    "last_assistant_message": "CANARY-api-error: Rate limit reached"
+  },
+  "Interrupt": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "permission_mode": "default",
+    "hook_event_name": "Interrupt",
+    "source": "user",
+    "reason": "stop",
+    "via": "terminal"
+  },
+  "SessionEnd": {
+    "session_id": "{{SESSION}}",
+    "transcript_path": "{{TRANSCRIPT}}",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "SessionEnd",
+    "reason": "other"
+  }
+}
