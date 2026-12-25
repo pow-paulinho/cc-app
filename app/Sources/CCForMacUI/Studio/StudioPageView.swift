@@ -6,10 +6,10 @@ import CCTokens
 import SwiftUI
 
 /// A page of the Studio, in the room's place on the panel: a task, the board's access
-/// requests, its zones, its plans or a plan. The top bar holds Back, the page's
-/// last read and, on a task in review, Decide in the console with the line that says it
-/// opens the browser; under it the page's eyebrow, its title, its chips, a task's Copy
-/// prompt and Copy branch (CC-35), its line about its state, and its parts.
+/// requests, its zones, its plans or a plan. The top bar holds Back and the page's last
+/// read (a console button too, where a page has one: none since CC-40); under it the page's
+/// eyebrow, its title, its chips, a task's Copy prompt and Copy branch (CC-35), its line about
+/// its state, and its parts, a task's moves among them (CC-40).
 ///
 /// With keyboard navigation on, focus lands on the title as the page opens, and again as
 /// another page takes its place: the title is the page's first heading, which VoiceOver

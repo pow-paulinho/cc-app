@@ -122,43 +122,30 @@ public enum Place: Hashable, Sendable {
     }
 }
 
-/// The console's pages the app still opens, each for something that writes, until its
-/// server task lands on the board: deciding (CC-1486) and pairing's Connect a machine
-/// (CC-1487). A closed list: the link test pins its kinds, so a third fails it. Only a
-/// console link makes a URL, through ``StudioLinks/url(_:)``. An access request is decided in
-/// the app, never in the console: as the paired Mac on a board with one member (CC-29), or as
-/// the signed-in zone's owner on any board (CC-37). New task is the app's own since CC-38,
-/// behind the confirmation sheet.
+/// The console's page the app still opens, for something that writes, until its server task
+/// lands on the board: pairing's Connect a machine (CC-1487). A closed list: the link test
+/// pins its one kind, so a second fails it. Only a console link makes a URL, through
+/// ``StudioLinks/url(_:)``. An access request is decided in the app, never in the console: as
+/// the paired Mac on a board with one member (CC-29), or as the signed-in zone's owner on any
+/// board (CC-37). New task is the app's own since CC-38, behind the confirmation sheet, and a
+/// task in review is closed or sent back in the app since CC-40, so Decide in the console went.
 public enum ConsoleLink: Hashable, Sendable {
-    /// What a decision is about: a task in review. An access request is decided
-    /// in the app, as the paired Mac or the signed-in zone's owner (CC-29, CC-37): no link to
-    /// the console decides one.
-    public enum Decision: Hashable, Sendable {
-        /// Close or send back a task in review: no task offers to renew in the console (CC-35).
-        case task(String)
-    }
-
-    /// The two kinds of console link.
+    /// The one kind of console link left (CC-40: deciding a task went into the app).
     public enum Kind: String, CaseIterable, Sendable {
-        case decide
         case connectMachine
     }
 
-    /// Deciding on the board: close or send back a task in review.
-    case decide(BoardName, Decision)
     /// Pairing's Connect a machine, for a board, or for the one the console last showed.
     case connectMachine(BoardName?)
 
     public var kind: Kind {
         switch self {
-        case .decide: .decide
         case .connectMachine: .connectMachine
         }
     }
 
     public var board: BoardName? {
         switch self {
-        case .decide(let board, _): board
         case .connectMachine(let board): board
         }
     }
@@ -166,7 +153,6 @@ public enum ConsoleLink: Hashable, Sendable {
     /// What the button that opens it says.
     public var label: String {
         switch self {
-        case .decide: "Decide in the console"
         case .connectMachine: "Open Connect a machine"
         }
     }
@@ -201,12 +187,10 @@ public struct StudioLinks: Sendable, Equatable {
     }
 
     /// The console's page for a link. `?board=` holds `tenant/repo` with its slash, as the
-    /// console's `boardFromLink` reads it.
-    /// - deciding on a task: its drawer on the board, `<base>/board?board=<t>/<r>#<id>`;
-    /// - Connect a machine: `<base>/settings?board=<t>/<r>#connect`, or `<base>/settings#connect`.
+    /// console's `boardFromLink` reads it: Connect a machine, `<base>/settings?board=<t>/<r>#connect`,
+    /// or `<base>/settings#connect`.
     public func url(_ link: ConsoleLink) -> URL {
         switch link {
-        case .decide(let board, .task(let id)): page("/board", board, fragment: id)
         case .connectMachine(let board): page("/settings", board, fragment: "connect")
         }
     }

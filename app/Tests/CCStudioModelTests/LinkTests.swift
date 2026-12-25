@@ -7,20 +7,21 @@ import Testing
 /// Every link the presenters make (CC-21, criterion 1). Each presenter, the pages' among
 /// them, runs over every state the catalog draws, and every value it returns is walked to its leaves: each
 /// ``Place`` found is collected, and nothing else may lead anywhere. A place opens a page
-/// inside the app, or it is a ``ConsoleLink`` of one of the two named kinds, the things
-/// that write and the app does not: deciding, and pairing's Connect a machine (New task is
-/// the app's own form since CC-38, and its console link is gone); or, since CC-36, a
-/// ``GitHubLink``: a pull request or a commit of the board's repository on github.com. A
-/// URL anywhere in a screen, a third kind of console link, a third kind of GitHub link, or
+/// inside the app, or it is a ``ConsoleLink`` of the one named kind, the thing that writes and
+/// the app does not: pairing's Connect a machine (New task is the app's own form since CC-38,
+/// and deciding a task in review the app's own moves since CC-40: their console links are
+/// gone); or, since CC-36, a ``GitHubLink``: a pull request or a commit of the board's
+/// repository on github.com. A URL anywhere in a screen, a second kind of console link, a
+/// third kind of GitHub link, or
 /// a new kind of place fails the test, and so does a presenter that yields no place at all:
 /// the test cannot pass by seeing nothing.
 @Suite @MainActor struct LinkTests {
-    /// The console links the app keeps, by kind: exactly these two, until their server
-    /// tasks land (CC-1486, CC-1487). New task went when the app learned to file one
-    /// itself (CC-38).
-    static let consoleKinds: [ConsoleLink.Kind] = [.decide, .connectMachine]
+    /// The console links the app keeps, by kind: exactly this one, until its server task
+    /// lands (CC-1487). New task went when the app learned to file one itself (CC-38), and
+    /// Decide in the console when it learned to close and send back a task in review (CC-40).
+    static let consoleKinds: [ConsoleLink.Kind] = [.connectMachine]
 
-    @Test func theConsoleLinksAreExactlyTheTwoNamedKinds() {
+    @Test func theConsoleLinksAreExactlyTheOneNamedKind() {
         #expect(ConsoleLink.Kind.allCases == Self.consoleKinds)
     }
 
@@ -29,7 +30,6 @@ import Testing
     /// moves fails the walk below.
     static func consolePage(_ link: ConsoleLink) -> (path: String, fragment: String?) {
         switch link {
-        case .decide(_, .task(let id)): ("/board", id)
         case .connectMachine: ("/settings", "connect")
         }
     }
@@ -38,7 +38,6 @@ import Testing
         let links = try #require(PairingFixtures.console)
         let board = StudioFixtures.ccApp
         let pinned: [(ConsoleLink, String, String)] = [
-            (.decide(board, .task("CC-14")), "https://dash.commitcycle.com/board?board=pow/cc-app#CC-14", "Decide in the console"),
             (.connectMachine(board), "https://dash.commitcycle.com/settings?board=pow/cc-app#connect", "Open Connect a machine"),
             (.connectMachine(nil), "https://dash.commitcycle.com/settings#connect", "Open Connect a machine"),
         ]
@@ -195,7 +194,7 @@ import Testing
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
         for kind in [
-            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console connectMachine",
+            "room", "task", "requests", "zones", "plans", "plan", "board", "console connectMachine",
             "audit", "files", "file", "owners", "settings",
             "github", "github pullRequest", "github commit",
         ] {
@@ -312,14 +311,13 @@ import Testing
         }
     }
 
-    /// The false renew link is gone (CC-35, criterion 3): the console offers no renew, so a
-    /// task's page links to it only to close or send back a task in review. A task in any
-    /// other state, under way among them, has no console link at all, and nothing on its page
-    /// offers to renew its grant. Every state of the task page is walked, and the content
-    /// task in each state the board has.
-    @Test func onlyATaskInReviewLinksToTheConsoleAndNoTaskOffersToRenewItsGrant() async throws {
+    /// Decide in the console is gone (CC-40, criterion 3): a task in review is closed or sent
+    /// back in the app, so no task's page links to the console in any state, In Review among
+    /// them, and none links to a renew (CC-35's false renew link went before it): a grant is
+    /// renewed by the app's own move, on a board with one member. Every state of the task page
+    /// is walked, and the content task in each state the board has.
+    @Test func noTaskLinksToTheConsoleInAnyStateAndAReviewIsTheAppsOwn() async throws {
         let context = StudioFixtures.model(StudioState()).context
-        let board = StudioFixtures.ccApp
         let address = try #require(PageFixtures.place(.task).page)
         var states = PageFixtures.named(.task).map { (name: "task \($0.name)", state: $0.state) }
         for taskState in ["Triage", "Todo", "In Progress", "In Review", "Done", "Canceled"] {
@@ -338,12 +336,16 @@ import Testing
             found.walk(screen.page as Any, from: name)
             let consoles = found.places.compactMap(\.place.console)
             let inReview = screen.page?.chips.first?.text == "In Review"
+            #expect(consoles.isEmpty && screen.page?.console == nil, "\(name): \(consoles)")
             if inReview {
                 reviewed += 1
-                #expect(consoles == [.decide(board, .task("CC-14"))], "\(name): \(consoles)")
-                #expect(screen.page?.console?.voiceOver.contains("close or send back") == true, "\(name)")
-            } else {
-                #expect(consoles.isEmpty, "\(name): \(consoles)")
+                // The review is the app's: Close the task and Send back, each through the sheet.
+                let moves = screen.page?.sections.first { $0.id == "moves" }
+                let buttons = moves?.blocks.flatMap { block -> [String] in
+                    guard case .rows(let rows) = block else { return [] }
+                    return rows.flatMap { $0.decisions.map(\.text) }
+                }
+                #expect(buttons == nil || buttons == ["Close the task", "Send back"], "\(name): \(buttons ?? [])")
             }
             #expect(!String(describing: screen.page as Any).contains("renew the grant"), "\(name)")
             await Task.yield()

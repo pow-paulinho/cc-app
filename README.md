@@ -20,8 +20,8 @@ task, files one on a plan's item, answers a task's four questions before the gat
 task from Triage to Todo, and asks for access, each through the same sheet (CC-38). It moves
 a task on: starts it, pauses it, cancels it, hands it in, renews its grant and sends it back,
 each through the same sheet, and, as the person signed in, checks its criteria and closes
-it, with an override when the closing gate asks for one (CC-40). Decide in the console and
-Connect a machine still open the console, and each says so before it does.
+it, with an override when the closing gate asks for one (CC-40). Connect a machine still
+opens the console, and says so before it does.
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
 (CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
@@ -578,13 +578,11 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   does; a page of a board nothing reads, or not paired any more, shows nothing of what was
   read, and no time. A task's goal and non-goals are prose on the page's ground, the rest
   of each page's parts in cards.
-- Only two things open the console, each for something that writes, until the board
-  has a way for this app to do it (`ConsoleLink`, a closed list the link test pins):
-  **Decide in the console** on a task In Review (close or send back, which the app does
-  itself since CC-40; no task offers to renew in the console, CC-35), at
-  `<base>/board?board=<t>/<r>#<id>`; and the pairing view's **Open Connect a machine**, at
-  `<base>/settings?board=<t>/<r>#connect`, which its flow hands the app as a console link
-  too. No access request is decided in the
+- Only one thing opens the console, for something that writes, until the board has a way
+  for this app to do it (`ConsoleLink`, a closed list the link test pins): the pairing
+  view's **Open Connect a machine**, at `<base>/settings?board=<t>/<r>#connect`, which its
+  flow hands the app as a console link too. **Decide in the console** went with CC-40: a
+  task in review is closed or sent back in the app. No access request is decided in the
   console: where the app cannot decide one (its core is not running, or its board refused a
   decision from this Mac and nobody who may decide it is signed in), the page says why, and
   how to sign in (CC-37). Only `ConsolePage` opens the console, and only for a console link;

@@ -177,8 +177,8 @@ import Testing
         #expect(shown[1].voiceOver == "Pull request 44, CC-14: Tab order on the room, Open, Not verified: GitHub has not confirmed it")
         #expect(shown[2].title == "The closing gate refused the merge: a criterion failed its proof.")
         #expect(shown[2].chip == Chip(text: "Needs attention", tone: .warning))
-        // In review: the console's one button, to close or send back.
-        #expect(page.console?.place == .console(.decide(board, .task("CC-14"))))
+        // In review: no console button any more, as the app closes and sends back (CC-40).
+        #expect(page.console == nil)
         // Attention is said only while the task is in review.
         var done = PageFixtures.completeTask("failed-proofs")
         done.state = "Done"

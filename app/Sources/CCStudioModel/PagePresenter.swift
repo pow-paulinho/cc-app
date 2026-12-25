@@ -6,10 +6,10 @@ import Foundation
 /// it. Every row that leads somewhere opens another page inside the app. A pending access
 /// request carries Approve and Deny, which open the confirmation sheet: the one decision the
 /// app makes, each confirmed behind Touch ID or the Mac's password (CC-29), as the paired Mac
-/// or as the person signed in on this Mac (CC-37). The only button that leaves the app is
-/// Decide in the console, on a task in review (CC-35: none under way, as the console has no
-/// renew). It says where it goes before it goes there. A task's Copy prompt and Copy branch
-/// put text on the pasteboard (CC-35).
+/// or as the person signed in on this Mac (CC-37). A task's page moves it through the same
+/// sheet (CC-40), so no button of a page leaves the app for the console any more: Decide in
+/// the console went once close and send back worked here. A task's Copy prompt and Copy
+/// branch put text on the pasteboard (CC-35).
 public enum PagePresenter {
     /// What the page needs to know besides what the core read of it.
     public struct Around: Sendable {
@@ -73,7 +73,8 @@ public enum PagePresenter {
             empty: notFound
                 ? self.notFound(place, message: read?.message)
                 : hasFacts ? historyEmpty(place, facts: facts) ?? empty(facts, board: board) : nil,
-            console: hasFacts ? console(place, facts: facts, context: context) : nil,
+            // CC-40: no page links to the console: a task in review is closed or sent back here.
+            console: nil,
             sections: hasFacts
                 ? historySections(place, facts: facts, context: context)
                     ?? sections(
@@ -306,21 +307,6 @@ public enum PagePresenter {
                 text: "This board has no zone map, so there is nothing for an owner to answer for and no approval anyone can be waiting on.")
         }
         return nil
-    }
-
-    /// Decide in the console, on a task in review (close or send back): the one button of a
-    /// task's page that leaves the app. None under way: the console has no renew to offer
-    /// (CC-35), and a grant is renewed from the agent's own session.
-    static func console(_ place: Place, facts: PageView.Snapshot?, context: StudioContext) -> LinkRow? {
-        guard case .task(let board, let id) = place, let task = facts?.task, task.state == "In Review" else { return nil }
-        return decide(board, .task(id), what: "close or send back", context: context)
-    }
-
-    /// A console button for a decision, with the line that says where it goes.
-    static func decide(_ board: BoardName, _ decision: ConsoleLink.Decision, what: String, context: StudioContext) -> LinkRow {
-        let link = ConsoleLink.decide(board, decision)
-        let opens = ConsoleLink.opens(context.links)
-        return LinkRow(text: link.label, voiceOver: "\(link.label), to \(what). \(opens)", place: .console(link), hint: opens)
     }
 
     // MARK: - The parts of a page

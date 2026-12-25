@@ -307,7 +307,7 @@ import Testing
         let grant = try #require(page.sections.first { $0.id == "grant" })
         guard case .facts(let grantFacts) = grant.blocks.first else { Issue.record("no grant facts"); return }
         #expect(grantFacts.first == PageFact(label: "Grant", value: "2h 40m left"))
-        // CC-35: no console button while the task is under way: the console offers no renew.
+        // No console button: none under way (CC-35), and none in review since CC-40.
         #expect(page.console == nil)
         let history = try #require(page.sections.last)
         guard case .rows(let events) = history.blocks.first else { Issue.record("no history"); return }
@@ -318,8 +318,8 @@ import Testing
     @Test func aLongTaskSaysWhatItLeavesOutAndAHandInIsShownByItsHeadings() throws {
         let page = try screen(.task, "long")
         #expect(page.chips.last?.text == "+3")
-        #expect(page.console?.voiceOver == "Decide in the console, to close or send back. Opens dash.commitcycle.com in your browser")
-        #expect(page.console?.hint == "Opens dash.commitcycle.com in your browser")
+        // In review, and no console button (CC-40): the review is the app's own.
+        #expect(page.console == nil)
         let note = try #require(page.sections.first { $0.id == "note" })
         #expect(note.title == "Hand-in")
         let headings = note.blocks.compactMap { block -> String? in

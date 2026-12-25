@@ -28,8 +28,8 @@ public struct PageScreen: Equatable, Sendable {
     public let loading: RoomLoading?
     /// What the page says in place of its sections: nothing found, or nothing in it.
     public let empty: PageEmpty?
-    /// The console's one button on the page, for what writes: Decide in the console. Its
-    /// hint says where it goes before it goes there.
+    /// A console button on the page, its hint saying where it goes before it goes there: none
+    /// since CC-40, which closes and sends back a task in review in the app.
     public let console: LinkRow?
     /// The page's parts, in reading order.
     public let sections: [PageSection]
