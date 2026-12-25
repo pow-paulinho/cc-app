@@ -101,6 +101,13 @@ CC_CORE_BIN="$PWD/core/dist/cc-core" CC_STUB_BOARD_BIN="$PWD/core/dist/stub-boar
 
 Without `CC_STUB_BOARD_BIN`, the board reader's Swift tests are skipped.
 
+No source under `app/` or `core/` types into a session (CC-8): the guard proves it fails
+on one planted call of each kind, then reads the repository:
+
+```bash
+tools/guards/no-typing/test.sh && tools/guards/no-typing/check.sh
+```
+
 A task that changes what a screen shows draws the catalog on a Mac, or takes `screens/`
 from the owner's run of `tools/mac-check.sh`, and looks at every picture it changed:
 

@@ -295,3 +295,7 @@ jobs:
         run: tools/guards/no-network-in-app/test.sh
       - name: No source under app/Sources imports Network or uses URLSession, NSURLConnection or CFNetwork
         run: tools/guards/no-network-in-app/check.sh
+      - name: The typing guard refuses one planted call of each kind, each alone, and passes the clean fixture
+        run: tools/guards/no-typing/test.sh
+      - name: No source under app/ or core/ types into a session, or sends input frames outside the terminal view
+        run: tools/guards/no-typing/check.sh
