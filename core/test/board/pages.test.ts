@@ -223,7 +223,7 @@ function planView(id: string, title: string) {
 }
 
 describe("a task's page", () => {
-  test("four reads, then its mentions and its related tasks once, and the task as the console's drawer shows it", async () => {
+  test("four reads, then its related tasks once and its mentions, and the task as the console's drawer shows it", async () => {
     const t = setup();
     fullTask(t);
     await t.pair();
@@ -237,10 +237,10 @@ describe("a task's page", () => {
       "tasks/CC-7/dossier",
       "tasks/CC-7/files",
       "tasks/CC-7/events?limit=25&order=newest",
-      // Its mentions, after each read of it that worked (CC-42).
-      "tasks/CC-7/mentions",
       // Its related tasks, once it shows (CC-35): its title, the task itself left out.
       "related?q=Every%20click%20opens%20inside%20the%20app&task=CC-7&limit=5",
+      // Its mentions, after each read of it that worked, last (CC-42).
+      "tasks/CC-7/mentions",
     ]);
     const view = await t.page(id);
     expect(view.state).toBe("content");
@@ -314,8 +314,8 @@ describe("a task's page", () => {
     const lines = t.logged.filter((message) => message.startsWith("page "));
     expect(lines).toHaveLength(3);
     expect(lines[0]).toMatch(/^page pow\/cc-app task: ok, 4 of 4 reads, \d+ ms$/);
-    expect(lines[1]).toMatch(/^page pow\/cc-app task \(mentions\): ok, \d+ ms$/);
-    expect(lines[2]).toMatch(/^page pow\/cc-app task \(related\): ok, \d+ ms$/);
+    expect(lines[1]).toMatch(/^page pow\/cc-app task \(related\): ok, \d+ ms$/);
+    expect(lines[2]).toMatch(/^page pow\/cc-app task \(mentions\): ok, \d+ ms$/);
     for (const message of t.logged) expect(message).not.toContain("Every click");
   });
 
@@ -1068,13 +1068,13 @@ describe("when a page reads", () => {
     await t.clock.advance(10 * MINUTE);
     const firsts = t.reads().filter((r) => /tasks\/CC-\d+$/.test(r.path)).map((r) => r.path.slice(PREFIX.length));
     expect(firsts).toEqual(["tasks/CC-5", "tasks/CC-4", "tasks/CC-3", "tasks/CC-1"]);
-    // Each in one go: its four reads before the next page's first. Their mentions (CC-42) and
-    // their related tasks (CC-35) once none is owed a read, the page opened last first.
+    // Each in one go: its four reads before the next page's first. Their related tasks (CC-35),
+    // then their mentions (CC-42), once none is owed a read, the page opened last first.
     expect(t.reads().map((r) => r.path.slice(PREFIX.length).split("/")[1])).toEqual([
       ...Array(READER.perMinute).fill(undefined),
       ...["CC-5", "CC-4", "CC-3", "CC-1"].flatMap((id) => [id, id, id, id]),
-      ...["CC-5", "CC-4", "CC-3", "CC-1"],
       ...Array(4).fill(undefined),
+      ...["CC-5", "CC-4", "CC-3", "CC-1"],
     ]);
   });
 

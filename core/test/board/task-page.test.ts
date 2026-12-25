@@ -106,8 +106,9 @@ describe("a task's page, complete", () => {
     });
     expect(task.plan).toBeUndefined();
     expect(task.proof).toBeUndefined();
-    // The related query names the files the task expected to touch.
-    expect(t.reads().at(-1)).toBe(
+    // The related query names the files the task expected to touch; its mentions go after it (CC-42).
+    expect(t.reads().at(-1)).toBe("tasks/CC-40/mentions");
+    expect(t.reads().at(-2)).toBe(
       "related?q=Can%20the%20core%20read%20the%20board%27s%20audit%3F&task=CC-40&limit=5&paths=core%2Fsrc%2Fboard%2Faudit.ts%2Ccore%2Ftest%2F%2A%2A",
     );
   });

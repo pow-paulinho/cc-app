@@ -15,8 +15,9 @@
 // the board for its related tasks once, after its first read that worked, only in the room
 // beyond the pages' share (CC-35). After each read of a task's page that worked, whole or of
 // its parts, it asks for the mentions addressed to the task that no acknowledgement discharged
-// (CC-42), one GET in the same room beyond the pages' share: they move no updated_at either,
-// and the page shows meanwhile with the mentions its last read of them found.
+// (CC-42), one GET in the same room beyond the pages' share, after its related tasks and leaving
+// one request of that room spare: they move no updated_at either, and the page shows meanwhile
+// with the mentions its last read of them found.
 //
 // Page reads share the board's budget with the reader. Every GET goes through the same
 // client, and so counts on the same per-board meter, and none goes once the board has had
@@ -620,13 +621,14 @@ export class Pages {
         continue;
       }
       if (!owed() && (relating || mentioning)) {
-        // Owed only a page's mentions (CC-42) or its related tasks (CC-35), which go only in the
-        // room beyond the pages' share, the mentions first: a page opened meanwhile wakes the
-        // line, and is read first.
-        const room = this.relatedRoom(board);
+        // Owed only a page's related tasks (CC-35) or its mentions (CC-42), which go only in the
+        // room beyond the pages' share: a page opened meanwhile wakes the line, and is read
+        // first. The related tasks first; the mentions last of all, leaving one request of that
+        // room for what a person asks for next (CC-42).
+        const room = relating ? this.relatedRoom(board) : this.relatedRoom(board, 1);
         if (room === undefined) await this.wait(line, PAGES.recheckMs, signal);
-        else if (mentioning) await this.readMentions(mentioning, credential, room, signal);
         else if (relating) await this.readRelated(relating, credential, room, signal);
+        else if (mentioning) await this.readMentions(mentioning, credential, room, signal);
         continue;
       }
       try {
@@ -1059,7 +1061,8 @@ export class Pages {
 
   /**
    * A task's mentions (CC-42): GET tasks/<id>/mentions, after each read of its page that
-   * worked, in the same room beyond the pages' share as its related tasks. What it meets is the
+   * worked, in the room beyond the pages' share as its related tasks, after them and leaving one
+   * request of it for what a person asks for next (relatedRoom). What it meets is the
    * mentions' alone: the page keeps its state. The board's refusal, a route it has not, or an
    * answer in another shape says so in their place; no answer keeps what the last read of them
    * found. One the board's pause, a refused key or the budget stopped is asked again once the
@@ -1113,11 +1116,12 @@ export class Pages {
   /**
    * The limit a page's related query goes with, or undefined while it may not go: only in
    * the pages' room beyond their share, their ceiling less the grants the reader has still to
-   * read within the minute, so that it keeps no page from showing at once (CC-35).
+   * read within the minute, so that it keeps no page from showing at once (CC-35). `spare`:
+   * requests of that room it leaves, as a task's mentions leave one (CC-42).
    */
-  private relatedRoom(board: string): number | undefined {
+  private relatedRoom(board: string, spare = 0): number | undefined {
     const sent = this.client.sentInLastMinute(board).length;
-    const room = PAGES.ceiling - this.reader.grantsDueWithin(board, 60_000);
+    const room = PAGES.ceiling - this.reader.grantsDueWithin(board, 60_000) - spare;
     return sent < room ? room : undefined;
   }
 

@@ -626,8 +626,8 @@ that `board.refresh` or a window coming forward asks for, a retry, or a grant th
 task's moved `updated_at` calls for. Page reads wait their turn, one at a time per board,
 the page opened last first; a page closed before its turn is never read. A task's page
 costs four requests, and one for its related tasks once, two for its parts, and one for its
-mentions after each of those reads, beyond the pages' five as its related tasks are
-(CC-42); the zone map
+mentions after each of those reads, beyond the pages' five as its related tasks are, with
+one request of that room left (CC-42); the zone map
 and its owners' page two each, and the settings four (CC-34); the GitHub page three
 (CC-36); any other page one.
 
@@ -1480,7 +1480,9 @@ for a task it does not have with none.
 A task's page asks it after each of its reads that worked, the first, a full read and a read
 of its parts once a minute (above), as one GET with the board's key, in the room beyond the
 pages' five as its related tasks go (CC-35): never in their share, so a page opened after it
-shows first. Owed both, a page asks its mentions first. Until the first ends, the page shows
+shows first. Owed both, a page asks its related tasks first, and its mentions go only while
+that room has two requests left, so one is always left for what a person asks next, a Done
+task's audit record or an older page of its history. Until the first ends, the page shows
 with `mentions` `{"state": "unread"}`. What it meets is the mentions' alone: the page keeps
 its state. A refusal, a 404 (a board older than the route: "pow/cc-app has no mentions route
 to read."), or an answer in another shape is `{"state": "failed", "message"}`, in the board's

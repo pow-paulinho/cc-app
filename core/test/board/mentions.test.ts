@@ -230,6 +230,25 @@ describe("on a task's page", () => {
     expect((await t.task(again)).mentions).toEqual({ state: "failed", message: "This board reads mentions for its members only." });
   });
 
+  test("they go last of all, leaving one request of the room beyond the pages' share for what a person asks next", async () => {
+    const t = setup();
+    t.facts.tasks.push(stubTask(BOARD, { id: "CC-7", title: "A task", state: "Todo", updated_at: t.at(-1_000) }));
+    t.facts.events.push(stubMention({ from: "CC-9", to: "CC-7", fact: "the zone map changed under you", t: t.at(-60_000) }));
+    await t.pair();
+    // Nine requests this minute; the page's four make 13, its related tasks 14: one short of
+    // the room, which the mentions leave.
+    for (let i = 0; i < 9; i++) await t.call("board.check", { board: BOARD });
+    const id = await t.open("CC-7");
+    await t.clock.advance(0);
+    expect(t.reads().filter((path) => path.startsWith("tasks/CC-7") || path.startsWith("related"))).toHaveLength(5);
+    expect((await t.task(id)).mentions).toEqual({ state: "unread" });
+    expect(t.reads()).not.toContain("tasks/CC-7/mentions");
+    // Once the minute's first requests age, they go.
+    await t.clock.advance(MINUTE);
+    const mentions = (await t.task(id)).mentions;
+    expect(mentions?.state === "read" && mentions.rows.rows.map((row) => row.from_task)).toEqual(["CC-9"]);
+  });
+
   test("a read of them that meets no answer keeps what the last one found", async () => {
     const t = setup();
     t.facts.tasks.push(stubTask(BOARD, { id: "CC-7", title: "A task", state: "In Progress", updated_at: t.at(-1_000) }));
