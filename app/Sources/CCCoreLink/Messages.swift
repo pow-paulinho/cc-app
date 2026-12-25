@@ -382,6 +382,8 @@ public enum CoreMessages {
         Find.self,
         BoardList.self,
         BoardWrite.self,
+        // CC-33
+        PageMore.self,
         // Pairing with an invite ticket, and the board's export (CC-36).
         PairTicket.self, ExportStart.self, ExportPart.self, ExportClose.self,
     ]

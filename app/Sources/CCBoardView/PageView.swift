@@ -1,9 +1,10 @@
 import Foundation
 
 // A page, as core/PROTOCOL.md describes it under "Pages": what the core read of a task, a
-// board's access requests, its zones, its plans or a plan, bounded, for the app's read-only
-// pages. The data only, with no core: CCCoreLink opens, reads and closes pages
-// (`page.open`, `page.view`, `page.close`), and CCStudioModel's presenters draw them.
+// board's access requests, its zones, its plans or a plan, or of its zones' owners or its
+// settings (PageViewOwners.swift), bounded, for the app's read-only pages. The data only,
+// with no core: CCCoreLink opens, reads and closes pages (`page.open`, `page.view`,
+// `page.close`), and CCStudioModel's presenters draw them.
 
 /// A page: what the core read of one place on a board, with a revision that changes when
 /// the page changes and only then. CCCoreLink makes this the `page.view` method.
@@ -17,11 +18,24 @@ public enum PageView: Sendable {
         case requests
         case zones
         case plans
+        /// The audit trail, as its query asks for it (CC-33).
+        case audit(AuditQuery)
+        /// The files changed most recently, from a page's cursor (CC-33).
+        case files(cursor: String?)
+        /// One file's or folder's history (CC-33).
+        case file(String)
+        /// The people who own the board's zones (CC-34).
+        case owners
+        /// The board's settings (CC-34).
+        case settings
         /// The board's GitHub page and its proof queue (CC-36).
         case github
 
         enum CodingKeys: String, CodingKey {
             case kind, id
+            // CC-33: the audit trail's query, a page's cursor and a file's path.
+            case q, notable, sort, cursor, path
+            case eventKind = "event_kind"
         }
 
         public init(from decoder: any Decoder) throws {
@@ -32,6 +46,18 @@ public enum PageView: Sendable {
             case "requests": self = .requests
             case "zones": self = .zones
             case "plans": self = .plans
+            case "audit":
+                self = .audit(
+                    AuditQuery(
+                        q: try container.decodeIfPresent(String.self, forKey: .q),
+                        eventKind: try container.decodeIfPresent(AuditKind.self, forKey: .eventKind),
+                        notable: try container.decodeIfPresent(Bool.self, forKey: .notable),
+                        sort: try container.decodeIfPresent(AuditSort.self, forKey: .sort),
+                        cursor: try container.decodeIfPresent(String.self, forKey: .cursor)))
+            case "files": self = .files(cursor: try container.decodeIfPresent(String.self, forKey: .cursor))
+            case "file": self = .file(try container.decode(String.self, forKey: .path))
+            case "owners": self = .owners
+            case "settings": self = .settings
             case "github": self = .github
             case let kind:
                 throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "a page of \(kind)")
@@ -50,6 +76,21 @@ public enum PageView: Sendable {
             case .requests: try container.encode("requests", forKey: .kind)
             case .zones: try container.encode("zones", forKey: .kind)
             case .plans: try container.encode("plans", forKey: .kind)
+            case .audit(let query):
+                try container.encode("audit", forKey: .kind)
+                try container.encodeIfPresent(query.q, forKey: .q)
+                try container.encodeIfPresent(query.eventKind, forKey: .eventKind)
+                try container.encodeIfPresent(query.notable, forKey: .notable)
+                try container.encodeIfPresent(query.sort, forKey: .sort)
+                try container.encodeIfPresent(query.cursor, forKey: .cursor)
+            case .files(let cursor):
+                try container.encode("files", forKey: .kind)
+                try container.encodeIfPresent(cursor, forKey: .cursor)
+            case .file(let path):
+                try container.encode("file", forKey: .kind)
+                try container.encode(path, forKey: .path)
+            case .owners: try container.encode("owners", forKey: .kind)
+            case .settings: try container.encode("settings", forKey: .kind)
             case .github: try container.encode("github", forKey: .kind)
             }
         }
@@ -72,8 +113,9 @@ public enum PageView: Sendable {
         case refused
     }
 
-    /// One page. What it shows is one of `task`, `requests`, `zones`, `plans` or `plan`,
-    /// once read, by its place.
+    /// One page. What it shows is one of `task`, `requests`, `zones`, `plans`, `plan`,
+    /// `owners` or `settings`, once read, by its place; the zone map and its owners also
+    /// `zoneOwners` and `tasksRead`.
     public struct Snapshot: Codable, Sendable, Equatable {
         /// The core's name for the page.
         public var page: String
@@ -92,13 +134,29 @@ public enum PageView: Sendable {
         public var zones: Rows<Zone>?
         public var plans: Rows<PlanRow>?
         public var plan: Plan?
+        /// The audit trail (CC-33).
+        public var audit: AuditPage?
+        /// The files changed most recently (CC-33).
+        public var recentFiles: RecentFiles?
+        /// One file's or folder's history (CC-33).
+        public var file: FileHistory?
+        // The zones' owners and the board's settings (CC-34).
+        /// Whether the board could say which owners are members, and the seats.
+        public var zoneOwners: ZoneOwners?
+        /// Whether the core holds the board's tasks and pending requests: until it does,
+        /// nothing on the zone map or its owners' page is live.
+        public var tasksRead: Bool?
+        public var owners: Rows<Owner>?
+        public var settings: Settings?
         /// The board's GitHub page and its proof queue (CC-36).
         public var github: GithubPage?
 
         public init(
             page: String, board: String, place: Place, state: State, updating: Bool = false, message: String? = nil,
             lastOkAt: String? = nil, task: TaskPage? = nil, requests: Rows<Request>? = nil, zones: Rows<Zone>? = nil,
-            plans: Rows<PlanRow>? = nil, plan: Plan? = nil, github: GithubPage? = nil
+            plans: Rows<PlanRow>? = nil, plan: Plan? = nil, audit: AuditPage? = nil, recentFiles: RecentFiles? = nil,
+            file: FileHistory? = nil, zoneOwners: ZoneOwners? = nil, tasksRead: Bool? = nil, owners: Rows<Owner>? = nil,
+            settings: Settings? = nil, github: GithubPage? = nil
         ) {
             self.page = page
             self.board = board
@@ -112,12 +170,26 @@ public enum PageView: Sendable {
             self.zones = zones
             self.plans = plans
             self.plan = plan
+            self.audit = audit
+            self.recentFiles = recentFiles
+            self.file = file
+            self.zoneOwners = zoneOwners
+            self.tasksRead = tasksRead
+            self.owners = owners
+            self.settings = settings
             self.github = github
         }
 
         enum CodingKeys: String, CodingKey {
             case page, board, place, state, updating, message, task, requests, zones, plans, plan, github
             case lastOkAt = "last_ok_at"
+            // CC-33
+            case audit, file
+            case recentFiles = "recent_files"
+            // CC-34
+            case zoneOwners = "zone_owners"
+            case tasksRead = "tasks_read"
+            case owners, settings
         }
     }
 
@@ -148,6 +220,24 @@ public enum PageView: Sendable {
         public var note: Note?
         public var prs: Rows<PullRequest>
         public var history: History
+        // What the board returns for a task beyond the drawer of CC-21 (CC-35).
+        public var mode: TaskMode
+        public var timeBox: String?
+        public var expectedFiles: Rows<String>
+        public var triageDraft: Bool
+        public var suggestion: Suggestion?
+        public var plan: TaskPlan?
+        public var proof: Proof?
+        public var attention: String?
+        public var signals: [BoardView.Signal]
+        public var grantDetails: GrantDetails?
+        public var related: Related
+        /// A Done task's audit records, newest first, once read (CC-33).
+        public var audits: Rows<AuditRecord>?
+        /// Those records are being read (CC-33).
+        public var auditsReading: Bool?
+        /// The page was cut to fit the core's line: its oldest history, then its oldest records (CC-33).
+        public var cut: Bool?
 
         public init(
             id: String, title: String, state: String, priority: BoardView.Priority, topics: Rows<String> = .init(rows: []),
@@ -155,7 +245,12 @@ public enum PageView: Sendable {
             owner: String? = nil, requestedBy: String? = nil, planId: String? = nil, planItem: String? = nil,
             createdAt: String? = nil, updatedAt: String? = nil, criteria: Rows<Criterion> = .init(rows: []),
             zones: Rows<TaskZone> = .init(rows: []), grant: BoardView.Grant = .noGrant, files: Rows<File> = .init(rows: []),
-            note: Note? = nil, prs: Rows<PullRequest> = .init(rows: []), history: History = .init(rows: [], more: false)
+            note: Note? = nil, prs: Rows<PullRequest> = .init(rows: []), history: History = .init(rows: [], more: false),
+            mode: TaskMode = .standard, timeBox: String? = nil, expectedFiles: Rows<String> = .init(rows: []),
+            triageDraft: Bool = false, suggestion: Suggestion? = nil, plan: TaskPlan? = nil, proof: Proof? = nil,
+            attention: String? = nil, signals: [BoardView.Signal] = [], grantDetails: GrantDetails? = nil,
+            related: Related = .unread,
+            audits: Rows<AuditRecord>? = nil, auditsReading: Bool? = nil, cut: Bool? = nil
         ) {
             self.id = id
             self.title = title
@@ -179,10 +274,32 @@ public enum PageView: Sendable {
             self.note = note
             self.prs = prs
             self.history = history
+            self.mode = mode
+            self.timeBox = timeBox
+            self.expectedFiles = expectedFiles
+            self.triageDraft = triageDraft
+            self.suggestion = suggestion
+            self.plan = plan
+            self.proof = proof
+            self.attention = attention
+            self.signals = signals
+            self.grantDetails = grantDetails
+            self.related = related
+            self.audits = audits
+            self.auditsReading = auditsReading
+            self.cut = cut
         }
 
         enum CodingKeys: String, CodingKey {
             case id, title, state, priority, topics, goal, branch, owner, criteria, zones, grant, files, note, prs, history
+            case mode, suggestion, plan, proof, attention, signals, related
+            case timeBox = "time_box"
+            case expectedFiles = "expected_files"
+            case triageDraft = "triage_draft"
+            case grantDetails = "grant_details"
+            // CC-33
+            case audits, cut
+            case auditsReading = "audits_reading"
             case nonGoals = "non_goals"
             case qualityGate = "quality_gate"
             case requestedBy = "requested_by"
@@ -199,16 +316,19 @@ public enum PageView: Sendable {
         public var checkedBy: String?
         public var checkedAt: String?
         public var evidence: String?
+        /// The verifier's verdict on it (CC-35).
+        public var proof: CriterionProof?
 
-        public init(text: String, checkedBy: String? = nil, checkedAt: String? = nil, evidence: String? = nil) {
+        public init(text: String, checkedBy: String? = nil, checkedAt: String? = nil, evidence: String? = nil, proof: CriterionProof? = nil) {
             self.text = text
             self.checkedBy = checkedBy
             self.checkedAt = checkedAt
             self.evidence = evidence
+            self.proof = proof
         }
 
         enum CodingKeys: String, CodingKey {
-            case text, evidence
+            case text, evidence, proof
             case checkedBy = "checked_by"
             case checkedAt = "checked_at"
         }
@@ -293,22 +413,32 @@ public enum PageView: Sendable {
         public var number: Int
         public var title: String
         public var state: State
+        /// Whether GitHub confirmed it, as the console's "not verified" says (CC-35).
+        public var verified: Bool?
 
-        public init(number: Int, title: String, state: State) {
+        public init(number: Int, title: String, state: State, verified: Bool? = nil) {
             self.number = number
             self.title = title
             self.state = state
+            self.verified = verified
         }
     }
 
-    /// A task's newest events, newest first, and whether there are more.
+    /// A task's events, newest first: its newest page, and the older pages the app asked
+    /// for (CC-33), and whether there are more.
     public struct History: Codable, Sendable, Equatable {
         public var rows: [HistoryLine]
         public var more: Bool
+        /// The page holds as much history as it can: no older page is read (CC-33).
+        public var full: Bool?
+        /// An older page is being read (CC-33).
+        public var reading: Bool?
 
-        public init(rows: [HistoryLine], more: Bool) {
+        public init(rows: [HistoryLine], more: Bool, full: Bool? = nil, reading: Bool? = nil) {
             self.rows = rows
             self.more = more
+            self.full = full
+            self.reading = reading
         }
     }
 
@@ -390,19 +520,44 @@ public enum PageView: Sendable {
         public var owner: String
         public var defaultPolicy: BoardView.Policy
         public var paths: Rows<String>
+        // What is live on it, and its owner (CC-34).
+        /// Whether its owner is a member of the organization, as the board says it.
+        public var resolution: Resolution
+        /// Tasks with write access open on it now.
+        public var open: Int
+        /// Its requests waiting on the owner.
+        public var waiting: Int
+        /// The zones its owner answers for, and the requests waiting across them.
+        public var ownerZones: Int
+        public var ownerWaiting: Int
+        /// The tasks that declared it: those with access open first, then those waiting.
+        public var declared: Rows<DeclaredTask>
 
-        public init(id: String, name: String, risk: BoardView.Risk, owner: String, defaultPolicy: BoardView.Policy, paths: Rows<String>) {
+        public init(
+            id: String, name: String, risk: BoardView.Risk, owner: String, defaultPolicy: BoardView.Policy, paths: Rows<String>,
+            resolution: Resolution = .unknown, open: Int = 0, waiting: Int = 0, ownerZones: Int = 0, ownerWaiting: Int = 0,
+            declared: Rows<DeclaredTask> = .init(rows: [])
+        ) {
             self.id = id
             self.name = name
             self.risk = risk
             self.owner = owner
             self.defaultPolicy = defaultPolicy
             self.paths = paths
+            self.resolution = resolution
+            self.open = open
+            self.waiting = waiting
+            self.ownerZones = ownerZones
+            self.ownerWaiting = ownerWaiting
+            self.declared = declared
         }
 
         enum CodingKeys: String, CodingKey {
             case id, name, risk, owner, paths
             case defaultPolicy = "default_policy"
+            case resolution, open, waiting, declared
+            case ownerZones = "owner_zones"
+            case ownerWaiting = "owner_waiting"
         }
     }
 
@@ -769,6 +924,203 @@ public enum PageView: Sendable {
     }
 }
 
+// MARK: - A task's page, complete (CC-35)
+
+extension PageView {
+    /// A task's kind: ordinary work, whose grant alone expires, or a spike with its time box.
+    public enum TaskMode: String, Codable, Sendable, CaseIterable {
+        case standard, spike
+    }
+
+    /// A proof's verdict, on a criterion or as a whole.
+    public enum Verdict: String, Codable, Sendable, CaseIterable {
+        case pass, fail, unclear
+    }
+
+    /// What auto-triage drafted for a task in Triage: nothing is applied until a person chooses it.
+    public struct Suggestion: Codable, Sendable, Equatable {
+        public var goal: String?
+        public var nonGoals: String?
+        public var criteria: Rows<String>
+
+        public init(goal: String? = nil, nonGoals: String? = nil, criteria: Rows<String> = .init(rows: [])) {
+            self.goal = goal
+            self.nonGoals = nonGoals
+            self.criteria = criteria
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case goal, criteria
+            case nonGoals = "non_goals"
+        }
+    }
+
+    /// The plan a task serves: its phase, the item it is on, and its hold.
+    public struct TaskPlan: Codable, Sendable, Equatable {
+        public struct Item: Codable, Sendable, Equatable {
+            public var ref: String
+            public var text: String
+
+            public init(ref: String, text: String) {
+                self.ref = ref
+                self.text = text
+            }
+        }
+
+        public var id: String
+        public var title: String?
+        public var state: String?
+        public var rev: Int?
+        public var phase: String?
+        public var item: Item?
+        /// The plan changed the item after the task was bound to it.
+        public var changed: Bool
+        public var hold: String?
+
+        public init(
+            id: String, title: String? = nil, state: String? = nil, rev: Int? = nil, phase: String? = nil, item: Item? = nil,
+            changed: Bool = false, hold: String? = nil
+        ) {
+            self.id = id
+            self.title = title
+            self.state = state
+            self.rev = rev
+            self.phase = phase
+            self.item = item
+            self.changed = changed
+            self.hold = hold
+        }
+    }
+
+    /// The verifier's verdict on one criterion, its note, and how many captures it gave.
+    public struct CriterionProof: Codable, Sendable, Equatable {
+        public var verdict: Verdict
+        public var note: String?
+        public var captures: Int
+
+        public init(verdict: Verdict, note: String? = nil, captures: Int = 0) {
+            self.verdict = verdict
+            self.note = note
+            self.captures = captures
+        }
+    }
+
+    /// The verifier's last proof of a task, as a whole.
+    public struct Proof: Codable, Sendable, Equatable {
+        public var verdict: Verdict
+        public var verifier: String?
+        public var by: String?
+        public var at: String?
+        public var summary: String?
+        public var captures: Int
+
+        public init(verdict: Verdict, verifier: String? = nil, by: String? = nil, at: String? = nil, summary: String? = nil, captures: Int = 0) {
+            self.verdict = verdict
+            self.verifier = verifier
+            self.by = by
+            self.at = at
+            self.summary = summary
+            self.captures = captures
+        }
+    }
+
+    /// What a grant says besides its time and its zones: its branch, the worktree that holds
+    /// it, who issued it and when.
+    public struct GrantDetails: Codable, Sendable, Equatable {
+        public struct Holder: Codable, Sendable, Equatable {
+            public var path: String
+            public var branch: String?
+
+            public init(path: String, branch: String? = nil) {
+                self.path = path
+                self.branch = branch
+            }
+        }
+
+        public var branch: String?
+        public var holder: Holder?
+        public var issuedBy: String?
+        public var issuedAt: String?
+
+        public init(branch: String? = nil, holder: Holder? = nil, issuedBy: String? = nil, issuedAt: String? = nil) {
+            self.branch = branch
+            self.holder = holder
+            self.issuedBy = issuedBy
+            self.issuedAt = issuedAt
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case branch, holder
+            case issuedBy = "issued_by"
+            case issuedAt = "issued_at"
+        }
+    }
+
+    /// A task the board's search found related, best first.
+    public struct RelatedTask: Codable, Sendable, Equatable {
+        public enum Via: String, Codable, Sendable, CaseIterable {
+            case meaning, files, words
+        }
+
+        public var taskId: String
+        public var title: String
+        public var state: String
+        public var why: String?
+        public var shared: [String]
+        public var via: [Via]
+
+        public init(taskId: String, title: String, state: String, why: String? = nil, shared: [String] = [], via: [Via] = []) {
+            self.taskId = taskId
+            self.title = title
+            self.state = state
+            self.why = why
+            self.shared = shared
+            self.via = via
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case title, state, why, shared, via
+            case taskId = "task_id"
+        }
+    }
+
+    /// A task page's related tasks: asked once when the page opens.
+    public enum Related: Codable, Sendable, Equatable {
+        case unread
+        case read(Rows<RelatedTask>)
+        case failed(String)
+
+        enum CodingKeys: String, CodingKey {
+            case state, rows, message
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            switch try container.decode(String.self, forKey: .state) {
+            case "unread": self = .unread
+            case "read": self = .read(try container.decode(Rows<RelatedTask>.self, forKey: .rows))
+            case "failed": self = .failed(try container.decode(String.self, forKey: .message))
+            case let state:
+                throw DecodingError.dataCorruptedError(forKey: .state, in: container, debugDescription: "related tasks in state \(state)")
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            switch self {
+            case .unread:
+                try container.encode("unread", forKey: .state)
+            case .read(let rows):
+                try container.encode("read", forKey: .state)
+                try container.encode(rows, forKey: .rows)
+            case .failed(let message):
+                try container.encode("failed", forKey: .state)
+                try container.encode(message, forKey: .message)
+            }
+        }
+    }
+}
+
 /// A page by what it is of: a board, and a place on it. The app keeps a page's last read
 /// by it, and the poll opens and reads pages by it.
 public struct PageAddress: Hashable, Sendable, CustomStringConvertible {
@@ -788,6 +1140,12 @@ public struct PageAddress: Hashable, Sendable, CustomStringConvertible {
         case .requests: "\(board) requests"
         case .zones: "\(board) zones"
         case .plans: "\(board) plans"
+        // CC-33: what the page is of, never what it asks for.
+        case .audit: "\(board) audit trail"
+        case .files: "\(board) recent files"
+        case .file: "\(board) a file's history"
+        case .owners: "\(board) owners"
+        case .settings: "\(board) settings"
         case .github: "\(board) github"
         }
     }

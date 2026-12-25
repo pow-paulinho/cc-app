@@ -283,6 +283,9 @@ public struct StudioState: Equatable, Sendable {
         }
         if let at = stack.firstIndex(of: place) {
             stack.removeSubrange(stack.index(after: at)...)
+        } else if let top = stack.last, top.isSameList(as: place) {
+            // Another search, filter or page of the list on top takes its place (CC-33).
+            stack[stack.count - 1] = place
         } else {
             stack.append(place)
             if stack.count > Self.stackAtMost { stack.removeFirst(stack.count - Self.stackAtMost) }
@@ -294,7 +297,7 @@ public struct StudioState: Equatable, Sendable {
     public mutating func back() {
         guard page != nil else { return }
         let closed = stack.removeLast()
-        closedToRoom = stack.isEmpty ? closed : nil
+        closedToRoom = stack.isEmpty ? closed.roomRow : nil
         forgetClosedPages()
     }
 

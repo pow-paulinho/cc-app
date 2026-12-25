@@ -93,8 +93,12 @@ export const VIEW_ROWS_MOST = 150;
  */
 export const VIEW_MOST_MAX_BYTES = 512 * 1024;
 
-/** What a page is of: a task, the board's access requests, its zones, its plans, a plan, or its GitHub page (CC-36). */
-export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "github"] as const;
+/**
+ * What a page is of: a task, the board's access requests, its zones, its plans, or a plan;
+ * the audit trail, the recently changed files, or one file's history (CC-33); the zones'
+ * owners and the board's settings (CC-34); and its GitHub page (CC-36).
+ */
+export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "audit", "files", "file", "owners", "settings", "github"] as const;
 /**
  * A page's state: loading until its first read ends; content; not_found, the board has no
  * such task or plan; unreachable, the last read met no answer, with the facts of the last
@@ -132,6 +136,26 @@ export const PAGE_ROWS = {
   /** The tasks of one item. */
   item_tasks: 3,
   unplanned: 30,
+  // The zones' owners and the board's settings (CC-34).
+  /**
+   * The tasks that declared one zone, on the zone map: the live ones first. Three, so that
+   * 60 zones of 12 paths each stay under PAGE_MAX_BYTES.
+   */
+  zone_tasks: 3,
+  /** The people who own zones: one row each, and one for the zones nobody owns. */
+  owners: 60,
+  /** The zones of every owner together, in the owners' order. */
+  owner_zones: 60,
+  /** The requests waiting on every owner together, in the owners' order. */
+  owner_waiting: 60,
+  /** The quality gates the board's tasks carry, the most carried first. */
+  gates: 20,
+  /** The labels of where a verifier looks: the board holds 5 at most (apps/api/src/proofs.ts). */
+  proof_urls: 5,
+  /** The checks a CI close requires: the board holds 10 at most (apps/api/src/proofs.ts). */
+  ci_required: 10,
+  /** What the PR policy says never turns on: the board names three. */
+  never: 10,
 } as const;
 
 /** The most UTF-16 code units each text of a page holds, its ellipsis included. */
@@ -159,6 +183,112 @@ export const PAGE_TEXT = {
 
 /** The most bytes one page may encode to: half of the app's 1 MiB line. */
 export const PAGE_MAX_BYTES = 512 * 1024;
+
+// --- A task's page, complete (CC-35) ---------------------------------------------------
+
+/**
+ * The review signals the console's board takes from GET task-facts, in its order
+ * (pow/commitcycle apps/dashboard/src/lib/use-board.ts, flagsFor): every pull request merged
+ * as GitHub said it, a merge the closing gate refused, and no pull request 14 days into review.
+ */
+export const SIGNALS = ["merged", "attention", "no_pr"] as const;
+/** A task's kind: ordinary work, or a spike with its time box (pow/commitcycle store.ts, Task). */
+export const TASK_MODES = ["standard", "spike"] as const;
+/** A proof's verdict, as a whole and per criterion (pow/commitcycle store.ts, TaskProof). */
+export const VERDICTS = ["pass", "fail", "unclear"] as const;
+/** How the board's search found a related task (pow/commitcycle apps/api/src/search.ts). */
+export const RELATED_VIA = ["meaning", "files", "words"] as const;
+
+/** The most rows each of the lists a task's page adds holds (CC-35). */
+export const TASK_PAGE_ROWS = {
+  /** The files the task expected to touch, named at intake. */
+  expected_files: 12,
+  /** The criteria auto-triage suggested. */
+  suggestion_criteria: 6,
+  /** The tasks GET related found, best first. */
+  related: 5,
+  /** The paths one related task shares with this one. */
+  related_shared: 2,
+} as const;
+
+/** The most UTF-16 code units each text a task's page adds holds, its ellipsis included (CC-35). */
+export const TASK_PAGE_TEXT = {
+  /** A time box the board wrote as text rather than a time. */
+  time_box: 40,
+  /** Each answer auto-triage suggested: the goal, the non-goals, a criterion. */
+  suggestion: 200,
+  /** The plan's title and its phase's heading, as a view's titles. */
+  plan: 120,
+  /** The plan item's text, and a hold. */
+  item: 300,
+  /** A proof's summary, and why the closing gate refused a merge. */
+  summary: 300,
+  /** A verifier's note on one criterion. */
+  proof_note: 80,
+  /** A related task's title, why it was opened, and a path it shares. */
+  related: 120,
+  /** A related task's state. */
+  state: 40,
+} as const;
+
+// --- The zones' owners and the board's settings (CC-34) ---------------------------------
+
+/**
+ * Whether a zone's owner is a member of the organization, as GET zone-owners says it
+ * (pow/commitcycle apps/api/src/zone-owners.ts): `unknown` when the board could not say.
+ */
+export const OWNER_RESOLUTIONS = ["member", "stranger", "unowned", "unknown"] as const;
+/** A repository's mode (apps/api/src/repo-mode.ts). */
+export const REPO_MODES = ["memory", "governance"] as const;
+/** What the hook does when its core cannot answer (apps/api/src/routes/board-config.ts, failure-policy). */
+export const FAILURE_POLICIES = ["open", "closed", "reads", "journal"] as const;
+
+// --- The audit trail and the files' history (CC-33) ---------------------------------------
+
+/**
+ * The six kinds of event the audit trail counts, in the order its totals show them
+ * (pow/commitcycle apps/api/src/audit-page.ts, AUDIT_KINDS).
+ */
+export const AUDIT_KINDS = ["block", "reverted", "access_requested", "access_approved", "access_denied", "close"] as const;
+/** How the audit trail orders its tasks: the most notable first, or the most recent. */
+export const AUDIT_SORTS = ["notable", "recent"] as const;
+/**
+ * What page.more did: `reading`, the next page of the task's history is being read, or will
+ * be; `none`, the board holds no older events, or the page has none read yet; `full`, the page
+ * holds as much history as it can.
+ */
+export const MORE_OUTCOMES = ["reading", "none", "full"] as const;
+/** What page.more reads more of: a task's history, its next older page (the default); or a Done task's audit records. */
+export const MORE_PARTS = ["history", "audits"] as const;
+/** The most rows each list of the audit trail's and the files' pages holds. */
+export const HISTORY_ROWS = {
+  /** One page of the audit trail's tasks: the console's 25. */
+  audit: 25,
+  /** One page of the recently changed files: the console's 50. */
+  recent_files: 50,
+  /** The tasks that changed one file or folder, newest first. */
+  file_tasks: 40,
+  /** The files under a folder one task changed. */
+  file_paths: 8,
+  /** A task's audit records: one for each close, and a task closes once. */
+  audits: 3,
+  /** The lines of a task's history a page holds: its newest page and the older pages read on request. */
+  history_most: 200,
+} as const;
+/** The most UTF-16 code units each text of those pages holds, its ellipsis included. */
+export const HISTORY_TEXT = {
+  /** The audit trail's search: the board reads its first 100 characters. */
+  query: 100,
+  /**
+   * A cursor the board issued, which the core hands back as it came: the recent files'
+   * carries a path, base64, so it runs to four thirds of a long path.
+   */
+  cursor: 1_000,
+  /** One of a task's audit records, whole. */
+  record: 12_000,
+  /** Why a task changed a file: its goal, as File history shows it. */
+  goal: 1_000,
+} as const;
 
 // --- The GitHub page and the proof queue (CC-36) --------------------------------------
 
@@ -419,7 +549,16 @@ const boardView = object(
       VIEW_ROWS_MOST,
     ),
     in_review: rowsWithIds(
-      object({ id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), updated_at: isoTime }, ["updated_at"]),
+      object(
+        {
+          id: viewText(VIEW_TEXT.id),
+          title: viewText(VIEW_TEXT.title),
+          updated_at: isoTime,
+          // The review signals of GET task-facts (CC-35), when it has any.
+          signals: array(str({ values: SIGNALS }), SIGNALS.length),
+        },
+        ["updated_at", "signals"],
+      ),
       VIEW_ROWS_MOST,
     ),
     todo: rows(
@@ -499,11 +638,34 @@ const boardView = object(
 const pageText = (max: number) => str({ max });
 /** An id the core can put in a path under the board: a task's or a plan's. */
 const plainId = str({ max: 40, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/ });
+/** A cursor the board issued for its next page, handed back to it as it came (CC-33). */
+const boardCursor = str({ max: HISTORY_TEXT.cursor, pattern: /^[A-Za-z0-9+/=_-]+$/ });
+/**
+ * The places of the audit trail and the files' history (CC-33): the audit trail with its
+ * search, its kind of event, notable only, its order and its page; the recently changed
+ * files, by page; and one file's or folder's history.
+ */
+const historyPlaces = [
+  object(
+    {
+      kind: literal("audit"),
+      q: str({ max: HISTORY_TEXT.query }),
+      event_kind: str({ values: AUDIT_KINDS }),
+      notable: bool(),
+      sort: str({ values: AUDIT_SORTS }),
+      cursor: boardCursor,
+    },
+    ["q", "event_kind", "notable", "sort", "cursor"],
+  ),
+  object({ kind: literal("files"), cursor: boardCursor }, ["cursor"]),
+  object({ kind: literal("file"), path: str({ max: PAGE_TEXT.path }) }),
+];
 /** A page's place: what it is of. */
 const place = anyOf(
   object({ kind: literal("task"), id: plainId }),
   object({ kind: literal("plan"), id: plainId }),
-  object({ kind: str({ values: ["requests", "zones", "plans"] }) }),
+  object({ kind: str({ values: ["requests", "zones", "plans", "owners", "settings"] }) }),
+  ...historyPlaces,
   // The board's GitHub page and its proof queue (CC-36).
   object({ kind: literal("github") }),
 );
@@ -524,6 +686,80 @@ const grantView = anyOf(
 const planCounts = counts(PLAN_COUNTS);
 
 /** A task's page: PROTOCOL.md, "A page". */
+// --- A task's page, complete (CC-35) ---------------------------------------------------
+
+const verdict = str({ values: VERDICTS });
+/** The verifier's verdict on one criterion, its note, and how many captures it gave. */
+const criterionProof = object({ verdict, note: pageText(TASK_PAGE_TEXT.proof_note), captures: count }, ["note"]);
+/** A task the board's search found related, best first. */
+const relatedRow = object(
+  {
+    task_id: viewText(VIEW_TEXT.id),
+    title: pageText(TASK_PAGE_TEXT.related),
+    state: pageText(TASK_PAGE_TEXT.state),
+    why: pageText(TASK_PAGE_TEXT.related),
+    shared: array(pageText(TASK_PAGE_TEXT.related), TASK_PAGE_ROWS.related_shared),
+    via: array(str({ values: RELATED_VIA }), RELATED_VIA.length),
+  },
+  ["why"],
+);
+/** What a task's page adds to the console's drawer of CC-21: each part the board returns (CC-35). */
+const taskPageComplete = {
+  mode: str({ values: TASK_MODES }),
+  time_box: pageText(TASK_PAGE_TEXT.time_box),
+  expected_files: rows(pageText(PAGE_TEXT.glob), TASK_PAGE_ROWS.expected_files),
+  triage_draft: bool(),
+  suggestion: object(
+    {
+      goal: pageText(TASK_PAGE_TEXT.suggestion),
+      non_goals: pageText(TASK_PAGE_TEXT.suggestion),
+      criteria: rows(pageText(TASK_PAGE_TEXT.suggestion), TASK_PAGE_ROWS.suggestion_criteria),
+    },
+    ["goal", "non_goals"],
+  ),
+  plan: object(
+    {
+      id: viewText(VIEW_TEXT.id),
+      title: pageText(TASK_PAGE_TEXT.plan),
+      state: pageText(PAGE_TEXT.name),
+      rev: count,
+      phase: pageText(TASK_PAGE_TEXT.plan),
+      item: object({ ref: viewText(VIEW_TEXT.id), text: pageText(TASK_PAGE_TEXT.item) }),
+      changed: bool(),
+      hold: pageText(TASK_PAGE_TEXT.item),
+    },
+    ["title", "state", "rev", "phase", "item", "hold"],
+  ),
+  proof: object(
+    {
+      verdict,
+      verifier: pageText(PAGE_TEXT.person),
+      by: pageText(PAGE_TEXT.person),
+      at: isoTime,
+      summary: pageText(TASK_PAGE_TEXT.summary),
+      captures: count,
+    },
+    ["verifier", "by", "at", "summary"],
+  ),
+  attention: pageText(TASK_PAGE_TEXT.summary),
+  signals: array(str({ values: SIGNALS }), SIGNALS.length),
+  grant_details: object(
+    {
+      branch: pageText(PAGE_TEXT.path),
+      holder: object({ path: pageText(PAGE_TEXT.path), branch: pageText(PAGE_TEXT.path) }, ["branch"]),
+      issued_by: pageText(PAGE_TEXT.person),
+      issued_at: isoTime,
+    },
+    ["branch", "holder", "issued_by", "issued_at"],
+  ),
+  related: anyOf(
+    object({ state: literal("unread") }),
+    object({ state: literal("read"), rows: rows(relatedRow, TASK_PAGE_ROWS.related) }),
+    object({ state: literal("failed"), message }),
+  ),
+};
+const TASK_PAGE_OPTIONAL = ["time_box", "suggestion", "plan", "proof", "attention", "grant_details"];
+
 const taskPage = object(
   {
     id: plainId,
@@ -543,8 +779,14 @@ const taskPage = object(
     updated_at: isoTime,
     criteria: rows(
       object(
-        { text: pageText(PAGE_TEXT.line), checked_by: pageText(PAGE_TEXT.person), checked_at: isoTime, evidence: pageText(PAGE_TEXT.line) },
-        ["checked_by", "checked_at", "evidence"],
+        {
+          text: pageText(PAGE_TEXT.line),
+          checked_by: pageText(PAGE_TEXT.person),
+          checked_at: isoTime,
+          evidence: pageText(PAGE_TEXT.line),
+          proof: criterionProof,
+        },
+        ["checked_by", "checked_at", "evidence", "proof"],
       ),
       PAGE_ROWS.criteria,
     ),
@@ -565,19 +807,34 @@ const taskPage = object(
       ["at", "author", "text"],
     ),
     prs: rows(
-      object({ number: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), title: pageText(PAGE_TEXT.title), state: str({ values: PR_STATES }) }),
+      object(
+        { number: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), title: pageText(PAGE_TEXT.title), state: str({ values: PR_STATES }), verified: bool() },
+        ["verified"],
+      ),
       PAGE_ROWS.prs,
     ),
-    history: object({
-      rows: array(
-        object(
-          { at: isoTime, head: pageText(PAGE_TEXT.line), note: pageText(PAGE_TEXT.line), by: pageText(PAGE_TEXT.person) },
-          ["at", "note", "by"],
+    history: object(
+      {
+        rows: array(
+          object(
+            { at: isoTime, head: pageText(PAGE_TEXT.line), note: pageText(PAGE_TEXT.line), by: pageText(PAGE_TEXT.person) },
+            ["at", "note", "by"],
+          ),
+          HISTORY_ROWS.history_most,
         ),
-        PAGE_ROWS.history,
-      ),
-      more: bool(),
-    }),
+        more: bool(),
+        full: literal(true),
+        reading: literal(true),
+      },
+      ["full", "reading"],
+    ),
+    audits: rows(
+      object({ closed_at: isoTime, closed_by: pageText(PAGE_TEXT.person), text: pageText(HISTORY_TEXT.record) }, ["closed_at"]),
+      HISTORY_ROWS.audits,
+    ),
+    audits_reading: literal(true),
+    cut: literal(true),
+    ...taskPageComplete,
   },
   [
     "goal",
@@ -591,6 +848,10 @@ const taskPage = object(
     "created_at",
     "updated_at",
     "note",
+    "audits",
+    "audits_reading",
+    "cut",
+    ...TASK_PAGE_OPTIONAL,
   ],
 );
 
@@ -613,6 +874,18 @@ const requestPageRow = object(
   ["task_title", "zone_name", "decided_by", "decided_at", "created_at"],
 );
 
+const resolution = str({ values: OWNER_RESOLUTIONS });
+
+/** A task that declared a zone, and whether it holds write access there now or waits on the owner (CC-34). */
+const declaredTask = object({
+  task_id: viewText(VIEW_TEXT.id),
+  title: viewText(VIEW_TEXT.title),
+  state: pageText(PAGE_TEXT.name),
+  mode,
+  granted: bool(),
+  waiting: bool(),
+});
+
 const zonePageRow = object({
   id: viewText(VIEW_TEXT.id),
   name: pageText(PAGE_TEXT.name),
@@ -620,6 +893,77 @@ const zonePageRow = object({
   owner: pageText(PAGE_TEXT.person),
   default_policy: str({ values: POLICIES }),
   paths: rows(pageText(PAGE_TEXT.glob), PAGE_ROWS.zone_paths),
+  // What is live against it, and its owner (CC-34).
+  resolution,
+  open: count,
+  waiting: count,
+  owner_zones: count,
+  owner_waiting: count,
+  declared: rows(declaredTask, PAGE_ROWS.zone_tasks),
+});
+
+/** Whether the zones' owners are members, as GET zone-owners says it, and the seats (CC-34). */
+const zoneOwners = object({ determined: bool(), reason: message, seats: count }, ["reason", "seats"]);
+
+/** One person who owns zones, or the zones nobody owns: an owner `""` (CC-34). */
+const ownerPageRow = object({
+  owner: pageText(PAGE_TEXT.person),
+  resolution,
+  high_risk: count,
+  zones: rows(
+    object({
+      id: viewText(VIEW_TEXT.id),
+      name: pageText(PAGE_TEXT.name),
+      risk: str({ values: RISKS }),
+      default_policy: str({ values: POLICIES }),
+      declared: count,
+      waiting: count,
+    }),
+    PAGE_ROWS.owner_zones,
+  ),
+  waiting: rows(
+    object(
+      {
+        id: viewText(VIEW_TEXT.id),
+        task_id: viewText(VIEW_TEXT.id),
+        task_title: viewText(VIEW_TEXT.title),
+        zone_id: viewText(VIEW_TEXT.id),
+        zone_name: pageText(PAGE_TEXT.name),
+        mode,
+        created_at: isoTime,
+      },
+      ["task_title", "zone_name", "created_at"],
+    ),
+    PAGE_ROWS.owner_waiting,
+  ),
+});
+
+/** One part of the board's settings: what the board answered, or why it could not be read (CC-34). */
+const settingsPart = (fields: Record<string, Schema>, optional: readonly string[] = []): Schema =>
+  anyOf(object({ state: literal("read"), ...fields }, optional), object({ state: literal("unread"), message }));
+
+/** The board's settings: PROTOCOL.md, "A page" (CC-34). */
+const settingsPage = object({
+  mode: settingsPart({ mode: str({ values: REPO_MODES }), chosen: bool() }),
+  failure_policy: settingsPart({ policy: str({ values: FAILURE_POLICIES }) }),
+  pr_policy: settingsPart(
+    {
+      pr_open: bool(),
+      github_repo: pageText(PAGE_TEXT.name),
+      credential: pageText(PAGE_TEXT.name),
+      never: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.never),
+    },
+    ["github_repo", "credential"],
+  ),
+  proof: settingsPart(
+    {
+      url_labels: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.proof_urls),
+      notes: pageText(PAGE_TEXT.long),
+      ci_required: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.ci_required),
+    },
+    ["notes"],
+  ),
+  gates: settingsPart({ tasks: count, counts: rows(object({ gate: pageText(PAGE_TEXT.name), tasks: count }), PAGE_ROWS.gates) }),
 });
 
 const planPageRow = object(
@@ -741,6 +1085,67 @@ const planPage = object(
   ["outcome", "rev", "goal", "owner", "current_phase", "summary"],
 );
 
+/** The audit trail's page of tasks with history (CC-33): PROTOCOL.md, "A page". */
+const auditPage = object(
+  {
+    totals: object(Object.fromEntries(AUDIT_KINDS.map((kind) => [kind, count]))),
+    count,
+    rows: rows(
+      object(
+        { id: viewText(VIEW_TEXT.id), title: pageText(PAGE_TEXT.title), total: count, notable: count, last_at: isoTime },
+        ["last_at"],
+      ),
+      HISTORY_ROWS.audit,
+    ),
+    next: boardCursor,
+  },
+  ["next"],
+);
+
+/** A page of the recently changed files (CC-33). */
+const recentFilesPage = object(
+  {
+    rows: rows(
+      object(
+        {
+          path: pageText(PAGE_TEXT.path),
+          task_id: viewText(VIEW_TEXT.id),
+          title: pageText(PAGE_TEXT.title),
+          state: pageText(PAGE_TEXT.name),
+          recorded_at: isoTime,
+          tasks: count,
+        },
+        ["recorded_at"],
+      ),
+      HISTORY_ROWS.recent_files,
+    ),
+    next: boardCursor,
+  },
+  ["next"],
+);
+
+/** One file's or folder's history: the tasks that changed it, newest first (CC-33). */
+const filePage = object({
+  path: pageText(PAGE_TEXT.path),
+  folder: bool(),
+  tasks: rows(
+    object(
+      {
+        task_id: viewText(VIEW_TEXT.id),
+        title: pageText(PAGE_TEXT.title),
+        state: pageText(PAGE_TEXT.name),
+        goal: pageText(HISTORY_TEXT.goal),
+        status: viewText(VIEW_TEXT.id),
+        source: str({ values: ["git", "reported"] }),
+        recorded_at: isoTime,
+        files: rows(pageText(PAGE_TEXT.path), HISTORY_ROWS.file_paths),
+      },
+      ["title", "state", "goal", "recorded_at"],
+    ),
+    HISTORY_ROWS.file_tasks,
+  ),
+});
+
 // --- The GitHub page and the proof queue (CC-36) --------------------------------------
 
 /** A pull request a row names: its number, whether GitHub confirmed its merge, and whether its URL is that number's on the board's repository. */
@@ -827,9 +1232,21 @@ const pageView = object(
     zones: rows(zonePageRow, PAGE_ROWS.zones),
     plans: rows(planPageRow, PAGE_ROWS.plans),
     plan: planPage,
+    audit: auditPage,
+    recent_files: recentFilesPage,
+    file: filePage,
+    // The zones' owners and the board's settings (CC-34).
+    zone_owners: zoneOwners,
+    tasks_read: bool(),
+    owners: rows(ownerPageRow, PAGE_ROWS.owners),
+    settings: settingsPage,
+    // The board's GitHub page and its proof queue (CC-36).
     github: githubPage,
   },
-  ["message", "last_ok_at", "task", "requests", "zones", "plans", "plan", "github"],
+  [
+    "message", "last_ok_at", "task", "requests", "zones", "plans", "plan", "audit", "recent_files", "file", "zone_owners",
+    "tasks_read", "owners", "settings", "github",
+  ],
 );
 
 /**
@@ -962,6 +1379,7 @@ export const params = {
       fields: object({ request: plainId, decision: str({ values: DECISIONS }) }),
     }),
   ),
+  "page.more": object({ page: pageId, part: str({ values: MORE_PARTS }) }, ["part"]),
   // Pairing with an invite ticket, and the board's export (CC-36).
   "pair.ticket": object({ base: baseUrl, ticket: pollToken }),
   "export.start": object({ board: boardId }),
@@ -1072,6 +1490,7 @@ export const results = {
     }),
     object({ board: boardId, action: str({ values: WRITE_ACTIONS }), status: literal("failed"), sent: bool(), message }),
   ),
+  "page.more": object({ page: pageId, outcome: str({ values: MORE_OUTCOMES }) }),
   "pair.ticket": anyOf(object({ status: literal("waiting"), pairing: pairingId }), object({ status: literal("failed"), message })),
   "export.start": anyOf(
     object({

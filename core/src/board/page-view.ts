@@ -7,8 +7,13 @@
 import type { GithubPage } from "./github-view.ts";
 import {
   ACCESS_MODES,
+  AUDIT_KINDS,
+  FAILURE_POLICIES,
+  HISTORY_ROWS,
+  HISTORY_TEXT,
   ITEM_STATES,
   NOTE_PARTS,
+  OWNER_RESOLUTIONS,
   PAGE_ROWS as ROWS,
   PAGE_TEXT as TEXT,
   PLAN_CONSEQUENCES,
@@ -21,9 +26,15 @@ import {
   PR_STATES,
   PRIORITIES,
   PROPOSAL_KINDS,
+  RELATED_VIA,
+  REPO_MODES,
   REQUEST_STATES,
   RISKS,
   STAGE_GATES,
+  TASK_MODES,
+  TASK_PAGE_ROWS,
+  TASK_PAGE_TEXT,
+  VERDICTS,
 } from "../protocol/messages.ts";
 import { redact } from "../runtime/index.ts";
 import {
@@ -33,7 +44,11 @@ import {
   line,
   naturalCompare,
   paragraph,
+  type RequestFacts,
+  reviewOf,
   type Rows,
+  type Signal,
+  signalsOf,
   type TaskFacts,
   timeOf,
   type ZoneFacts,
@@ -41,7 +56,7 @@ import {
 
 type Mode = (typeof ACCESS_MODES)[number];
 
-export type TaskPage = {
+export type TaskPage = TaskSpec & TaskReview & {
   id: string;
   title: string;
   state: string;
@@ -57,7 +72,7 @@ export type TaskPage = {
   plan_item?: string;
   created_at?: string;
   updated_at?: string;
-  criteria: Rows<{ text: string; checked_by?: string; checked_at?: string; evidence?: string }>;
+  criteria: Rows<{ text: string; checked_by?: string; checked_at?: string; evidence?: string; proof?: CriterionProof }>;
   zones: Rows<{ id: string; mode: Mode }>;
   grant: GrantView;
   files: Rows<{ path: string; status: string }>;
@@ -68,9 +83,18 @@ export type TaskPage = {
     parts: { part: (typeof NOTE_PARTS)[number]; items: Rows<string> }[];
     text?: string;
   };
-  prs: Rows<{ number: number; title: string; state: (typeof PR_STATES)[number] }>;
-  history: { rows: { at?: string; head: string; note?: string; by?: string }[]; more: boolean };
+  prs: Rows<{ number: number; title: string; state: (typeof PR_STATES)[number]; verified?: boolean }>;
+  history: { rows: HistoryLine[]; more: boolean; full?: true; reading?: true };
+  /** A task Done: the records its close wrote, newest first, once page.more read them (CC-33). */
+  audits?: Rows<AuditRecord>;
+  /** Those records are being read (CC-33). */
+  audits_reading?: true;
+  /** The page was cut to fit PAGE_MAX_BYTES: its oldest history, then its oldest records (CC-33). */
+  cut?: true;
 };
+
+/** One line of a task's history, as the console's drawer words it. */
+export type HistoryLine = { at?: string; head: string; note?: string; by?: string };
 
 export type RequestPageRow = {
   id: string;
@@ -158,13 +182,21 @@ export type PlanPage = {
   revisions: Rows<PlanRevision>;
 };
 
-/** One page's facts, by what it is of. */
+/**
+ * One page's facts, by what it is of. The zone map and its owners' page keep the map their
+ * two reads brought, and the settings page what its four did: each is shown with what the
+ * reader holds now (zonesPageWith, ownersPageWith, settingsPageWith).
+ */
 export type PageFacts =
   | { task: TaskPage }
   | { requests: Rows<RequestPageRow> }
-  | { zones: Rows<ZonePageRow> }
+  | { map: ZoneMap }
   | { plans: Rows<PlanPageRow> }
   | { plan: PlanPage }
+  | { audit: AuditPage }
+  | { recent_files: RecentFilesPage }
+  | { file: FilePage }
+  | { settings: SettingsRead }
   | { github: GithubPage };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -232,7 +264,7 @@ function noteFrom(dossier: Record<string, unknown>, state: string): TaskPage["no
 }
 
 /** One line of a task's history, as the console's drawer words it (task-panel.ts, timelineOf). */
-function historyLine(event: Record<string, unknown>) {
+function historyLine(event: Record<string, unknown>): HistoryLine {
   const reason = typeof event.reason === "string" ? event.reason : "";
   const type = typeof event.type === "string" ? event.type : "";
   const cut = reason.indexOf(" — ");
@@ -262,7 +294,7 @@ function historyLine(event: Record<string, unknown>) {
  * two answers, to show again with a read of its parts alone (taskPageWith). Each criterion
  * keeps its place among the task's, which the dossier's checks and hand-in name.
  */
-export type TaskBase = Omit<TaskPage, "criteria" | "grant" | "note" | "prs" | "history"> & {
+export type TaskBase = Omit<TaskPage, "criteria" | "grant" | "note" | "prs" | "history" | keyof TaskReview> & {
   criteria: Rows<{ index: number; text: string }>;
 };
 
@@ -308,6 +340,7 @@ export function taskBaseFrom(id: string, answers: { task: unknown; files: unknow
     criteria: capped(criteria, ROWS.criteria),
     zones: capped(zones, ROWS.task_zones),
     files: capped(files, ROWS.files),
+    ...taskSpecFrom(body),
   };
 }
 
@@ -339,6 +372,7 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
   }
   const handIn = isObject(dossier.hand_in) ? dossier.hand_in : null;
   const evidence = isObject(handIn?.criteria) ? handIn.criteria : {};
+  const proof = isObject(dossier.proof) ? dossier.proof : null;
   const criteria = {
     rows: base.criteria.rows.map(({ index, text }) => {
       const check = checks.get(index);
@@ -347,6 +381,7 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
         checked_by: check ? some(check.checked_by, TEXT.person) : undefined,
         checked_at: check ? iso(check.checked_at) : undefined,
         evidence: some(evidence[String(index)], TEXT.line),
+        proof: criterionProof(proof, index),
       };
     }),
     left_out: base.criteria.left_out,
@@ -356,7 +391,13 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
     .filter((pr): pr is Record<string, unknown> => isObject(pr) && typeof pr.number === "number" && Number.isSafeInteger(pr.number))
     .map((pr) => {
       const state = typeof pr.state === "string" ? pr.state.toLowerCase() : "";
-      return { number: pr.number as number, title: line(pr.title, TEXT.title) ?? "", state: oneOf(PR_STATES, state) ? state : "open" };
+      return {
+        number: pr.number as number,
+        title: line(pr.title, TEXT.title) ?? "",
+        state: oneOf(PR_STATES, state) ? state : "open",
+        // Only GitHub's word: a client's row is never verified (CC-35).
+        verified: pr.verified === true,
+      };
     })
     .sort((a, b) => b.number - a.number);
 
@@ -393,7 +434,216 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
     note: noteFrom(dossier, state),
     prs: capped(prs, ROWS.prs),
     history: { rows: history, more },
+    ...specOf(base),
+    ...taskReviewFrom(base, dossier, state === "In Progress" ? grant : undefined),
   };
+}
+
+// --- A task's page, complete (CC-35) -----------------------------------------------------
+
+type Verdict = (typeof VERDICTS)[number];
+type CriterionProof = { verdict: Verdict; note?: string; captures: number };
+
+/**
+ * What a task's page adds from GET tasks/<id>: the task's kind and its time box, the files
+ * it expected to touch, auto-triage's suggestion while it is in Triage, and the plan it
+ * serves with its hold (the answer's plan_context; pow/commitcycle agents-block.ts).
+ */
+export type TaskSpec = {
+  mode: (typeof TASK_MODES)[number];
+  time_box?: string;
+  expected_files: Rows<string>;
+  triage_draft: boolean;
+  suggestion?: { goal?: string; non_goals?: string; criteria: Rows<string> };
+  plan?: {
+    id: string;
+    title?: string;
+    state?: string;
+    rev?: number;
+    phase?: string;
+    item?: { ref: string; text: string };
+    changed: boolean;
+    hold?: string;
+  };
+};
+
+export type RelatedRow = { task_id: string; title: string; state: string; why?: string; shared: string[]; via: (typeof RELATED_VIA)[number][] };
+
+/** The tasks GET related found for a task's page, asked once when it opens (pages.ts). */
+export type Related = { state: "unread" } | { state: "read"; rows: Rows<RelatedRow> } | { state: "failed"; message: string };
+
+/**
+ * What a task's page adds from its dossier, its grant and GET related: the verifier's
+ * proof, why the closing gate refused a merge, the review signals, the grant's branch,
+ * holder and issuer, and the related tasks.
+ */
+export type TaskReview = {
+  proof?: { verdict: Verdict; verifier?: string; by?: string; at?: string; summary?: string; captures: number };
+  attention?: string;
+  signals: Signal[];
+  grant_details?: { branch?: string; holder?: { path: string; branch?: string }; issued_by?: string; issued_at?: string };
+  related: Related;
+};
+
+/** The spec's part of a task's answer, cut down as the page is. */
+function taskSpecFrom(body: Record<string, unknown>): TaskSpec {
+  const task = isObject(body.task) ? body.task : {};
+  const expected = listOf(task.expected_files)
+    .map((path) => some(path, TEXT.glob))
+    .filter((path): path is string => path !== undefined);
+  const draft = typeof task.triage_draft === "string" && task.triage_draft.trim() !== "" ? task.triage_draft : undefined;
+  return {
+    mode: oneOf(TASK_MODES, task.mode) ? task.mode : "standard",
+    time_box: iso(task.time_box) ?? some(task.time_box, TASK_PAGE_TEXT.time_box),
+    expected_files: capped(expected, TASK_PAGE_ROWS.expected_files),
+    triage_draft: draft !== undefined,
+    // The console offers the draft only while the task is in Triage (TaskDetail.vue).
+    suggestion: draft !== undefined && task.state === "Triage" ? suggestionFrom(draft) : undefined,
+    plan: planContextFrom(task, body.plan_context),
+  };
+}
+
+/** A base's spec, as the page shows it again with every read of its parts. */
+function specOf(base: TaskBase): TaskSpec {
+  const { mode, time_box, expected_files, triage_draft, suggestion, plan } = base;
+  return { mode, time_box, expected_files, triage_draft, suggestion, plan };
+}
+
+/** Auto-triage's draft (pow/commitcycle triage.ts, TriageDraft), stored as JSON text: its goal, non-goals and criteria. */
+function suggestionFrom(draft: string): TaskSpec["suggestion"] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(draft);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(parsed)) return undefined;
+  const criteria = listOf(parsed.acceptance_criteria)
+    .map((text) => some(text, TASK_PAGE_TEXT.suggestion))
+    .filter((text): text is string => text !== undefined);
+  const goal = somePara(parsed.goal, TASK_PAGE_TEXT.suggestion);
+  const nonGoals = somePara(parsed.non_goals, TASK_PAGE_TEXT.suggestion);
+  if (!goal && !nonGoals && criteria.length === 0) return undefined;
+  return { goal, non_goals: nonGoals, criteria: capped(criteria, TASK_PAGE_ROWS.suggestion_criteria) };
+}
+
+/**
+ * The plan a task serves: GET tasks/<id>'s plan_context, which the board sends for a task
+ * in a plan, else what the task itself says of its plan and its hold.
+ */
+function planContextFrom(task: Record<string, unknown>, context: unknown): TaskSpec["plan"] {
+  const id = some(task.plan_id, VIEW_TEXT.id);
+  if (!id) return undefined;
+  const ctx = isObject(context) ? context : {};
+  const plan = isObject(ctx.plan) ? ctx.plan : {};
+  const phase = isObject(ctx.phase) ? ctx.phase : null;
+  const item = isObject(ctx.item) ? ctx.item : null;
+  const ref = item ? some(item.ref, VIEW_TEXT.id) : undefined;
+  const rev = typeof plan.rev === "number" && Number.isSafeInteger(plan.rev) && plan.rev >= 0 ? plan.rev : undefined;
+  return {
+    id,
+    title: some(plan.title, TASK_PAGE_TEXT.plan),
+    state: some(plan.state, TEXT.name),
+    rev,
+    phase: phase ? some(phase.heading, TASK_PAGE_TEXT.plan) ?? some(phase.title, TASK_PAGE_TEXT.plan) : undefined,
+    item: item && ref ? { ref, text: some(item.text, TASK_PAGE_TEXT.item) ?? "" } : undefined,
+    changed: ctx.bound_text_changed === true,
+    hold: some(ctx.hold, TASK_PAGE_TEXT.item) ?? some(task.plan_hold, TASK_PAGE_TEXT.item),
+  };
+}
+
+/** The verifier's verdict on one criterion, by its place among the task's (the proof's `n` counts from 1). */
+function criterionProof(proof: Record<string, unknown> | null, index: number): CriterionProof | undefined {
+  const verdict = listOf(proof?.criteria).find((entry) => isObject(entry) && entry.n === index + 1);
+  if (!isObject(verdict) || !oneOf(VERDICTS, verdict.verdict)) return undefined;
+  return { verdict: verdict.verdict, note: some(verdict.note, TASK_PAGE_TEXT.proof_note), captures: listOf(verdict.evidence).length };
+}
+
+/** The dossier's proof, meta and the grant's details, with the related tasks not asked yet. */
+function taskReviewFrom(base: TaskBase, dossier: Record<string, unknown>, grant: GrantFacts | null | undefined): TaskReview {
+  const proof = isObject(dossier.proof) && oneOf(VERDICTS, dossier.proof.verdict) ? dossier.proof : null;
+  const meta = isObject(dossier.meta) ? dossier.meta : null;
+  return {
+    proof: proof
+      ? {
+          verdict: proof.verdict as Verdict,
+          verifier: some(proof.verifier, TEXT.person),
+          by: some(proof.by, TEXT.person),
+          at: iso(proof.at),
+          summary: some(proof.summary, TASK_PAGE_TEXT.summary),
+          captures: listOf(proof.evidence).length,
+        }
+      : undefined,
+    attention: meta ? some(meta.attention, TASK_PAGE_TEXT.summary) : undefined,
+    // The console's signals are a task In Review's (use-board.ts, flagsFor).
+    signals: base.state === "In Review" ? signalsOf(reviewOf(listOf(dossier.prs), meta ? [meta] : [])) : [],
+    grant_details: grantDetails(grant),
+    related: { state: "unread" },
+  };
+}
+
+/** What a task's page shows of its grant besides its time and its zones; undefined when the board said none of it. */
+export function grantDetails(grant: GrantFacts | null | undefined): TaskReview["grant_details"] {
+  const details = grant?.details;
+  if (!details) return undefined;
+  const shown = {
+    branch: details.branch || undefined,
+    holder: details.holder ? { path: details.holder.path, branch: details.holder.branch || undefined } : undefined,
+    issued_by: details.issuedBy || undefined,
+    issued_at: details.issued === undefined ? undefined : new Date(details.issued).toISOString(),
+  };
+  return Object.values(shown).some((value) => value !== undefined) ? shown : undefined;
+}
+
+/**
+ * GET related's path for a task's page: the task's title and the files it expected to touch,
+ * the task itself left out, five at most. Undefined when the task has neither, which the
+ * board would refuse.
+ */
+export function relatedPath(base: TaskBase): string | undefined {
+  const paths = base.expected_files.rows.slice(0, 10);
+  if (!base.title && paths.length === 0) return undefined;
+  const query = [`task=${encodeQuery(base.id)}`, `limit=${TASK_PAGE_ROWS.related}`];
+  if (base.title) query.unshift(`q=${encodeQuery(base.title)}`);
+  if (paths.length > 0) query.push(`paths=${encodeQuery(paths.join(","))}`);
+  return `related?${query.join("&")}`;
+}
+
+/** Every character but a letter, a digit, '.', '_' and '-' as its UTF-8 bytes, each %XX: what a board path's query may hold (client.ts). */
+function encodeQuery(text: string): string {
+  let out = "";
+  for (const byte of new TextEncoder().encode(text)) {
+    const char = String.fromCharCode(byte);
+    out += /[A-Za-z0-9._-]/.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return out;
+}
+
+/**
+ * GET related's answer (pow/commitcycle apps/api/src/routes/board-reads.ts, search.ts):
+ * `{related: [...], meaning}`, best first. The task itself is left out, as the board was
+ * asked to. Null when the answer is not that.
+ */
+export function relatedFrom(body: unknown, id: string): Related | null {
+  if (!isObject(body) || !Array.isArray(body.related)) return null;
+  const rows: RelatedRow[] = [];
+  for (const entry of body.related) {
+    if (!isObject(entry)) continue;
+    const taskId = some(entry.task_id, VIEW_TEXT.id);
+    if (!taskId || taskId === id || rows.some((row) => row.task_id === taskId)) continue;
+    rows.push({
+      task_id: taskId,
+      title: line(entry.title, TASK_PAGE_TEXT.related) ?? "",
+      state: line(entry.state, TASK_PAGE_TEXT.state) ?? "",
+      why: some(entry.why, TASK_PAGE_TEXT.related),
+      shared: listOf(entry.shared)
+        .map((path) => some(path, TASK_PAGE_TEXT.related))
+        .filter((path): path is string => path !== undefined)
+        .slice(0, TASK_PAGE_ROWS.related_shared),
+      via: RELATED_VIA.filter((via) => listOf(entry.via).includes(via)),
+    });
+  }
+  return { state: "read", rows: capped(rows, TASK_PAGE_ROWS.related) };
 }
 
 // --- The board's lists -------------------------------------------------------------------
@@ -443,11 +693,14 @@ export function requestsPageFrom(
   );
 }
 
-/** GET zones: the map, each zone with its owner, its default policy and its paths. */
-export function zonesPageFrom(body: unknown): Rows<ZonePageRow> | null {
+/**
+ * GET zones: the map, each zone with its owner, its default policy and its paths, by id. All
+ * of it, up to MAP_MOST: what is live, and each owner's share, count the whole map (CC-34).
+ */
+function zoneRowsFrom(body: unknown): ZonePageRow[] | null {
   if (!isObject(body) || !Array.isArray(body.zones)) return null;
   const zones: ZonePageRow[] = [];
-  for (const item of body.zones) {
+  for (const item of body.zones.slice(0, MAP_MOST)) {
     if (!isObject(item) || typeof item.zone_id !== "string") continue;
     const paths = listOf(item.paths)
       .map((path) => line(path, TEXT.glob))
@@ -462,8 +715,7 @@ export function zonesPageFrom(body: unknown): Rows<ZonePageRow> | null {
       paths: capped(paths, ROWS.zone_paths),
     });
   }
-  zones.sort((a, b) => naturalCompare(a.id, b.id));
-  return capped(zones, ROWS.zones);
+  return zones.sort((a, b) => naturalCompare(a.id, b.id));
 }
 
 function planCounts(value: unknown): PlanCounts {
@@ -664,4 +916,481 @@ export function planPageFrom(body: unknown, id: string): PlanPage | null {
 /** Whether an id can be a path segment under the board: plain, and not shaped like a key. */
 export function plainId(id: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(id) && redact(id) === id;
+}
+
+// --- The audit trail and the files' history (CC-33) --------------------------------------
+
+type AuditKind = (typeof AUDIT_KINDS)[number];
+
+/** The audit trail's page: the board's totals, how many tasks match, and one page of them. */
+export type AuditPage = {
+  totals: Record<AuditKind, number>;
+  count: number;
+  rows: Rows<{ id: string; title: string; total: number; notable: number; last_at?: string }>;
+  next?: string;
+};
+
+/** A page of the files changed most recently, each with the task that changed it last. */
+export type RecentFilesPage = {
+  rows: Rows<{ path: string; task_id: string; title: string; state: string; recorded_at?: string; tasks: number }>;
+  next?: string;
+};
+
+/** One file's or folder's history: the tasks that changed it, newest first. */
+export type FilePage = {
+  path: string;
+  folder: boolean;
+  tasks: Rows<{
+    task_id: string;
+    title?: string;
+    state?: string;
+    goal?: string;
+    status: string;
+    source: "git" | "reported";
+    recorded_at?: string;
+    files: Rows<string>;
+  }>;
+};
+
+/** One of a task's audit records: when its close was, who closed it, and the record whole. */
+export type AuditRecord = { closed_at?: string; closed_by: string; text: string };
+
+const countOf = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0);
+
+/** A cursor the board issued, as the core hands it back: undefined when it is none, or not one it can send. */
+export function boardCursor(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= HISTORY_TEXT.cursor && /^[A-Za-z0-9+/=_-]+$/.test(value) && redact(value) === value
+    ? value
+    : undefined;
+}
+
+/**
+ * GET audit: the board's totals by kind, how many tasks match (the board stops counting at
+ * 10,000), and one page of them in the order the board sorted them, with the cursor of the
+ * next. Null when the answer is not that.
+ */
+export function auditPageFrom(body: unknown): AuditPage | null {
+  if (!isObject(body) || !Array.isArray(body.rows) || !isObject(body.totals)) return null;
+  const totals = body.totals;
+  const rows = body.rows
+    .filter((row): row is Record<string, unknown> => isObject(row) && typeof row.id === "string")
+    .map((row) => ({
+      id: line(row.id, VIEW_TEXT.id) ?? "",
+      title: line(row.title, TEXT.title) ?? "",
+      total: countOf(row.total),
+      notable: countOf(row.notable),
+      last_at: iso(row.last_at),
+    }))
+    .filter((row) => row.id !== "");
+  return {
+    totals: Object.fromEntries(AUDIT_KINDS.map((kind) => [kind, countOf(totals[kind])])) as Record<AuditKind, number>,
+    count: typeof body.count === "number" ? countOf(body.count) : rows.length,
+    rows: capped(rows, HISTORY_ROWS.audit),
+    next: boardCursor(body.next_cursor),
+  };
+}
+
+/** GET files/recent: the files changed most recently, newest first, with the cursor of the next page. */
+export function recentFilesPageFrom(body: unknown): RecentFilesPage | null {
+  if (!isObject(body) || !Array.isArray(body.files)) return null;
+  const rows = body.files
+    .filter((file): file is Record<string, unknown> => isObject(file) && typeof file.path === "string" && typeof file.task_id === "string")
+    .map((file) => ({
+      path: line(file.path, TEXT.path) ?? "",
+      task_id: line(file.task_id, VIEW_TEXT.id) ?? "",
+      title: line(file.title, TEXT.title) ?? "",
+      state: line(file.state, TEXT.name) ?? "",
+      recorded_at: iso(file.recorded_at),
+      tasks: Math.max(countOf(file.tasks), 1),
+    }))
+    .filter((file) => file.path !== "" && file.task_id !== "");
+  return { rows: capped(rows, HISTORY_ROWS.recent_files), next: boardCursor(body.next) };
+}
+
+/**
+ * GET files?path=: the tasks that changed a file, or anything under a folder, newest first,
+ * each with why (its goal), where it stands, and for a folder the files under it the task
+ * changed. Null when the answer is not that.
+ */
+export function filePageFrom(body: unknown, path: string): FilePage | null {
+  if (!isObject(body) || !Array.isArray(body.touched_by)) return null;
+  const folder = typeof body.folder === "boolean" ? body.folder : path.endsWith("/");
+  const tasks = body.touched_by
+    .filter((task): task is Record<string, unknown> => isObject(task) && typeof task.task_id === "string")
+    .map((task) => {
+      const files = listOf(task.files)
+        .map((file) => line(file, TEXT.path))
+        .filter((file): file is string => !!file)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      return {
+        task_id: line(task.task_id, VIEW_TEXT.id) ?? "",
+        title: some(task.title, TEXT.title),
+        state: some(task.state, TEXT.name),
+        goal: somePara(task.goal, HISTORY_TEXT.goal),
+        status: line(task.status, VIEW_TEXT.id) || "touched",
+        source: task.source === "reported" ? ("reported" as const) : ("git" as const),
+        recorded_at: iso(task.recorded_at),
+        // A file's own row names only itself: the files are listed for a folder alone.
+        files: folder ? capped(files, HISTORY_ROWS.file_paths) : { rows: [], left_out: 0 },
+      };
+    })
+    .filter((task) => task.task_id !== "");
+  return { path: line(typeof body.path === "string" ? body.path : path, TEXT.path) ?? "", folder, tasks: capped(tasks, HISTORY_ROWS.file_tasks) };
+}
+
+/**
+ * GET tasks/<id>/events with a cursor: one older page of a task's history, worded as its
+ * newest page is, newest first, and the cursor of the page after it. Null when the answer
+ * is not that.
+ */
+export function historyPageFrom(body: unknown): { rows: HistoryLine[]; next?: string } | null {
+  if (!isObject(body) || !Array.isArray(body.events)) return null;
+  const rows = body.events
+    .filter(isObject)
+    .map(historyLine)
+    .sort((a, b) => (a.at === b.at ? 0 : a.at === undefined ? 1 : b.at === undefined ? -1 : a.at > b.at ? -1 : 1));
+  return { rows, next: boardCursor(body.next) };
+}
+
+/** The cursor of the page after the newest page of a task's events, which page.more reads. */
+export function historyNext(body: unknown): string | undefined {
+  return isObject(body) ? boardCursor(body.next) : undefined;
+}
+
+/**
+ * GET tasks/<id>/audit: the records the task's close wrote, newest first, each whole, as the
+ * board's export prints them, cut to HISTORY_TEXT.record. A task closes once: three is more
+ * than one ever holds.
+ */
+export function auditRecordsFrom(body: unknown): Rows<AuditRecord> {
+  const records = listOf(isObject(body) ? body.audits : undefined)
+    .filter((record): record is Record<string, unknown> => isObject(record) && typeof record.body === "string")
+    .map((record) => ({
+      closed_at: iso(record.closed_at),
+      closed_by: line(record.closed_by, TEXT.person) || "the board",
+      text: paragraph(record.body, HISTORY_TEXT.record) ?? "",
+    }))
+    .filter((record) => record.text !== "")
+    .reverse();
+  return capped(records, HISTORY_ROWS.audits);
+}
+
+// --- The zones' owners and the board's settings (CC-34) ---------------------------------
+
+/**
+ * A read of a page that the board refused, where the page shows the rest without it: GET
+ * zone-owners beside the zone map, and each of the settings' four reads. `missing` when the
+ * board has no such route (a 404), as a board older than the route answers.
+ */
+export class Refused {
+  constructor(
+    readonly message: string,
+    readonly missing: boolean,
+  ) {}
+}
+
+type Resolution = (typeof OWNER_RESOLUTIONS)[number];
+
+/** Whether the zones' owners are members, and the seats, as the pages show it. */
+export type ZoneOwnersView = { determined: boolean; reason?: string; seats?: number };
+
+/**
+ * What the zone map and its owners' page keep of their two reads: every zone, by id, with
+ * what GET zone-owners said of its owner.
+ */
+export type ZoneMap = {
+  zones: (ZonePageRow & { resolution: Resolution })[];
+  owners: ZoneOwnersView;
+};
+
+/** A task that declared a zone, and whether it holds write access there now or waits on the owner. */
+export type DeclaredTask = { task_id: string; title: string; state: string; mode: Mode; granted: boolean; waiting: boolean };
+
+export type ZoneMapRow = ZonePageRow & {
+  resolution: Resolution;
+  /** Tasks with write access open on it now: a grant the reader holds names it. */
+  open: number;
+  /** Its requests waiting on the owner. */
+  waiting: number;
+  /** The zones of the map its owner answers for, and the requests waiting across them. */
+  owner_zones: number;
+  owner_waiting: number;
+  declared: Rows<DeclaredTask>;
+};
+
+export type OwnerPageRow = {
+  /** The zone map's address, or "" for the zones that name no owner. */
+  owner: string;
+  resolution: Resolution;
+  high_risk: number;
+  zones: Rows<{ id: string; name: string; risk: (typeof RISKS)[number]; default_policy: (typeof POLICIES)[number]; declared: number; waiting: number }>;
+  waiting: Rows<{ id: string; task_id: string; task_title?: string; zone_id: string; zone_name?: string; mode: Mode; created_at?: string }>;
+};
+
+/** What the reader holds of a board that the zone map and its owners' page show with it. */
+export type Live = {
+  tasks?: readonly TaskFacts[];
+  requests?: readonly RequestFacts[];
+  /** A task's grant as the reader last read it. */
+  grant: (task: string) => GrantFacts | null | undefined;
+};
+
+/** The most zones a map keeps: a board's map is its configuration, a few dozen at most. */
+const MAP_MOST = 1_000;
+
+/** What the console says when the board does not say whether the owners are members (apps/dashboard/src/lib/board.ts). */
+const OWNERS_UNANSWERED = "This board did not answer whether its zone owners are members, so they are shown unchecked.";
+
+/**
+ * GET zones and GET zone-owners: the map, and what the board says of each owner. Null when
+ * the zones' answer is not a list of zones. An owners' answer of another shape, or a refusal,
+ * leaves every owner unchecked, with the console's sentence for it: it annotates the map and
+ * never holds it up (apps/dashboard/src/lib/board.ts, `loadZoneOwners`).
+ */
+export function zoneMapFrom(zonesBody: unknown, ownersBody: unknown): ZoneMap | null {
+  const rows = zoneRowsFrom(zonesBody);
+  if (!rows) return null;
+  const owners = zoneOwnersFrom(ownersBody);
+  // The console's rule: unknown, unless the board could say (zone-owners.ts, resolutionOf).
+  const zones = rows.map((zone) => ({
+    ...zone,
+    resolution: owners.determined ? (owners.byZone.get(zone.id) ?? "unknown") : ("unknown" as Resolution),
+  }));
+  const view: ZoneOwnersView = { determined: owners.determined };
+  if (owners.reason) view.reason = owners.reason;
+  if (owners.seats !== undefined) view.seats = owners.seats;
+  return { zones, owners: view };
+}
+
+/** GET zone-owners, read as the console reads it (apps/dashboard/src/lib/zone-owners.ts, `readZoneOwners`). */
+function zoneOwnersFrom(body: unknown): { determined: boolean; reason?: string; seats?: number; byZone: Map<string, Resolution> } {
+  if (body instanceof Refused) {
+    const reason = body.missing ? OWNERS_UNANSWERED : `Whether these owners are members could not be established: ${body.message}`;
+    return { determined: false, reason: line(reason, 500), byZone: new Map() };
+  }
+  const rows = isObject(body) && typeof body.determined === "boolean" && Array.isArray(body.zones) ? body.zones : null;
+  const byZone = new Map<string, Resolution>();
+  for (const row of rows ?? []) {
+    if (!isObject(row) || typeof row.zone_id !== "string" || !oneOf(OWNER_RESOLUTIONS, row.resolution)) {
+      return { determined: false, reason: OWNERS_UNANSWERED, byZone: new Map() };
+    }
+    byZone.set(line(row.zone_id, 40) ?? "", row.resolution);
+  }
+  if (!rows || !isObject(body)) return { determined: false, reason: OWNERS_UNANSWERED, byZone };
+  if (body.determined !== true) {
+    return { determined: false, reason: some(body.reason, 500) ?? OWNERS_UNANSWERED, byZone: new Map() };
+  }
+  const seats = typeof body.seats === "number" && Number.isSafeInteger(body.seats) && body.seats >= 0 ? body.seats : undefined;
+  return { determined: true, seats, byZone };
+}
+
+/** The pending requests by zone, and the tasks that hold a grant naming each zone. */
+function liveIndex(live: Live) {
+  const requests = live.requests ?? [];
+  const waitingOn = new Map<string, RequestFacts[]>();
+  for (const request of requests) waitingOn.set(request.zoneId, [...(waitingOn.get(request.zoneId) ?? []), request]);
+  const granted = new Map<string, Set<string>>();
+  for (const task of live.tasks ?? []) {
+    if (task.state !== "In Progress") continue;
+    const grant = live.grant(task.id);
+    if (!grant) continue;
+    for (const zone of grant.named ?? grant.zones.map((held) => held.id)) {
+      const holders = granted.get(zone) ?? new Set<string>();
+      holders.add(task.id);
+      granted.set(zone, holders);
+    }
+  }
+  const declaring = new Map<string, TaskFacts[]>();
+  for (const task of live.tasks ?? []) {
+    for (const zone of task.zones ?? []) declaring.set(zone.id, [...(declaring.get(zone.id) ?? []), task]);
+  }
+  return { waitingOn, granted, declaring, read: live.tasks !== undefined && live.requests !== undefined };
+}
+
+/**
+ * The zone map as the console's shows it (apps/dashboard/src/views/Zones.vue): each zone with
+ * how many tasks hold write access on it now, the requests waiting on its owner, how much of
+ * the map that owner answers for and their whole queue, and the tasks that declared it, the
+ * live ones first: those with access open, then those waiting, each in the board's order.
+ * `tasks_read` says whether the reader holds the board's tasks and pending requests: until it
+ * does, what is live is not known.
+ */
+export function zonesPageWith(map: ZoneMap, live: Live): { zones: Rows<ZoneMapRow>; zone_owners: ZoneOwnersView; tasks_read: boolean } {
+  const index = liveIndex(live);
+  const ownerOf = new Map(map.zones.map((zone) => [zone.id, zone.owner]));
+  const zonesOf = new Map<string, number>();
+  for (const zone of map.zones) zonesOf.set(zone.owner, (zonesOf.get(zone.owner) ?? 0) + 1);
+  const queueOf = new Map<string, number>();
+  for (const request of live.requests ?? []) {
+    const owner = ownerOf.get(request.zoneId);
+    if (owner !== undefined) queueOf.set(owner, (queueOf.get(owner) ?? 0) + 1);
+  }
+  const rows = map.zones.slice(0, ROWS.zones).map((zone): ZoneMapRow => {
+    const holders = index.granted.get(zone.id) ?? new Set<string>();
+    const waiting = index.waitingOn.get(zone.id) ?? [];
+    const asking = new Set(waiting.map((request) => request.taskId));
+    const declared = (index.declaring.get(zone.id) ?? [])
+      .map((task) => ({
+        task,
+        row: {
+          task_id: task.id,
+          title: task.title,
+          state: line(task.state, TEXT.name) ?? "",
+          mode: (task.zones?.find((held) => held.id === zone.id)?.write ? "write" : "read") as Mode,
+          granted: holders.has(task.id),
+          waiting: asking.has(task.id),
+        },
+      }))
+      // Stable, so in the board's order within each.
+      .sort((a, b) => Number(b.row.granted) - Number(a.row.granted) || Number(b.row.waiting) - Number(a.row.waiting))
+      .map(({ row }) => row);
+    return {
+      ...zone,
+      open: holders.size,
+      waiting: waiting.length,
+      owner_zones: zonesOf.get(zone.owner) ?? 0,
+      owner_waiting: queueOf.get(zone.owner) ?? 0,
+      declared: capped(declared, ROWS.zone_tasks),
+    };
+  });
+  return { zones: { rows, left_out: Math.max(map.zones.length - ROWS.zones, 0) }, zone_owners: map.owners, tasks_read: index.read };
+}
+
+/**
+ * The owners' page, the zone map pivoted by the person who answers for it, as the console's
+ * (apps/dashboard/src/views/Owners.vue): one row per owner, and one for the zones that name
+ * none, with their zones, how many tasks declared each and how many requests wait on it, and
+ * the requests waiting on them, newest first. The most waiting first, then the most zones,
+ * then by address. An owner's verdict is the board's for their first zone: every zone of the
+ * row carries the same address. The zones and the requests are capped across the whole page,
+ * in the owners' order.
+ */
+export function ownersPageWith(map: ZoneMap, live: Live): { owners: Rows<OwnerPageRow>; zone_owners: ZoneOwnersView; tasks_read: boolean } {
+  const index = liveIndex(live);
+  const names = new Map(map.zones.map((zone) => [zone.id, zone.name]));
+  const titles = new Map((live.tasks ?? []).map((task) => [task.id, task.title]));
+  const groups = new Map<string, ZoneMap["zones"]>();
+  for (const zone of map.zones) groups.set(zone.owner, [...(groups.get(zone.owner) ?? []), zone]);
+  const owners = [...groups.entries()]
+    .map(([owner, zones]) => {
+      const waiting = zones
+        .flatMap((zone) => index.waitingOn.get(zone.id) ?? [])
+        .sort((a, b) => (b.created ?? 0) - (a.created ?? 0) || naturalCompare(b.id, a.id));
+      return { owner, zones, waiting };
+    })
+    .sort(
+      (a, b) =>
+        b.waiting.length - a.waiting.length || b.zones.length - a.zones.length || (a.owner === "" ? 1 : b.owner === "" ? -1 : naturalCompare(a.owner, b.owner)),
+    );
+  let zoneRoom: number = ROWS.owner_zones;
+  let waitingRoom: number = ROWS.owner_waiting;
+  const rows = owners.slice(0, ROWS.owners).map(({ owner, zones, waiting }): OwnerPageRow => {
+    const zoneRows = zones.slice(0, Math.max(zoneRoom, 0)).map((zone) => ({
+      id: zone.id,
+      name: zone.name,
+      risk: zone.risk,
+      default_policy: zone.default_policy,
+      declared: index.declaring.get(zone.id)?.length ?? 0,
+      waiting: index.waitingOn.get(zone.id)?.length ?? 0,
+    }));
+    zoneRoom -= zoneRows.length;
+    const waitingRows = waiting.slice(0, Math.max(waitingRoom, 0)).map((request) => ({
+      id: request.id,
+      task_id: request.taskId,
+      task_title: titles.get(request.taskId) || undefined,
+      zone_id: request.zoneId,
+      zone_name: names.get(request.zoneId) || undefined,
+      mode: request.mode,
+      created_at: request.created === undefined ? undefined : new Date(request.created).toISOString(),
+    }));
+    waitingRoom -= waitingRows.length;
+    return {
+      owner,
+      resolution: zones[0]?.resolution ?? "unknown",
+      high_risk: zones.filter((zone) => zone.risk === "high").length,
+      zones: { rows: zoneRows, left_out: zones.length - zoneRows.length },
+      waiting: { rows: waitingRows, left_out: waiting.length - waitingRows.length },
+    };
+  });
+  return { owners: { rows, left_out: Math.max(owners.length - ROWS.owners, 0) }, zone_owners: map.owners, tasks_read: index.read };
+}
+
+/** One part of the board's settings: what the board answered, or why it could not be read. */
+export type SettingsPart<T> = ({ state: "read" } & T) | { state: "unread"; message: string };
+
+/** What the settings page keeps of its four reads. */
+export type SettingsRead = {
+  mode: SettingsPart<{ mode: (typeof REPO_MODES)[number]; chosen: boolean }>;
+  failure_policy: SettingsPart<{ policy: (typeof FAILURE_POLICIES)[number] }>;
+  pr_policy: SettingsPart<{ pr_open: boolean; github_repo?: string; credential?: string; never: Rows<string> }>;
+  proof: SettingsPart<{ url_labels: Rows<string>; notes?: string; ci_required: Rows<string> }>;
+};
+
+export type SettingsPage = SettingsRead & { gates: SettingsPart<{ tasks: number; counts: Rows<{ gate: string; tasks: number }> }> };
+
+/**
+ * GET mode, GET failure-policy, GET pr-policy and GET proof-config, in that order: each part
+ * as the board answered it (apps/api/src/routes/board-config.ts), or, for one it refused or
+ * answered in another shape, the board's sentence. Where a verifier looks is kept by its
+ * labels alone: the app shows no address (apps/api/src/proofs.ts, `ProofConfig`).
+ */
+export function settingsFrom(bodies: readonly unknown[], board: string): SettingsRead {
+  const shape = `${board} answered in a shape this app cannot read.`;
+  const part = <T>(body: unknown, read: (body: Record<string, unknown>) => T | null): SettingsPart<T> => {
+    if (body instanceof Refused) return { state: "unread", message: line(body.message, 500) ?? shape };
+    const value = isObject(body) ? read(body) : null;
+    return value ? { state: "read", ...value } : { state: "unread", message: shape };
+  };
+  const names = (value: unknown, max: number) =>
+    capped(
+      listOf(value)
+        .map((item) => line(item, TEXT.name))
+        .filter((item): item is string => !!item),
+      max,
+    );
+  return {
+    mode: part(bodies[0], (body) =>
+      oneOf(REPO_MODES, body.mode) && typeof body.chosen === "boolean" ? { mode: body.mode, chosen: body.chosen } : null,
+    ),
+    failure_policy: part(bodies[1], (body) => (oneOf(FAILURE_POLICIES, body.policy) ? { policy: body.policy } : null)),
+    pr_policy: part(bodies[2], (body) =>
+      typeof body.pr_open === "boolean"
+        ? {
+            pr_open: body.pr_open,
+            github_repo: some(body.github_repo, TEXT.name),
+            credential: some(body.credential, TEXT.name),
+            never: names(body.never, ROWS.never),
+          }
+        : null,
+    ),
+    proof: part(bodies[3], (body) =>
+      Array.isArray(body.urls)
+        ? {
+            url_labels: names(
+              body.urls.map((url) => (isObject(url) ? url.label : undefined)),
+              ROWS.proof_urls,
+            ),
+            notes: somePara(body.notes, TEXT.long),
+            ci_required: names(body.ci_required, ROWS.ci_required),
+          }
+        : null,
+    ),
+  };
+}
+
+/**
+ * The settings page with the quality gates in use, from the tasks the reader holds, as the
+ * console's Settings › Quality gates counts them over the board's task list: how many tasks
+ * carry each gate, the most carried first, and how many tasks there are.
+ */
+export function settingsPageWith(read: SettingsRead, tasks: readonly TaskFacts[] | undefined): SettingsPage {
+  if (!tasks) {
+    return { ...read, gates: { state: "unread", message: "The board's tasks have not been read yet, so how many carry each gate is unknown rather than zero." } };
+  }
+  const counts = new Map<string, number>();
+  for (const task of tasks) if (task.gate) counts.set(task.gate, (counts.get(task.gate) ?? 0) + 1);
+  const rows = [...counts.entries()]
+    .map(([gate, n]) => ({ gate, tasks: n }))
+    .sort((a, b) => b.tasks - a.tasks || naturalCompare(a.gate, b.gate));
+  return { ...read, gates: { state: "read", tasks: tasks.length, counts: capped(rows, ROWS.gates) } };
 }

@@ -308,6 +308,8 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     stops.append(.back)
     if let console = page.console { stops.append(.action(.open(console.place))) }
     stops.append(nil)
+    // CC-35: a task's Copy prompt and Copy branch, after its chips.
+    stops += page.copies.map { StudioPress.action($0.action) }
     if let button = page.notice?.button { stops.append(.action(button.action)) }
     for section in page.sections {
         for block in section.blocks {
@@ -323,6 +325,21 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                     // Its pull requests and commits on github.com (CC-36).
                     stops += row.links.map { StudioPress.action(.open($0.place)) }
                 }
+            // CC-33: a search field takes focus and presses nothing, as the title does; its
+            // button, a choice, Previous and Next, and a button that reads more, each while on.
+            case .search(let search):
+                stops.append(nil)
+                if search.button != nil, let place = search.place(for: search.text) { stops.append(.action(.open(place))) }
+            case .choices(let choices):
+                for choice in choices {
+                    if let place = choice.place { stops.append(.action(.open(place))) }
+                }
+            case .pager(let pager):
+                for step in [pager.previous, pager.next] {
+                    if let place = step { stops.append(.action(.open(place))) }
+                }
+            case .button(let button):
+                if !button.isBusy { stops.append(.action(button.action)) }
             default:
                 break
             }
@@ -355,6 +372,14 @@ func pageTexts(in state: StudioState) -> [String] {
         if let plan = page.plan {
             texts += [plan.title] + plan.phases.rows.flatMap { $0.items.rows.map(\.text) }
         }
+        // CC-33: the audit trail's tasks, the files, why each task changed them, and the records.
+        texts += page.audit?.rows.rows.map(\.title) ?? []
+        texts += page.recentFiles?.rows.rows.map(\.path) ?? []
+        texts += page.file?.tasks.rows.compactMap(\.goal) ?? []
+        texts += page.task?.audits?.rows.map(\.text) ?? []
+        // The zones' owners and the board's settings (CC-34).
+        texts += page.owners?.rows.flatMap { $0.waiting.rows.compactMap(\.taskTitle) } ?? []
+        texts += [page.settings?.proof.value?.notes].compactMap { $0 }
         if let github = page.github {
             texts += github.needsYou.rows.flatMap { [$0.title] + [$0.refusal].compactMap { $0 } } + github.proofs.rows.map(\.title)
         }
@@ -390,7 +415,9 @@ final class NavigatingStudio: StudioViewModel {
                 readAgain: { recorded.studio?.presses.append(.action(.readAgain($0))) },
                 showPairing: { recorded.studio?.presses.append(.action(.showPairing)) },
                 setAppearance: { recorded.studio?.presses.append(.action(.setAppearance($0))) },
-                showNotifications: { recorded.studio?.presses.append(.action(.showNotifications)) }))
+                showNotifications: { recorded.studio?.presses.append(.action(.showNotifications)) },
+                showMore: { recorded.studio?.presses.append(.action(.showMore($0, $1))) },
+                copy: { recorded.studio?.presses.append(.action(.copy($0))) }))
         box.model = model
         recorded.studio = self
     }

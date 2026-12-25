@@ -151,10 +151,10 @@ describe("what happened, from the board's own events (CC-32)", () => {
     // Read again by the trail at the next refreshes: kept once.
     await b.clock.advance(4 * READER.feedEveryMs);
     expect((await app.view()).events).toEqual(view.events);
-    // No request the board was not already sent: the feed, the tasks its events name, the pending list and grants.
+    // No request the board was not already sent: the feed, the tasks its events name, the pending list, grants and the task facts (CC-35).
     for (const request of app.sent) expect(request.method).toBe("GET");
     for (const request of app.reads()) {
-      expect(request.path).toMatch(/^\/v1\/pow\/cc-app\/(tasks|tasks\/CC-\d+|tasks\/CC-\d+\/grant|access-requests\?state=pending|events(\?since=.*)?)$/);
+      expect(request.path).toMatch(/^\/v1\/pow\/cc-app\/(tasks|tasks\/CC-\d+|tasks\/CC-\d+\/grant|access-requests\?state=pending|task-facts|events(\?since=.*)?)$/);
     }
   });
 

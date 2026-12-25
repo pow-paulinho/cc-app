@@ -58,3 +58,5 @@ What the app's windows and pictures taught, learned one close at a time.
 - The plan page is within 16 KB of the protocol's 512 KiB line when every part is full of three-byte characters (core/test/board/pages.test.ts pins 508,055 bytes): anything added to it must cut somewhere else (CC-30)
 - A page that filters what the reader already holds asks the core again on each change, and the core answers from memory with a revision, so an unchanged answer costs one short line (core/src/board/list.ts) (CC-31)
 - The board writes no event when a grant ends, so 'grant expired' is scheduled on the Mac from the grant's own expires, the way the console flags it (app/Sources/CCStudioModel/Notifications/NotificationPresenter.swift) (CC-32)
+- A page that reads more on request (page.more) appends to what the page holds and cuts the oldest first once it nears the line limit, saying so, so the app never asks for a page it cannot carry (core/src/board/pages.ts) (CC-33)
+- board.view now has about 2 KB of room under its line limits at 30 and at 150 rows (core/test/board/reader.test.ts): a new field on a view row needs a size budget first, or it belongs on a page (CC-35)

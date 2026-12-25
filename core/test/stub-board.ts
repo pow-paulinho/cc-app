@@ -3,13 +3,16 @@
 // It answers the routes the core reads the way the real board does, as of
 // pow/commitcycle@21aeb12 (apps/api/src, cited by file and line below): JSON with the
 // cc-protocol header, 401 for a key it does not know, 404 "No such board." for the key
-// of another board, and the five reads of the board reader, from facts a test holds
+// of another board, and the six reads of the board reader, from facts a test holds
 // in the board's own shapes and changes between reads. It records every request it
 // gets, and lets a test queue the answer to the next request on a path: any status,
 // any body, HTML, a redirect, a missing header or a delay.
 //
 // And the reads of the app's pages (CC-21): a task, its dossier, its files and the newest
-// page of its events; every access request; a plan's computed view.
+// page of its events; every access request; a plan's computed view. And CC-35's: a task's
+// plan context, its dossier's meta and proof, the board's task facts and its related tasks.
+// And those of CC-33's: the audit trail, the recently changed files, one file's history, a
+// task's older events by cursor and the records its close wrote.
 //
 // And the reads of the GitHub page and the proof queue (CC-36): GET github, GET github/items
 // and GET proofs, from facts a test holds in the board's shapes; and GET export, the board's
@@ -207,10 +210,52 @@ export type StubPr = {
   head: string;
   head_sha: string;
   updated_at: string;
+  /** Whether GitHub confirmed it (store.ts:860): a client's row never is. */
+  verified?: boolean;
+};
+
+/** A task's record as the board keeps it: apps/api/src/store.ts:867, `TaskMeta`. */
+export type StubMeta = {
+  task_id: string;
+  base_sha: string | null;
+  record_state: string | null;
+  record_owner: string | null;
+  record_seen_at: string | null;
+  reconciled_at?: string | null;
+  /** In review with no pull request since this moment. */
+  stale_since?: string | null;
+  /** Why the closing gate refused a merge the board saw. */
+  attention?: string | null;
+};
+
+/** A verifier's proof: apps/api/src/store.ts:886, `TaskProof`. */
+export type StubProof = {
+  task_id: string;
+  verdict: "pass" | "fail" | "unclear";
+  verifier: string;
+  by: string;
+  at: string;
+  summary: string;
+  criteria: { n: number; verdict: "pass" | "fail" | "unclear"; note: string; evidence: string[]; text_hash?: string }[];
+  evidence: string[];
+};
+
+/** A task GET related finds: apps/api/src/search.ts, `Related`. */
+export type StubRelated = {
+  task_id: string;
+  title: string;
+  state: string;
+  score: number;
+  shared: string[];
+  why: string | null;
+  via: ("meaning" | "files" | "words")[];
 };
 
 /** A file a task touched: apps/api/src/store.ts:921, `TaskFile`. */
 export type StubFile = { task_id: string; path: string; status: string; source: string; recorded_at: string };
+
+/** A record a task's close wrote: apps/api/src/store.ts, `AuditRecord`, as GET tasks/<id>/audit gives it (CC-33). */
+export type StubAudit = { task_id: string; closed_at: string; closed_by: string; body: string };
 
 /** Everything the stub holds for one board, which a test changes between reads. */
 export type BoardFacts = {
@@ -229,6 +274,14 @@ export type BoardFacts = {
   files: StubFile[];
   /** A plan's computed view as GET plans/<id> gives it (plans.ts:316-324, `viewOf`), by plan id. */
   planViews: Map<string, Record<string, unknown>>;
+  /** Each task's record, the dossier's meta and the task facts' (CC-35). */
+  metas: StubMeta[];
+  /** The verifier's last proof, by task id. */
+  proofs: Map<string, StubProof>;
+  /** GET tasks/<id>'s plan_context (plan-read.ts, `PlanContext`), by task id. */
+  planContexts: Map<string, Record<string, unknown>>;
+  /** What GET related finds, by the task it is asked for (its `task`): none, and search off, for any other. */
+  related: Map<string, StubRelated[]>;
   /** A plan's revisions as GET plans/<id> gives them beside its view (routes/plans.ts:322), by plan id. */
   planRevisions: Map<string, unknown[]>;
   /**
@@ -238,14 +291,37 @@ export type BoardFacts = {
   members: number;
   /** The email of whoever paired the board's keys (`caller.paired_by`); null: nobody the board knows. */
   pairer: string | null;
+  /** The records each task's close wrote, oldest first (CC-33). */
+  audits: StubAudit[];
+  /**
+   * The organization's members' addresses, as the identity store lists them for the zone
+   * owners (routes/board-reads.ts:261-279): null for a board with no identity service (CC-34).
+   */
+  memberEmails: string[] | null;
+  /** The board's settings as its config table holds them, each null when unset (CC-34). */
+  config: StubConfig;
   /** GET github's answer (github-board.ts, `describeBoardGithub`), as the board writes it. */
   github: StubGithub;
   /** The GitHub page's table (github-items.ts, `GithubItem`), every status, newest first. */
   githubItems: StubGithubItem[];
-  /** The proof queue (proofs.ts, `ProofItem`), in the board's order. */
-  proofs: StubProof[];
+  /** The proof queue (proofs.ts, `ProofItem`), in the board's order (CC-36). */
+  proofQueue: StubQueuedProof[];
   /** GET export's Markdown (export.ts, `renderExport`); null answers the 404 of a board that predates it. */
   exportText: string | null;
+};
+
+/**
+ * What the board's config table holds for one repository (routes/board-config.ts:345-470):
+ * each null when nobody set it, which each route answers with its default (CC-34).
+ */
+export type StubConfig = {
+  mode: "memory" | "governance" | null;
+  failure_policy: string | null;
+  pr_policy: "on" | "off" | null;
+  pr_repo: string | null;
+  pr_credential: string | null;
+  /** proofs.ts:9-14, `ProofConfig`, as PUT proof-config stored it. */
+  proof_config: { urls: { label: string; url: string }[]; notes: string; ci_required: string[] } | null;
 };
 
 /** GET github: apps/api/src/github-board.ts:16-32, `BoardGithub`. */
@@ -278,7 +354,7 @@ export type StubGithubItem = {
 };
 
 /** A task of the proof queue: apps/api/src/proofs.ts, `ProofItem`. */
-export type StubProof = {
+export type StubQueuedProof = {
   id: string;
   title: string;
   goal: string | null;
@@ -434,6 +510,27 @@ export function stubPr(fields: Partial<StubPr> & { task_id: string; number: numb
   };
 }
 
+/** routes/board-reads.ts:261-279: the zone map against the organization's members (CC-34). */
+function zoneOwners(facts: BoardFacts) {
+  const reason =
+    facts.memberEmails === null
+      ? "This board has no identity service, so who belongs to it cannot be established from here."
+      : "This board knows no members for this organization, so whether an owner is one of them cannot be established. " +
+        "An organization always has at least one member, so this is a board that cannot answer rather than an empty one.";
+  const members = facts.memberEmails?.length ? facts.memberEmails : null;
+  const roll = new Set((members ?? []).map((member) => member.trim().toLowerCase()));
+  return {
+    determined: members !== null,
+    reason: members !== null ? null : reason,
+    seats: members === null ? null : members.length,
+    zones: facts.zones.map((zone) => {
+      const owner = zone.owner.trim().toLowerCase();
+      const resolution = owner === "" || owner.startsWith("todo@") ? "unowned" : members === null ? "unknown" : roll.has(owner) ? "member" : "stranger";
+      return { zone_id: zone.zone_id, name: zone.name, risk: zone.risk, owner: zone.owner.trim() || null, resolution };
+    }),
+  };
+}
+
 /** The most events one page of a task's events holds: audit-page.ts:122, `LIMIT_MAX`. */
 export const TASK_EVENTS_PAGE = 100;
 
@@ -449,9 +546,16 @@ const emptyFacts = (): BoardFacts => ({
   prs: [],
   files: [],
   planViews: new Map(),
+  metas: [],
+  proofs: new Map(),
+  planContexts: new Map(),
+  related: new Map(),
   planRevisions: new Map(),
   members: 1,
   pairer: "owner@example.com",
+  audits: [],
+  memberEmails: ["owner@example.com"],
+  config: { mode: null, failure_policy: null, pr_policy: null, pr_repo: null, pr_credential: null, proof_config: null },
   github: {
     repo: null,
     app: { configured: false, slug: null, install_url: null, installed: null, installation_id: null, account: null, manage_url: null },
@@ -459,7 +563,7 @@ const emptyFacts = (): BoardFacts => ({
     counts: { needs_you: 0, closed_on_merge: 0, paused: 0, waiting_pr: 0, unverified: 0 },
   },
   githubItems: [],
-  proofs: [],
+  proofQueue: [],
   exportText: null,
 });
 
@@ -470,7 +574,7 @@ export function stubGithubItem(fields: Partial<StubGithubItem> & { task_id: stri
   return { status: "needs_you", state: "In Review", at: AT, reason: null, pr_number: null, pr_url: null, pr_verified: null, ...fields };
 }
 
-export function stubProof(fields: Partial<StubProof> & { id: string; title: string }): StubProof {
+export function stubQueuedProof(fields: Partial<StubQueuedProof> & { id: string; title: string }): StubQueuedProof {
   return { goal: null, non_goals: null, acceptance_criteria: [], quality_gate: "manual", who: "person", prs: [], last_proof: null, ...fields };
 }
 
@@ -617,18 +721,64 @@ export function startStubBoard(
   const answerFor = (board: string, rest: string[], query: URLSearchParams): Queued => {
     const facts = held.get(board) ?? emptyFacts();
     const [first, second, third] = rest;
-    if (first === "mode" && rest.length === 1) return { body: { mode: "memory", chosen: false } };
+    // GET mode: routes/board-config.ts:349-351 and repo-mode.ts:21-30, what a person chose,
+    // else governance for a board with zones and memory for one without (CC-34).
+    if (first === "mode" && rest.length === 1) {
+      const chosen = facts.config.mode;
+      return { body: chosen ? { mode: chosen, chosen: true } : { mode: facts.zones.length ? "governance" : "memory", chosen: false } };
+    }
+    // GET failure-policy: routes/board-config.ts:406-415, open unless a person chose another.
+    if (first === "failure-policy" && rest.length === 1) {
+      const stored = facts.config.failure_policy;
+      return { body: { policy: stored === "closed" || stored === "reads" || stored === "journal" || stored === "open" ? stored : "open" } };
+    }
+    // GET pr-policy: routes/board-config.ts:445-466.
+    if (first === "pr-policy" && rest.length === 1) {
+      return {
+        body: {
+          pr_open: facts.config.pr_policy === "on",
+          github_repo: facts.config.pr_repo || null,
+          credential: facts.config.pr_credential ?? "CC_GITHUB_TOKEN",
+          never: ["pr.merge", "pr.automerge", "trunk-push"],
+        },
+      };
+    }
+    // GET proof-config: routes/board-config.ts:390-391 and proofs.ts:38-49, empty when unset.
+    if (first === "proof-config" && rest.length === 1) {
+      return { body: facts.config.proof_config ?? { urls: [], notes: "", ci_required: [] } };
+    }
+    // GET zone-owners: routes/board-reads.ts:261-279 and zone-owners.ts:120-150, each zone's
+    // owner against the members: unowned when blank or cycle init's TODO@ placeholder, and
+    // every row unknown, with the reason, when the members cannot be established.
+    if (first === "zone-owners" && rest.length === 1) return { body: zoneOwners(facts) };
     // GET tasks: routes/tasks.ts:251, `json({ tasks: await store.listTasks(scope) })`, in the
     // order D1 reads them, ORDER BY created_at (d1.ts:492).
     if (first === "tasks" && rest.length === 1) {
       const ordered = [...facts.tasks].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
       return { body: { tasks: ordered } };
     }
-    // GET tasks/<id>: routes/tasks.ts:305-316, the task, or `bad('no such task', 404)`. No
-    // plan_context here: the core reads none of it.
+    // GET tasks/<id>: routes/tasks.ts:305-316, the task, or `bad('no such task', 404)`, and
+    // its plan_context, only for a task in a plan.
     if (first === "tasks" && second && rest.length === 2) {
       const task = facts.tasks.find((candidate) => candidate.id === second);
-      return task ? { body: { task } } : { status: 404, body: { error: "no such task" } };
+      const plan_context = task?.plan_id ? facts.planContexts.get(second) : undefined;
+      return task ? { body: { task, ...(plan_context ? { plan_context } : {}) } } : { status: 404, body: { error: "no such task" } };
+    }
+    // GET task-facts: routes/board-reads.ts:354-357, every pull request (ORDER BY task_id,
+    // number) and every record of the board.
+    if (first === "task-facts" && rest.length === 1) {
+      const prs = [...facts.prs].sort((a, b) => (a.task_id < b.task_id ? -1 : a.task_id > b.task_id ? 1 : a.number - b.number));
+      return { body: { prs, meta: facts.metas } };
+    }
+    // GET related: routes/board-reads.ts:172-187, `q` or `paths` required, `limit` from 1 to
+    // 10, 5 when left out; search off answers none.
+    if (first === "related" && rest.length === 1) {
+      const q = (query.get("q") ?? "").trim().slice(0, 2000);
+      const paths = (query.get("paths") ?? "").split(",").map((path) => path.trim()).filter(Boolean).slice(0, 10);
+      if (!q && !paths.length) return { status: 400, body: { error: '"q" (the request, in a sentence) or "paths" (comma-separated) is required' } };
+      const limit = Math.min(Math.max(Number(query.get("limit") ?? 5) || 5, 1), 10);
+      const found = facts.related.get(query.get("task") ?? "");
+      return { body: found ? { related: found.slice(0, limit), meaning: "on" } : { related: [], meaning: "off" } };
     }
     // GET events: routes/board-reads.ts:48-93. `since` is inclusive and compared as text,
     // as D1 compares the column (d1.ts:807-812); rows in `t` order, ties in the order they
@@ -682,8 +832,8 @@ export function startStubBoard(
           reply: latest("reply"),
           checks: facts.checks.filter((check) => check.task_id === second),
           prs: facts.prs.filter((pr) => pr.task_id === second),
-          meta: null,
-          proof: null,
+          meta: facts.metas.find((meta) => meta.task_id === second) ?? null,
+          proof: facts.proofs.get(second) ?? null,
         },
       };
     }
@@ -692,19 +842,59 @@ export function startStubBoard(
       return { body: { files: facts.files.filter((file) => file.task_id === second) } };
     }
     // GET tasks/<id>/events with paging asked for: routes/tasks.ts:583-593 and
-    // audit-page.ts:111-122, newest first, 25 unless `limit` says up to 100, and `next`, a
-    // cursor, while there is more; whether or not the task exists.
+    // audit-page.ts:111-152, newest first, 25 unless `limit` says up to 100, from the
+    // cursor's time on, less the events at that time it already handed out, and `next`, a
+    // cursor, while there is more; whether or not the task exists. As the memory store
+    // (store.ts:1463-1476), ties in `t` in the order the rows were written.
     if (first === "tasks" && second && third === "events" && rest.length === 3 && query.has("limit")) {
       if ((query.get("order") ?? "newest") !== "newest") return { status: 400, body: { error: "the stub pages newest first only" } };
       const limit = Math.min(Math.max(Math.floor(Number(query.get("limit")) || 25), 1), TASK_EVENTS_PAGE);
-      const rows = inOrder(facts.events)
+      let cursor: { t: string; skip: number } | null = null;
+      const raw = query.get("cursor");
+      if (raw) {
+        try {
+          const [t, skip] = JSON.parse(atob(raw)) as unknown[];
+          if (typeof t !== "string" || !Number.isInteger(skip) || (skip as number) < 0) throw new Error("shape");
+          cursor = { t, skip: skip as number };
+        } catch {
+          return { status: 400, body: { error: '"cursor" is not one this board issued' } };
+        }
+      }
+      let rows = inOrder(facts.events)
         .filter((row) => row.event.task_id === second)
-        .reverse();
-      const events = rows.slice(0, limit).map((row) => row.event);
-      const last = events[events.length - 1];
-      const next = rows.length > limit && last ? btoa(JSON.stringify([last.t, 1])).replace(/=+$/, "") : null;
+        .reverse()
+        .map((row) => row.event);
+      if (cursor) {
+        const c = cursor;
+        rows = rows.filter((event) => event.t <= c.t);
+        let drop = 0;
+        while (drop < c.skip && drop < rows.length && rows[drop]!.t === c.t) drop++;
+        rows = rows.slice(drop);
+      }
+      const events = rows.slice(0, limit);
+      let next: string | null = null;
+      if (rows.length > limit && events.length > 0) {
+        // audit-page.ts:145-152, nextEventsCursor.
+        const t = events[events.length - 1]!.t;
+        let run = 0;
+        for (let i = events.length - 1; i >= 0 && events[i]!.t === t; i--) run++;
+        const carried = run === events.length && cursor && cursor.t === t ? cursor.skip : 0;
+        next = btoa(JSON.stringify([t, run + carried])).replace(/=+$/, "");
+      }
       return { body: { events, next, limit } };
     }
+    // GET tasks/<id>/audit: routes/tasks.ts:764-770, every record the task's close wrote,
+    // oldest first, whether or not the task exists (CC-33).
+    if (first === "tasks" && second && third === "audit" && rest.length === 3) {
+      return { body: { audits: facts.audits.filter((audit) => audit.task_id === second) } };
+    }
+    // GET audit: routes/board-reads.ts:317-331 and audit-page.ts, one page of the tasks with
+    // history, the board's totals and how many match (CC-33).
+    if (first === "audit" && rest.length === 1) return auditAnswer(facts, query);
+    // GET files/recent: routes/board-reads.ts:333-352 and store.ts:1487-1500 (CC-33).
+    if (first === "files" && second === "recent" && rest.length === 2) return recentFilesAnswer(facts, query);
+    // GET files?path=: routes/board-reads.ts:96-130 and store.ts:1304-1310 (CC-33).
+    if (first === "files" && rest.length === 1) return fileAnswer(facts, query);
     // GET access-requests?state=pending: routes/access.ts:16-19, every request in that state.
     if (first === "access-requests" && rest.length === 1) {
       const state = query.get("state");
@@ -743,8 +933,8 @@ export function startStubBoard(
     if (first === "proofs" && rest.length === 1) {
       const n = Number(query.get("limit") ?? 20);
       const limit = Math.min(Math.max(Number.isFinite(n) ? Math.floor(n) : 20, 1), 50);
-      const items = facts.proofs.slice(0, limit);
-      const next = facts.proofs.length > limit ? items[items.length - 1]?.id ?? null : null;
+      const items = facts.proofQueue.slice(0, limit);
+      const next = facts.proofQueue.length > limit ? items[items.length - 1]?.id ?? null : null;
       return { body: { items, next, config: { urls: [], notes: "", ci_required: [] }, limit } };
     }
     // GET export: routes/board-reads.ts:138-165, Markdown with the protocol header.
@@ -1072,5 +1262,168 @@ export function startStubBoard(
     facts: (board = "pow/cc-app") => facts(board),
     handle,
     stop: () => server.stop(true),
+  };
+}
+
+// --- The audit trail and the files' history (CC-33) --------------------------------------
+
+/** The six kinds the audit trail counts, and the notable ones: audit-page.ts:11-16. */
+const AUDIT_KINDS = ["block", "reverted", "access_requested", "access_approved", "access_denied", "close"] as const;
+const NOTABLE_KINDS: readonly string[] = AUDIT_KINDS.filter((kind) => kind !== "close");
+/** audit-page.ts:42, `AUDIT_COUNT_CAP`. */
+export const AUDIT_COUNT_CAP = 10_000;
+
+type AuditRow = { id: string; title: string; total: number; notable: number; last_at: string | null };
+
+/** audit-page.ts:78-89, `compareAudit`. */
+function compareAudit(sort: string, a: AuditRow, b: AuditRow): number {
+  if (sort === "notable") {
+    if (a.notable !== b.notable) return b.notable - a.notable;
+    if (a.total !== b.total) return b.total - a.total;
+  } else {
+    const la = a.last_at ?? "";
+    const lb = b.last_at ?? "";
+    if (la !== lb) return la < lb ? 1 : -1;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** GET audit, as the route and the memory store answer it (board-reads.ts:317-331, store.ts:1013-1044 and 1449-1462). */
+function auditAnswer(facts: BoardFacts, params: URLSearchParams): Queued {
+  // audit-page.ts:57-73, `auditQueryFrom`.
+  const kind = params.get("kind") || undefined;
+  if (kind && !(AUDIT_KINDS as readonly string[]).includes(kind)) return { status: 400, body: { error: `"kind" is one of ${AUDIT_KINDS.join(", ")}` } };
+  const sort = params.get("sort") || "notable";
+  if (sort !== "notable" && sort !== "recent") return { status: 400, body: { error: '"sort" is notable or recent' } };
+  const notable = params.get("notable");
+  if (notable !== null && notable !== "" && notable !== "0" && notable !== "1") return { status: 400, body: { error: '"notable" is 0 or 1' } };
+  const rawLimit = params.get("limit");
+  const n = rawLimit === null || rawLimit === "" ? 50 : Number(rawLimit);
+  if (!Number.isFinite(n)) return { status: 400, body: { error: '"limit" is a number, 1 to 100' } };
+  const limit = Math.min(Math.max(Math.floor(n), 1), 100);
+  const raw = params.get("cursor");
+  let cursor: AuditRow | null = null;
+  if (raw) {
+    try {
+      const [notable, total, last_at, id] = JSON.parse(atob(raw)) as unknown[];
+      if (!Number.isInteger(notable) || !Number.isInteger(total) || typeof last_at !== "string" || typeof id !== "string") throw new Error("shape");
+      cursor = { id, title: "", total: total as number, notable: notable as number, last_at };
+    } catch {
+      return { status: 400, body: { error: '"cursor" is not one this board issued' } };
+    }
+  }
+  const q = (params.get("q") ?? "").trim().slice(0, 100).toLowerCase() || undefined;
+
+  // The rollup: every event counted against its task.
+  const rollup = new Map<string, { total: number; notable: number; last_at: string | null; kinds: Record<string, number> }>();
+  for (const event of facts.events) {
+    let row = rollup.get(event.task_id);
+    if (!row) {
+      row = { total: 0, notable: 0, last_at: null, kinds: Object.fromEntries(AUDIT_KINDS.map((k) => [k, 0])) };
+      rollup.set(event.task_id, row);
+    }
+    row.total++;
+    if (NOTABLE_KINDS.includes(event.type)) row.notable++;
+    if (event.type in row.kinds) row.kinds[event.type]! += 1;
+    if (row.last_at === null || event.t > row.last_at) row.last_at = event.t;
+  }
+  const totals = Object.fromEntries(AUDIT_KINDS.map((k) => [k, 0])) as Record<string, number>;
+  for (const row of rollup.values()) for (const k of AUDIT_KINDS) totals[k]! += row.kinds[k]!;
+  const matching: AuditRow[] = [];
+  for (const [id, row] of rollup) {
+    const task = facts.tasks.find((candidate) => candidate.id === id);
+    if (!task) continue;
+    if (kind && (row.kinds[kind] ?? 0) <= 0) continue;
+    if (notable === "1" && row.notable <= 0) continue;
+    if (q && !id.toLowerCase().includes(q) && !task.title.toLowerCase().includes(q)) continue;
+    matching.push({ id, title: task.title, total: row.total, notable: row.notable, last_at: row.last_at });
+  }
+  matching.sort((a, b) => compareAudit(sort, a, b));
+  const after = matching.filter((row) => !cursor || compareAudit(sort, row, cursor) > 0);
+  const rows = after.slice(0, limit);
+  const last = rows[rows.length - 1];
+  const next = after.length > limit && last ? btoa(JSON.stringify([last.notable, last.total, last.last_at ?? "", last.id])).replace(/=+$/, "") : null;
+  return { body: { rows, next_cursor: next, totals, count: Math.min(AUDIT_COUNT_CAP, matching.length), limit } };
+}
+
+/** GET files/recent: the latest row of each path, newest first, keyset-paged. */
+function recentFilesAnswer(facts: BoardFacts, params: URLSearchParams): Queued {
+  const n = Number(params.get("limit") ?? 50);
+  const limit = Math.min(Math.max(Number.isFinite(n) ? Math.floor(n) : 50, 1), 100);
+  let after: { at: string; task_id: string; path: string } | null = null;
+  const raw = params.get("cursor");
+  if (raw) {
+    try {
+      const [at, task_id, path] = JSON.parse(atob(raw)) as unknown[];
+      if (typeof at !== "string" || typeof task_id !== "string" || typeof path !== "string") throw new Error("shape");
+      after = { at, task_id, path };
+    } catch {
+      return { status: 400, body: { error: '"cursor" is not one this board issued' } };
+    }
+  }
+  const list = [...facts.files].sort(
+    (a, b) => b.recorded_at.localeCompare(a.recorded_at) || b.task_id.localeCompare(a.task_id) || b.path.localeCompare(a.path),
+  );
+  const latest = new Map<string, StubFile>();
+  const touched = new Map<string, Set<string>>();
+  for (const file of list) {
+    if (!latest.has(file.path)) latest.set(file.path, file);
+    let tasks = touched.get(file.path);
+    if (!tasks) touched.set(file.path, (tasks = new Set()));
+    tasks.add(file.task_id);
+  }
+  const all = [...latest.values()].filter(
+    (f) => !after || f.recorded_at < after.at || (f.recorded_at === after.at && (f.task_id < after.task_id || (f.task_id === after.task_id && f.path < after.path))),
+  );
+  const taskOf = (id: string) => facts.tasks.find((task) => task.id === id);
+  const files = all.slice(0, limit).map((f) => ({
+    path: f.path,
+    task_id: f.task_id,
+    title: taskOf(f.task_id)?.title ?? "",
+    state: taskOf(f.task_id)?.state ?? "",
+    recorded_at: f.recorded_at,
+    tasks: touched.get(f.path)!.size,
+  }));
+  const last = files[files.length - 1];
+  const next = all.length > limit && last ? btoa(JSON.stringify([last.recorded_at, last.task_id, last.path])).replace(/=+$/, "") : null;
+  return { body: { files, next, limit } };
+}
+
+/** GET files?path=: the tasks that changed a file, or anything under a folder, newest first. */
+function fileAnswer(facts: BoardFacts, params: URLSearchParams): Queued {
+  const path = (params.get("path") ?? "").trim().replace(/^\.\//, "");
+  if (!path) return { status: 400, body: { error: '"path" names the file, relative to the repository root — e.g. ?path=src/app.ts' } };
+  const folder = path.endsWith("/");
+  const rows = facts.files
+    .filter((f) => (folder ? f.path.startsWith(path) : f.path === path))
+    .sort((a, b) => b.recorded_at.localeCompare(a.recorded_at) || a.task_id.localeCompare(b.task_id));
+  const order: string[] = [];
+  const byTask = new Map<string, StubFile[]>();
+  for (const row of rows) {
+    if (!byTask.has(row.task_id)) {
+      byTask.set(row.task_id, []);
+      order.push(row.task_id);
+    }
+    byTask.get(row.task_id)!.push(row);
+  }
+  return {
+    body: {
+      path,
+      folder,
+      touched_by: order.map((taskId) => {
+        const task = facts.tasks.find((candidate) => candidate.id === taskId);
+        const files = byTask.get(taskId)!;
+        return {
+          task_id: taskId,
+          title: task?.title ?? null,
+          state: task?.state ?? null,
+          goal: task?.goal ?? null,
+          status: files[0]!.status,
+          source: files.some((f) => f.source === "git") ? "git" : "reported",
+          recorded_at: files[0]!.recorded_at,
+          files: files.map((f) => f.path).sort(),
+        };
+      }),
+    },
   };
 }

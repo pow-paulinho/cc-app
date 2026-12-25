@@ -101,6 +101,16 @@ public struct Room: Equatable, Sendable {
     /// '12 tasks · Board', or 'Board' until the counts are read: the Board page (CC-31). Nil
     /// once the board's key stopped working.
     public var boardPage: LinkRow? = nil
+    /// 'Audit trail': its page (CC-33).
+    public var audit: LinkRow? = nil
+    /// 'File history': the files changed most recently, and any file's history (CC-33).
+    public var files: LinkRow? = nil
+    /// '2 owners · Owners', or 'No owners yet': the owners' page (CC-34). Nil once the
+    /// board's key stopped working.
+    public var owners: LinkRow? = nil
+    /// 'Settings · Read-only': the board's settings (CC-34). Nil until the board's counts are
+    /// read, and once its key stopped working.
+    public var settings: LinkRow? = nil
     /// The board's GitHub page and its proof queue (CC-36).
     public let github: LinkRow?
     /// Export: the board's export saved to a file the person chooses (CC-36).
@@ -162,6 +172,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let detailTone: StudioTone?
     public let voiceOver: String
     public let place: Place
+    /// A task In Review's review signals, as the console's board flags its card (CC-35).
+    public var flags: [Chip] = []
 }
 
 /// The tasks In Progress.

@@ -12,7 +12,7 @@ import { Registry } from "../../src/board/registry.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
 import { GITHUB_ROWS, MESSAGE_TYPES, PAGE_MAX_BYTES, PAGE_TEXT } from "../../src/protocol/messages.ts";
 import { problems } from "../../src/protocol/schema.ts";
-import { type StubBoard, startStubBoard, stubGithubItem, stubProof } from "../stub-board.ts";
+import { type StubBoard, startStubBoard, stubGithubItem, stubQueuedProof } from "../stub-board.ts";
 import { TestClock, testRuntime } from "../test-clock.ts";
 
 const BOARD = "pow/cc-app";
@@ -103,8 +103,8 @@ function wired(t: Setup) {
     }),
     stubGithubItem({ task_id: "CC-29", title: "Links", status: "closed_on_merge", state: "Done", pr_number: 50, pr_url: "https://github.com/pow/cc-app/pull/50" }),
   );
-  facts.proofs.push(
-    stubProof({
+  facts.proofQueue.push(
+    stubQueuedProof({
       id: "CC-27",
       title: "The import guard",
       acceptance_criteria: ["It reads every file.", "It names the type."],
@@ -116,7 +116,7 @@ function wired(t: Setup) {
       ],
       last_proof: { verdict: "unclear", at: at(-1_800_000), by: "owner@example.com", verifier: null },
     }),
-    stubProof({ id: "CC-26", title: "The Island", quality_gate: "screenshots", who: "verifier" }),
+    stubQueuedProof({ id: "CC-26", title: "The Island", quality_gate: "screenshots", who: "verifier" }),
   );
 }
 
@@ -208,7 +208,7 @@ describe("the GitHub page", () => {
     const t = setup();
     wired(t);
     for (let i = 0; i < 60; i++) t.facts.githubItems.unshift(stubGithubItem({ task_id: `CC-${100 + i}`, title: `Task ${i}` }));
-    for (let i = 0; i < 25; i++) t.facts.proofs.push(stubProof({ id: `CC-${200 + i}`, title: `Proof ${i}` }));
+    for (let i = 0; i < 25; i++) t.facts.proofQueue.push(stubQueuedProof({ id: `CC-${200 + i}`, title: `Proof ${i}` }));
     await t.pair();
     const id = await t.open();
     await t.clock.advance(0);

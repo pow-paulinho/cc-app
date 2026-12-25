@@ -2,13 +2,15 @@ import CCBoardView
 import Foundation
 
 /// The pages' words: what the core read of a task, a board's access requests, its zones,
-/// its plans or a plan, as the Studio shows it. Every row that leads somewhere opens another
-/// page inside the app. A pending access request carries Approve and Deny, which open the
-/// confirmation sheet: the one decision the app makes, each confirmed behind Touch ID or the
-/// Mac's password (CC-29). The only button that leaves the app is Decide in the console, on a
-/// task in review or under way, and on a pending request where the app cannot decide: the
+/// its plans or a plan, and its zones' owners and its settings (CC-34), as the Studio shows
+/// it. Every row that leads somewhere opens another page inside the app. A pending access
+/// request carries Approve and Deny, which open the confirmation sheet: the one decision the
+/// app makes, each confirmed behind Touch ID or the Mac's password (CC-29). The only button
+/// that leaves the app is Decide in the console, on a task in review (CC-35: none under way,
+/// as the console has no renew), and on a pending request where the app cannot decide: the
 /// core is not running, or the board refused a decision from this Mac. It says where it goes
-/// before it goes there.
+/// before it goes there. A task's Copy prompt and Copy branch put text on the pasteboard
+/// (CC-35).
 public enum PagePresenter {
     /// What the page needs to know besides what the core read of it.
     public struct Around: Sendable {
@@ -64,10 +66,15 @@ public enum PagePresenter {
             lastRead: lastRead(read, holdsNothing: notPaired || unheld, core: around.core, context: context),
             chips: hasFacts ? chips(facts, context: context) : [],
             notice: unheld ? unheldNotice(board) : notice(board, read: read, notPaired: notPaired, around: around, context: context),
-            loading: loading, empty: notFound ? self.notFound(place, message: read?.message) : hasFacts ? empty(facts, board: board) : nil,
+            loading: loading,
+            empty: notFound
+                ? self.notFound(place, message: read?.message)
+                : hasFacts ? historyEmpty(place, facts: facts) ?? empty(facts, board: board) : nil,
             console: hasFacts ? console(place, facts: facts, context: context) : nil,
             sections: hasFacts
-                ? sections(board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil) : [])
+                ? historySections(place, facts: facts, context: context)
+                    ?? sections(board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil) : [],
+            copies: hasFacts ? copies(place, facts: facts) : [])
     }
 
     // MARK: - The head of a page
@@ -95,6 +102,12 @@ public enum PagePresenter {
             return (link.label, link.label, link.label)
         case .board(let board):
             return (board.description, BoardPagePresenter.title, "the board")
+        case .audit, .files, .file:
+            return historyHeader(place)
+        case .owners(let board):
+            return (board.description, "Owners", "the owners")
+        case .settings(let board):
+            return (board.description, "Settings", "the board's settings")
         case .github(let board):
             return (board.description, "GitHub", "the GitHub page")
         case .githubLink(let link):
@@ -105,6 +118,8 @@ public enum PagePresenter {
     static func hasFacts(_ read: PageView.Snapshot?) -> Bool {
         guard let read else { return false }
         return read.task != nil || read.requests != nil || read.zones != nil || read.plans != nil || read.plan != nil
+            || read.audit != nil || read.recentFiles != nil || read.file != nil
+            || read.owners != nil || read.settings != nil
             || read.github != nil
     }
 
@@ -119,6 +134,11 @@ public enum PagePresenter {
         case .plans: name = "Plans"
         case .console(let link): name = link.label
         case .board: name = BoardPagePresenter.title
+        case .audit: name = "Audit trail"
+        case .files: name = "File history"
+        case .file(_, let path): name = path
+        case .owners: name = "Owners"
+        case .settings: name = "Settings"
         case .github: name = "GitHub"
         case .githubLink(let link): name = link.label
         }
@@ -144,10 +164,14 @@ public enum PagePresenter {
             button: NoticeButton(label: "Pair again", action: .showPairing))
     }
 
-    /// The task's state, its priority and its topics; a plan's state, and how it ended.
+    /// The task's state, a spike, its review signals, its priority and its topics; a plan's
+    /// state, and how it ended.
     static func chips(_ read: PageView.Snapshot?, context: StudioContext) -> [Chip] {
         if let task = read?.task {
             var chips = [Chip(text: task.state, tone: tone(ofTask: task.state), voiceOver: "State: \(task.state)")]
+            // CC-35: the console's spike pill, and the board's flags of a task In Review.
+            if let kind = kindChip(task) { chips.append(kind) }
+            chips += task.signals.map(signalChip)
             if let priority = priority(task.priority) {
                 chips.append(Chip(text: priority.text, tone: priority.tone, voiceOver: "Priority: \(priority.text)"))
             }
@@ -251,6 +275,8 @@ public enum PagePresenter {
             return PageEmpty(title: "No task \(id) on \(board)", text: "The board has no task by this id. Its room lists the tasks it holds.", isNotFound: true)
         case .plan(_, let id):
             return PageEmpty(title: "No plan \(id) on \(board)", text: "The board has no plan by this id. Its plans page lists the plans it holds.", isNotFound: true)
+        case .audit, .file:
+            return historyRefused(place)
         default:
             return PageEmpty(title: "\(board) is not at its address", text: "If the board was renamed, pair it again under its new name.", isNotFound: true)
         }
@@ -267,15 +293,21 @@ public enum PagePresenter {
         if let plans = read?.plans, plans.rows.isEmpty, plans.leftOut == 0 {
             return PageEmpty(title: "No plans yet", text: "A plan made on \(board) shows here, with its phases, its items and their tasks.")
         }
+        // The console's words for a board with no zone map (Owners.vue, CC-34).
+        if let owners = read?.owners, owners.rows.isEmpty, owners.leftOut == 0 {
+            return PageEmpty(
+                title: "Nobody owns anything here yet",
+                text: "This board has no zone map, so there is nothing for an owner to answer for and no approval anyone can be waiting on.")
+        }
         return nil
     }
 
-    /// Decide in the console, on a task in review (close or send back) or under way (renew
-    /// its grant): the one button of a task's page that leaves the app.
+    /// Decide in the console, on a task in review (close or send back): the one button of a
+    /// task's page that leaves the app. None under way: the console has no renew to offer
+    /// (CC-35), and a grant is renewed from the agent's own session.
     static func console(_ place: Place, facts: PageView.Snapshot?, context: StudioContext) -> LinkRow? {
-        guard case .task(let board, let id) = place, let task = facts?.task, ["In Review", "In Progress"].contains(task.state)
-        else { return nil }
-        return decide(board, .task(id), what: task.state == "In Review" ? "close or send back" : "renew the grant", context: context)
+        guard case .task(let board, let id) = place, let task = facts?.task, task.state == "In Review" else { return nil }
+        return decide(board, .task(id), what: "close or send back", context: context)
     }
 
     /// A console button for a decision, with the line that says where it goes.
@@ -296,53 +328,70 @@ public enum PagePresenter {
         if let requests = facts?.requests {
             return requestSections(requests, board: board, context: context, decisions: decisions)
         }
-        if let zones = facts?.zones { return zoneSections(zones, context: context) }
+        if let facts, let zones = facts.zones { return zoneSections(zones, read: facts, board: board, context: context) }
         if let plans = facts?.plans { return planListSections(plans, board: board, context: context) }
         if let plan = facts?.plan { return planSections(plan, board: board, context: context) }
+        // The zones' owners and the board's settings (CC-34): PagePresenterOwners.swift.
+        if let facts, let owners = facts.owners { return ownerSections(owners, read: facts, board: board, context: context) }
+        if let settings = facts?.settings { return settingsSections(settings, board: board, context: context) }
         if let github = facts?.github { return githubSections(github, board: board, context: context) }
         return []
     }
 
     // MARK: A task
 
+    /// A task's parts in the console's order (CC-35): its facts, the plan it serves and what
+    /// auto-triage drafted; its code; how we know it is done; the hand-in; the scope; the
+    /// risky areas; the tasks related to it; a Done task's audit records (CC-33); and its
+    /// history.
     static func taskSections(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> [PageSection] {
         var sections = [details(task, board: board, context: context)]
+        if let plan = planContext(task, board: board, context: context) { sections.append(plan) }
+        if let suggestion = suggestion(task, context: context) { sections.append(suggestion) }
+        sections.append(pullRequests(task, context: context))
+        sections.append(files(task, board: board, context: context))
+        sections.append(expectedFiles(task, context: context))
+        sections.append(criteria(task, context: context))
+        sections.append(note(task, context: context))
         sections.append(
             PageSection(id: "goal", title: "Goal", blocks: [task.goal.map(PageBlock.text) ?? .empty("The task has no goal written yet.")]))
         if let nonGoals = task.nonGoals {
             sections.append(PageSection(id: "non-goals", title: "Non-goals", blocks: [.text(nonGoals)]))
         }
-        sections.append(criteria(task, context: context))
         sections.append(grant(task, context: context))
-        sections.append(files(task, context: context))
-        sections.append(note(task, context: context))
-        if !task.prs.rows.isEmpty {
-            sections.append(pullRequests(task, context: context))
+        sections.append(related(task, board: board, context: context))
+        // CC-33: a Done task's audit records, before its history.
+        if let records = auditRecords(task, board: board, context: context) {
+            sections.append(records)
         }
-        sections.append(history(task, context: context))
+        sections.append(history(task, board: board, context: context))
         return sections
     }
 
+    /// The console's facts of a task, in its order: who asked, who owns it, when, its branch
+    /// and its plan; then its own Details: its kind, the check at close, its time box and
+    /// whether auto-triage drafted it (CC-35).
     static func details(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> PageSection {
         var facts: [PageFact] = []
-        if let plan = task.planId, !plan.isEmpty {
-            let item = task.planItem.flatMap { $0.isEmpty ? nil : "\(plan) #\($0)" } ?? plan
-            facts.append(PageFact(label: "Plan", value: item, place: .plan(board, plan), voiceOver: "Plan: \(item). Opens the plan"))
-        }
-        if let branch = task.branch { facts.append(PageFact(label: "Branch", value: branch)) }
-        if let owner = task.owner { facts.append(PageFact(label: "Owner", value: owner)) }
         if let by = task.requestedBy { facts.append(PageFact(label: "Requested by", value: by)) }
-        if let gate = task.qualityGate { facts.append(PageFact(label: "Quality gate", value: gate)) }
+        if let owner = task.owner { facts.append(PageFact(label: "Owner", value: owner)) }
         if let created = task.createdAt.flatMap(PairingPresenter.date) {
             facts.append(PageFact(label: "Created", value: StudioPresenter.ago(created, context: context)))
         }
         if let updated = task.updatedAt.flatMap(PairingPresenter.date) {
             facts.append(PageFact(label: "Updated", value: StudioPresenter.ago(updated, context: context)))
         }
-        return PageSection(id: "details", title: "Details", blocks: [facts.isEmpty ? .empty("No details yet.") : .facts(facts)])
+        if let branch = task.branch { facts.append(PageFact(label: "Branch", value: branch)) }
+        if let plan = task.planId, !plan.isEmpty {
+            let value = planValue(task, plan: plan)
+            facts.append(PageFact(label: "Plan", value: value, place: .plan(board, plan), voiceOver: "Plan: \(value). Opens the plan"))
+        }
+        facts += kindFacts(task, context: context)
+        return PageSection(id: "details", title: "Details", blocks: [.facts(facts)])
     }
 
-    /// The criteria, each with the person's check and what the hand-in said of it.
+    /// The criteria, each with the person's check, what the hand-in said of it and the
+    /// verifier's verdict (CC-35); then the proof's whole.
     static func criteria(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
         let rows = task.criteria.rows
         let total = rows.count + task.criteria.leftOut
@@ -352,16 +401,18 @@ public enum PagePresenter {
                 ["Checked by \(by)", criterion.checkedAt.flatMap(PairingPresenter.date).map { StudioPresenter.ago($0, context: context) }]
                     .compactMap { $0 }.joined(separator: " · ")
             }
-            let lines = [check ?? "Not checked yet", criterion.evidence.map { "Hand-in: \($0)" }].compactMap { $0 }
+            let proof = criterionProof(criterion.proof, context: context)
+            let lines = [check ?? "Not checked yet", criterion.evidence.map { "Hand-in: \($0)" }, proof?.line].compactMap { $0 }
             return PageRow(
-                id: "criterion-\(index)", title: criterion.text, lines: lines, mark: criterion.checkedBy == nil ? .open : .checked,
+                id: "criterion-\(index)", title: criterion.text, lines: lines, chip: proof?.chip, mark: criterion.checkedBy == nil ? .open : .checked,
                 voiceOver: "Criterion \(index + 1) of \(total), \(check?.lowercasedFirst ?? "not checked yet"): \(criterion.text)"
-                    + (criterion.evidence.map { ". Hand-in: \($0)" } ?? ""))
+                    + (criterion.evidence.map { ". Hand-in: \($0)" } ?? "") + (proof.map { ". \($0.line)" } ?? ""))
         }
         var blocks: [PageBlock] = [shown.isEmpty ? .empty("The task has no criteria yet.") : .rows(shown)]
         if task.criteria.leftOut > 0 {
             blocks.append(.more("\(StudioPresenter.number(task.criteria.leftOut, context)) more not listed here"))
         }
+        if let summary = proofSummary(task, context: context) { blocks.append(summary) }
         let count = total == 0 ? nil : "\(StudioPresenter.number(checked, context)) of \(StudioPresenter.number(total, context)) checked"
         return PageSection(id: "criteria", title: "Criteria", count: count, blocks: blocks)
     }
@@ -389,7 +440,7 @@ public enum PagePresenter {
         case .noGrant: value = "No grant"
         case .granted: value = held.tone == .warning ? "Expired" : held.text.replacingOccurrences(of: "Grant · ", with: "").uppercasedFirst
         }
-        var blocks: [PageBlock] = [.facts([PageFact(label: "Grant", value: value)])]
+        var blocks: [PageBlock] = [.facts([PageFact(label: "Grant", value: value)] + grantFacts(task, context: context))]
         blocks.append(rows.isEmpty ? .empty("The task declared no zones.") : .rows(rows))
         if task.zones.leftOut > 0 {
             blocks.append(.more("\(StudioPresenter.number(task.zones.leftOut, context)) more zones not listed here"))
@@ -402,13 +453,14 @@ public enum PagePresenter {
         StudioPresenter.left(until: end, now: context.now) ?? "expired"
     }
 
-    static func files(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
+    /// The files the task touched; each opens that file's history (CC-33).
+    static func files(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> PageSection {
         let rows = task.files.rows.enumerated().map { index, file in
             let name = file.path.split(separator: "/").last.map(String.init) ?? file.path
             let status = file.status.uppercasedFirst
             return PageRow(
                 id: "file-\(index)", title: name, code: [file.path], chip: Chip(text: status, tone: .neutral),
-                voiceOver: "\(file.path), \(file.status)")
+                voiceOver: "\(file.path), \(file.status). Opens its history", place: .file(board, file.path))
         }
         let total = task.files.rows.count + task.files.leftOut
         var blocks: [PageBlock] = [rows.isEmpty ? .empty("The task has touched no files yet.") : .rows(rows)]
@@ -460,19 +512,26 @@ public enum PagePresenter {
         }
     }
 
+    /// The task's pull requests, whether GitHub confirmed each, and why the closing gate
+    /// refused a merge (CC-35); with none, the console's words.
     static func pullRequests(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
-        let rows = task.prs.rows.map { pr in
+        var rows = task.prs.rows.map { pr in
             let state = pr.state.rawValue.uppercasedFirst
             let tone: PageTone = pr.state == .merged ? .success : pr.state == .open ? .primary : .neutral
+            let lines = [unverified(pr)].compactMap { $0 }
             return PageRow(
-                id: "pr-\(pr.number)", eyebrow: "#\(pr.number)", title: pr.title, chip: Chip(text: state, tone: tone),
-                voiceOver: "Pull request \(pr.number), \(pr.title), \(state)")
+                id: "pr-\(pr.number)", eyebrow: "#\(pr.number)", title: pr.title, lines: lines, chip: Chip(text: state, tone: tone),
+                voiceOver: (["Pull request \(pr.number), \(pr.title), \(state)"] + lines).joined(separator: ", "))
         }
-        return PageSection(id: "prs", title: "Pull requests", count: StudioPresenter.number(task.prs.rows.count + task.prs.leftOut, context), blocks: [.rows(rows)])
+        if let attention = attention(task) { rows.append(attention) }
+        let total = task.prs.rows.count + task.prs.leftOut
+        var blocks: [PageBlock] = rows.isEmpty ? [] : [.rows(rows)]
+        if task.prs.rows.isEmpty { blocks.insert(.empty("No pull request linked to \(task.id)."), at: 0) }
+        return PageSection(id: "prs", title: "Pull requests", count: total == 0 ? nil : StudioPresenter.number(total, context), blocks: blocks)
     }
 
-    /// The newest events first, one page of them.
-    static func history(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
+    /// The newest events first: the newest page, and the older pages asked for since.
+    static func history(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> PageSection {
         let rows = task.history.rows.enumerated().map { index, line in
             let when = line.at.flatMap(PairingPresenter.date).map { StudioPresenter.ago($0, context: context) }
             let by = [line.by, when].compactMap { $0 }.joined(separator: " · ")
@@ -480,9 +539,7 @@ public enum PagePresenter {
             return PageRow(id: "event-\(index)", title: line.head, lines: lines, voiceOver: ([line.head] + lines).joined(separator: ", "))
         }
         var blocks: [PageBlock] = [rows.isEmpty ? .empty("Nothing has happened to the task yet.") : .rows(rows)]
-        if task.history.more {
-            blocks.append(.more("The newest \(StudioPresenter.number(rows.count, context)) events: the board holds older ones."))
-        }
+        blocks += earlierEvents(task, board: board, shown: rows.count, context: context)
         return PageSection(id: "history", title: "History", blocks: blocks)
     }
 
@@ -571,34 +628,7 @@ public enum PagePresenter {
 
     // MARK: The zone map
 
-    static func zoneSections(_ zones: PageView.Rows<PageView.Zone>, context: StudioContext) -> [PageSection] {
-        guard !zones.rows.isEmpty else { return [] }
-        let rows = zones.rows.map { zone in
-            let risk = zone.risk.rawValue.uppercasedFirst
-            let policy = policy(zone.defaultPolicy)
-            var code = zone.paths.rows
-            if zone.paths.leftOut > 0 { code.append("+ \(StudioPresenter.number(zone.paths.leftOut, context)) more paths") }
-            return PageRow(
-                id: zone.id, eyebrow: zone.id, title: zone.name, lines: ["Owner: \(zone.owner)", "By default: \(policy)"], code: code,
-                chip: Chip(text: "\(risk) risk", tone: zone.risk == .high ? .danger : zone.risk == .medium ? .warning : .neutral),
-                voiceOver: "\(zone.name), \(risk.lowercased()) risk. Owner: \(zone.owner). By default: \(policy). Paths: "
-                    + zone.paths.rows.joined(separator: ", "))
-        }
-        var blocks: [PageBlock] = [.rows(rows)]
-        if zones.leftOut > 0 {
-            blocks.append(.more("\(StudioPresenter.number(zones.leftOut, context)) more zones not listed here"))
-        }
-        return [PageSection(id: "zones", title: "Zones", count: StudioPresenter.number(zones.rows.count + zones.leftOut, context), blocks: blocks)]
-    }
-
-    /// A zone's default policy, as a person reads it.
-    static func policy(_ policy: BoardView.Policy) -> String {
-        switch policy {
-        case .open: "open to any task that declares it"
-        case .readOnly: "read-only unless granted"
-        case .deny: "closed unless granted"
-        }
-    }
+    // What is live on each zone, and its owner: PagePresenterOwners.swift (CC-34).
 
     // MARK: The plans
 
