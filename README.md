@@ -11,11 +11,12 @@ page in the Studio (CC-6, CC-21, [The menu](#the-menu)); Pair a board… pairs a
 Unpair… unpairs one (CC-5, [Pair a board](#pair-a-board)). Open CC, the menu's first
 item, opens the Studio: a room for each paired board, where every row opens its page
 inside the app: a task, the access requests, the zone map, the plans and a plan (CC-14,
-CC-21, [The Studio](#the-studio)). The app makes one decision itself: on a board with one
-member, it approves or denies an access request, each confirmed behind Touch ID or the
-Mac's password before it is sent (CC-29, [Decisions from the Mac](#decisions-from-the-mac)).
-Every other decision, Connect a machine and New task still open the console, and each
-says so before it does.
+CC-21, [The Studio](#the-studio)). The app makes one decision itself: it approves or denies
+an access request, each confirmed behind Touch ID or the Mac's password before it is sent,
+as the paired Mac on a board with one member (CC-29), or as the zone's owner, signed in on
+the Mac with a code CC mails them, on any board of their organizations (CC-37,
+[Decisions from the Mac](#decisions-from-the-mac)). Every other decision, Connect a machine
+and New task still open the console, and each says so before it does.
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
 (CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
@@ -574,13 +575,13 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
 - Only three things open the console, each for something that writes, until the board
   has a way for this app to do it (`ConsoleLink`, a closed list the link test pins):
   **Decide in the console** on a task In Review or In Progress (close, send back or
-  renew), and beside each request waiting on a decision where the app cannot decide it
-  (its core is not running, or its board refused a decision from this Mac), at
-  `<base>/board?board=<t>/<r>#<id>` and `<base>/requests?board=<t>/<r>`; **New task in
-  the console**, at `<base>/board?board=<t>/<r>#new`; and the pairing view's **Open
-  Connect a machine**, at `<base>/settings?board=<t>/<r>#connect`, which its flow hands
-  the app as a console link too. Only `ConsolePage` opens the browser, and only for a
-  console link. Each button says on its line what it does before it does it:
+  renew), at `<base>/board?board=<t>/<r>#<id>`; **New task in the console**, at
+  `<base>/board?board=<t>/<r>#new`; and the pairing view's **Open Connect a machine**, at
+  `<base>/settings?board=<t>/<r>#connect`, which its flow hands the app as a console link
+  too. No access request is decided in the console: where the app cannot decide one (its
+  core is not running, or its board refused a decision from this Mac and nobody who may
+  decide it is signed in), the page says why, and how to sign in (CC-37). Only
+  `ConsolePage` opens the browser, and only for a console link. Each button says on its line what it does before it does it:
   'Opens dash.commitcycle.com in your browser'. The window's one decision is a pending
   request's **Approve** or **Deny**, which opens the confirmation sheet
   ([Decisions from the Mac](#decisions-from-the-mac)); its other controls open a page in
@@ -698,7 +699,8 @@ shows (see [The Island](#the-island)), then a section for each board the Studio 
   page in the Studio and read by VoiceOver as '<id>, <title>, <state>'; then **N more in
   the Studio**, which opens the board's room. Five keeps two boards' sections
   under ten rows each, so the whole menu opens without scrolling on a 13-inch Mac.
-- **Pair a board…**, **Unpair**, the core's state, **Set up CC for Mac…**,
+- **Pair a board…**, **Unpair**, the core's state, **Sign in…** (**Signed in as
+  <address>…** once somebody is, [Signing in](#signing-in)), **Set up CC for Mac…**,
   **Notifications…** (with 'Notifications are off · Open System Settings…' under it while
   System Settings has them off for CC), **Show the Island**, **Appearance** and **Quit CC**
   open no console
@@ -921,6 +923,10 @@ decode every fixture, encode it again, and fail on a field they do not know.
 - `board.write` is the one other request that has the core send a board anything but a
   read: one action of a closed list, with its fields, which a person confirmed in the app
   behind Touch ID, sent once and never again ([Decisions from the Mac](#decisions-from-the-mac)).
+- Signing in is six requests, `auth.code`, `auth.verify`, `session.set`, `session.list`,
+  `session.revoke` and `auth.logout`, each sent once, and only to the service's own
+  `/v1/auth/*` routes. `auth.verify`'s answer and `session.set`'s request carry the
+  person's session, and are secret: neither side logs them ([Signing in](#signing-in)).
 
 To ask CC's service, through the core, what it says of itself (the core answers once
 the board has, so its input stays open a moment):
@@ -950,9 +956,10 @@ the board has, so its input stays open a moment):
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.
-- Keys live in the Keychain, never in files, logs or the environment: one item per
-  board, read only by the app, and handed to the core in memory. Nothing else in the
-  app reads or writes a key.
+- Keys and the person's session live in the Keychain, never in files, logs or the
+  environment: one item per board, and one per service for the session, read only by the
+  app, and handed to the core in memory. Nothing else in the app reads or writes a key or
+  a session.
 - Every colour, font, size, spacing, radius, shadow and duration comes from a token
   of the design system, and every animation goes through `CCMotion`, which plays
   none with Reduce Motion on or for a change made from the keyboard. The CC mark and
@@ -962,7 +969,8 @@ the board has, so its input stays open a moment):
 
 The app reads, and makes the decisions its tasks name, each confirmed by the person
 behind Touch ID or the Mac's password (CC-29). Today that is one: approve or deny an
-access request on a board with one member.
+access request, as the paired Mac on a board with one member (CC-29), or as the zone's
+owner, signed in, on any board of their organizations (CC-37, [Signing in](#signing-in)).
 
 - On the board's access requests' page, a pending request carries **Approve** and
   **Deny**. Each opens one confirmation sheet over the Studio, `WriteConfirmation`: the
@@ -987,12 +995,46 @@ access request on a board with one member.
   sent once with the board's key, counted against its budget, never to `/v1/mcp`
   (`core/PROTOCOL.md`, "Writes"). Done, the board's next read shows the decision on the
   page.
-- On a board with more than one member, the board refuses it: a paired Mac's key is one
-  an agent holds too. The sheet shows the board's refusal word for word, and the page puts
-  its words over the pending requests, which carry **Decide in the console** again until
-  the app quits or the board is paired again.
+- On a board with more than one member, the board refuses it from the paired Mac: its key
+  is one an agent holds too. The sheet shows the board's refusal word for word, and the
+  page puts its words over the pending requests, with how to decide them, signed in as the
+  zone's owner, until the app quits or the board is paired again.
 - The app never types into a terminal or sends to a Claude Code session, and it makes
   no decision a task has not named.
+
+### Signing in
+
+The person signs in on the Mac with a code CC mails them, and decides on any board of
+their organizations as the zone's owner (CC-37). There is no password, and no other way in.
+
+- **Sign in…** in CC's menu opens the Account window. The person types their address, CC
+  mails them a six-digit code, and the code, typed within its 10 minutes, signs this Mac in
+  at that service with the label `mac`: `POST /v1/auth/request-code`, then
+  `POST /v1/auth/verify`, both sent by the core.
+- The session is a secret like a board key. The app keeps it in the login keychain, in an
+  item of its own for the service, apart from the machine keys, never synchronized: the
+  item's data holds the session and who signed in, their address and organizations, as one
+  value behind the item's access list, and no attribute names anything of the person but
+  the service's address. The app hands it to the core in memory, as it hands the keys
+  (`session.set`); nothing else holds it, no file, log, environment or error text.
+- The window lists the person's sessions at the service, this Mac's marked, and
+  **Revoke** ends another (`GET` and `DELETE /v1/auth/sessions`); **Sign out** ends this
+  Mac's (`POST /v1/auth/logout`) and deletes its item. A session the service no longer
+  takes, revoked elsewhere or past its 30 days, signs this Mac out, and the window says so.
+- Signed in as a member of a board's organization, the person decides its access requests
+  themselves: the sheet names them as the one the board records, "via mac", with their own
+  session, not the board's machine key. Before anything is sent it shows what the board
+  will check: that they own the request's zone, or, where the zone's owner is still
+  `cycle init`'s placeholder (an address that starts with `todo@`), that they own the
+  organization. A check that fails holds the button and says why. An approval lasts the
+  time box they pick, 1, 4 or 8 hours or until the task closes, 1 hour to begin with.
+- Each action names its credential: `access.decide` the board's machine key,
+  `access.decide.person` the person's session, which the core sends with channel `mac`
+  (`core/PROTOCOL.md`, "Writes" and "Signing in"). One at a time still: one sheet, one
+  request, behind Touch ID, no bulk and no "always".
+- A decision this Mac sent is not announced back: the notification ledger keeps it, by
+  its kind, its task and the time, and the board's event for it within five minutes posts
+  nothing ([Notifications](#notifications)).
 
 ## Working on it
 

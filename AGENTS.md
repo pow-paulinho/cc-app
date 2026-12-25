@@ -74,8 +74,10 @@ These hold in every task, whatever it touches.
   make.
 - **Never type into the owner's terminals, and never send to their Claude Code
   sessions.** The app watches and shows; it does not drive.
-- **Keys live in the Keychain**: never in a file, a log, the environment or a
-  message. A machine key is a full key to the board and does not expire.
+- **Keys and the person's session live in the Keychain**: never in a file, a log, the
+  environment or a message other than the one that hands them to the core. A machine key
+  is a full key to the board and does not expire; a person's session opens their boards
+  for 30 days.
 - **The core never inherits the app's environment.** `CoreEnvironment` allowlists
   what it gets: `BUN_BE_BUN` turns the core into the bun CLI, and `BUN_OPTIONS`
   runs code before it, both under the core's own signature.

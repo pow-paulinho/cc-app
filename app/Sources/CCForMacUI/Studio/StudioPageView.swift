@@ -371,8 +371,8 @@ struct StudioFacts: View {
 
 /// A row of a page's list: its mark, eyebrow, title, lines and paths, and its state. A row
 /// that opens a page is a button, with the arrow the room's rows carry; a pending request
-/// carries Approve and Deny under it, which open the confirmation sheet, or, where the app
-/// cannot decide it, Decide in the console, with its line (CC-29).
+/// carries Approve and Deny under it, which open the confirmation sheet (CC-29): as the paired
+/// Mac, or as the signed-in zone's owner (CC-37). No row decides in the console.
 struct StudioPageRow: View {
     let row: PageRow
     let isFirst: Bool
