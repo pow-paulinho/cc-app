@@ -22,11 +22,17 @@
 // accounts. On a board with one member it decides a pending request in the name of whoever
 // paired the key, and writes the event, "via <channel>"; on a board a test gives more
 // members (`members`) it refuses with the board's own 403 sentence, as it does when nobody
-// it knows paired the key (`pairer: null`) or the zone's owner is somebody else. Every other
-// write is refused with 405: the core sends none.
+// it knows paired the key (`pairer: null`) or the zone's owner is somebody else.
+//
+// And the writes of plans (CC-39, stub-plans.ts) a paired machine makes: a draft from
+// Markdown, a change or its preview, a proposal, a task linked or taken out; a person's
+// route answers a machine's key with the board's 403. Every other write is refused with
+// 405: the core sends none.
 //
 // `handle` answers a request in this process, without the network, for tests that
 // move a clock of their own and must know when every answer is in.
+
+import { planWrite } from "./stub-plans.ts";
 
 export type Recorded = {
   method: string;
@@ -802,10 +808,13 @@ export function startStubBoard(
     if (opens !== board) return reply({ status: 404, body: { error: "No such board." } });
     if (request.method !== "GET") {
       const rest = (match[3] ?? "").split("/");
-      // The one write the core sends. The board answers other writes on these paths; the core sends none.
+      // The writes the core sends. The board answers other writes on these paths; the core sends none.
       if (request.method === "POST" && rest.length === 3 && rest[0] === "access-requests" && rest[2] === "resolve") {
         return reply(resolve(board, rest[1] ?? "", body));
       }
+      // CC-39: the writes of plans (stub-plans.ts), recorded in the name of whoever paired the key.
+      const planned = planWrite(facts(board), request.method, rest, body, new Date(now()).toISOString(), facts(board).pairer ?? "a machine");
+      if (planned) return reply(planned);
       return reply({ status: 405, body: { error: "method not allowed" } });
     }
     return reply(answerFor(board, (match[3] ?? "").split("/"), url.searchParams));

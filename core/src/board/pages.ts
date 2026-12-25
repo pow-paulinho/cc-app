@@ -247,11 +247,13 @@ export class Pages {
    * A write the board did (board.write): its access requests' page, and the page of the task
    * it concerns, read again now, as the next read of the board would have them.
    */
-  wrote(board: string, task?: string): void {
+  wrote(board: string, task?: string, plans = false): void {
     let any = false;
     for (const page of this.pages.values()) {
       if (page.board !== board) continue;
-      if (page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
+      // CC-39: a plan write reads the board's plans and each plan's page again.
+      const plan = plans && (page.place.kind === "plan" || page.place.kind === "plans");
+      if (plan || page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
         page.due = true;
         any = true;
       }
@@ -441,6 +443,17 @@ export class Pages {
     }
     while (sent.length > 0 && now - (sent[0] ?? now) >= 60_000) sent.shift();
     return sent;
+  }
+
+  /**
+   * CC-39: one GET for something that is not a page held here (a plan's body, for a person to
+   * change: plan.body), under the pages' budget and in line with them. Null: no key for the
+   * board now.
+   */
+  async readOnce(board: string, path: string, signal: AbortSignal): Promise<GetResult | null> {
+    const credential = this.registry.credential(board);
+    if (!credential) return null;
+    return this.get(board, credential, path, signal);
   }
 
   /**

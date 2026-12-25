@@ -42,6 +42,11 @@
 //   {"writes": true}        → {"writes": [{"method", "path", "body"}, …]}: every request to the
 //                              board's routes that was not a GET, with the body it carried
 //
+// And the writes of plans a paired machine makes (CC-39, stub-plans.ts): a draft from
+// Markdown, which is P-2 first; a change of a draft or its preview; a proposal; a task linked
+// or taken out. P-1 is active, so its change is refused with the board's 403, as every
+// person's step is.
+//
 // And pairing's, which do what the person and the network do (stub-board.ts):
 //
 //   {"pairings": true}                     → {"pairings": [{"code", "label", "board", "collected"}, …]},
