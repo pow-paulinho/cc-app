@@ -65,7 +65,22 @@ public enum PairingFixtures {
             core: .notRunning(
                 "The core stopped (status 3): cc-core: something broke. It was started again 3 times in a minute, and CC for Mac stopped trying."
             )),
+        // A one-time link from the console's From the board (CC-36).
+        state("link-pasted", .empty, boardText: "cycle connect \(link)"),
+        state("link-not-whole", .invalidBoard("cycle connect pair_3f9c"), boardText: "cycle connect pair_3f9c"),
+        state("collecting-the-key", .collecting(pairing: "7d1e9a40-2c6b-4f3e-8a15-9b0c4d2e6f71"), boardText: ""),
+        state(
+            "link-used",
+            .ticketRefused(message: "That link has already been used or has expired. Mint a new one from the board.", used: true),
+            boardText: ""),
+        state(
+            "link-refused", .ticketRefused(message: "That link is not a connection invite. Copy it again from the board.", used: false),
+            boardText: ""),
+        state("link-key-lost", .ticketLost(.answerLost("That pairing was already collected.")), boardText: ""),
     ]
+
+    /// A one-time link as the console gives it, made up: it opens no board.
+    public static let link = "pair_3f9c2a7d1e8b4c6a9d0e5f1a2b3c4d5e"
 
     private static func state(
         _ name: String, _ phase: PairingPhase, boardText: String = "pow/cc-app", core: CoreAvailability = .running

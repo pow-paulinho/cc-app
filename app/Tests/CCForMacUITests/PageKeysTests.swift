@@ -322,6 +322,8 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                     if let console = row.console { stops.append(.action(.open(console.place))) }
                     // A pending request's Approve and Deny (CC-29), which open the confirmation sheet.
                     stops += row.decisions.map { StudioPress.action(.decide($0.write)) }
+                    // Its pull requests and commits on github.com (CC-36).
+                    stops += row.links.map { StudioPress.action(.open($0.place)) }
                 }
             // CC-33: a search field takes focus and presses nothing, as the title does; its
             // button, a choice, Previous and Next, and a button that reads more, each while on.
@@ -375,6 +377,12 @@ func pageTexts(in state: StudioState) -> [String] {
         texts += page.recentFiles?.rows.rows.map(\.path) ?? []
         texts += page.file?.tasks.rows.compactMap(\.goal) ?? []
         texts += page.task?.audits?.rows.map(\.text) ?? []
+        // The zones' owners and the board's settings (CC-34).
+        texts += page.owners?.rows.flatMap { $0.waiting.rows.compactMap(\.taskTitle) } ?? []
+        texts += [page.settings?.proof.value?.notes].compactMap { $0 }
+        if let github = page.github {
+            texts += github.needsYou.rows.flatMap { [$0.title] + [$0.refusal].compactMap { $0 } } + github.proofs.rows.map(\.title)
+        }
         // Long enough to be the board's own words, not a word the app writes anyway.
         return texts.filter { $0.count >= 12 }
     }

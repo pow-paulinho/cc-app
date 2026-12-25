@@ -58,7 +58,7 @@ afterEach(() => {
 });
 
 type Answer = { id: number; result?: any; error?: { code: string; message: string } };
-type Place = { kind: "task" | "plan"; id: string } | { kind: "requests" | "zones" | "plans" };
+type Place = { kind: "task" | "plan"; id: string } | { kind: "requests" | "zones" | "plans" | "owners" | "settings" };
 
 /** A core on a test clock, reading a stub board in this process. */
 function setup() {
@@ -439,10 +439,30 @@ describe("the board's pages", () => {
     await t.pair();
     const id = await t.open({ kind: "zones" });
     await t.clock.advance(0);
+    // Nothing is live before the reader reads the board's tasks (CC-34).
+    const live = { open: 0, waiting: 0, owner_zones: 1, owner_waiting: 0, declared: { rows: [], left_out: 0 } };
     expect((await t.page(id)).zones).toEqual({
       rows: [
-        { id: "zone-2", name: "Two", risk: "medium", owner: "pat@example.com", default_policy: "open", paths: { rows: ["b/**", "c.ts"], left_out: 0 } },
-        { id: "zone-10", name: "Ten", risk: "high", owner: "owner@example.com", default_policy: "deny", paths: { rows: ["a/**"], left_out: 0 } },
+        {
+          id: "zone-2",
+          name: "Two",
+          risk: "medium",
+          owner: "pat@example.com",
+          default_policy: "open",
+          paths: { rows: ["b/**", "c.ts"], left_out: 0 },
+          resolution: "stranger",
+          ...live,
+        },
+        {
+          id: "zone-10",
+          name: "Ten",
+          risk: "high",
+          owner: "owner@example.com",
+          default_policy: "deny",
+          paths: { rows: ["a/**"], left_out: 0 },
+          resolution: "member",
+          ...live,
+        },
       ],
       left_out: 0,
     });
@@ -1773,6 +1793,339 @@ describe("size", () => {
     }
   });
 });
+
+// --- The zones' owners and the board's settings (CC-34) ---------------------------------
+
+describe("the zones' owners and the board's settings", () => {
+  /** A board whose map has a member's zones, a stranger's, cycle init's placeholder's, and live work on them. */
+  function liveBoard(t: Setup) {
+    t.facts.memberEmails = ["owner@example.com", "Pat@Example.com", "sam@example.com"];
+    t.facts.zones.push(
+      stubZone({ zone_id: "core", name: "The core", risk: "high", owner: "owner@example.com", default_policy: "deny" }),
+      stubZone({ zone_id: "app", name: "The app", risk: "medium", owner: "owner@example.com" }),
+      stubZone({ zone_id: "brand", name: "Brand", risk: "low", owner: "pat@example.com", default_policy: "read-only" }),
+      stubZone({ zone_id: "infra", name: "Infra", risk: "high", owner: "lee@elsewhere.com" }),
+      stubZone({ zone_id: "new", name: "New", owner: "TODO@example.com" }),
+    );
+    t.facts.tasks.push(
+      stubTask(BOARD, { id: "CC-1", title: "Old work", state: "Done", affected_zones: [{ id: "core", mode: "write" }], quality_gate: "regression suite", created_at: t.at(-9e6) }),
+      stubTask(BOARD, { id: "CC-2", title: "Writes the core", state: "In Progress", affected_zones: [{ id: "core", mode: "write" }, { id: "app", mode: "read" }], quality_gate: "visual review", created_at: t.at(-8e6) }),
+      stubTask(BOARD, { id: "CC-3", title: "Asks for the core", state: "In Progress", affected_zones: [{ id: "core", mode: "write" }], quality_gate: "visual review", created_at: t.at(-7e6) }),
+      stubTask(BOARD, { id: "CC-4", title: "Asks for infra", state: "Todo", affected_zones: [{ id: "infra", mode: "write" }], created_at: t.at(-6e6) }),
+    );
+    // CC-2's grant names the core and the app; a Done task's old grant is no longer live.
+    t.facts.grants.set("CC-2", stubGrant(BOARD, { task_id: "CC-2", expires: t.at(3_600_000), zones: [{ id: "core", mode: "write" }, { id: "app", mode: "read" }] }));
+    t.facts.requests.push(
+      stubRequest({ id: "REQ-1", task_id: "CC-3", zone_id: "core", reason: "It writes the core.", created_at: t.at(-5_000) }),
+      stubRequest({ id: "REQ-2", task_id: "CC-4", zone_id: "infra", reason: "It writes infra.", created_at: t.at(-2_000) }),
+      stubRequest({ id: "REQ-3", task_id: "CC-2", zone_id: "app", reason: "Decided.", state: "approved", decided_by: "owner@example.com", decided_at: t.at(-1_000), created_at: t.at(-9_000) }),
+    );
+  }
+
+  test("the zone map: what is live on each zone, its owner's verdict and queue, and the tasks that declared it, two reads", async () => {
+    const t = setup();
+    liveBoard(t);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const id = await t.open({ kind: "zones" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}zone-owners`)).toHaveLength(1);
+    expect(t.logged.filter((line) => line.startsWith(`page ${BOARD} zones: ok, 2 of 2 reads`))).toHaveLength(1);
+    expect(view.state).toBe("content");
+    expect(view.zone_owners).toEqual({ determined: true, seats: 3 });
+    expect(view.tasks_read).toBe(true);
+    const byId = Object.fromEntries(view.zones.rows.map((row: any) => [row.id, row]));
+    expect(view.zones.rows.map((row: any) => [row.id, row.resolution])).toEqual([
+      ["app", "member"],
+      ["brand", "member"],
+      ["core", "member"],
+      ["infra", "stranger"],
+      ["new", "unowned"],
+    ]);
+    expect(byId.core).toMatchObject({ open: 1, waiting: 1, owner_zones: 2, owner_waiting: 1 });
+    // Live first: the task holding the grant, then the one waiting, then the rest in the board's order.
+    expect(byId.core.declared).toEqual({
+      rows: [
+        { task_id: "CC-2", title: "Writes the core", state: "In Progress", mode: "write", granted: true, waiting: false },
+        { task_id: "CC-3", title: "Asks for the core", state: "In Progress", mode: "write", granted: false, waiting: true },
+        { task_id: "CC-1", title: "Old work", state: "Done", mode: "write", granted: false, waiting: false },
+      ],
+      left_out: 0,
+    });
+    expect(byId.app).toMatchObject({ open: 1, waiting: 0, owner_zones: 2, owner_waiting: 1 });
+    expect(byId.app.declared.rows).toEqual([{ task_id: "CC-2", title: "Writes the core", state: "In Progress", mode: "read", granted: true, waiting: false }]);
+    expect(byId.infra).toMatchObject({ owner: "lee@elsewhere.com", open: 0, waiting: 1, owner_zones: 1, owner_waiting: 1 });
+    expect(byId.new).toMatchObject({ owner: "TODO@example.com", open: 0, waiting: 0, declared: { rows: [], left_out: 0 } });
+  });
+
+  test("a zone declared by many tasks shows three, the live ones first, and says how many it left out", async () => {
+    const t = setup();
+    t.facts.zones.push(stubZone({ zone_id: "core", name: "The core" }));
+    for (let n = 1; n <= 9; n++) {
+      t.facts.tasks.push(stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state: n === 9 ? "In Progress" : "Done", affected_zones: [{ id: "core", mode: "write" }], created_at: t.at(-1e6 + n) }));
+    }
+    t.facts.grants.set("CC-9", stubGrant(BOARD, { task_id: "CC-9", expires: t.at(3_600_000), zones: [{ id: "core", mode: "write" }] }));
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const id = await t.open({ kind: "zones" });
+    await t.clock.advance(0);
+    const declared = (await t.page(id)).zones.rows[0].declared;
+    expect(declared.rows.map((row: any) => row.task_id)).toEqual(["CC-9", "CC-1", "CC-2"]);
+    expect(declared.left_out).toBe(6);
+  });
+
+  test("until the reader has read the board's tasks, nothing is live and the page says so", async () => {
+    const t = setup();
+    liveBoard(t);
+    await t.pair();
+    const id = await t.open({ kind: "zones" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(view.tasks_read).toBe(false);
+    expect(view.zones.rows.every((row: any) => row.open === 0 && row.waiting === 0 && row.declared.rows.length === 0)).toBe(true);
+    // The reader's first read shows at the next page.view, with no read of the page's own.
+    const revision = view.revision;
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const later = await t.page(id);
+    expect(later.tasks_read).toBe(true);
+    expect(later.revision).not.toBe(revision);
+    expect(t.logged.filter((line) => line.startsWith(`page ${BOARD} zones:`))).toHaveLength(1);
+  });
+
+  test("whether owners are members, when the board cannot say: no identity service, no members, an older board, a refusal", async () => {
+    const cases: [string, (t: Setup) => void, string][] = [
+      ["no identity service", (t) => (t.facts.memberEmails = null), "This board has no identity service, so who belongs to it cannot be established from here."],
+      ["no members", (t) => (t.facts.memberEmails = []), "This board knows no members for this organization, so whether an owner is one of them cannot be established. An organization always has at least one member, so this is a board that cannot answer rather than an empty one."],
+      ["an older board", (t) => t.stub.next(`${PREFIX}zone-owners`, { status: 404, body: { error: "not found" } }), "This board did not answer whether its zone owners are members, so they are shown unchecked."],
+      ["a refusal", (t) => t.stub.next(`${PREFIX}zone-owners`, { status: 403, body: { error: "Not for this key." } }), "Whether these owners are members could not be established: Not for this key."],
+      ["another shape", (t) => t.stub.next(`${PREFIX}zone-owners`, { body: { determined: "yes" } }), "This board did not answer whether its zone owners are members, so they are shown unchecked."],
+    ];
+    for (const [name, arrange, reason] of cases) {
+      const t = setup();
+      liveBoard(t);
+      arrange(t);
+      await t.pair();
+      const id = await t.open({ kind: "zones" });
+      await t.clock.advance(0);
+      const view = await t.page(id);
+      expect({ name, state: view.state, owners: view.zone_owners }).toEqual({ name, state: "content", owners: { determined: false, reason } });
+      // Every owner unchecked, the placeholder's too, as the console shows them (zone-owners.ts, resolutionOf).
+      expect({ name, resolutions: view.zones.rows.map((row: any) => row.resolution) }).toEqual({ name, resolutions: Array(5).fill("unknown") });
+      t.stub.stop();
+    }
+  });
+
+  test("owners: one row per person, and one for the zones nobody owns, the most waiting first, with their zones and what waits on them", async () => {
+    const t = setup();
+    liveBoard(t);
+    t.facts.zones.push(stubZone({ zone_id: "blank", name: "Blank", owner: "" }));
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const id = await t.open({ kind: "owners" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(t.logged.filter((line) => line.startsWith(`page ${BOARD} owners: ok, 2 of 2 reads`))).toHaveLength(1);
+    expect(view.zone_owners).toEqual({ determined: true, seats: 3 });
+    expect(view.owners.rows.map((row: any) => [row.owner, row.resolution, row.high_risk, row.zones.rows.length, row.waiting.rows.length])).toEqual([
+      ["owner@example.com", "member", 1, 2, 1],
+      ["lee@elsewhere.com", "stranger", 1, 1, 1],
+      ["TODO@example.com", "unowned", 0, 1, 0],
+      ["pat@example.com", "member", 0, 1, 0],
+      ["", "unowned", 0, 1, 0],
+    ]);
+    expect(view.owners.rows[0].zones.rows).toEqual([
+      { id: "app", name: "The app", risk: "medium", default_policy: "open", declared: 1, waiting: 0 },
+      { id: "core", name: "The core", risk: "high", default_policy: "deny", declared: 3, waiting: 1 },
+    ]);
+    expect(view.owners.rows[0].waiting.rows).toEqual([
+      { id: "REQ-1", task_id: "CC-3", task_title: "Asks for the core", zone_id: "core", zone_name: "The core", mode: "write", created_at: t.at(-5_000) },
+    ]);
+    expect(view.owners.left_out).toBe(0);
+  });
+
+  test("settings: the repository's mode, the failure policy, the PR policy and where a verifier looks, four reads, and the gates the tasks carry", async () => {
+    const t = setup();
+    liveBoard(t);
+    t.facts.config = {
+      mode: null,
+      failure_policy: "reads",
+      pr_policy: "on",
+      pr_repo: "pow/cc-app",
+      pr_credential: null,
+      proof_config: { urls: [{ label: "Preview", url: "https://preview.example.com" }], notes: "Open the preview.\nThen the logs.", ci_required: ["build", "test"] },
+    };
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const id = await t.open({ kind: "settings" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(t.logged.filter((line) => line.startsWith(`page ${BOARD} settings: ok, 4 of 4 reads`))).toHaveLength(1);
+    expect(view.settings).toEqual({
+      // Nobody chose: a board with zones is in governance.
+      mode: { state: "read", mode: "governance", chosen: false },
+      failure_policy: { state: "read", policy: "reads" },
+      pr_policy: {
+        state: "read",
+        pr_open: true,
+        github_repo: "pow/cc-app",
+        credential: "CC_GITHUB_TOKEN",
+        never: { rows: ["pr.merge", "pr.automerge", "trunk-push"], left_out: 0 },
+      },
+      // Where a verifier looks, by its label: the page carries no address.
+      proof: { state: "read", url_labels: { rows: ["Preview"], left_out: 0 }, notes: "Open the preview.\nThen the logs.", ci_required: { rows: ["build", "test"], left_out: 0 } },
+      gates: {
+        state: "read",
+        tasks: 4,
+        counts: {
+          rows: [
+            { gate: "none", tasks: 1 },
+            { gate: "visual review", tasks: 2 },
+            { gate: "regression suite", tasks: 1 },
+          ].sort((a, b) => b.tasks - a.tasks || a.gate.localeCompare(b.gate)),
+          left_out: 0,
+        },
+      },
+    });
+    expect(JSON.stringify(view)).not.toContain("preview.example.com");
+  });
+
+  test("settings: a part the board refuses or has no route for says why, and the rest show; a board that cannot be read fails the page", async () => {
+    const t = setup();
+    t.stub.next(`${PREFIX}failure-policy`, { status: 403, body: { error: "The failure policy is for owners." } });
+    t.stub.next(`${PREFIX}pr-policy`, { status: 404, body: { error: "not found" } });
+    t.stub.next(`${PREFIX}proof-config`, { body: { urls: "none" } });
+    await t.pair();
+    const id = await t.open({ kind: "settings" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(view.state).toBe("content");
+    expect(view.settings).toEqual({
+      mode: { state: "read", mode: "memory", chosen: false },
+      failure_policy: { state: "unread", message: "The failure policy is for owners." },
+      pr_policy: { state: "unread", message: `${BOARD} has no pr-policy route to read.` },
+      proof: { state: "unread", message: `${BOARD} answered in a shape this app cannot read.` },
+      gates: { state: "unread", message: "The board's tasks have not been read yet, so how many carry each gate is unknown rather than zero." },
+    });
+
+    const down = setup();
+    for (let i = 0; i < 3; i++) down.stub.next(`${PREFIX}mode`, { status: 503, body: { error: "down" } });
+    await down.pair();
+    const other = await down.open({ kind: "settings" });
+    await down.clock.advance(MINUTE);
+    expect((await down.page(other)).state).toBe("unreachable");
+    down.stub.stop();
+  });
+
+  test("the zone map, its owners' page and the settings read again when the reader's read of the zones changes, and not otherwise", async () => {
+    const t = setup();
+    liveBoard(t);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.call("reader.follow", { follow: true });
+    const zones = await t.open({ kind: "zones" });
+    const owners = await t.open({ kind: "owners" });
+    const settings = await t.open({ kind: "settings" });
+    const pageReads = (kind: string) => t.logged.filter((message) => message.startsWith(`page ${BOARD} ${kind}:`)).length;
+    for (let minute = 0; minute < 10; minute++) {
+      if (minute === 2) t.facts.requests.push(stubRequest({ id: "REQ-9", task_id: "CC-4", zone_id: "infra", reason: "More." }));
+      if (minute === 7) t.facts.zones.push(stubZone({ zone_id: "docs", name: "Docs" }));
+      await t.clock.advance(MINUTE);
+    }
+    expect([pageReads("zones"), pageReads("owners"), pageReads("settings")]).toEqual([2, 2, 2]);
+    // A request the reader read shows on the map and the owners' page with no read of theirs.
+    const infra = (await t.page(zones)).zones.rows.find((row: any) => row.id === "infra");
+    expect(infra.waiting).toBe(2);
+    expect((await t.page(owners)).owners.rows[0].owner).toBe("lee@elsewhere.com");
+    expect((await t.page(settings)).settings.mode).toEqual({ state: "read", mode: "governance", chosen: false });
+    expect((await t.page(zones)).zones.rows).toHaveLength(6);
+  });
+
+  test("the fixtures of the zone map, its owners and the settings are page.view answers the core could write", () => {
+    for (const name of ["zones", "owners", "settings"]) {
+      const fixture = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "protocol", "fixtures", "page.view", `${name}.result.json`), "utf8"));
+      expect({ name, problems: problems(MESSAGE_TYPES["page.view.result"]!, fixture) }).toEqual({ name, problems: [] });
+      expect(fixture.result.view.place).toEqual({ kind: name });
+      const revision = createHash("sha256").update(JSON.stringify(fixture.result.view)).digest("hex").slice(0, 16);
+      expect({ name, revision: fixture.result.revision }).toEqual({ name, revision });
+    }
+  });
+
+  test("the largest zone map, owners' page and settings page stay under 512 KiB", () => {
+    const wide = (max: number) => "€".repeat(max);
+    const many = (n: number, make: (i: number) => unknown) => Array.from({ length: n }, (_, i) => make(i));
+    const at = "2026-12-11T18:00:00.123Z";
+    const zone = () => ({
+      id: wide(VIEW_TEXT.id),
+      name: wide(PAGE_TEXT.name),
+      risk: "high",
+      owner: wide(PAGE_TEXT.person),
+      default_policy: "deny",
+      paths: { rows: many(PAGE_ROWS.zone_paths, () => wide(PAGE_TEXT.glob)), left_out: Number.MAX_SAFE_INTEGER },
+      resolution: "stranger",
+      open: Number.MAX_SAFE_INTEGER,
+      waiting: Number.MAX_SAFE_INTEGER,
+      owner_zones: Number.MAX_SAFE_INTEGER,
+      owner_waiting: Number.MAX_SAFE_INTEGER,
+      declared: {
+        rows: many(PAGE_ROWS.zone_tasks, () => ({ task_id: wide(VIEW_TEXT.id), title: wide(VIEW_TEXT.title), state: wide(PAGE_TEXT.name), mode: "write", granted: true, waiting: true })),
+        left_out: Number.MAX_SAFE_INTEGER,
+      },
+    });
+    const owner = () => ({
+      owner: wide(PAGE_TEXT.person),
+      resolution: "stranger",
+      high_risk: Number.MAX_SAFE_INTEGER,
+      zones: { rows: many(PAGE_ROWS.owner_zones, () => ({ id: wide(VIEW_TEXT.id), name: wide(PAGE_TEXT.name), risk: "high", default_policy: "deny", declared: Number.MAX_SAFE_INTEGER, waiting: Number.MAX_SAFE_INTEGER })), left_out: 0 },
+      waiting: { rows: many(PAGE_ROWS.owner_waiting, () => ({ id: wide(VIEW_TEXT.id), task_id: wide(VIEW_TEXT.id), task_title: wide(VIEW_TEXT.title), zone_id: wide(VIEW_TEXT.id), zone_name: wide(PAGE_TEXT.name), mode: "write", created_at: at })), left_out: 0 },
+    });
+    const owners = many(PAGE_ROWS.owners, owner);
+    // The zones and the requests are capped across the page: the first owner takes them all.
+    for (const row of owners.slice(1) as any[]) {
+      row.zones.rows = [];
+      row.waiting.rows = [];
+    }
+    const names = (n: number) => ({ rows: many(n, () => wide(PAGE_TEXT.name)), left_out: Number.MAX_SAFE_INTEGER });
+    const settings = {
+      mode: { state: "read", mode: "governance", chosen: true },
+      failure_policy: { state: "unread", message: wide(500) },
+      pr_policy: { state: "read", pr_open: true, github_repo: wide(PAGE_TEXT.name), credential: wide(PAGE_TEXT.name), never: names(PAGE_ROWS.never) },
+      proof: { state: "read", url_labels: names(PAGE_ROWS.proof_urls), notes: wide(PAGE_TEXT.long), ci_required: names(PAGE_ROWS.ci_required) },
+      gates: { state: "read", tasks: Number.MAX_SAFE_INTEGER, counts: { rows: many(PAGE_ROWS.gates, () => ({ gate: wide(PAGE_TEXT.name), tasks: Number.MAX_SAFE_INTEGER })), left_out: Number.MAX_SAFE_INTEGER } },
+    };
+    const zoneOwners = { determined: false, reason: wide(500), seats: Number.MAX_SAFE_INTEGER };
+    for (const [kind, facts] of [
+      ["zones", { zones: { rows: many(PAGE_ROWS.zones, zone), left_out: Number.MAX_SAFE_INTEGER }, zone_owners: zoneOwners, tasks_read: true }],
+      ["owners", { owners: { rows: owners, left_out: Number.MAX_SAFE_INTEGER }, zone_owners: zoneOwners, tasks_read: true }],
+      ["settings", { settings }],
+    ] as const) {
+      const view = {
+        page: "page-999999999999999",
+        board: `${"a".repeat(63)}/${"b".repeat(63)}`,
+        place: { kind },
+        state: "unreachable",
+        updating: true,
+        message: wide(500),
+        last_ok_at: at,
+        ...facts,
+      };
+      const answer = { id: Number.MAX_SAFE_INTEGER, result: { page: view.page, revision: "0123456789abcdef", view } };
+      expect({ kind, problems: problems(MESSAGE_TYPES["page.view.result"]!, answer) }).toEqual({ kind, problems: [] });
+      const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
+      expect({ kind, under: bytes < PAGE_MAX_BYTES }).toEqual({ kind, under: true });
+      // PROTOCOL.md states these figures; they move only when the caps do.
+      expect({ kind, bytes }).toEqual({ kind, bytes: LARGEST_CC34_PAGES_BYTES[kind] });
+    }
+  });
+});
+
+/** The largest page.view answers of CC-34's pages, in bytes, as PROTOCOL.md states them. */
+const LARGEST_CC34_PAGES_BYTES: Record<"zones" | "owners" | "settings", number> = { zones: 481_544, owners: 130_064, settings: 27_788 };
 
 /** The largest page.view answer of a task, in bytes, as PROTOCOL.md states it. */
 const LARGEST_TASK_PAGE_BYTES = 513_539;

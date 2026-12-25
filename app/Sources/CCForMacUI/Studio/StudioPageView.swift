@@ -449,6 +449,12 @@ struct StudioPageRow: View {
                     .padding(.bottom, CCSpace.space3)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
+            // CC-36: its pull requests and commits on github.com.
+            if !row.links.isEmpty {
+                StudioRowLinks(links: row.links, actions: actions)
+                    .padding(.horizontal, CCSpace.space4)
+                    .padding(.bottom, CCSpace.space3)
+            }
         }
         .padding(.leading, row.isIndented ? CCSpace.space8 : 0)
         .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }

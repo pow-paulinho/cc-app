@@ -780,6 +780,32 @@ struct StudioRoom: View {
                             }
                         }
                     }
+                    // The zones' owners and the board's settings (CC-34).
+                    if room.owners != nil || room.settings != nil {
+                        StudioCard {
+                            if let owners = room.owners {
+                                StudioLinkButton(
+                                    row: owners, icon: .userGroup, isFirst: true, isFocused: focus == .row(owners.place),
+                                    anchor: anchor(for: owners.place)
+                                ) {
+                                    actions.open(owners.place)
+                                }
+                                .focused($focus, equals: .row(owners.place))
+                            }
+                            if let settings = room.settings {
+                                StudioLinkButton(
+                                    row: settings, icon: .settings01, isFirst: room.owners == nil, isFocused: focus == .row(settings.place),
+                                    anchor: anchor(for: settings.place)
+                                ) {
+                                    actions.open(settings.place)
+                                }
+                                .focused($focus, equals: .row(settings.place))
+                            }
+                        }
+                    }
+                    // CC-36: the board's GitHub page, and Export.
+                    StudioRoomGithubExport(
+                        room: room, actions: actions, focus: $focus, anchor: room.github.flatMap { anchor(for: $0.place) })
                 }
                 .padding(CCSpace.space6)
                 .frame(maxWidth: .infinity, alignment: .leading)

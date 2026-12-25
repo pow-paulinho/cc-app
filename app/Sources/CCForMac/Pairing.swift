@@ -71,6 +71,10 @@ struct NoCore: PairingCore {
         throw CoreSupervisor.Failure.notStarted
     }
 
+    func pairTicket(base: String, ticket: String, timeout: Duration) async throws -> PairTicket.Result {
+        throw CoreSupervisor.Failure.notStarted
+    }
+
     func pairWait(_ pairing: String, timeout: Duration) async throws -> PairWait.Result {
         throw CoreSupervisor.Failure.notStarted
     }

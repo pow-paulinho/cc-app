@@ -99,6 +99,10 @@ public struct StudioState: Equatable, Sendable {
     /// board's Board page, and never written anywhere.
     public private(set) var lists: [BoardName: BoardList.Snapshot] = [:]
 
+    /// Each board's export under way, failed or saved (CC-36): what its room's Export says.
+    /// Kept in memory only, and never the export itself.
+    public internal(set) var exports: [BoardName: BoardExportStatus] = [:]
+
     // Signing in (CC-37).
 
     /// The person signed in on this Mac, as the app's Account holds them: nil while nobody is.

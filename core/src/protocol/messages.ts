@@ -93,8 +93,12 @@ export const VIEW_ROWS_MOST = 150;
  */
 export const VIEW_MOST_MAX_BYTES = 512 * 1024;
 
-/** What a page is of: a task, the board's access requests, its zones, its plans, or a plan; the audit trail, the recently changed files, or one file's history (CC-33). */
-export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "audit", "files", "file"] as const;
+/**
+ * What a page is of: a task, the board's access requests, its zones, its plans, or a plan;
+ * the audit trail, the recently changed files, or one file's history (CC-33); the zones'
+ * owners and the board's settings (CC-34); and its GitHub page (CC-36).
+ */
+export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "audit", "files", "file", "owners", "settings", "github"] as const;
 /**
  * A page's state: loading until its first read ends; content; not_found, the board has no
  * such task or plan; unreachable, the last read met no answer, with the facts of the last
@@ -132,6 +136,26 @@ export const PAGE_ROWS = {
   /** The tasks of one item. */
   item_tasks: 3,
   unplanned: 30,
+  // The zones' owners and the board's settings (CC-34).
+  /**
+   * The tasks that declared one zone, on the zone map: the live ones first. Three, so that
+   * 60 zones of 12 paths each stay under PAGE_MAX_BYTES.
+   */
+  zone_tasks: 3,
+  /** The people who own zones: one row each, and one for the zones nobody owns. */
+  owners: 60,
+  /** The zones of every owner together, in the owners' order. */
+  owner_zones: 60,
+  /** The requests waiting on every owner together, in the owners' order. */
+  owner_waiting: 60,
+  /** The quality gates the board's tasks carry, the most carried first. */
+  gates: 20,
+  /** The labels of where a verifier looks: the board holds 5 at most (apps/api/src/proofs.ts). */
+  proof_urls: 5,
+  /** The checks a CI close requires: the board holds 10 at most (apps/api/src/proofs.ts). */
+  ci_required: 10,
+  /** What the PR policy says never turns on: the board names three. */
+  never: 10,
 } as const;
 
 /** The most UTF-16 code units each text of a page holds, its ellipsis included. */
@@ -207,6 +231,18 @@ export const TASK_PAGE_TEXT = {
   state: 40,
 } as const;
 
+// --- The zones' owners and the board's settings (CC-34) ---------------------------------
+
+/**
+ * Whether a zone's owner is a member of the organization, as GET zone-owners says it
+ * (pow/commitcycle apps/api/src/zone-owners.ts): `unknown` when the board could not say.
+ */
+export const OWNER_RESOLUTIONS = ["member", "stranger", "unowned", "unknown"] as const;
+/** A repository's mode (apps/api/src/repo-mode.ts). */
+export const REPO_MODES = ["memory", "governance"] as const;
+/** What the hook does when its core cannot answer (apps/api/src/routes/board-config.ts, failure-policy). */
+export const FAILURE_POLICIES = ["open", "closed", "reads", "journal"] as const;
+
 // --- The audit trail and the files' history (CC-33) ---------------------------------------
 
 /**
@@ -252,6 +288,57 @@ export const HISTORY_TEXT = {
   record: 12_000,
   /** Why a task changed a file: its goal, as File history shows it. */
   goal: 1_000,
+} as const;
+
+// --- The GitHub page and the proof queue (CC-36) --------------------------------------
+
+/**
+ * The statuses of the GitHub page's table, in the console's order (pow/commitcycle
+ * apps/api/src/github-items.ts, STATUSES; apps/dashboard/src/views/Github.vue).
+ */
+export const GITHUB_STATUSES = ["needs_you", "closed_on_merge", "paused", "waiting_pr", "unverified"] as const;
+/** Who can prove a task of the proof queue (pow/commitcycle apps/api/src/proofs.ts, ProofItem.who). */
+export const PROOF_WHO = ["verifier", "person"] as const;
+/** A proof's verdict (pow/commitcycle apps/api/src/store.ts, TaskProof). */
+export const PROOF_VERDICTS = ["pass", "fail", "unclear"] as const;
+/** The most rows each list of the GitHub page holds. */
+export const GITHUB_ROWS = {
+  /** The table's rows that need a person, as the console's first view of it: one page of 50. */
+  needs_you: 50,
+  /** The proof queue: the board's own page of 20. */
+  proofs: 20,
+  /** The merged pull requests of one task of the queue. */
+  proof_prs: 5,
+} as const;
+/** The most UTF-16 code units each text of the GitHub page holds that the page's own lengths do not set. */
+export const GITHUB_TEXT = {
+  /** The board's repository on GitHub, `owner/name`: GitHub's 39 and 100, and the slash. */
+  repo: 140,
+} as const;
+/**
+ * A repository on GitHub, `owner/name`: an owner of 1 to 39 letters, digits and hyphens that
+ * starts with a letter or digit, and a name of letters, digits, dots, hyphens and
+ * underscores, never `.` or `..`.
+ */
+export const GITHUB_REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
+
+// --- The board's export (CC-36) --------------------------------------------------------
+
+export const EXPORT = {
+  /** The largest export the core reads, in bytes of the board's answer: beyond it, it reads no more and says so. */
+  maxBytes: 64 * 1024 * 1024,
+  /**
+   * The most UTF-16 code units one part holds. JSON writes no code unit in more than six
+   * bytes (a control character as \u0000), so a part's answer stays under 768 KiB and its
+   * envelope: within the app's 1 MiB line, whatever the text.
+   */
+  partUnits: 131_072,
+  /** How long one try of the read may take, its body included. */
+  tryTimeoutMs: 25_000,
+  /** Tries at most: one retry, so that both fit in the 60 seconds a request may take. */
+  tries: 2,
+  /** How long the core keeps an export no export.close let go of, after its read ended. */
+  keepMs: 10 * 60_000,
 } as const;
 
 export const PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
@@ -408,6 +495,7 @@ export const ERROR_CODES = [
   "unknown_pairing",
   "unknown_page",
   "over_budget",
+  "unknown_export",
   "timeout",
   "internal",
 ] as const;
@@ -592,8 +680,10 @@ const historyPlaces = [
 const place = anyOf(
   object({ kind: literal("task"), id: plainId }),
   object({ kind: literal("plan"), id: plainId }),
-  object({ kind: str({ values: ["requests", "zones", "plans"] }) }),
+  object({ kind: str({ values: ["requests", "zones", "plans", "owners", "settings"] }) }),
   ...historyPlaces,
+  // The board's GitHub page and its proof queue (CC-36).
+  object({ kind: literal("github") }),
 );
 /** The core's own name for an open page. */
 const pageId = str({ max: 40, pattern: /^page-[0-9]{1,15}$/ });
@@ -802,6 +892,18 @@ const requestPageRow = object(
   ["task_title", "zone_name", "decided_by", "decided_at", "created_at", "zone_owner"],
 );
 
+const resolution = str({ values: OWNER_RESOLUTIONS });
+
+/** A task that declared a zone, and whether it holds write access there now or waits on the owner (CC-34). */
+const declaredTask = object({
+  task_id: viewText(VIEW_TEXT.id),
+  title: viewText(VIEW_TEXT.title),
+  state: pageText(PAGE_TEXT.name),
+  mode,
+  granted: bool(),
+  waiting: bool(),
+});
+
 const zonePageRow = object({
   id: viewText(VIEW_TEXT.id),
   name: pageText(PAGE_TEXT.name),
@@ -809,6 +911,77 @@ const zonePageRow = object({
   owner: pageText(PAGE_TEXT.person),
   default_policy: str({ values: POLICIES }),
   paths: rows(pageText(PAGE_TEXT.glob), PAGE_ROWS.zone_paths),
+  // What is live against it, and its owner (CC-34).
+  resolution,
+  open: count,
+  waiting: count,
+  owner_zones: count,
+  owner_waiting: count,
+  declared: rows(declaredTask, PAGE_ROWS.zone_tasks),
+});
+
+/** Whether the zones' owners are members, as GET zone-owners says it, and the seats (CC-34). */
+const zoneOwners = object({ determined: bool(), reason: message, seats: count }, ["reason", "seats"]);
+
+/** One person who owns zones, or the zones nobody owns: an owner `""` (CC-34). */
+const ownerPageRow = object({
+  owner: pageText(PAGE_TEXT.person),
+  resolution,
+  high_risk: count,
+  zones: rows(
+    object({
+      id: viewText(VIEW_TEXT.id),
+      name: pageText(PAGE_TEXT.name),
+      risk: str({ values: RISKS }),
+      default_policy: str({ values: POLICIES }),
+      declared: count,
+      waiting: count,
+    }),
+    PAGE_ROWS.owner_zones,
+  ),
+  waiting: rows(
+    object(
+      {
+        id: viewText(VIEW_TEXT.id),
+        task_id: viewText(VIEW_TEXT.id),
+        task_title: viewText(VIEW_TEXT.title),
+        zone_id: viewText(VIEW_TEXT.id),
+        zone_name: pageText(PAGE_TEXT.name),
+        mode,
+        created_at: isoTime,
+      },
+      ["task_title", "zone_name", "created_at"],
+    ),
+    PAGE_ROWS.owner_waiting,
+  ),
+});
+
+/** One part of the board's settings: what the board answered, or why it could not be read (CC-34). */
+const settingsPart = (fields: Record<string, Schema>, optional: readonly string[] = []): Schema =>
+  anyOf(object({ state: literal("read"), ...fields }, optional), object({ state: literal("unread"), message }));
+
+/** The board's settings: PROTOCOL.md, "A page" (CC-34). */
+const settingsPage = object({
+  mode: settingsPart({ mode: str({ values: REPO_MODES }), chosen: bool() }),
+  failure_policy: settingsPart({ policy: str({ values: FAILURE_POLICIES }) }),
+  pr_policy: settingsPart(
+    {
+      pr_open: bool(),
+      github_repo: pageText(PAGE_TEXT.name),
+      credential: pageText(PAGE_TEXT.name),
+      never: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.never),
+    },
+    ["github_repo", "credential"],
+  ),
+  proof: settingsPart(
+    {
+      url_labels: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.proof_urls),
+      notes: pageText(PAGE_TEXT.long),
+      ci_required: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.ci_required),
+    },
+    ["notes"],
+  ),
+  gates: settingsPart({ tasks: count, counts: rows(object({ gate: pageText(PAGE_TEXT.name), tasks: count }), PAGE_ROWS.gates) }),
 });
 
 const planPageRow = object(
@@ -991,6 +1164,77 @@ const filePage = object({
   ),
 });
 
+// --- The GitHub page and the proof queue (CC-36) --------------------------------------
+
+/** A pull request a row names: its number, whether GitHub confirmed its merge, and whether its URL is that number's on the board's repository. */
+const githubPr = object({ number: int({ min: 1, max: Number.MAX_SAFE_INTEGER }), verified: bool(), linked: bool() }, ["verified"]);
+
+/** The board's GitHub page: PROTOCOL.md, "The GitHub page". */
+const githubPage = object(
+  {
+    repo: str({ max: GITHUB_TEXT.repo, pattern: GITHUB_REPO }),
+    app: object({ configured: bool(), installed: bool(), account: pageText(PAGE_TEXT.person) }, ["installed", "account"]),
+    last_delivery_at: isoTime,
+    counts: counts(GITHUB_STATUSES),
+    needs_you: object({
+      rows: array(
+        object(
+          {
+            task_id: viewText(VIEW_TEXT.id),
+            title: pageText(PAGE_TEXT.title),
+            state: pageText(PAGE_TEXT.name),
+            at: isoTime,
+            reason: pageText(PAGE_TEXT.line),
+            refusal: pageText(PAGE_TEXT.line),
+            pr: githubPr,
+          },
+          ["at", "refusal", "pr"],
+        ),
+        GITHUB_ROWS.needs_you,
+      ),
+      more: bool(),
+    }),
+    proofs: object({
+      rows: array(
+        object(
+          {
+            task_id: viewText(VIEW_TEXT.id),
+            title: pageText(PAGE_TEXT.title),
+            quality_gate: pageText(PAGE_TEXT.name),
+            who: str({ values: PROOF_WHO }),
+            criteria: count,
+            prs: rows(
+              object(
+                {
+                  number: int({ min: 1, max: Number.MAX_SAFE_INTEGER }),
+                  linked: bool(),
+                  sha: str({ max: 40, pattern: /^[0-9a-f]{7,40}$/ }),
+                  merged_at: isoTime,
+                },
+                ["sha", "merged_at"],
+              ),
+              GITHUB_ROWS.proof_prs,
+            ),
+            last_proof: object(
+              {
+                verdict: str({ values: PROOF_VERDICTS }),
+                at: isoTime,
+                by: pageText(PAGE_TEXT.person),
+                verifier: pageText(PAGE_TEXT.person),
+              },
+              ["at", "by", "verifier"],
+            ),
+          },
+          ["last_proof"],
+        ),
+        GITHUB_ROWS.proofs,
+      ),
+      more: bool(),
+    }),
+  },
+  ["repo", "last_delivery_at"],
+);
+
 /** What one page holds: PROTOCOL.md, "A page". */
 const pageView = object(
   {
@@ -1009,8 +1253,18 @@ const pageView = object(
     audit: auditPage,
     recent_files: recentFilesPage,
     file: filePage,
+    // The zones' owners and the board's settings (CC-34).
+    zone_owners: zoneOwners,
+    tasks_read: bool(),
+    owners: rows(ownerPageRow, PAGE_ROWS.owners),
+    settings: settingsPage,
+    // The board's GitHub page and its proof queue (CC-36).
+    github: githubPage,
   },
-  ["message", "last_ok_at", "task", "requests", "zones", "plans", "plan", "audit", "recent_files", "file"],
+  [
+    "message", "last_ok_at", "task", "requests", "zones", "plans", "plan", "audit", "recent_files", "file", "zone_owners",
+    "tasks_read", "owners", "settings", "github",
+  ],
 );
 
 /**
@@ -1081,6 +1335,12 @@ const boardList = object(
 const machineKey = str({ max: 200, pattern: /^ccm_[A-Za-z0-9_-]{8,}$/ });
 /** The core's own name for a pairing: never the poll token, which stays in the core. */
 const pairingId = str({ max: 64, pattern: /^[a-z0-9-]{1,64}$/ });
+/** An invite ticket the console made: a pairing's poll token, `pair_` and 32 hex digits (CC-36). */
+const pollToken = str({ max: 205, pattern: /^pair_[A-Za-z0-9_-]{8,200}$/ });
+/** The core's own name for an export it holds (CC-36). */
+const exportId = str({ max: 40, pattern: /^export-[0-9]{1,15}$/ });
+/** The name the board suggests for its export's file, as the core keeps it: a plain file name ending in .md. */
+export const EXPORT_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,96}\.md$/;
 /** A tenant or repository name, as the board writes them. */
 const boardName = str({ max: 63, pattern: /^[a-z0-9][a-z0-9._-]{0,62}$/ });
 /** A person's address, as they type it and the board writes it back. */
@@ -1159,6 +1419,11 @@ export const params = {
     }),
   ),
   "page.more": object({ page: pageId, part: str({ values: MORE_PARTS }) }, ["part"]),
+  // Pairing with an invite ticket, and the board's export (CC-36).
+  "pair.ticket": object({ base: baseUrl, ticket: pollToken }),
+  "export.start": object({ board: boardId }),
+  "export.part": object({ export: exportId, part: int({ min: 0, max: Number.MAX_SAFE_INTEGER }) }),
+  "export.close": object({ export: exportId }),
   // Signing a person in (CC-37): see PROTOCOL.md, "Signing in".
   "auth.code": object({ base: baseUrl, email }),
   "auth.verify": object({ base: baseUrl, email, code: str({ max: 6, pattern: /^[0-9]{6}$/ }) }),
@@ -1272,6 +1537,19 @@ export const results = {
     object({ board: boardId, action: str({ values: WRITE_ACTIONS }), status: literal("failed"), sent: bool(), message }),
   ),
   "page.more": object({ page: pageId, outcome: str({ values: MORE_OUTCOMES }) }),
+  "pair.ticket": anyOf(object({ status: literal("waiting"), pairing: pairingId }), object({ status: literal("failed"), message })),
+  "export.start": anyOf(
+    object({
+      export: exportId,
+      status: literal("ready"),
+      filename: str({ max: 100, pattern: EXPORT_FILENAME }),
+      bytes: int({ min: 0, max: EXPORT.maxBytes }),
+      parts: int({ min: 1, max: EXPORT.maxBytes }),
+    }),
+    object({ status: literal("failed"), message }),
+  ),
+  "export.part": object({ export: exportId, part: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), text: str({ max: EXPORT.partUnits }) }),
+  "export.close": object({ export: exportId, closed: bool() }),
   "auth.code": anyOf(object({ status: literal("sent"), from: email }, ["from"]), authRefused, authFailed),
   "auth.verify": anyOf(
     object({
@@ -1312,12 +1590,14 @@ export const results = {
 
 /**
  * Messages that carry a key, a person's session or a poll token, in the order of PROTOCOL.md's
- * table. Never logged, by either side. No message carries a poll token: it never leaves the core.
+ * table. Never logged, by either side. No answer carries a poll token; the one request that does
+ * is pair.ticket, with the invite ticket the person pasted, which is one (CC-36).
  */
 export const SECRET_TYPES = new Set([
   "boards.set.request",
   "pair.wait.result",
   "pair.revoke.request",
+  "pair.ticket.request",
   // A person's session (CC-37): handed to the app once, and back to the core.
   "auth.verify.result",
   "session.set.request",

@@ -9,6 +9,7 @@
 
 import { Sessions } from "../auth/sessions.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
+import { Exports } from "../board/export.ts";
 import { find } from "../board/find.ts";
 import type { ListFilters } from "../board/list.ts";
 import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
@@ -75,6 +76,7 @@ export class Core {
     private readonly pairings: Pairings = new Pairings(runtime),
     private readonly pages: Pages = new Pages(runtime, client, registry, reader),
     private readonly writes: Writes = new Writes(runtime, client),
+    private readonly exports: Exports = new Exports(runtime, client, registry),
     private readonly sessions: Sessions = new Sessions(runtime),
   ) {
     this.handlers = {
@@ -98,6 +100,11 @@ export class Core {
       "board.list": (params) => this.boardList(params),
       "board.write": (params, signal) => this.write(params, signal),
       "page.more": (params) => this.morePage(params),
+      // Pairing with an invite ticket, and the board's export (CC-36).
+      "pair.ticket": (params) => this.ticketPairing(params),
+      "export.start": (params, signal) => this.startExport(params, signal),
+      "export.part": (params) => this.exportPart(params),
+      "export.close": (params) => this.closeExport(params),
       "auth.code": (params, signal) => this.requestCode(params, signal),
       "auth.verify": (params, signal) => this.verify(params, signal),
       "session.set": (params) => this.setSessions(params),
@@ -112,6 +119,7 @@ export class Core {
     this.reader.stop();
     this.pages.closeAll();
     this.pairings.stop();
+    this.exports.release();
     for (const controller of this.inFlight) controller.abort();
   }
 
@@ -465,6 +473,34 @@ export class Core {
     const base = params.base as string;
     if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
     return this.pairings.revoke(base, params.key as string, signal);
+  }
+
+  // --- Pairing with an invite ticket, and the board's export (CC-36) ---------------------
+
+  /** Collects the key of an invite ticket the console made: pair.wait takes how it ends. */
+  private ticketPairing(params: Record<string, unknown>) {
+    const base = params.base as string;
+    if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
+    return this.pairings.ticketPairing(base, params.ticket as string);
+  }
+
+  private async startExport(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.board as string;
+    const started = await this.exports.start(id, signal);
+    if (!started) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    return started;
+  }
+
+  private exportPart(params: Record<string, unknown>) {
+    const id = params.export as string;
+    const part = this.exports.part(id, params.part as number);
+    if (!part) throw new Refusal("unknown_export", `This core holds no export ${id} with a part ${params.part as number}.`);
+    return part;
+  }
+
+  private closeExport(params: Record<string, unknown>) {
+    const id = params.export as string;
+    return { export: id, closed: this.exports.close(id) };
   }
 
   private async health(params: Record<string, unknown>, signal: AbortSignal) {
