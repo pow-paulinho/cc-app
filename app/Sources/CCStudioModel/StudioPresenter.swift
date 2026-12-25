@@ -46,7 +46,8 @@ public enum StudioPresenter {
             }
             let around = PagePresenter.Around(
                 under: state.stack.dropLast().last ?? .room(board), core: state.core, isNotPaired: state.isNotPaired(board),
-                isUnheld: state.isUnheld(board), asked: state.asked.contains(board))
+                isUnheld: state.isUnheld(board), asked: state.asked.contains(board),
+                decisions: state.decisions[board] ?? BoardDecisions())
             return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
         }
         return StudioScreen(
@@ -115,7 +116,7 @@ public enum StudioPresenter {
         }
         return ThisMacCard(
             title: "This Mac", core: status, coreTone: tone,
-            note: "This Mac's keys only read. You decide in the console.", pair: pairBoard,
+            note: "This Mac's keys read, and send a decision only once you confirm it with Touch ID.", pair: pairBoard,
             notifications: NotificationsPresenter.open)
     }
 

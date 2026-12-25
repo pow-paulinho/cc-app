@@ -33,6 +33,15 @@
 //   {"down": true|false}    → {"ok": true}; while true, every answer is a 503: cannot be reached
 //   {"revoke": true}        → {"ok": true}; the key stops working: every answer is a 401
 //
+// And the one write the core sends (CC-29), POST access-requests/<id>/resolve, which
+// decides REQ-1 and any request added, in the name of owner@example.com, who paired KEY:
+//
+//   {"members": 2}          → {"ok": true}; the board counts this many members: more than one
+//                              is a team board, which refuses a paired machine's decision
+//                              with its own 403 sentence; 1 again decides
+//   {"writes": true}        → {"writes": [{"method", "path", "body"}, …]}: every request to the
+//                              board's routes that was not a GET, with the body it carried
+//
 // And pairing's, which do what the person and the network do (stub-board.ts):
 //
 //   {"pairings": true}                     → {"pairings": [{"code", "label", "board", "collected"}, …]},
@@ -245,6 +254,17 @@ const answer = (line: string) => {
     if (field === "down") down = on;
     if (field === "revoke") revoked = on;
     write({ ok: true });
+    return;
+  }
+  if (typeof command.members === "number" && Number.isInteger(command.members) && command.members >= 1) {
+    facts.members = command.members;
+    write({ ok: true });
+    return;
+  }
+  if (command.writes === true) {
+    write({
+      writes: stub.requests.filter((r) => r.method !== "GET").map(({ method, path, body }) => ({ method, path, body: body ?? null })),
+    });
     return;
   }
   if (command.requests === true) {

@@ -107,7 +107,7 @@ public final class StudioModel: StudioViewModel {
                 self?.appearance.appearance = appearance
                 app.setAppearance(appearance)
                 self?.onChange?()
-            }, showNotifications: app.showNotifications)
+            }, showNotifications: app.showNotifications, decide: app.decide)
     }
 
     public func select(_ board: BoardName) {
@@ -158,6 +158,11 @@ public final class StudioModel: StudioViewModel {
     /// A board's lists, from the board reader (CC-31).
     public func received(_ list: BoardList.Snapshot) {
         state.receive(list)
+    }
+
+    /// How a decision sent from this Mac ended (CC-29): its board's pages say it at once.
+    public func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+        state.wrote(write, outcome)
     }
 
     /// The core holds a board no more.

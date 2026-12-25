@@ -363,6 +363,17 @@ export class Reader {
   }
 
   /**
+   * A write the board did (board.write): its next full read comes as soon as the floor
+   * allows, which shows it, whatever the window. Nothing is read now.
+   */
+  wrote(id: string): void {
+    const state = this.stateOf(id);
+    if (!state) return;
+    state.soon = true;
+    state.wake?.();
+  }
+
+  /**
    * The board's view and its revision; undefined when the core holds no such board. `rows`:
    * how many rows its list of tasks In Progress, and its list of tasks In Review, hold at
    * most, each 30 unless the room asked for more of that list.

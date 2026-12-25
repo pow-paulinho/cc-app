@@ -82,6 +82,13 @@ import Testing
             }
         }
 
+        // The board's access requests' page once a team board refused a decision from this
+        // Mac (CC-29): its pending requests carry Decide in the console again. Where the app can
+        // decide, they carry Approve and Deny, which open no place: the confirmation sheet.
+        found.walk(
+            StudioPresenter.screen(WriteFixtures.teamBoardRequests(), appearance: .system, context: context),
+            from: "page, requests, a team board refused a decision")
+
         // The menu: every state, every board paired.
         for (name, state) in StudioFixtures.named {
             found.walk(MenuPresenter.screen(state, keyed: state.boards, context: context), from: "menu, \(name)")
