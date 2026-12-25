@@ -20,10 +20,12 @@
 // positions, a head a minute behind the board's clock and a trail 15 minutes behind it,
 // reads again only what the board's own events name, keeping each such read owed until
 // it works, and trying one the board keeps failing less and less often, and reads every
-// task again every 15 minutes.
+// task again every 15 minutes. Of the board's own events it reads there, it keeps what
+// they say happened that the app's notifications announce, the newest few, for the view
+// (CC-32).
 
 import { abortError, type Runtime } from "../runtime/index.ts";
-import type { REFRESH_OUTCOMES } from "../protocol/messages.ts";
+import { type REFRESH_OUTCOMES, VIEW_ROWS } from "../protocol/messages.ts";
 import type { BoardClient, BoardCredential, GetResult, Meter } from "./client.ts";
 import { type BoardList, buildList, type ListFilters, listRevision } from "./list.ts";
 import type { Registry } from "./registry.ts";
@@ -40,8 +42,10 @@ import {
 import {
   type BoardView,
   buildView,
+  type EventFacts,
   type GrantFacts,
   grantFrom,
+  naturalCompare,
   type PlanFacts,
   plansFrom,
   type RequestFacts,
@@ -204,6 +208,13 @@ type BoardRead = {
   owed: Owed;
   /** Each owed read that failed, by its path: when it is tried again, and why. */
   failing: Map<string, Failing>;
+  /**
+   * What happened on the board, from its own events the refreshes kept (CC-32): newest first,
+   * at most VIEW_ROWS.events. Undefined until a refresh from the feed has kept what it read.
+   */
+  events?: EventFacts[];
+  /** How many such events the refreshes kept and the list holds no more, older than its rows. */
+  eventsLeftOut: number;
   /** Bumped whenever anything the view shows changes. */
   version: number;
   memo?: { key: string; view: BoardView; revision: string };
@@ -378,6 +389,8 @@ export class Reader {
         zones: state.zones,
         plans: state.plans,
         grants: new Map([...state.grants].map(([task, memo]) => [task, memo.grant])),
+        events: state.events,
+        eventsLeftOut: state.eventsLeftOut,
         rows,
       });
       state.memo = { key, view, revision: revisionOf(view) };
@@ -503,6 +516,7 @@ export class Reader {
       dated: false,
       owed: { tasks: new Set(), requests: false, grants: new Set() },
       failing: new Map(),
+      eventsLeftOut: 0,
       version: 0,
       wake: null,
     };
@@ -902,6 +916,8 @@ export class Reader {
     let events = 0;
     /** The board-written rows this refresh found that no earlier one acted on. */
     const fresh = new Map<string, string>();
+    /** What those rows say happened, for the app's notifications (CC-32): kept with them. */
+    const happened: EventFacts[] = [];
     /** What this refresh owes: what earlier ones still owed, and what its new rows call for. */
     const tasks = new Set(state.owed.tasks);
     let requests = state.owed.requests;
@@ -917,6 +933,7 @@ export class Reader {
         if (state.seen.has(row.key) || fresh.has(row.key)) continue;
         fresh.set(row.key, row.t);
         events += 1;
+        if (row.happened && row.task) happened.push({ t: row.t, task: row.task, ...row.happened });
         if (row.task) tasks.add(row.task);
         if (REQUEST_EVENTS.has(row.board)) requests = true;
         if (row.task && GRANT_EVENTS.has(row.board)) grants.add(row.task);
@@ -1080,6 +1097,7 @@ export class Reader {
 
       // The rows found are acted on, or what they call for is owed: both positions move.
       for (const [key, t] of fresh) state.seen.set(key, t);
+      keepEvents(state, happened);
       state.head = head;
       state.trail = trail;
       this.prune(state);
@@ -1225,6 +1243,22 @@ function forgetPaid(state: BoardRead): void {
   if (state.failing.size === 0) return;
   const owed = new Set(owedPaths(state.owed));
   for (const path of state.failing.keys()) if (!owed.has(path)) state.failing.delete(path);
+}
+
+/**
+ * Keeps what a refresh's new rows say happened (CC-32), with what earlier refreshes kept:
+ * newest first, by the time the board wrote, at most VIEW_ROWS.events, the rest counted as
+ * left out. The first refresh that keeps its rows makes the list, empty or not. A row is new
+ * only once (the rows seen), so no event is kept twice in one run of the core.
+ */
+function keepEvents(state: BoardRead, found: readonly EventFacts[]): void {
+  if (state.events !== undefined && found.length === 0) return;
+  const all = [...(state.events ?? []), ...found].sort(
+    (a, b) => (a.t === b.t ? 0 : a.t > b.t ? -1 : 1) || naturalCompare(a.task, b.task) || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0),
+  );
+  state.eventsLeftOut += Math.max(all.length - VIEW_ROWS.events, 0);
+  state.events = all.slice(0, VIEW_ROWS.events);
+  state.version += 1;
 }
 
 /** The later of two times in the board's own form; either when the other is undefined. */

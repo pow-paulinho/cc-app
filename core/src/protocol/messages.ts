@@ -50,6 +50,11 @@ export const VIEW_ROWS = {
   plans: 20,
   /** The zones of one task's grant. */
   grant_zones: 4,
+  /**
+   * What happened on the board, from its own events the reader read in its feed (CC-32):
+   * the newest 15, so that the largest view stays under VIEW_MAX_BYTES.
+   */
+  events: 15,
 } as const;
 
 /**
@@ -160,6 +165,12 @@ export const RISKS = ["high", "medium", "low"] as const;
 export const POLICIES = ["deny", "read-only", "open"] as const;
 export const PLAN_STATES = ["active", "draft", "closed"] as const;
 export const ACCESS_MODES = ["read", "write"] as const;
+/**
+ * What happened, as the board's own events in its feed say it, that the app's notifications
+ * announce (CC-32): an access request approved or denied, and a task closed, sent back,
+ * paused or canceled.
+ */
+export const EVENT_KINDS = ["approved", "denied", "closed", "sent_back", "paused", "canceled"] as const;
 /** A view's counts of tasks, one for each of the board's states. */
 export const STATE_COUNTS = ["triage", "todo", "in_progress", "in_review", "done", "canceled"] as const;
 /** The counts of a plan's summary, as the board gives them. */
@@ -402,8 +413,23 @@ const boardView = object(
       ),
       VIEW_ROWS.plans,
     ),
+    // What happened, from the board's own events in its feed (CC-32).
+    events: rows(
+      object(
+        {
+          t: isoTime,
+          kind: str({ values: EVENT_KINDS }),
+          task_id: viewText(VIEW_TEXT.id),
+          task_title: viewText(VIEW_TEXT.title),
+          zone_name: viewText(VIEW_TEXT.name),
+          mode,
+        },
+        ["task_title", "zone_name", "mode"],
+      ),
+      VIEW_ROWS.events,
+    ),
   },
-  ["message", "until", "last_ok_at", "counts", "in_progress", "in_review", "todo", "requests", "zones", "plans"],
+  ["message", "until", "last_ok_at", "counts", "in_progress", "in_review", "todo", "requests", "zones", "plans", "events"],
 );
 
 const pageText = (max: number) => str({ max });

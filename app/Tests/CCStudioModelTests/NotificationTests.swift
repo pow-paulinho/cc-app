@@ -14,6 +14,13 @@ import Testing
     let commitcycle = BoardName(tenant: "pow", repo: "commitcycle")!
     /// 2026-12-12 10:00:00 UTC.
     static let start = Date(timeIntervalSince1970: 1_797_069_600)
+    /// The settings CC-7's tests run with: every kind on but grants expired (CC-32), which
+    /// schedules a notification of its own beside each grant about to end, and which
+    /// ``HappenedNotificationTests`` tests. Each test that sets its own adds it.
+    static let cc7: Set<NotificationKind> = [.expired]
+    static let cc7Settings = NotificationSettings(off: [
+        BoardName(tenant: "pow", repo: "cc-app")!: cc7, BoardName(tenant: "pow", repo: "commitcycle")!: cc7,
+    ])
 
     // MARK: - A board as the reader gives it
 
@@ -77,7 +84,8 @@ import Testing
         init(
             boards: [BoardName], center: RecordingNotificationCenter = RecordingNotificationCenter(),
             through: (any CCNotificationCenter)? = nil,
-            store: NotificationLedgerStore = NotificationLedgerMemory(), settings: NotificationSettingsStore = NotificationSettingsStore(),
+            store: NotificationLedgerStore = NotificationLedgerMemory(),
+            settings: NotificationSettingsStore = NotificationSettingsStore(holding: NotificationTests.cc7Settings),
             now: Date = NotificationTests.start
         ) {
             model = StudioModel(
@@ -640,7 +648,7 @@ import Testing
     }
 
     @Test func aBoardUnpairedIsForgottenAndPairedAgainItsNextReadIsAFirstRead() async {
-        let settings = NotificationSettingsStore(holding: NotificationSettings(off: [ccApp: [.handIns]]))
+        let settings = NotificationSettingsStore(holding: NotificationSettings(off: [ccApp: Self.cc7.union([.handIns])]))
         let rig = Rig(boards: [ccApp], settings: settings)
         let lists = Lists(requests: ["REQ-1"], inProgress: [("CC-2", granted(in: 3 * 3_600))])
         await rig.receive(view(lists))
@@ -692,7 +700,7 @@ import Testing
 
     @Test func turningAKindOnAsksIfMacOSHasNotAskedYet() async {
         let center = RecordingNotificationCenter(authorization: .notDetermined, answer: .denied)
-        let settings = NotificationSettingsStore(holding: NotificationSettings(off: [ccApp: [.grants]]))
+        let settings = NotificationSettingsStore(holding: NotificationSettings(off: [ccApp: Self.cc7.union([.grants])]))
         let rig = Rig(boards: [ccApp], center: center, settings: settings)
         rig.notifier.set(.grants, on: true, for: ccApp)
         await rig.notifier.settled()
@@ -703,7 +711,7 @@ import Testing
 
     @Test func turningAKindOnAsksNothingWhileTheAppMayNotAsk() async {
         let center = RecordingNotificationCenter(authorization: .notDetermined)
-        let settings = NotificationSettingsStore(holding: NotificationSettings(off: [ccApp: [.grants]]))
+        let settings = NotificationSettingsStore(holding: NotificationSettings(off: [ccApp: Self.cc7.union([.grants])]))
         let rig = Rig(boards: [ccApp], center: center, settings: settings)
         // The onboarding is open.
         rig.mayAsk = false
@@ -880,9 +888,18 @@ import Testing
         #expect(screen.denied == nil)
         #expect(screen.empty == nil)
         #expect(screen.boards.map(\.title) == ["pow/cc-app", "pow/commitcycle"])
-        #expect(screen.boards[0].switches.map(\.label) == ["Access requests", "Hand-ins", "Grants about to end"])
-        #expect(screen.boards[0].switches.map(\.isOn) == [true, false, true])
-        #expect(screen.boards[1].switches.map(\.isOn) == [true, true, true])
+        #expect(screen.boards[0].switches.map(\.label) == [
+            "Access requests", "Hand-ins", "Grants about to end", "Access decisions", "Tasks closed", "Tasks sent back",
+            "Tasks paused", "Tasks canceled", "Grants expired",
+        ])
+        #expect(screen.boards[0].switches.map(\.kind) == NotificationKind.allCases)
+        #expect(screen.boards[0].switches.map(\.isOn) == [true, false] + Array(repeating: true, count: 7))
+        #expect(screen.boards[1].switches.map(\.isOn) == Array(repeating: true, count: 9))
+        // In two groups, under their headings (CC-32).
+        #expect(screen.boards[0].groups.map(\.title) == ["What needs you", "What happened"])
+        #expect(screen.boards[0].groups.map { $0.switches.map(\.kind) } == [
+            [.requests, .handIns, .grants], [.decided, .closed, .sentBack, .paused, .canceled, .expired],
+        ])
         #expect(screen.boards[0].switches[1].voiceOver == "Hand-ins on pow/cc-app")
         #expect(screen.boards[0].switches[1].action == .set(.handIns, on: true, ccApp))
         #expect(screen.boards[0].switches[0].action == .set(.requests, on: false, ccApp))
@@ -899,11 +916,12 @@ import Testing
         let window = NotificationsWindowModel(notifier: rig.notifier) { opened += 1 }
         var changes = 0
         window.onChange = { changes += 1 }
-        #expect(window.screen.boards.first?.switches.map(\.isOn) == [true, true, true])
+        // Every kind on but grants expired, as CC-7's tests run.
+        #expect(window.screen.boards.first?.switches.map(\.isOn) == Array(repeating: true, count: 8) + [false])
         let hand = window.screen.boards[0].switches[1]
         window.perform(hand.action)
         #expect(changes == 1)
-        #expect(window.screen.boards.first?.switches.map(\.isOn) == [true, false, true])
+        #expect(window.screen.boards.first?.switches.map(\.isOn) == [true, false] + Array(repeating: true, count: 6) + [false])
         #expect(rig.settings.settings.isOn(.handIns, for: ccApp) == false)
         // System Settings has them off: the window says so, and its button goes to the app.
         await rig.notifier.refreshAuthorization()
