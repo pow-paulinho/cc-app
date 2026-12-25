@@ -45,6 +45,8 @@ import {
   plansFrom,
   type RequestFacts,
   requestsFrom,
+  type ReviewFacts,
+  reviewsFrom,
   revisionOf,
   shownInProgress,
   type TaskFacts,
@@ -61,7 +63,10 @@ export const READER = {
   everyMs: 60_000,
   /** Two full reads of one board never start this close together, whatever asks for them. */
   floorMs: 20_000,
-  /** Zones and plans ride with a full read once they are this old... */
+  /**
+   * Zones and plans ride with a full read once they are this old, and so do the task facts,
+   * with a full read that reads neither (CC-35)...
+   */
   configEveryMs: 5 * 60_000,
   /** ...or, when the app asked for a refresh, older than this. */
   configRefreshMs: 60_000,
@@ -73,8 +78,8 @@ export const READER = {
   requestTimeoutMs: 10_000,
   /**
    * Requests one board may have had from this Mac in any 60 seconds, retries included:
-   * under 20. The reads above need at most 18 (three full reads, zones, plans and ten
-   * grants), so this waits only when retries took the room.
+   * under 20. The reads above need at most 19 (three full reads, zones, plans, the task
+   * facts and ten grants), so this waits only when retries took the room.
    */
   perMinute: 19,
   /**
@@ -160,6 +165,12 @@ type BoardRead = {
   /** When zones and plans were last read, as the start of the full read that read them. */
   zonesAt?: number;
   plansAt?: number;
+  /**
+   * What GET task-facts said of each task, for the review signals of the tasks In Review
+   * (CC-35), and when it was last asked, as the start of the full read that asked it.
+   */
+  reviews?: Map<string, ReviewFacts>;
+  reviewsAt?: number;
   /** Whether the last read of tasks and requests worked: grants are read only then. */
   healthy: boolean;
   /** The next full read is due as soon as the floor allows: the app asked, or the key changed. */
@@ -375,6 +386,7 @@ export class Reader {
         zones: state.zones,
         plans: state.plans,
         grants: new Map([...state.grants].map(([task, memo]) => [task, memo.grant])),
+        reviews: state.reviews,
         rows,
       });
       state.memo = { key, view, revision: revisionOf(view) };
@@ -761,6 +773,11 @@ export class Reader {
         state.version += 1;
         if (plansChanged) this.changed(id, { kind: "plans" });
       }
+      // The task facts: as zones and plans, but never with them, so that no full read sends
+      // more than four (CC-35).
+      if (!readZones && !readPlans && dueAt(state.reviewsAt, start, refresh)) {
+        await this.readReviews(id, state, credential, start, meter, signal);
+      }
       state.lastOkAt = this.runtime.now();
       this.changed(id, { kind: "read" });
       // The feed takes over from this read, a refresh 30 seconds after it started. The tasks
@@ -792,6 +809,28 @@ export class Reader {
         );
       }
     }
+  }
+
+  /**
+   * The task facts, for the review signals of the tasks In Review (CC-35): ridden with a
+   * full read that reads no zones nor plans, following or not, as the menu shows them too.
+   * What fails of it fails nothing else: the signals the last good answer gave stay, and it
+   * is asked again once it is due.
+   */
+  private async readReviews(
+    id: string,
+    state: BoardRead,
+    credential: BoardCredential,
+    start: number,
+    meter: Meter,
+    signal: AbortSignal,
+  ): Promise<void> {
+    state.reviewsAt = start;
+    const answer = await this.list(id, credential, "task-facts", reviewsFrom, meter, signal, { hold: true });
+    if ("failed" in answer) return;
+    if (state.reviews !== undefined && sameJson([...state.reviews], [...answer.list])) return;
+    state.reviews = answer.list;
+    state.version += 1;
   }
 
   /** The board's clock was at least `boardMs` when the monotonic clock read `at`. */
@@ -1207,4 +1246,12 @@ function grantDueAt(memo: GrantMemo | undefined, task: TaskFacts): number {
   const expires = memo.expiresAt;
   if (expires !== undefined && memo.readAt < expires) at = Math.min(at, expires);
   return at;
+}
+
+/**
+ * Whether a read that rides with a full read is due (CC-35, the task facts): never read, read
+ * five minutes ago, or a minute ago when the app asked for a refresh.
+ */
+function dueAt(at: number | undefined, start: number, refresh: boolean): boolean {
+  return at === undefined || start - at >= READER.configEveryMs || (refresh && start - at > READER.configRefreshMs);
 }
