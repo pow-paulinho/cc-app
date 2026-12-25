@@ -99,6 +99,16 @@ public struct StudioState: Equatable, Sendable {
     /// board's Board page, and never written anywhere.
     public private(set) var lists: [BoardName: BoardList.Snapshot] = [:]
 
+    // An owner's administration (CC-41): StudioStateAdmin.swift.
+
+    /// The person signed in to CC on this Mac, by their address: nil while no one is. The
+    /// sign-in's to say (CC-37); the pages offer an owner's changes only while someone is.
+    public internal(set) var person: String?
+    /// What the core last answered of each board's members and machines, and how the last
+    /// change sent from this Mac ended: in memory only, never written anywhere, and never a
+    /// credential the board made.
+    public internal(set) var admin: [BoardName: BoardAdmin] = [:]
+
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
 
@@ -154,6 +164,7 @@ public struct StudioState: Equatable, Sendable {
         }
         rows[board] = nil
         boardFilters[board] = nil
+        admin[board] = nil
     }
 
     /// A board's view from the reader. A view with nothing read yet, a new core's after a
@@ -397,6 +408,8 @@ public struct StudioState: Equatable, Sendable {
     /// A person asked to read a board again: ⌘R or Retry.
     public mutating func ask(_ board: BoardName) {
         asked.insert(board)
+        // CC-41: the members and the machines are read again too, while a page shows them.
+        admin[board, default: BoardAdmin()].generation += 1
     }
 
     /// The ask is done: the read it started is over, or the core started none.
@@ -409,13 +422,19 @@ public struct StudioState: Equatable, Sendable {
     /// take this Mac's decisions, as on a board with more than one member: its pages send its
     /// pending requests to the console again, with the board's words.
     public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+        // CC-41: a change of an owner's administration is said on its own pages, and says
+        // nothing of the decisions this Mac may send.
+        if let change = write.admin {
+            wroteAdmin(write.board, change, outcome)
+            return
+        }
         var said = decisions[write.board] ?? BoardDecisions()
         switch outcome {
         case .done(let recordedBy):
             if let recordedBy { said.recordedBy = recordedBy }
         case .refused(let http, let message):
             if http == 403 { said.refusal = message }
-        case .failed:
+        case .failed, .changed, .made:
             return
         }
         decisions[write.board] = said

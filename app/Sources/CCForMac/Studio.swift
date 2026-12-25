@@ -82,6 +82,8 @@ final class AppStudio {
         desk.onOpen = { [weak sheet] in sheet?.present($0) }
         desk.onClose = { [weak sheet] _ in sheet?.dismiss() }
         decisions.propose = { [weak desk] in _ = desk?.propose($0) }
+        // CC-41: a credential the board made is copied from its sheet, as a secret.
+        desk.pasteboard = SystemPasteboard()
         self.desk = desk
         self.sheet = sheet
 
@@ -118,6 +120,15 @@ final class AppStudio {
     /// Opens the window, or brings it forward.
     func show() {
         window.show()
+    }
+
+    // MARK: - CC-41
+
+    /// Proposes a write from outside the window, as the pairing window's Confirm the code:
+    /// the window comes forward with the confirmation sheet over it, sent behind Touch ID.
+    func propose(_ write: ProposedWrite) {
+        window.show()
+        _ = desk.propose(write)
     }
 }
 

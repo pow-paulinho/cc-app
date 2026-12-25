@@ -159,6 +159,13 @@ public enum PageBlock: Equatable, Sendable {
     case pager(PagePager)
     /// A button that reads more of the page: Show earlier events, Show the audit record.
     case button(PageButton)
+    // CC-41: an owner's administration.
+    /// Changes side by side, each opening the confirmation sheet: Switch to governance, Make
+    /// an invite ticket.
+    case writes([DecisionButton])
+    /// A form whose button proposes the change its values make: Add a member, Confirm a
+    /// pairing code.
+    case form(PageForm)
 }
 
 /// One label and its value.
@@ -240,6 +247,20 @@ public struct DecisionButton: Equatable, Sendable, Identifiable {
         self.voiceOver = voiceOver
         self.write = write
     }
+
+    /// How the button looks (CC-41): Approve as the primary one, a change that takes
+    /// something away as a destructive one, any other as an outline.
+    public var prominence: DecisionProminence {
+        switch write.change {
+        case .decide(_, let decision): decision == .approved ? .primary : .outline
+        case .admin(let change): change.takesAway ? .danger : .outline
+        }
+    }
+}
+
+/// How a decision's button looks (CC-41).
+public enum DecisionProminence: String, Sendable {
+    case primary, outline, danger
 }
 
 /// A criterion's mark.

@@ -93,6 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A key a board refused is not still said to be once a pairing again stores another.
         pairing.flow.keyStored = { [weak self] board in self?.studio.model.keyStored(board) }
+        // CC-41: Confirm the code opens the Studio's confirmation sheet, and Open Machines the
+        // board's machines; whether a person is signed in is the Studio's to say.
+        pairing.flow.confirmCode = { [weak self] write in self?.studio.propose(write) }
+        pairing.flow.open = { [weak self] place in self?.studio.open(place) }
         pairing.flow.coreChanged(model.availability)
         model.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
         return pairing

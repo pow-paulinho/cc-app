@@ -200,4 +200,17 @@ public final class StudioModel: StudioViewModel {
     public func answered(_ board: BoardName) {
         state.answered(board)
     }
+
+    // MARK: - An owner's administration (CC-41)
+
+    /// The person signed in to CC on this Mac, by address, or nil once no one is: the
+    /// sign-in's to say (CC-37). The members and the machines are read again.
+    public func signedIn(_ person: String?) {
+        state.signedIn(person)
+    }
+
+    /// What the core answered of one of a board's lists, read with the person's session.
+    public func receivedAdmin(_ answer: AdminRead.Answer) {
+        state.receivedAdmin(answer)
+    }
 }

@@ -44,10 +44,13 @@ public enum StudioPresenter {
             if case .board = place {
                 return BoardPagePresenter.screen(board, state: state, under: state.stack.dropLast().last ?? .room(board), context: context)
             }
-            let around = PagePresenter.Around(
+            var around = PagePresenter.Around(
                 under: state.stack.dropLast().last ?? .room(board), core: state.core, isNotPaired: state.isNotPaired(board),
                 isUnheld: state.isUnheld(board), asked: state.asked.contains(board),
                 decisions: state.decisions[board] ?? BoardDecisions())
+            around.admin = state.pageAdmin(board)
+            // The members and the machines, which the person's session reads (CC-41).
+            if let admin = AdminPagePresenter.screen(place, state: state, around: around, context: context) { return admin }
             return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
         }
         return StudioScreen(
@@ -282,11 +285,13 @@ public enum StudioPresenter {
         return LinkRow(text: "\(count) · Owners", voiceOver: "\(count). Owners", place: .owners(board))
     }
 
-    /// The board's settings, in one line, read-only: the settings page (CC-34). Nil while the
-    /// room shows none of the board's rows: nothing read yet, or its key stopped working.
+    /// The board's settings, in one line: the settings page (CC-34), which an owner signed in
+    /// changes, and from which the members and the machines open (CC-41). Nil while the room
+    /// shows none of the board's rows: nothing read yet, or its key stopped working.
     public static func settings(_ view: BoardView.Snapshot) -> LinkRow? {
         guard view.counts != nil, let board = BoardName(view.board) else { return nil }
-        return LinkRow(text: "Settings · Read-only", voiceOver: "Settings, read-only", place: .settings(board))
+        return LinkRow(
+            text: "Settings · Members · Machines", voiceOver: "Settings, members and machines", place: .settings(board))
     }
 
     /// The plans, in one line: '2 plans · 1 active', or 'No plans yet'. Both open the plans page.

@@ -290,7 +290,13 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.showPairing): "open the pairing window"
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
         case .action(.showNotifications): "open the Notifications window"
-        case .action(.decide(let write)): "confirm \(write.decision.rawValue) \(write.request.id) on \(write.board)"
+        case .action(.decide(let write)):
+            // CC-41: a change of an owner's administration is named by what the Touch ID prompt says.
+            if let decision = write.decision, let request = write.request {
+                "confirm \(decision.rawValue) \(request.id) on \(write.board)"
+            } else {
+                "confirm \(write.authenticationReason)"
+            }
         case .action(.showMore(let place, let part)): "read more of \(place): \(part.rawValue)"
         case .action(.copy(let text)): "copy \(text)"
         case .select(let board): "show \(board)'s room"

@@ -107,8 +107,9 @@ public struct Room: Equatable, Sendable {
     /// '2 owners · Owners', or 'No owners yet': the owners' page (CC-34). Nil once the
     /// board's key stopped working.
     public var owners: LinkRow? = nil
-    /// 'Settings · Read-only': the board's settings (CC-34). Nil until the board's counts are
-    /// read, and once its key stopped working.
+    /// 'Settings · Members · Machines': the board's settings (CC-34), and from them its members
+    /// and machines (CC-41). Nil until the board's counts are read, and once its key stopped
+    /// working.
     public var settings: LinkRow? = nil
 }
 

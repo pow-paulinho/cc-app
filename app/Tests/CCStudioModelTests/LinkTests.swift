@@ -7,16 +7,17 @@ import Testing
 /// Every link the presenters make (CC-21, criterion 1). Each presenter, the pages' among
 /// them, runs over every state the catalog draws, and every value it returns is walked to its leaves: each
 /// ``Place`` found is collected, and nothing else may lead anywhere. A place opens a page
-/// inside the app, or it is a ``ConsoleLink`` of one of the three named kinds, the things
-/// that write: deciding, pairing's Connect a machine, and New task. A URL anywhere in a
-/// screen, a fourth kind of console link, or a new kind of place fails the test, and so
-/// does a presenter that yields no place at all: the test cannot pass by seeing nothing.
+/// inside the app, or it is a ``ConsoleLink`` of one of the two named kinds, the things
+/// that write: deciding, and New task. Pairing's Connect a machine went once the app
+/// confirms a pairing code itself (CC-41). A URL anywhere in a screen, a third kind of
+/// console link, or a new kind of place fails the test, and so does a presenter that yields
+/// no place at all: the test cannot pass by seeing nothing.
 @Suite @MainActor struct LinkTests {
-    /// The console links the app keeps, by kind: exactly these three, until their server
-    /// tasks land (CC-1486, CC-1487).
-    static let consoleKinds: [ConsoleLink.Kind] = [.decide, .connectMachine, .newTask]
+    /// The console links the app keeps, by kind: exactly these two, until their server
+    /// tasks land (CC-1486).
+    static let consoleKinds: [ConsoleLink.Kind] = [.decide, .newTask]
 
-    @Test func theConsoleLinksAreExactlyTheThreeNamedKinds() {
+    @Test func theConsoleLinksAreExactlyTheTwoNamedKinds() {
         #expect(ConsoleLink.Kind.allCases == Self.consoleKinds)
     }
 
@@ -27,7 +28,6 @@ import Testing
         switch link {
         case .decide(_, .request): ("/requests", nil)
         case .decide(_, .task(let id)): ("/board", id)
-        case .connectMachine: ("/settings", "connect")
         case .newTask: ("/board", "new")
         }
     }
@@ -38,8 +38,6 @@ import Testing
         let pinned: [(ConsoleLink, String, String)] = [
             (.decide(board, .request("REQ-7")), "https://dash.commitcycle.com/requests?board=pow/cc-app", "Decide in the console"),
             (.decide(board, .task("CC-14")), "https://dash.commitcycle.com/board?board=pow/cc-app#CC-14", "Decide in the console"),
-            (.connectMachine(board), "https://dash.commitcycle.com/settings?board=pow/cc-app#connect", "Open Connect a machine"),
-            (.connectMachine(nil), "https://dash.commitcycle.com/settings#connect", "Open Connect a machine"),
             (.newTask(board), "https://dash.commitcycle.com/board?board=pow/cc-app#new", "New task in the console"),
         ]
         for (link, url, label) in pinned {
@@ -47,9 +45,6 @@ import Testing
             #expect(link.label == label, "\(link)")
         }
         #expect(Set(pinned.map(\.0.kind.rawValue)) == Set(Self.consoleKinds.map(\.rawValue)))
-        // Pairing's Connect a machine is the console link's URL, for a board and for none.
-        #expect(PairingPresenter.consoleURL(base: links.base, board: board) == links.url(.connectMachine(board)))
-        #expect(PairingPresenter.consoleURL(base: links.base, board: nil) == links.url(.connectMachine(nil)))
     }
 
     /// After each screen it walks, the test lets the main actor's other work take a turn: on
@@ -127,13 +122,26 @@ import Testing
         for state in PairingFixtures.all {
             let screen = PairingPresenter.screen(
                 phase: state.phase, boardText: state.boardText, core: state.core, now: PairingFixtures.now,
-                console: PairingFixtures.console)
+                console: PairingFixtures.console, signedIn: state.signedIn)
             found.walk(screen, from: "pairing, \(state.name)")
             await Task.yield()
         }
 
+        // An owner's administration (CC-41): every state the catalog draws of the Settings,
+        // Members and Machines pages, and each with the core stopped.
+        for (name, state) in AdminFixtures.named {
+            var stopped = state
+            stopped.coreChanged(.stopped)
+            for (shown, label) in [(state, ""), (stopped, ", the core stopped")] {
+                let screen = StudioPresenter.screen(shown, appearance: .system, context: context)
+                #expect(screen.page != nil, "admin page \(name) shows no page")
+                found.walk(screen, from: "admin page, \(name)\(label)")
+                await Task.yield()
+            }
+        }
+
         // Each presenter yielded places: a presenter the test did not reach would yield none.
-        for source in ["Studio", "page", "menu", "find", "island", "board page", "pairing"] {
+        for source in ["Studio", "page", "menu", "find", "island", "board page", "pairing", "admin page"] {
             #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
         }
         // Find and the Island open pages in the app, and never the console: nothing in them
@@ -178,13 +186,16 @@ import Testing
                 #expect(!path.isEmpty, "\(source): a file with no path")
             case .owners: kinds.insert("owners")
             case .settings: kinds.insert("settings")
+            // CC-41
+            case .members: kinds.insert("members")
+            case .machines: kinds.insert("machines")
             }
             #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
         for kind in [
-            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console newTask", "console connectMachine",
-            "audit", "files", "file", "owners", "settings",
+            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console newTask",
+            "audit", "files", "file", "owners", "settings", "members", "machines",
         ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
@@ -279,7 +290,7 @@ import Testing
             case .requests: kinds.insert("requests")
             case .zones, .plans, .plan, .board, .console, .audit, .files, .file:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
-            case .owners, .settings:
+            case .owners, .settings, .members, .machines:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             }
             #expect(place.isInApp && place.console == nil, "\(source): \(place)")

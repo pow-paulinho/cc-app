@@ -15,15 +15,15 @@ import os
 /// button, in AppKit's key view loop. AppKit cannot name a proxy, and this process's
 /// accessibility tree holds none of SwiftUI's elements, so a stop Tab reaches is told by
 /// where it lies, and named by what Space does there, as a person using the keyboard
-/// presses it: asks for a code, opens the console's page, or takes the code back.
+/// presses it: asks for a code, confirms the code (CC-41), or takes the code back.
 extension WindowTests {
     @Test func commandVPastesABoardReturnAsksForACodeAndTabMovesInOrder() async throws {
         let core = RecordingCore()
         let flow = PairingFlow(core: core, store: NoKeys(), base: "https://dash.commitcycle.com", label: { RecordingCore.label })
-        let opened = OpenedPages()
-        flow.openConsole = { [base = flow.base] link in
-            if let url = StudioLinks(base: base)?.url(link) { opened.urls.append(url) }
-        }
+        // CC-41: a person signed in confirms the code in the app; the test records each proposal.
+        let proposed = ProposedCodes()
+        flow.signedIn = true
+        flow.confirmCode = { proposed.writes.append($0) }
         let controller = CCWindowController()
         let window = CCScreenRenderer.nested { controller.show(CCPairingPage.screen) { CCPairingView(model: flow) } }
         let pasteboard = PasteboardContents(of: .general)
@@ -81,7 +81,7 @@ extension WindowTests {
         #expect(flow.screen.code?.code == RecordingCore.code, "\(flow.phase)")
 
         // With the code shown, Tab moves between its two buttons, and only those, round and
-        // round: Open Connect a machine, drawn first, and Cancel.
+        // round: Confirm the code, drawn first, and Cancel.
         if everyControl {
             var reached: [CGRect?] = []
             for _ in 0..<4 {
@@ -93,12 +93,12 @@ extension WindowTests {
             try #require(places.count == 2 && !reached.contains(nil), "Tab reached \(reached.map(describe)): \(keys.diagnosis)")
             #expect(zip(reached, reached.dropFirst()).allSatisfy { pair in pair.0 != pair.1 }, "Tab stayed on a button: \(reached.map(describe))")
 
-            // The first, on the left, is Open Connect a machine: Space there asks for the
-            // console's page for the board.
+            // The first, on the left, is Confirm the code: Space there proposes the code's
+            // confirmation, which the Studio's sheet sends behind Touch ID.
             await tab(to: places[0], with: keys)
             await keys.press(.space)
-            _ = await poll(within: .seconds(2)) { !opened.urls.isEmpty }
-            #expect(opened.urls == [flow.consoleURL].compactMap { $0 }, "Space on the left button: \(opened.urls)")
+            _ = await poll(within: .seconds(2)) { !proposed.writes.isEmpty }
+            #expect(proposed.writes == [flow.codeConfirmation].compactMap { $0 }, "Space on the left button: \(proposed.writes)")
             #expect(flow.screen.code != nil, "\(flow.phase)")
             // The second, on the right, is Cancel: Space there takes the code back.
             await tab(to: places[1], with: keys)
@@ -106,8 +106,8 @@ extension WindowTests {
             _ = await poll(within: .seconds(2)) { core.canceled.count == 2 }
             #expect(core.canceled == ["pairing-1", "pairing-2"], "Space on the right button: \(flow.phase)")
             #expect(flow.screen.code == nil, "\(flow.phase)")
-            if core.canceled.count == 2 && opened.urls.count == 1 {
-                report("Space on the left button opened \(opened.urls[0].absoluteString), and on the right one canceled")
+            if core.canceled.count == 2 && proposed.writes.count == 1 {
+                report("Space on the left button proposed \(proposed.writes[0].authenticationReason), and on the right one canceled")
             }
         }
     }
@@ -158,6 +158,12 @@ func fullKeyboardAccess() throws -> Bool {
 @MainActor
 final class OpenedPages {
     var urls: [URL] = []
+}
+
+/// The codes' confirmations the pairing view proposed, in order (CC-41).
+@MainActor
+final class ProposedCodes {
+    var writes: [ProposedWrite] = []
 }
 
 /// A core that gives a code for each pairing asked for and waits until it is canceled or

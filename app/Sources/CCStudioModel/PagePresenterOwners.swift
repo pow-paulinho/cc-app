@@ -271,21 +271,20 @@ extension PagePresenter {
 
     /// The board's settings in the console's order: Access defaults' three decisions, then
     /// the quality gates; then the proof settings, which the console has no page for. Each
-    /// part says what the board holds, or why it could not be read.
-    static func settingsSections(_ settings: PageView.Settings, board: BoardName, context: StudioContext) -> [PageSection] {
+    /// part says what the board holds, or why it could not be read. An owner signed in
+    /// changes them here, and the members and machines open from the last part (CC-41,
+    /// PagePresenterAdmin.swift).
+    static func settingsSections(
+        _ settings: PageView.Settings, board: BoardName, context: StudioContext, admin: PageAdmin = PageAdmin()
+    ) -> [PageSection] {
         [
-            PageSection(
-                id: "read-only", title: "Read-only here",
-                blocks: [
-                    .text(
-                        "What \(board) holds, as its key reads it. Each is a person's decision: an owner of the organization changes it in the console, and CC changes none of them."
-                    )
-                ]),
-            modeSection(settings.mode),
-            failurePolicySection(settings.failurePolicy),
-            prPolicySection(settings.prPolicy),
+            settingsChanges(board, admin: admin),
+            editableMode(modeSection(settings.mode), settings.mode, board: board, admin: admin),
+            editableFailurePolicy(failurePolicySection(settings.failurePolicy), settings.failurePolicy, board: board, admin: admin),
+            editablePrPolicy(prPolicySection(settings.prPolicy), settings.prPolicy, board: board, admin: admin),
             gatesSection(settings.gates, context: context),
-            proofSection(settings.proof),
+            editableProof(proofSection(settings.proof), settings.proof, board: board, admin: admin),
+            peopleAndMachines(board),
         ]
     }
 
@@ -452,7 +451,7 @@ extension PagePresenter {
     static func proofSection(_ part: PageView.Part<PageView.ProofConfig>) -> PageSection {
         var blocks: [PageBlock] = [
             .text(
-                "Where a verifier looks to prove a task, and the checks that must be present and green before CI closes one. An owner sets them on the board; the console has no page for them."
+                "Where a verifier looks to prove a task, and the checks that must be present and green before CI closes one. An owner sets them on the board, and here; the console has no page for them."
             )
         ]
         switch part {

@@ -12,7 +12,7 @@ import Foundation
 // authentication passed. A test reads every source file of the app to hold it so.
 
 /// A write a person proposed from a page, before anything is sent: approve or deny one
-/// access request on one board.
+/// access request on one board, or one change of an owner's administration (CC-41).
 public struct ProposedWrite: Hashable, Sendable {
     /// The access request, as the page read it.
     public struct Request: Hashable, Sendable {
@@ -50,24 +50,61 @@ public struct ProposedWrite: Hashable, Sendable {
         }
     }
 
+    /// What the write is.
+    public enum Change: Hashable, Sendable {
+        /// Approve or deny an access request.
+        case decide(Request, BoardWrite.Decision)
+        /// One change of an owner's administration, with the person's session (CC-41).
+        case admin(AdminChange)
+    }
+
     public var board: BoardName
-    public var request: Request
-    public var decision: BoardWrite.Decision
+    public var change: Change
 
     public init(board: BoardName, request: Request, decision: BoardWrite.Decision) {
         self.board = board
-        self.request = request
-        self.decision = decision
+        self.change = .decide(request, decision)
+    }
+
+    /// One change of an owner's administration on `board` (CC-41).
+    public init(board: BoardName, admin: AdminChange) {
+        self.board = board
+        self.change = .admin(admin)
+    }
+
+    /// The access request it decides: nil for a change of an owner's administration.
+    public var request: Request? {
+        if case .decide(let request, _) = change { return request }
+        return nil
+    }
+
+    /// The decision on the access request: nil for a change of an owner's administration.
+    public var decision: BoardWrite.Decision? {
+        if case .decide(_, let decision) = change { return decision }
+        return nil
+    }
+
+    /// The change of an owner's administration: nil for a decision (CC-41).
+    public var admin: AdminChange? {
+        if case .admin(let admin) = change { return admin }
+        return nil
     }
 
     /// What the core is asked to send: the action and its fields, never a method or a path.
     public var params: BoardWrite.Params {
-        .decide(board: board.description, request: request.id, decision: decision)
+        switch change {
+        case .decide(let request, let decision): .decide(board: board.description, request: request.id, decision: decision)
+        case .admin(let admin): admin.params(board: board)
+        }
     }
 
     /// What the system's Touch ID prompt says CC is trying to do, after "CC is trying to".
     public var authenticationReason: String {
-        "\(decision == .approved ? "approve" : "deny") access request \(request.id) on \(board)"
+        switch change {
+        case .decide(let request, let decision):
+            "\(decision == .approved ? "approve" : "deny") access request \(request.id) on \(board)"
+        case .admin(let admin): admin.authenticationReason(board: board)
+        }
     }
 }
 
@@ -106,6 +143,11 @@ public struct ConfirmedWrite: Sendable, Equatable {
 public enum WriteOutcome: Sendable, Equatable {
     /// The board did it. `recordedBy`: the name it recorded, when it said one.
     case done(recordedBy: String?)
+    /// The board made the change of an owner's administration (CC-41). `note`: what it said
+    /// beside it, such as that an address was a member already.
+    case changed(note: String?)
+    /// The board made the credential (CC-41): shown once, in the sheet, and nowhere else.
+    case made(MadeCredential)
     /// The board refused it, with its HTTP status and its own words, whole.
     case refused(http: Int, message: String)
     /// No usable answer, in the core's words or the app's. `sent`: whether it left the Mac,
@@ -136,12 +178,18 @@ public enum WriteConfirmationState: Sendable, Equatable {
     case failed(message: String, sent: Bool)
     /// The sheet closed without sending anything.
     case cancelled
+    // CC-41
+    /// The board made the change of an owner's administration.
+    case changed(note: String?)
+    /// The board made the credential, which the sheet shows once. `copied`: the person
+    /// pressed Copy.
+    case made(MadeCredential, copied: Bool)
 
     /// Whether the sheet's work is over: closed, or a write ended.
     public var isOver: Bool {
         switch self {
         case .ready, .authenticating, .sending: false
-        case .done, .refused, .failed, .cancelled: true
+        case .done, .refused, .failed, .cancelled, .changed, .made: true
         }
     }
 }
@@ -157,6 +205,13 @@ public protocol WriteConfirmationViewModel: AnyObject {
     func cancel()
     /// Called after every change of the screen: the view's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
+    /// Copy, beside a credential the board made: onto the pasteboard, once more (CC-41).
+    func copyMade()
+}
+
+extension WriteConfirmationViewModel {
+    /// A sheet that shows no credential has nothing to copy.
+    public func copyMade() {}
 }
 
 /// One confirmation: one write proposed, shown, confirmed behind Touch ID or the Mac's
@@ -178,6 +233,8 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
 
     /// The name the board will record, when the app knows it.
     public let recorder: String?
+    /// Where Copy puts a credential the board made (CC-41): the Mac's pasteboard in the app.
+    public var pasteboard: (any Pasteboard)?
     private let authenticator: any WriteAuthenticating
     private let sender: any WriteSending
     private var outcome: WriteOutcome?
@@ -225,6 +282,8 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             case .done(let recordedBy): state = .done(recordedBy: recordedBy)
             case .refused(let http, let message): state = .refused(http: http, message: message)
             case .failed(let message, let sent): state = .failed(message: message, sent: sent)
+            case .changed(let note): state = .changed(note: note)
+            case .made(let made): state = .made(made, copied: false)
             }
             onOutcome?(outcome)
         }
@@ -240,9 +299,21 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             close()
         case .sending:
             return
-        case .done, .refused, .failed, .cancelled:
+        case .done, .refused, .failed, .cancelled, .changed:
+            close()
+        case .made:
+            // What the board made goes with the sheet: nothing keeps it.
+            state = .cancelled
+            outcome = nil
             close()
         }
+    }
+
+    /// Copy, beside a credential the board made: onto the pasteboard, as a secret (CC-41).
+    public func copyMade() {
+        guard case .made(let made, _) = state, let pasteboard else { return }
+        pasteboard.copySecret(made.value)
+        state = .made(made, copied: true)
     }
 
     private func close() {
@@ -266,6 +337,8 @@ public final class WriteDesk {
     private let authenticator: any WriteAuthenticating
     private let sender: any WriteSending
     private weak var studio: StudioModel?
+    /// Where a sheet's Copy puts a credential the board made (CC-41): the Mac's pasteboard in the app.
+    public var pasteboard: (any Pasteboard)?
 
     public init(authenticator: any WriteAuthenticating, sender: any WriteSending, studio: StudioModel?) {
         self.authenticator = authenticator
@@ -279,6 +352,7 @@ public final class WriteDesk {
         guard current == nil else { return nil }
         let confirmation = WriteConfirmation(
             write, recorder: studio?.state.decisions[write.board]?.recordedBy, authenticator: authenticator, sender: sender)
+        confirmation.pasteboard = pasteboard
         confirmation.onOutcome = { [weak self] outcome in
             self?.studio?.wrote(write, outcome)
         }

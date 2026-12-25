@@ -108,8 +108,11 @@ public enum CoreAvailability: Equatable, Sendable {
 /// What the person can do in the pairing view.
 public enum PairingOperation: Hashable, Sendable {
     case askForCode
-    /// Opens the console's Connect a machine for the board, in the browser.
-    case openConsole
+    /// Confirms the code in the app, with the person's session, through the confirmation
+    /// sheet (CC-41): the console's Connect a machine went with it.
+    case confirmCode
+    /// Opens the board's Machines in the Studio, where a lost key is revoked (CC-41).
+    case openMachines
     /// Stops waiting for the code.
     case cancelPairing
     case pairAnother

@@ -20,7 +20,11 @@ import Testing
         #expect(
             String(decoding: try encoder.encode(params), as: UTF8.self)
                 == #"{"action":"access.decide","board":"pow/cc-app","fields":{"decision":"denied","request":"REQ-7"}}"#)
-        #expect(BoardWrite.Action.allCases.map(\.rawValue) == ["access.decide"])
+        // CC-41's, each with a person's session, after CC-29's one.
+        #expect(BoardWrite.Action.allCases.map(\.rawValue) == [
+            "access.decide", "settings.mode", "settings.failure_policy", "settings.pr_policy", "settings.proof", "zones.edit",
+            "member.add", "member.role", "member.remove", "machine.revoke", "pair.approve", "pair.invite", "pair.connector",
+        ])
         #expect(BoardWrite.Decision.allCases.map(\.rawValue) == ["approved", "denied"])
     }
 

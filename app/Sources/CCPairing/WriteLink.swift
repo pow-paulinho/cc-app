@@ -24,9 +24,22 @@ public struct CoreWriter: WriteSending {
         }
     }
 
-    /// What the core's answer means.
+    /// What the core's answer means. Done, a decision names who the board recorded; a change
+    /// of an owner's administration, what the board said beside it; and a credential made,
+    /// the credential, which only the sheet shows (CC-41).
     static func outcome(_ answer: BoardWrite.Answer) -> WriteOutcome {
         switch answer.status {
+        case .done where answer.action.isMint:
+            switch (answer.action, answer.ticket, answer.url) {
+            case (.pairInvite, let ticket?, _):
+                return .made(MadeCredential(kind: .ticket, value: ticket, expiresAt: answer.expiresAt))
+            case (.pairConnector, _, let url?):
+                return .made(MadeCredential(kind: .connector, value: url))
+            default:
+                return .failed(message: "\(answer.board) answered without what it made, so there is nothing to show.", sent: true)
+            }
+        case .done where answer.action != .accessDecide:
+            return .changed(note: answer.note)
         case .done:
             return .done(recordedBy: answer.recordedBy)
         case .refused:

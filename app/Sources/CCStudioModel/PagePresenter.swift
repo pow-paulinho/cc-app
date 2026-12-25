@@ -26,6 +26,8 @@ public enum PagePresenter {
         public var asked: Bool
         /// What the board said of the decisions sent from this Mac (CC-29).
         public var decisions: BoardDecisions
+        /// Who is signed in, and how the last change of an owner's administration ended (CC-41).
+        public var admin = PageAdmin()
 
         public init(
             under: Place, core: StudioCore, isNotPaired: Bool = false, isUnheld: Bool = false, asked: Bool = false,
@@ -73,7 +75,9 @@ public enum PagePresenter {
             console: hasFacts ? console(place, facts: facts, context: context) : nil,
             sections: hasFacts
                 ? historySections(place, facts: facts, context: context)
-                    ?? sections(board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil) : [],
+                    ?? sections(
+                        board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil,
+                        admin: around.admin) : [],
             copies: hasFacts ? copies(place, facts: facts) : [])
     }
 
@@ -108,6 +112,10 @@ public enum PagePresenter {
             return (board.description, "Owners", "the owners")
         case .settings(let board):
             return (board.description, "Settings", "the board's settings")
+        case .members(let board):
+            return (board.description, "Members", "the members")
+        case .machines(let board):
+            return (board.description, "Machines", "the machines")
         }
     }
 
@@ -134,6 +142,8 @@ public enum PagePresenter {
         case .file(_, let path): name = path
         case .owners: name = "Owners"
         case .settings: name = "Settings"
+        case .members: name = "Members"
+        case .machines: name = "Machines"
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }
@@ -313,20 +323,24 @@ public enum PagePresenter {
     // MARK: - The parts of a page
 
     /// `decisions`: what the board said of this Mac's decisions, while the app can send one;
-    /// nil while it cannot, the core not running.
+    /// nil while it cannot, the core not running. `admin`: who is signed in, for an owner's
+    /// changes of the zone map and the settings (CC-41).
     static func sections(
-        _ board: BoardName, facts: PageView.Snapshot?, context: StudioContext, decisions: BoardDecisions? = nil
+        _ board: BoardName, facts: PageView.Snapshot?, context: StudioContext, decisions: BoardDecisions? = nil,
+        admin: PageAdmin = PageAdmin()
     ) -> [PageSection] {
         if let task = facts?.task { return taskSections(task, board: board, context: context) }
         if let requests = facts?.requests {
             return requestSections(requests, board: board, context: context, decisions: decisions)
         }
-        if let facts, let zones = facts.zones { return zoneSections(zones, read: facts, board: board, context: context) }
+        if let facts, let zones = facts.zones {
+            return zoneSections(zones, read: facts, board: board, context: context) + zoneChanges(zones, board: board, admin: admin)
+        }
         if let plans = facts?.plans { return planListSections(plans, board: board, context: context) }
         if let plan = facts?.plan { return planSections(plan, board: board, context: context) }
         // The zones' owners and the board's settings (CC-34): PagePresenterOwners.swift.
         if let facts, let owners = facts.owners { return ownerSections(owners, read: facts, board: board, context: context) }
-        if let settings = facts?.settings { return settingsSections(settings, board: board, context: context) }
+        if let settings = facts?.settings { return settingsSections(settings, board: board, context: context, admin: admin) }
         return []
     }
 

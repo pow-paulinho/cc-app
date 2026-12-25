@@ -112,9 +112,15 @@ import Testing
         flow.boardText = "pow/cc-app"
         #expect(!onboarding.continueIsPrimary && !onboarding.returnPressesContinue)
         #expect(!onboarding.footer.nextIsPrimary)
-        // The code shown: Open Connect a machine is.
+        // The code shown, signed in: Confirm the code is (CC-41).
+        flow.signedIn = true
         show(.waiting(ccApp, code: "KX7P-M3QH", expiresAt: now + 600, pairing: "pairing-1", label: "CC for Mac"))
         #expect(!onboarding.continueIsPrimary && !onboarding.returnPressesContinue)
+        // Signed out, the view offers only Cancel: Continue is drawn as the primary button,
+        // and Return presses nothing until the key comes.
+        flow.signedIn = false
+        show(.waiting(ccApp, code: "KX7P-M3QH", expiresAt: now + 600, pairing: "pairing-1", label: "CC for Mac"))
+        #expect(onboarding.continueIsPrimary && !onboarding.returnPressesContinue && !onboarding.footer.nextEnabled)
         // Paired: the view offers Pair another board, and Return presses Continue.
         show(.paired(ccApp, typed: ccApp, replaced: 0))
         #expect(onboarding.pairing.screen.actions.map(\.operation) == [.pairAnother])
@@ -575,9 +581,12 @@ extension OnboardingTests {
     var boardText = ""
     var performed: [PairingOperation] = []
     var onChange: (@MainActor () -> Void)?
+    /// Whether a person is signed in, who confirms the code in the app (CC-41).
+    var signedIn = false
 
     var screen: PairingScreen {
-        PairingPresenter.screen(phase: phase, boardText: boardText, core: .running, now: Date(timeIntervalSince1970: 1_796_000_000))
+        PairingPresenter.screen(
+            phase: phase, boardText: boardText, core: .running, now: Date(timeIntervalSince1970: 1_796_000_000), signedIn: signedIn)
     }
 
     func perform(_ operation: PairingOperation) {

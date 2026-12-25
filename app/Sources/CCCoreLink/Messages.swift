@@ -382,6 +382,8 @@ public enum CoreMessages {
         BoardWrite.self,
         // CC-33
         PageMore.self,
+        // CC-41
+        BoardMint.self, AdminRead.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

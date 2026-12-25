@@ -365,6 +365,11 @@ struct StudioPageBlock: View {
             StudioPager(pager: pager, isFirst: isFirst, actions: actions)
         case .button(let button):
             StudioPageButton(button: button, isFirst: isFirst, actions: actions)
+        // CC-41: StudioAdminBlocks.swift.
+        case .writes(let buttons):
+            StudioWrites(buttons: buttons, isFirst: isFirst, actions: actions)
+        case .form(let form):
+            StudioPageFormView(form: form, isFirst: isFirst, actions: actions)
         }
     }
 }
@@ -497,9 +502,10 @@ struct StudioPageRow: View {
     }
 }
 
-/// A pending request's Approve and Deny (CC-29). Each opens the confirmation sheet, through
-/// the Studio's one action for it, ``StudioActions/decide``: nothing is sent from here, and
-/// nothing before Touch ID or the Mac's password passed in the sheet.
+/// A pending request's Approve and Deny (CC-29), and a row's change of an owner's
+/// administration (CC-41): Choose, Make owner, Remove, Revoke. Each opens the confirmation
+/// sheet, through the Studio's one action for it, ``StudioActions/decide``: nothing is sent
+/// from here, and nothing before Touch ID or the Mac's password passed in the sheet.
 struct StudioDecisionButtons: View {
     let decisions: [DecisionButton]
     let actions: StudioActions
@@ -512,7 +518,7 @@ struct StudioDecisionButtons: View {
                 } label: {
                     Text(decision.text)
                 }
-                .buttonStyle(.cc(decision.write.decision == BoardWrite.Decision.approved ? .primary : .outline, size: .small))
+                .buttonStyle(.cc(decision.prominence.variant, size: .small))
                 .fixedSize()
                 .accessibilityLabel(decision.voiceOver)
             }

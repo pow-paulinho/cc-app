@@ -26,6 +26,10 @@ public final class StudioLink {
     private var shownList: BoardList.Address?
     /// The last hand-over to the reader, which the next waits for: they arrive in order.
     private var handing: Task<Void, Never>?
+    /// The lists of an owner's administration last read for the page on top (CC-41).
+    private var shownAdmin: AdminShown?
+    /// The last read of those lists, which the next waits for.
+    private var adminReading: Task<Void, Never>?
 
     /// A link through `reader`, told by `handOvers` when the core was handed the boards. An
     /// ask the core answers too_soon, its board's last read having started within 20
@@ -151,6 +155,43 @@ public final class StudioLink {
                 await previous?.value
                 await reader.rows(rows ?? BoardView.ListRows(), of: board.description)
             }
+        }
+        followAdmin(state)
+    }
+
+    // MARK: - An owner's administration (CC-41)
+
+    /// Reads the lists the page on top shows with the person's session, each time they, the
+    /// person or the generation change: the members' page's members, the machines' page's
+    /// machines and members. The core reads each once; nothing reads them while no such page
+    /// is on top.
+    private func followAdmin(_ state: StudioState) {
+        let shown = state.adminShown
+        guard shown != shownAdmin else { return }
+        shownAdmin = shown
+        guard let reader, let shown else { return }
+        let previous = adminReading
+        adminReading = Task { [weak self] in
+            await previous?.value
+            for list in shown.lists {
+                let answer: AdminRead.Answer
+                do {
+                    answer = try await reader.readAdmin(shown.board.description, list: list)
+                } catch {
+                    answer = AdminRead.Answer(
+                        board: shown.board.description, list: list, status: .failed,
+                        message: "\(CoreTrouble.describe(error)) Nothing was read.")
+                }
+                self?.model?.receivedAdmin(answer)
+            }
+        }
+    }
+
+    /// Waits until every read of the lists of an owner's administration is over.
+    public func adminReadsDone() async {
+        while let current = adminReading {
+            await current.value
+            if adminReading == current { return }
         }
     }
 
