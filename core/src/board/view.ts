@@ -11,11 +11,13 @@
 import { createHash } from "node:crypto";
 import {
   ACCESS_MODES,
+  PAGE_ROWS,
   PLAN_COUNTS,
   PLAN_STATES,
   POLICIES,
   PRIORITIES,
   RISKS,
+  SPEC_FIELDS,
   type STATE_COUNTS,
   VIEW_LEFT_OUT_IDS,
   VIEW_ROWS as ROWS,
@@ -40,6 +42,7 @@ type Mode = (typeof ACCESS_MODES)[number];
 type Risk = (typeof RISKS)[number];
 type Policy = (typeof POLICIES)[number];
 type PlanState = (typeof PLAN_STATES)[number];
+export type SpecField = (typeof SPEC_FIELDS)[number];
 
 /**
  * At most so many rows, and how many were left out. The lists notifications read (the tasks
@@ -110,6 +113,20 @@ export type TaskFacts = {
   updatedRaw: string;
   planId?: string;
   planItem?: string;
+  // What the board's lists filter by and count as stuck (CC-31): each taken from the task as
+  // it arrives, so the reader holds no more of a task than the lists can use.
+  /** The zones it declares, at most PAGE_ROWS.task_zones of them, and whether each is declared for writing. */
+  zones?: { id: string; write: boolean }[];
+  /**
+   * Who has it, as the console names a person on the board: the part of its owner's address
+   * before the @, else of whoever asked for it; `unassigned` when the board names neither
+   * (pow/commitcycle apps/dashboard/src/lib/use-board.ts, `person`).
+   */
+  owner?: string;
+  /** Its declared topics, at most PAGE_ROWS.topics of them. */
+  topics?: string[];
+  /** The spec's answers the gate would ask for, in the gate's order (pow/commitcycle apps/api/src/rules.ts, validateSpec). */
+  missing?: SpecField[];
 };
 export type RequestFacts = {
   id: string;
@@ -205,9 +222,38 @@ export function tasksFrom(body: unknown): TaskFacts[] | null {
       updatedRaw: typeof item.updated_at === "string" ? item.updated_at : "",
       planId: line(item.plan_id, TEXT.id) || undefined,
       planItem: line(item.plan_item, TEXT.id) || undefined,
+      ...listFacts(item),
     });
   }
   return tasks;
+}
+
+/** Text the gate counts as an answer: a string with more than spaces in it. */
+const answered = (value: unknown) => typeof value === "string" && value.trim() !== "";
+
+/**
+ * What the board's lists read of a task besides what a view does (CC-31): its zones, who has
+ * it, its topics, and the spec's answers the gate would ask for, as validateSpec asks them.
+ */
+function listFacts(item: Record<string, unknown>): Pick<TaskFacts, "zones" | "owner" | "topics" | "missing"> {
+  const declared = Array.isArray(item.affected_zones) ? item.affected_zones : null;
+  const zones = (declared ?? [])
+    .filter((zone): zone is Record<string, unknown> => isObject(zone) && typeof zone.id === "string")
+    .slice(0, PAGE_ROWS.task_zones)
+    .map((zone) => ({ id: line(zone.id, TEXT.id) ?? "", write: zone.mode === "write" }));
+  // The console's `person(t.owner ?? t.requested_by)`: an empty name reads as unassigned too.
+  const who = typeof item.owner === "string" ? item.owner : typeof item.requested_by === "string" ? item.requested_by : "";
+  const owner = line(who.split("@")[0], TEXT.person) || "unassigned";
+  const topics = (Array.isArray(item.topics) ? item.topics : [])
+    .map((topic) => line(topic, TEXT.id) ?? "")
+    .filter((topic) => topic !== "")
+    .slice(0, PAGE_ROWS.topics);
+  const missing: SpecField[] = [];
+  if (!answered(item.goal)) missing.push("goal");
+  if (!answered(item.non_goals)) missing.push("non_goals");
+  if (!Array.isArray(item.acceptance_criteria) || item.acceptance_criteria.length === 0) missing.push("acceptance_criteria");
+  if (!declared) missing.push("affected_zones");
+  return { zones, owner, topics, missing };
 }
 
 /**
