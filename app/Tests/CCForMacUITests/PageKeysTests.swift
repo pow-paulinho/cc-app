@@ -308,6 +308,8 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     stops.append(.back)
     if let console = page.console { stops.append(.action(.open(console.place))) }
     stops.append(nil)
+    // CC-35: a task's Copy prompt and Copy branch, after its chips.
+    stops += page.copies.map { StudioPress.action($0.action) }
     if let button = page.notice?.button { stops.append(.action(button.action)) }
     for section in page.sections {
         for block in section.blocks {
@@ -406,7 +408,8 @@ final class NavigatingStudio: StudioViewModel {
                 showPairing: { recorded.studio?.presses.append(.action(.showPairing)) },
                 setAppearance: { recorded.studio?.presses.append(.action(.setAppearance($0))) },
                 showNotifications: { recorded.studio?.presses.append(.action(.showNotifications)) },
-                showMore: { recorded.studio?.presses.append(.action(.showMore($0, $1))) }))
+                showMore: { recorded.studio?.presses.append(.action(.showMore($0, $1))) },
+                copy: { recorded.studio?.presses.append(.action(.copy($0))) }))
         box.model = model
         recorded.studio = self
     }

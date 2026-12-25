@@ -3,13 +3,14 @@
 // It answers the routes the core reads the way the real board does, as of
 // pow/commitcycle@21aeb12 (apps/api/src, cited by file and line below): JSON with the
 // cc-protocol header, 401 for a key it does not know, 404 "No such board." for the key
-// of another board, and the five reads of the board reader, from facts a test holds
+// of another board, and the six reads of the board reader, from facts a test holds
 // in the board's own shapes and changes between reads. It records every request it
 // gets, and lets a test queue the answer to the next request on a path: any status,
 // any body, HTML, a redirect, a missing header or a delay.
 //
 // And the reads of the app's pages (CC-21): a task, its dossier, its files and the newest
-// page of its events; every access request; a plan's computed view.
+// page of its events; every access request; a plan's computed view. And CC-35's: a task's
+// plan context, its dossier's meta and proof, the board's task facts and its related tasks.
 // And those of CC-33's: the audit trail, the recently changed files, one file's history, a
 // task's older events by cursor and the records its close wrote.
 //
@@ -202,6 +203,45 @@ export type StubPr = {
   head: string;
   head_sha: string;
   updated_at: string;
+  /** Whether GitHub confirmed it (store.ts:860): a client's row never is. */
+  verified?: boolean;
+};
+
+/** A task's record as the board keeps it: apps/api/src/store.ts:867, `TaskMeta`. */
+export type StubMeta = {
+  task_id: string;
+  base_sha: string | null;
+  record_state: string | null;
+  record_owner: string | null;
+  record_seen_at: string | null;
+  reconciled_at?: string | null;
+  /** In review with no pull request since this moment. */
+  stale_since?: string | null;
+  /** Why the closing gate refused a merge the board saw. */
+  attention?: string | null;
+};
+
+/** A verifier's proof: apps/api/src/store.ts:886, `TaskProof`. */
+export type StubProof = {
+  task_id: string;
+  verdict: "pass" | "fail" | "unclear";
+  verifier: string;
+  by: string;
+  at: string;
+  summary: string;
+  criteria: { n: number; verdict: "pass" | "fail" | "unclear"; note: string; evidence: string[]; text_hash?: string }[];
+  evidence: string[];
+};
+
+/** A task GET related finds: apps/api/src/search.ts, `Related`. */
+export type StubRelated = {
+  task_id: string;
+  title: string;
+  state: string;
+  score: number;
+  shared: string[];
+  why: string | null;
+  via: ("meaning" | "files" | "words")[];
 };
 
 /** A file a task touched: apps/api/src/store.ts:921, `TaskFile`. */
@@ -227,6 +267,14 @@ export type BoardFacts = {
   files: StubFile[];
   /** A plan's computed view as GET plans/<id> gives it (plans.ts:316-324, `viewOf`), by plan id. */
   planViews: Map<string, Record<string, unknown>>;
+  /** Each task's record, the dossier's meta and the task facts' (CC-35). */
+  metas: StubMeta[];
+  /** The verifier's last proof, by task id. */
+  proofs: Map<string, StubProof>;
+  /** GET tasks/<id>'s plan_context (plan-read.ts, `PlanContext`), by task id. */
+  planContexts: Map<string, Record<string, unknown>>;
+  /** What GET related finds, by the task it is asked for (its `task`): none, and search off, for any other. */
+  related: Map<string, StubRelated[]>;
   /** A plan's revisions as GET plans/<id> gives them beside its view (routes/plans.ts:322), by plan id. */
   planRevisions: Map<string, unknown[]>;
   /**
@@ -393,6 +441,10 @@ const emptyFacts = (): BoardFacts => ({
   prs: [],
   files: [],
   planViews: new Map(),
+  metas: [],
+  proofs: new Map(),
+  planContexts: new Map(),
+  related: new Map(),
   planRevisions: new Map(),
   members: 1,
   pairer: "owner@example.com",
@@ -549,11 +601,28 @@ export function startStubBoard(
       const ordered = [...facts.tasks].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
       return { body: { tasks: ordered } };
     }
-    // GET tasks/<id>: routes/tasks.ts:305-316, the task, or `bad('no such task', 404)`. No
-    // plan_context here: the core reads none of it.
+    // GET tasks/<id>: routes/tasks.ts:305-316, the task, or `bad('no such task', 404)`, and
+    // its plan_context, only for a task in a plan.
     if (first === "tasks" && second && rest.length === 2) {
       const task = facts.tasks.find((candidate) => candidate.id === second);
-      return task ? { body: { task } } : { status: 404, body: { error: "no such task" } };
+      const plan_context = task?.plan_id ? facts.planContexts.get(second) : undefined;
+      return task ? { body: { task, ...(plan_context ? { plan_context } : {}) } } : { status: 404, body: { error: "no such task" } };
+    }
+    // GET task-facts: routes/board-reads.ts:354-357, every pull request (ORDER BY task_id,
+    // number) and every record of the board.
+    if (first === "task-facts" && rest.length === 1) {
+      const prs = [...facts.prs].sort((a, b) => (a.task_id < b.task_id ? -1 : a.task_id > b.task_id ? 1 : a.number - b.number));
+      return { body: { prs, meta: facts.metas } };
+    }
+    // GET related: routes/board-reads.ts:172-187, `q` or `paths` required, `limit` from 1 to
+    // 10, 5 when left out; search off answers none.
+    if (first === "related" && rest.length === 1) {
+      const q = (query.get("q") ?? "").trim().slice(0, 2000);
+      const paths = (query.get("paths") ?? "").split(",").map((path) => path.trim()).filter(Boolean).slice(0, 10);
+      if (!q && !paths.length) return { status: 400, body: { error: '"q" (the request, in a sentence) or "paths" (comma-separated) is required' } };
+      const limit = Math.min(Math.max(Number(query.get("limit") ?? 5) || 5, 1), 10);
+      const found = facts.related.get(query.get("task") ?? "");
+      return { body: found ? { related: found.slice(0, limit), meaning: "on" } : { related: [], meaning: "off" } };
     }
     // GET events: routes/board-reads.ts:48-93. `since` is inclusive and compared as text,
     // as D1 compares the column (d1.ts:807-812); rows in `t` order, ties in the order they
@@ -607,8 +676,8 @@ export function startStubBoard(
           reply: latest("reply"),
           checks: facts.checks.filter((check) => check.task_id === second),
           prs: facts.prs.filter((pr) => pr.task_id === second),
-          meta: null,
-          proof: null,
+          meta: facts.metas.find((meta) => meta.task_id === second) ?? null,
+          proof: facts.proofs.get(second) ?? null,
         },
       };
     }
