@@ -82,8 +82,9 @@ if [ -e "$dir/pending.json" ]; then
   echo "a case was left prepared" >&2
   failures=$((failures + 1))
 fi
-if pgrep -f "sleep 86399" > /dev/null; then
-  echo "an attach left the sleep that held its input" >&2
+if pgrep -xf "sleep 86399" > /dev/null; then
+  echo "an attach left the sleep that held its input:" >&2
+  pgrep -axf "sleep 86399" >&2
   failures=$((failures + 1))
 fi
 if pgrep -f "$out" > /dev/null; then

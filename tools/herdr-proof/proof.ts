@@ -151,7 +151,8 @@ async function commandRun(args: string[]): Promise<void> {
   const samples = Number(option(args, "--samples") ?? 5);
   const session = option(args, "--session") ?? "cc-for-mac";
   const commit = git(["rev-parse", "--short", "HEAD"]) || "nogit";
-  const dirty = git(["status", "--porcelain"]) ? "-dirty" : "";
+  // A change to a tracked file; the untracked files of a task in progress do not count.
+  const dirty = git(["status", "--porcelain", "--untracked-files=no"]) ? "-dirty" : "";
   const out = resolve(option(args, "--out") ?? join(ROOT, "build", "herdr-proof"));
   const dir = join(out, `${commit}${dirty}-${utcStamp()}`);
   mkdirSync(join(dir, "logs"), { recursive: true });
