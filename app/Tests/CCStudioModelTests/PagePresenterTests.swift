@@ -157,7 +157,7 @@ import Testing
     @Test func everyPageIsDrawnInEveryStateAndEachStateSaysWhatItIs() async throws {
         for kind in PageFixtures.Kind.allCases {
             await Task.yield()
-            #expect(PageFixtures.named(kind).map(\.name) == PageFixtures.stateNames)
+            #expect(PageFixtures.named(kind).map(\.name) == PageFixtures.names(kind))
             let loading = try screen(kind, "loading")
             #expect(loading.loading?.isBusy == true && loading.sections.isEmpty && loading.lastRead == "Updating…", "\(kind)")
             let content = try screen(kind, "content")
@@ -350,7 +350,7 @@ import Testing
         #expect(zones.empty?.text == "pow/commitcycle: No such board. If the board was renamed, pair it again under its new name.")
     }
 
-    @Test func eachPendingRequestCarriesDecideInTheConsoleAndOpensItsTask() throws {
+    @Test func eachPendingRequestCarriesApproveAndDenyAndOpensItsTask() throws {
         let page = try screen(.requests, "content")
         #expect(page.sections.map(\.title) == ["Waiting on a decision", "Decided"])
         guard case .rows(let pending) = page.sections[0].blocks.first, case .rows(let decided) = page.sections[1].blocks.first else {
@@ -359,13 +359,46 @@ import Testing
         }
         #expect(pending.map(\.title) == ["CC-1431 asks to write in Database schema", "CC-1428 asks to write in Shared contracts"])
         #expect(pending[0].place == .task(StudioFixtures.commitcycle, "CC-1431"))
-        #expect(pending[0].console?.place == .console(.decide(StudioFixtures.commitcycle, .request("REQ-88"))))
-        #expect(pending[0].console?.voiceOver == "Decide in the console, to approve or deny. Opens dash.commitcycle.com in your browser")
+        // Where the app can decide, Approve and Deny each propose their one write, and the
+        // console's button is gone (CC-29).
+        #expect(pending.allSatisfy { $0.console == nil })
+        #expect(pending[0].decisions.map(\.text) == ["Approve", "Deny"])
+        #expect(pending[0].decisions.map(\.write) == [WriteFixtures.approve, WriteFixtures.deny])
+        #expect(
+            pending[0].decisions[0].voiceOver
+                == "Approve REQ-88. Opens a sheet to confirm it with Touch ID or your Mac's password first")
         #expect(pending[0].lines.contains("Reason: The drawer reads the zone's risk from a new column."))
-        #expect(decided.allSatisfy { $0.console == nil })
+        #expect(decided.allSatisfy { $0.console == nil && $0.decisions.isEmpty })
         #expect(decided.map(\.chip?.text) == ["Approved", "Denied"])
         #expect(decided[0].lines.last == "Approved by owner@example.com · 5\(StudioPresenter.noBreak)h ago")
         #expect(try screen(.requests, "empty").empty?.title == "No access requests")
+    }
+
+    /// On a board that refused a decision from this Mac, a team board, its words stand over
+    /// the pending requests, which carry Decide in the console again; and so they do while the
+    /// core is not running, which leaves nothing to send a decision.
+    @Test func whereTheAppCannotDecideEachPendingRequestCarriesDecideInTheConsole() throws {
+        let refused = try #require(StudioPresenter.screen(WriteFixtures.teamBoardRequests(), appearance: .system, context: Self.context).page)
+        let blocks = refused.sections[0].blocks
+        #expect(blocks.first == .text("pow/commitcycle refused a decision sent from this Mac, in its words: \(WriteFixtures.teamBoardRefusal)"))
+        guard case .rows(let pending) = blocks.last else {
+            Issue.record("no rows")
+            return
+        }
+        #expect(pending.allSatisfy { $0.decisions.isEmpty })
+        #expect(pending[0].console?.place == .console(.decide(StudioFixtures.commitcycle, .request("REQ-88"))))
+        #expect(pending[0].console?.voiceOver == "Decide in the console, to approve or deny. Opens dash.commitcycle.com in your browser")
+        // The decided ones say nothing of it.
+        #expect(refused.sections[1].blocks.allSatisfy { if case .text = $0 { false } else { true } })
+
+        var stopped = PageFixtures.state(.requests, "content")
+        stopped.coreChanged(.stopped)
+        let page = try #require(StudioPresenter.screen(stopped, appearance: .system, context: Self.context).page)
+        guard case .rows(let rows) = page.sections[0].blocks.first else {
+            Issue.record("no rows")
+            return
+        }
+        #expect(rows.allSatisfy { $0.decisions.isEmpty && $0.console != nil })
     }
 
     /// One part a zone since CC-34, with what is live on it and its owner: the rest is in
@@ -396,20 +429,21 @@ import Testing
         #expect(rows.map(\.chip?.text) == ["Active", "Draft", "Closed · Achieved", "Closed · Abandoned"])
         #expect(rows[0].lines == ["Phase 2 · The drawer", "2 of 9 items proved · 2 In Progress · 1 In Review"])
 
+        // The plan's page, every part of it, is PlanPageTests' (CC-30).
         let plan = try screen(.plan, "content")
-        #expect(plan.eyebrow == "P-1 · Plan" && plan.chips.map(\.text) == ["Active"])
-        #expect(plan.sections.map(\.title) == ["Details", "Goal", "Phase 1 · The reader", "Phase 2 · The Studio", "Tasks on no item"])
-        #expect(plan.sections[2].chip?.text == "Complete" && plan.sections[3].chip?.text == "Current")
-        guard case .rows(let items) = plan.sections[3].blocks.last else {
+        #expect(plan.eyebrow == "P-1 · Plan" && plan.chips.map(\.text) == ["Active", "Phases enforced"])
+        let phase = try #require(plan.sections.first { $0.title == "Phase 2 · The Studio" })
+        #expect(phase.chip?.text == "Current")
+        guard case .rows(let items) = phase.blocks.first(where: { if case .rows = $0 { true } else { false } }) else {
             Issue.record("no items")
             return
         }
-        #expect(items.map(\.eyebrow) == ["#10", "CC-14", "#11", "CC-15", "CC-9", "#12"])
+        #expect(items.map(\.eyebrow) == ["P-1#10", "CC-14", "P-1#11", "CC-15", "CC-9", "P-1#12"])
         #expect(items.map(\.isIndented) == [false, true, false, true, true, false])
         #expect(items.filter { $0.place != nil }.map(\.place) == ["CC-14", "CC-15", "CC-9"].map { .task(StudioFixtures.ccApp, $0) })
-        #expect(items[4].lines == ["Earlier task"])
+        #expect(items[4].lines == ["Bound to an earlier text"])
         let empty = try screen(.plan, "empty")
-        #expect(empty.sections.map(\.title) == ["Details", "Phases"])
+        #expect(empty.sections.map(\.title) == ["Details", "Phases", "Unplanned work", "Changes"])
     }
 
     @Test func theCoreStoppedOrStartingSaysSoAndKeepsWhatWasRead() throws {

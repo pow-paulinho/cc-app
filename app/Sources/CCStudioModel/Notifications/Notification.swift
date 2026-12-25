@@ -6,8 +6,12 @@ import Foundation
 // what to post to the user notification center, behind ``CCNotificationCenter``. A click
 // opens the notification's page inside the app, through ``StudioActions/open``: never the
 // console.
+//
+// CC-32 adds what happened on the board, from the board's own events in the feed the reader
+// already follows: a request decided, and a task closed, sent back, paused or canceled; and
+// a grant that expired, from the grant's own end, as the board writes no event for it.
 
-/// The three kinds of notification, each turned on or off per board.
+/// The kinds of notification, each turned on or off per board.
 public enum NotificationKind: String, CaseIterable, Codable, Sendable {
     /// A new pending access request.
     case requests
@@ -15,6 +19,18 @@ public enum NotificationKind: String, CaseIterable, Codable, Sendable {
     case handIns = "hand_ins"
     /// The grant of a task In Progress ends within 15 minutes.
     case grants
+    /// An access request was approved or denied (CC-32).
+    case decided
+    /// A task in review was closed (CC-32).
+    case closed
+    /// A task in review was sent back (CC-32).
+    case sentBack = "sent_back"
+    /// A task in progress was paused (CC-32).
+    case paused
+    /// A task was canceled (CC-32).
+    case canceled
+    /// The grant of a task In Progress expired (CC-32).
+    case expired
 }
 
 /// One notification, as the app posts it: its identifier, its words and the page a click
@@ -73,7 +89,7 @@ public enum NotificationPayload {
         case .room(let board): [boardKey: board.description, kindKey: "room"]
         case .task(let board, let id): [boardKey: board.description, kindKey: "task", idKey: id]
         case .requests(let board): [boardKey: board.description, kindKey: "requests"]
-        case .zones, .plans, .plan, .console: nil
+        case .zones, .plans, .plan, .console, .board: nil
         case .owners, .settings: nil
         }
     }

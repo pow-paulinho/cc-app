@@ -1,10 +1,12 @@
 import CCBoardView
 import Foundation
 
-/// Where a click in the app goes: a read-only page inside the app, or, for what writes, the
-/// console. Every row and button of the Studio, the menu and the pages opens one of these,
-/// through one action, ``StudioActions/open``: the Studio shows an in-app place, and only a
-/// ``ConsoleLink`` leaves the app, for the browser.
+/// Where a click in the app goes: a page inside the app, or, for what writes and the app does
+/// not decide, the console. Every row and button of the Studio, the menu and the pages that
+/// leads somewhere opens one of these, through one action, ``StudioActions/open``: the Studio
+/// shows an in-app place, and only a ``ConsoleLink`` leaves the app, for the browser. The one
+/// decision the app makes, Approve or Deny on a pending access request, is no place: it opens
+/// the confirmation sheet through ``StudioActions/decide`` (CC-29).
 public enum Place: Hashable, Sendable {
     /// A board's room in the Studio: its counts, its tasks In Progress and what waits.
     case room(BoardName)
@@ -20,6 +22,9 @@ public enum Place: Hashable, Sendable {
     case plan(BoardName, String)
     /// The console, for one of the few things that write.
     case console(ConsoleLink)
+    /// The board's lists (CC-31): every task by its state, with the console's filters. The
+    /// board's own page, which the core answers from what it holds: no page of its reads.
+    case board(BoardName)
     /// The people who own the board's zones, and what waits on each (CC-34).
     case owners(BoardName)
     /// The board's settings, read-only (CC-34).
@@ -29,7 +34,7 @@ public enum Place: Hashable, Sendable {
     public var board: BoardName? {
         switch self {
         case .room(let board), .task(let board, _), .requests(let board), .zones(let board), .plans(let board),
-            .plan(let board, _):
+            .plan(let board, _), .board(let board):
             board
         case .console(let link): link.board
         case .owners(let board), .settings(let board): board
@@ -43,10 +48,10 @@ public enum Place: Hashable, Sendable {
     }
 
     /// The page the core reads for the place: nil for a room, which the board's view draws,
-    /// and for the console.
+    /// for the Board page, which the board's lists draw, and for the console.
     public var page: PageAddress? {
         switch self {
-        case .room, .console: nil
+        case .room, .console, .board: nil
         case .task(let board, let id): PageAddress(board: board.description, place: .task(id))
         case .requests(let board): PageAddress(board: board.description, place: .requests)
         case .zones(let board): PageAddress(board: board.description, place: .zones)
@@ -75,7 +80,10 @@ public enum Place: Hashable, Sendable {
 /// The console's pages the app still opens, each for something that writes, until its
 /// server task lands on the board: deciding (CC-1486), pairing's Connect a machine
 /// (CC-1487), and New task. A closed list: the link test pins its kinds, so a fourth fails
-/// it. Only a console link makes a URL, through ``StudioLinks/url(_:)``.
+/// it. Only a console link makes a URL, through ``StudioLinks/url(_:)``. Deciding an access
+/// request goes to the console only where the app cannot decide it (CC-29): its core is not
+/// running, or the board refused a decision from this Mac, as a board with more than one
+/// member does.
 public enum ConsoleLink: Hashable, Sendable {
     /// What a decision is about: an access request, or a task in review.
     public enum Decision: Hashable, Sendable {

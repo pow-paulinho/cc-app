@@ -1,0 +1,205 @@
+import AppKit
+import CCDesign
+import CCFixtures
+import CCStudioModel
+import CCTokens
+import SwiftUI
+
+/// The confirmation sheet as the catalog and the app know it (CC-29): its size, and its states
+/// with fixture data. The sheet itself, over the Studio's window, is ``CCWriteSheet``.
+public enum CCWriteSheetPage {
+    /// The sheet's size, in points: it fits under the Studio's title bar at the Studio's
+    /// smallest, and its facts scroll past it.
+    public static let size = CGSize(width: 600, height: 600)
+
+    public static let screen = CCScreen(id: "write-sheet", title: "Confirm a decision", minimumSize: size, isResizable: false)
+
+    /// Every state of the sheet, with fixture data, for RenderScreens: an approval and a
+    /// denial waiting for the person, Touch ID cancelled, waiting for Touch ID, sending,
+    /// done, refused by a team board in its own words, and with no answer.
+    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true)
+
+    static let states: [CCCatalogState] = WriteFixtures.all.map { fixture in
+        CCCatalogState(fixture.name) { CCWriteSheetView(model: WriteFixtureModel(fixture)) }
+    }
+}
+
+/// Passes the confirmation's changes on to SwiftUI.
+@MainActor
+final class WriteSheetObserver: ObservableObject {
+    let model: any WriteConfirmationViewModel
+
+    init(_ model: any WriteConfirmationViewModel) {
+        self.model = model
+        model.onChange = { [weak self] in self?.objectWillChange.send() }
+    }
+}
+
+/// The confirmation sheet: what the decision is and where it goes, then where the
+/// confirmation is, over Cancel and the button that asks for Touch ID. The words are the
+/// model's; this lays them out and hands each press to it.
+public struct CCWriteSheetView: View {
+    @StateObject private var observer: WriteSheetObserver
+
+    public init(model: any WriteConfirmationViewModel) {
+        _observer = StateObject(wrappedValue: WriteSheetObserver(model))
+    }
+
+    public var body: some View {
+        let model = observer.model
+        CCWriteSheetContent(screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() })
+    }
+}
+
+/// A ``WriteSheet`` as the person sees it.
+struct CCWriteSheetContent: View {
+    let screen: WriteSheet
+    let confirm: @MainActor () -> Void
+    let cancel: @MainActor () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space4) {
+            VStack(alignment: .leading, spacing: CCSpace.space2) {
+                Text(screen.title)
+                    .ccTextStyle(.h3, color: CCColor.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Text(screen.lede)
+                    .ccTextStyle(.body, color: CCColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ScrollView {
+                WriteSheetFacts(facts: screen.facts)
+            }
+            .frame(maxHeight: .infinity)
+            .background(CCColor.bgElev1, in: RoundedRectangle(cornerRadius: CCRadius.radiusCard))
+            .overlay { RoundedRectangle(cornerRadius: CCRadius.radiusCard).strokeBorder(CCColor.border) }
+            if let status = screen.status {
+                WriteSheetStatusView(status: status)
+            }
+            buttons
+        }
+        .padding(CCSpace.space6)
+        .frame(width: CCWriteSheetPage.size.width, height: CCWriteSheetPage.size.height, alignment: .topLeading)
+        .background(CCColor.bgSolid)
+        .font(CCTextStyle.body.font)
+        .onChange(of: screen.voiceOver) { text in
+            if !text.isEmpty { CCPairingContent.post(text, asAlert: screen.status?.tone == .danger) }
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: CCSpace.space3) {
+            Spacer(minLength: 0)
+            if screen.isBusy {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+            }
+            // Escape presses Cancel, while Cancel does anything: not while the write is on its way.
+            Button {
+                cancel()
+            } label: {
+                Text(screen.cancel)
+            }
+            .buttonStyle(.cc(.outline))
+            .keyboardShortcut(.cancelAction)
+            .disabled(!screen.canCancel)
+            .fixedSize()
+            // Not the default button: Return does not ask for Touch ID, a press does.
+            if let title = screen.confirm {
+                Button {
+                    confirm()
+                } label: {
+                    HStack(spacing: CCSpace.space2) {
+                        CCIconView(.lock).frame(width: CCSpace.space4, height: CCSpace.space4)
+                        Text(title)
+                    }
+                }
+                .buttonStyle(.cc(.primary))
+                .disabled(screen.isBusy)
+                .fixedSize()
+            }
+        }
+    }
+}
+
+/// The sheet's facts: each label beside its value, the values wrapped whole.
+struct WriteSheetFacts: View {
+    let facts: [PageFact]
+
+    var body: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: CCSpace.space4, verticalSpacing: CCSpace.space2) {
+            ForEach(facts) { fact in
+                GridRow {
+                    Text(fact.label)
+                        .ccTextStyle(.small, color: CCColor.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                    Text(fact.value)
+                        .ccTextStyle(.body, color: CCColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .accessibilityLabel(fact.voiceOver)
+                }
+            }
+        }
+        .padding(.horizontal, CCSpace.space4)
+        .padding(.vertical, CCSpace.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Where the confirmation is: the design system's alert, toned, with its icon, its line and,
+/// under it, the board's words whole.
+struct WriteSheetStatusView: View {
+    let status: WriteSheetStatus
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
+        HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
+            CCIconView(icon)
+                .frame(width: CCSpace.space4, height: CCSpace.space4)
+                .foregroundStyle(color)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - CCSpace.space1 }
+            VStack(alignment: .leading, spacing: CCSpace.space1) {
+                Text(status.text).ccTextStyle(.body, color: color)
+                if let detail = status.detail {
+                    Text(detail)
+                        .ccTextStyle(.small, color: CCColor.textPrimary)
+                        .textSelection(.enabled)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(CCSpace.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(soft, in: shape)
+        .overlay { shape.strokeBorder(color) }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var icon: CCIcon {
+        switch status.tone {
+        case .success: .checkmarkCircle02
+        case .neutral, .busy: .lock
+        case .warning, .danger: .alertCircle
+        }
+    }
+
+    private var color: Color {
+        switch status.tone {
+        case .neutral, .busy: CCColor.info
+        case .success: CCColor.success
+        case .warning: CCColor.warning
+        case .danger: CCColor.danger
+        }
+    }
+
+    private var soft: Color {
+        switch status.tone {
+        case .neutral, .busy: CCColor.infoSoft
+        case .success: CCColor.successSoft
+        case .warning: CCColor.warningSoft
+        case .danger: CCColor.dangerSoft
+        }
+    }
+}

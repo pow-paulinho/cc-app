@@ -261,6 +261,22 @@ export class Pages {
     return { task: { ...facts.task, grant: grantView(this.reader.grantOf(page.board, facts.task.id)) } };
   }
 
+  /**
+   * A write the board did (board.write): its access requests' page, and the page of the task
+   * it concerns, read again now, as the next read of the board would have them.
+   */
+  wrote(board: string, task?: string): void {
+    let any = false;
+    for (const page of this.pages.values()) {
+      if (page.board !== board) continue;
+      if (page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
+        page.due = true;
+        any = true;
+      }
+    }
+    if (any) this.serve(board);
+  }
+
   /** What the reader holds of a board that the zone map and its owners' page show (CC-34). */
   private liveOf(board: string): Live {
     const held = this.reader.held(board);

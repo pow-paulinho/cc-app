@@ -3,11 +3,11 @@ import Testing
 @testable import CCCoreLink
 
 /// The zone map with what is live on it, the owners' page and the board's settings (CC-34):
-/// the answers of core/protocol/fixtures/pages/, which the core's own tests read too, and
+/// the answers of core/protocol/fixtures/page.view/, which the core's own tests read too, and
 /// the real core reading them from the stub board.
 @Suite struct OwnersPageTests {
     static func page(_ name: String) throws -> Data {
-        try ProtocolFiles.fixture("pages/\(name)")
+        try ProtocolFiles.fixture("page.view/\(name).result")
     }
 
     @Test(arguments: ["zones", "owners", "settings"])

@@ -2,8 +2,8 @@ import CCBoardView
 import Foundation
 
 // The zones' owners and the board's settings (CC-34), as the core would read them of
-// pow/commitcycle: the same facts as core/protocol/fixtures/pages/owners.json and
-// settings.json, and their long and empty states.
+// pow/commitcycle: the same facts as core/protocol/fixtures/page.view/owners.result.json and
+// settings.result.json, and their long and empty states.
 extension PageFixtures {
     // MARK: - Whether the owners are members
 
