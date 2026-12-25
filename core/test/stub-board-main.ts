@@ -118,10 +118,19 @@ facts.planViews.set("P-1", {
       heading: "Phase 2 · The window",
       complete: false,
       items: [{ key: "window", text: "The window", state: "in_review", tasks: [{ task_id: "CC-4", title: "The window", state: "In Review", current: true }] }],
+      // What the rest of a plan's page shows (CC-30).
+      exit: [{ text: "The owner opened it", hash: "h", checked_by: "owner@example.com", checked_at: at(-4e5) }],
+      not_yet: ["Deciding from the app"],
     },
   ],
   unplanned: [],
+  holds: [],
+  proposals: [],
 });
+facts.planRevisions.set("P-1", [
+  { rev: 1, author: "owner@example.com", at: at(-9e5), note: null, impact: [] },
+  { rev: 2, author: "owner@example.com", at: at(-6e5), note: "The window is its own item.", impact: [{ task_id: "CC-4", why: "changed", default: "rebind", chosen: "rebind", move_to: null }] },
+]);
 
 const write = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
 write({ base: stub.base, board: BOARD, key: KEY });
