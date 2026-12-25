@@ -356,6 +356,15 @@ struct StudioPageBlock: View {
                 .padding(.horizontal, CCSpace.space4)
                 .padding(.vertical, CCSpace.space2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        // CC-33
+        case .search(let search):
+            StudioPageSearch(search: search, actions: actions)
+        case .choices(let choices):
+            StudioChoices(choices: choices, isFirst: isFirst, actions: actions)
+        case .pager(let pager):
+            StudioPager(pager: pager, isFirst: isFirst, actions: actions)
+        case .button(let button):
+            StudioPageButton(button: button, isFirst: isFirst, actions: actions)
         }
     }
 }

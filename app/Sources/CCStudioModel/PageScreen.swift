@@ -149,6 +149,16 @@ public enum PageBlock: Equatable, Sendable {
     case empty(String)
     /// A quiet line after a list: '12 more not listed here'.
     case more(String)
+    // CC-33: the controls of the audit trail, the files' history and a task's whole history.
+    /// A search field, with its button when it has one: the audit trail's, the files'.
+    case search(PageSearch)
+    /// Choices side by side, each opening the list as it asks: the totals by kind, All
+    /// history or Notable only, Most notable or Most recent.
+    case choices([PageChoice])
+    /// Where a list's page is, and Previous and Next: '1–25 of 120 tasks'.
+    case pager(PagePager)
+    /// A button that reads more of the page: Show earlier events, Show the audit record.
+    case button(PageButton)
 }
 
 /// One label and its value.

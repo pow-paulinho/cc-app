@@ -11,6 +11,10 @@ public enum PageFixtures {
     /// The kinds of page, as the catalog names them.
     public enum Kind: String, CaseIterable, Sendable {
         case task, requests, zones, plans, plan
+        // CC-33: the audit trail, the recent files, a folder's history, and a Done task's
+        // whole history with its audit record.
+        case audit, files, file
+        case taskHistory = "task-history"
     }
 
     /// The states every page is drawn in, in order.
@@ -29,8 +33,8 @@ public enum PageFixtures {
     public static func names(_ kind: Kind) -> [String] {
         switch kind {
         case .plan: stateNames + planStateNames
-        case .task: stateNames + taskStateNames
-        default: stateNames
+        case .task: stateNames + taskStateNames + historyStateNames(kind)
+        default: stateNames + historyStateNames(kind)
         }
     }
 
@@ -55,11 +59,13 @@ public enum PageFixtures {
         case .zones: .zones(lists)
         case .plans: .plans(lists)
         case .plan: .plan(board, notFound ? "P-404" : "P-1")
+        case .audit, .files, .file, .taskHistory: historyPlace(kind, notFound: notFound)
         }
     }
 
     /// A page of a kind in a named state.
     public static func state(_ kind: Kind, _ name: String) -> StudioState {
+        if let state = historyState(kind, name) { return state }
         let place = place(kind, notFound: name == "not-found")
         var state = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: place.board ?? board)
         state.open(place)
@@ -79,7 +85,7 @@ public enum PageFixtures {
             state.receive(snapshot(address, kind: kind, facts: .closed))
         case "not-found":
             // The core says when the read that found nothing ended.
-            let message = kind == .task || kind == .plan ? nil : "\(lists): No such board."
+            let message = kind == .task || kind == .plan || kind == .taskHistory ? nil : "\(lists): No such board."
             state.receive(
                 PageView.Snapshot(
                     page: "page-1", board: address.board, place: address.place, state: .notFound, message: message, lastOkAt: iso(-9)))
@@ -133,6 +139,9 @@ public enum PageFixtures {
         case .zones: kind = .zones
         case .plans: kind = .plans
         case .plan: kind = .plan
+        case .audit: kind = .audit
+        case .files: kind = .files
+        case .file: kind = .file
         }
         return snapshot(address, kind: kind, facts: .content)
     }
@@ -151,6 +160,8 @@ public enum PageFixtures {
             page.plans = facts == .content ? plans() : facts == .long ? longPlans() : .init(rows: [])
         case .plan:
             page.plan = plan(facts)
+        case .audit, .files, .file, .taskHistory:
+            history(&page, kind: kind, facts: facts)
         }
         return page
     }

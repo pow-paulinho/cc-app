@@ -170,12 +170,19 @@ import Testing
                     #expect(url?.host == links.host && url?.path == page.path && url?.fragment == page.fragment, "\(source): \(link)")
                     #expect(url?.queryItems?.first { $0.name == "board" }?.value == link.board?.description, "\(source): \(link)")
                 }
+            // CC-33: the audit trail, the recent files and a file's history.
+            case .audit: kinds.insert("audit")
+            case .files: kinds.insert("files")
+            case .file(_, let path):
+                kinds.insert("file")
+                #expect(!path.isEmpty, "\(source): a file with no path")
             }
             #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
         for kind in [
             "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console newTask", "console connectMachine",
+            "audit", "files", "file",
         ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
@@ -268,7 +275,7 @@ import Testing
                 kinds.insert("task")
                 #expect(!id.isEmpty, "\(source): a task with no id")
             case .requests: kinds.insert("requests")
-            case .zones, .plans, .plan, .board, .console:
+            case .zones, .plans, .plan, .board, .console, .audit, .files, .file:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             }
             #expect(place.isInApp && place.console == nil, "\(source): \(place)")

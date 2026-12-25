@@ -330,7 +330,8 @@ import Testing
         let files = try #require(page.sections.first { $0.id == "files" })
         #expect(files.count == "140" && files.blocks.last == .more("40 more files not listed here"))
         let history = try #require(page.sections.last)
-        #expect(history.blocks.last == .more("The newest 25 events: the board holds older ones."))
+        // The board holds older events: Show earlier events reads the next page (CC-33).
+        #expect(history.blocks.last == .button(PageButton(label: "Show earlier events", action: .showMore(.task(StudioFixtures.ccApp, "CC-14"), .history))))
     }
 
     @Test func anEmptyTaskSaysWhatItHasNotAndHasNoConsoleButton() throws {

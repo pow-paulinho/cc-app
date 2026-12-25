@@ -17,9 +17,18 @@ public enum PageView: Sendable {
         case requests
         case zones
         case plans
+        /// The audit trail, as its query asks for it (CC-33).
+        case audit(AuditQuery)
+        /// The files changed most recently, from a page's cursor (CC-33).
+        case files(cursor: String?)
+        /// One file's or folder's history (CC-33).
+        case file(String)
 
         enum CodingKeys: String, CodingKey {
             case kind, id
+            // CC-33: the audit trail's query, a page's cursor and a file's path.
+            case q, notable, sort, cursor, path
+            case eventKind = "event_kind"
         }
 
         public init(from decoder: any Decoder) throws {
@@ -30,6 +39,16 @@ public enum PageView: Sendable {
             case "requests": self = .requests
             case "zones": self = .zones
             case "plans": self = .plans
+            case "audit":
+                self = .audit(
+                    AuditQuery(
+                        q: try container.decodeIfPresent(String.self, forKey: .q),
+                        eventKind: try container.decodeIfPresent(AuditKind.self, forKey: .eventKind),
+                        notable: try container.decodeIfPresent(Bool.self, forKey: .notable),
+                        sort: try container.decodeIfPresent(AuditSort.self, forKey: .sort),
+                        cursor: try container.decodeIfPresent(String.self, forKey: .cursor)))
+            case "files": self = .files(cursor: try container.decodeIfPresent(String.self, forKey: .cursor))
+            case "file": self = .file(try container.decode(String.self, forKey: .path))
             case let kind:
                 throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "a page of \(kind)")
             }
@@ -47,6 +66,19 @@ public enum PageView: Sendable {
             case .requests: try container.encode("requests", forKey: .kind)
             case .zones: try container.encode("zones", forKey: .kind)
             case .plans: try container.encode("plans", forKey: .kind)
+            case .audit(let query):
+                try container.encode("audit", forKey: .kind)
+                try container.encodeIfPresent(query.q, forKey: .q)
+                try container.encodeIfPresent(query.eventKind, forKey: .eventKind)
+                try container.encodeIfPresent(query.notable, forKey: .notable)
+                try container.encodeIfPresent(query.sort, forKey: .sort)
+                try container.encodeIfPresent(query.cursor, forKey: .cursor)
+            case .files(let cursor):
+                try container.encode("files", forKey: .kind)
+                try container.encodeIfPresent(cursor, forKey: .cursor)
+            case .file(let path):
+                try container.encode("file", forKey: .kind)
+                try container.encode(path, forKey: .path)
             }
         }
     }
@@ -88,11 +120,18 @@ public enum PageView: Sendable {
         public var zones: Rows<Zone>?
         public var plans: Rows<PlanRow>?
         public var plan: Plan?
+        /// The audit trail (CC-33).
+        public var audit: AuditPage?
+        /// The files changed most recently (CC-33).
+        public var recentFiles: RecentFiles?
+        /// One file's or folder's history (CC-33).
+        public var file: FileHistory?
 
         public init(
             page: String, board: String, place: Place, state: State, updating: Bool = false, message: String? = nil,
             lastOkAt: String? = nil, task: TaskPage? = nil, requests: Rows<Request>? = nil, zones: Rows<Zone>? = nil,
-            plans: Rows<PlanRow>? = nil, plan: Plan? = nil
+            plans: Rows<PlanRow>? = nil, plan: Plan? = nil, audit: AuditPage? = nil, recentFiles: RecentFiles? = nil,
+            file: FileHistory? = nil
         ) {
             self.page = page
             self.board = board
@@ -106,11 +145,17 @@ public enum PageView: Sendable {
             self.zones = zones
             self.plans = plans
             self.plan = plan
+            self.audit = audit
+            self.recentFiles = recentFiles
+            self.file = file
         }
 
         enum CodingKeys: String, CodingKey {
             case page, board, place, state, updating, message, task, requests, zones, plans, plan
             case lastOkAt = "last_ok_at"
+            // CC-33
+            case audit, file
+            case recentFiles = "recent_files"
         }
     }
 
@@ -153,6 +198,12 @@ public enum PageView: Sendable {
         public var signals: [BoardView.Signal]
         public var grantDetails: GrantDetails?
         public var related: Related
+        /// A Done task's audit records, newest first, once read (CC-33).
+        public var audits: Rows<AuditRecord>?
+        /// Those records are being read (CC-33).
+        public var auditsReading: Bool?
+        /// The page was cut to fit the core's line: its oldest history, then its oldest records (CC-33).
+        public var cut: Bool?
 
         public init(
             id: String, title: String, state: String, priority: BoardView.Priority, topics: Rows<String> = .init(rows: []),
@@ -164,7 +215,8 @@ public enum PageView: Sendable {
             mode: TaskMode = .standard, timeBox: String? = nil, expectedFiles: Rows<String> = .init(rows: []),
             triageDraft: Bool = false, suggestion: Suggestion? = nil, plan: TaskPlan? = nil, proof: Proof? = nil,
             attention: String? = nil, signals: [BoardView.Signal] = [], grantDetails: GrantDetails? = nil,
-            related: Related = .unread
+            related: Related = .unread,
+            audits: Rows<AuditRecord>? = nil, auditsReading: Bool? = nil, cut: Bool? = nil
         ) {
             self.id = id
             self.title = title
@@ -199,6 +251,9 @@ public enum PageView: Sendable {
             self.signals = signals
             self.grantDetails = grantDetails
             self.related = related
+            self.audits = audits
+            self.auditsReading = auditsReading
+            self.cut = cut
         }
 
         enum CodingKeys: String, CodingKey {
@@ -208,6 +263,9 @@ public enum PageView: Sendable {
             case expectedFiles = "expected_files"
             case triageDraft = "triage_draft"
             case grantDetails = "grant_details"
+            // CC-33
+            case audits, cut
+            case auditsReading = "audits_reading"
             case nonGoals = "non_goals"
             case qualityGate = "quality_gate"
             case requestedBy = "requested_by"
@@ -332,14 +390,21 @@ public enum PageView: Sendable {
         }
     }
 
-    /// A task's newest events, newest first, and whether there are more.
+    /// A task's events, newest first: its newest page, and the older pages the app asked
+    /// for (CC-33), and whether there are more.
     public struct History: Codable, Sendable, Equatable {
         public var rows: [HistoryLine]
         public var more: Bool
+        /// The page holds as much history as it can: no older page is read (CC-33).
+        public var full: Bool?
+        /// An older page is being read (CC-33).
+        public var reading: Bool?
 
-        public init(rows: [HistoryLine], more: Bool) {
+        public init(rows: [HistoryLine], more: Bool, full: Bool? = nil, reading: Bool? = nil) {
             self.rows = rows
             self.more = more
+            self.full = full
+            self.reading = reading
         }
     }
 
@@ -1016,6 +1081,10 @@ public struct PageAddress: Hashable, Sendable, CustomStringConvertible {
         case .requests: "\(board) requests"
         case .zones: "\(board) zones"
         case .plans: "\(board) plans"
+        // CC-33: what the page is of, never what it asks for.
+        case .audit: "\(board) audit trail"
+        case .files: "\(board) recent files"
+        case .file: "\(board) a file's history"
         }
     }
 }

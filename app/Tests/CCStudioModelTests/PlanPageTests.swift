@@ -48,9 +48,11 @@ import Testing
     @Test func aPlansPageIsDrawnInEveryStateAndADraftAndAClosedPlanToo() {
         #expect(PageFixtures.names(.plan) == PageFixtures.stateNames + ["draft", "closed"])
         #expect(PageFixtures.named(.plan).map(\.name) == PageFixtures.names(.plan))
-        // A task's page has its own states besides (CC-35); every other kind has only the common ones.
-        for kind in PageFixtures.Kind.allCases where kind != .plan && kind != .task {
-            #expect(PageFixtures.names(kind) == PageFixtures.stateNames, "\(kind)")
+        // The pages of CC-33 have their own states after the eight, which HistoryPagesTests
+        // checks, and a task's page its own (CC-35).
+        for kind in PageFixtures.Kind.allCases where kind != .plan {
+            let own = kind == .task ? PageFixtures.taskStateNames : []
+            #expect(PageFixtures.names(kind) == PageFixtures.stateNames + own + PageFixtures.historyStateNames(kind), "\(kind)")
         }
         #expect(PageFixtures.names(.task) == PageFixtures.stateNames + PageFixtures.taskStateNames)
     }
