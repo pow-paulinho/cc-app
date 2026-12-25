@@ -137,7 +137,9 @@ test(
         void proc.stdin.flush();
       });
     /** Asks for the view every 100 ms until `done` holds, for at most `ms`. */
-    const until = async (done: (view: any) => boolean, ms = 10_000) => {
+    // 20 s a step: alone the whole run takes about 20 s, and on a machine busy with builds a
+    // step can take more than 10 (CC-35's related read adds a GET to each task page).
+    const until = async (done: (view: any) => boolean, ms = 20_000) => {
       const deadline = performance.now() + ms;
       for (;;) {
         const answer = await call("board.view", { board: BOARD });
@@ -189,7 +191,7 @@ test(
       expect(answer.result.page).toMatch(/^page-\d+$/);
       pages[place.kind] = answer.result.page;
     }
-    const page = async (kind: string, ms = 10_000) => {
+    const page = async (kind: string, ms = 20_000) => {
       const deadline = performance.now() + ms;
       for (;;) {
         const answer = await call("page.view", { page: pages[kind] });
@@ -231,5 +233,5 @@ test(
     expect(log).not.toContain(KEY);
     for (const request of stub.requests) expect(request.method).toBe("GET");
   },
-  60_000,
+  120_000,
 );
