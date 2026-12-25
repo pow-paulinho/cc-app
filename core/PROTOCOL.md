@@ -336,6 +336,25 @@ board's feed is.
 - **With a window open**, the reads above under "The board reader" go on unchanged,
   and the feed is not read. When the window closes, following goes on from the window's
   last full read.
+- **What happened (CC-32).** Of the board's own events a refresh keeps, the core also
+  keeps what they say happened that the app's notifications announce, for the view's
+  `events` list, and nothing more of them: the time the board wrote, the task, the kind,
+  and for a decision the zone's name and the mode. It reads the event's type and the head
+  of its reason, before the first ` — `, as the board writes it
+  (`apps/api/src/escalation.ts`, `apps/api/src/gate.ts`): `access_approved` and
+  `access_denied` are `approved` and `denied`, with the zone and mode when the head is
+  `<mode> on <zone name>`; a `close` whose head is `In Review → Done` is `closed` (a
+  close's warning and override rows are not); a `gate_passed` whose head is `In Review →
+  In Progress` is `sent_back`; a `transition` whose head is `In Progress → Todo` is
+  `paused`, by a person or by the board's janitor; every `canceled` is `canceled`. A row
+  whose `t` is not in the board's own form, or whose task id is shaped like a key, says
+  nothing. The board names no request in its decisions, and writes no event when a grant
+  ends: the app tells a grant that expired from the grant's own `expires`. Only a refresh
+  from the feed keeps events, with its rows: a full read, and a window's reads, keep
+  none, and a refresh that keeps nothing keeps none of these either. A core that starts
+  afresh reads again what its first trail reaches, the 15 minutes before its first full
+  read: it holds no record of what it read before, and the app's own record tells what it
+  announced.
 
 ## A board's view
 
@@ -349,7 +368,7 @@ view's JSON, as the core writes it: it changes when the view changes, and only t
 across restarts of the core too.
 
 The view is `{board, status, message?, until?, last_ok_at?, counts?, in_progress?,
-in_review?, todo?, requests?, zones?, plans?}`. `board` is `tenant/repo`, and no other
+in_review?, todo?, requests?, zones?, plans?, events?}`. `board` is `tenant/repo`, and no other
 name. `status` is one of a board's statuses above, or `updating` while a full read is
 under way, when `message` and `until` are left out. `last_ok_at` is when the last full
 read that worked ended, or the last refresh from the events feed that read the board to
@@ -371,6 +390,14 @@ past those, a list says only how many it left out.
 | Access requests, `requests` | 20 | Each pending access request: `id`, `task_id`, `task_title?`, `task_non_goals?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `created_at?` | Newest first. |
 | Zones, `zones` | 30 | `id`, `name`, `risk`, `owner`, `default_policy`, `path_count` | By id. |
 | Plans, `plans` | 20 | `id`, `title`, `state`, `counts` (the board's eleven), `current_phase?` | Active, draft, closed; then by id. |
+| What happened, `events` | 15 | `t`, `kind` (`approved`, `denied`, `closed`, `sent_back`, `paused`, `canceled`), `task_id`, `task_title?`, `zone_name?`, `mode?` | Newest first, by the time the board wrote; then by task. |
+
+What happened (CC-32) appears once a refresh from the events feed has kept what it read
+(above), so only while the core follows; a window's reads leave it as it was. It holds
+what the refreshes of this run of the core kept, newest first: `left_out` counts the older
+events it holds no more, so the app tells how many it missed. `task_title` is the task's
+title as the core last read it, whatever its state, and is left out when it holds none. A row says what
+happened and nothing of why or of who: no reason, no actor.
 
 A grant is `{"state": "unread"}` until it has been read, `{"state": "none"}` when the
 task holds none, or `{"state": "granted", "expires"?, "zones"}`, whose `zones` list
@@ -391,8 +418,8 @@ the board's is not a time. A priority, risk or policy the core does not know rea
 
 So no character takes more than 3 bytes of JSON, and the largest `board.view` answer,
 every list full, its 300 left-out ids among them, and every text at its length in
-three-byte characters, is 247,630 bytes: under 256 KiB, a quarter of the app's 1 MiB line.
-Asked for 150 rows, it is 505,630 bytes: under 512 KiB, half the line. Tests build both.
+three-byte characters, is 259,243 bytes: under 256 KiB, a quarter of the app's 1 MiB line.
+Asked for 150 rows, it is 517,243 bytes: under 512 KiB, half the line. Tests build both.
 
 `board.refresh` answers `{board, outcome}`:
 
