@@ -41,7 +41,7 @@ A Developer ID signature, a notarization ticket and a staple are what take both 
 4. **A second Mac, or a second macOS user on this Mac, that never built the app**: no
    build of CC for Mac, no copy of it, never ran it. It needs no Xcode.
 
-And on the signing Mac: Apple silicon, Xcode 26 or 27 (27.3 here), bun 1.4.4, and the
+And on the signing Mac: Apple silicon, Xcode 26 or 27, bun 1.4.4, and the
 network, for Apple's timestamp and notary services. Run the script from Terminal in the
 logged-in session, not over SSH: the first time codesign uses the key, macOS asks
 whether it may; choose Always Allow and type the login password. Over SSH it cannot
@@ -439,8 +439,8 @@ risk written down; or failed, at a named step, with the fallback to measure next
   stand-in that disagrees with Apple's tools is possible; the owner's run is the
   measurement.
 - The JIT column is a guess from the time, not a reading of the JIT.
-- One Mac, one macOS (27), one Xcode (27.3), one bun (1.4.4). A newer bun can change
-  what the core needs.
+- One signing Mac, with the macOS and Xcode its report records, and one bun (1.4.4).
+  A newer bun can change what the core needs.
 - No release pipeline, DMG or Sparkle (Phase 6), and no CI: the zip is for this check.
   `tools/mac-check.sh` does not run the signing: a step there needs a step in CI's job
   (`tools/mac-check/drift.test.ts`), and CC-3 changes no CI.
