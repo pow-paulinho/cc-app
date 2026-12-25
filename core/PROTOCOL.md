@@ -124,7 +124,11 @@ The message is plain English, fit to show a person.
 | `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them. `revision`, when given, is the one the app holds. |
 | `board.list.result` | core → app | no | The lists' `revision` and the `list`, every column's rows and counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
 | `board.write.request` | app → core | no | Send a board one write a person confirmed in the app: the `board`, an `action` from the closed list and its typed `fields`, never a method or a path (see "Writes"). |
-| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one; `refused`, with the board's `http` status and its own `message`, whole; or `failed`, with the `message` and whether it was `sent`. |
+| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one, and a `note`, what the board said beside it (CC-41); `refused`, with the board's `http` status and its own `message`, whole; or `failed`, with the `message` and whether it was `sent`. |
+| `board.mint.request` | app → core | no | Make a credential for a board, with a person's session, once a person confirmed it: an invite ticket, `pair.invite`, or a connector, `pair.connector`, with its `label` (see "An owner's administration"). |
+| `board.mint.result` | core → app | **yes** | How it ended: `done`, with the `ticket` and when it `expires_at`, or the connector's `url`, which carries a machine key; `refused` or `failed`, as `board.write` answers. |
+| `admin.read.request` | app → core | no | Read one of a board's `list`s with a person's session: its organization's `members`, or the `machines` paired with it. |
+| `admin.read.result` | core → app | no | `read`, with the `members` and the `seats`, or the `machines`; `signed_out`, with the `message`, when no person is signed in; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -515,8 +519,8 @@ console: a part the board refuses, has no route for, or answers in another shape
 a whole cannot be read now (no answer, a 5xx after the retries, a 401, a 404 "No such
 board.", a 426, a 429, something in front of the board) decides the page's state as for
 any read. Every one of these routes takes the Mac's machine key: the settings are an
-owner's to change, in the console, and anyone the board admits reads them
-(routes/board-config.ts).
+owner's to change, and anyone the board admits reads them (routes/board-config.ts). An
+owner changes them in the app with a person's session (CC-41, "An owner's administration").
 
 **When.** A page is read once when it opens, and then when the reader's own reads show its
 thing changed: a task whose `updated_at` moved, the pending requests, the zones, the plans
@@ -842,9 +846,9 @@ the filters at their longest and every text at its length in three-byte characte
 ## Pairing
 
 The person names a board in the app; the core asks the board for a code; the person
-types it into the console (Settings › Connect a machine › From an editor) and presses
-Connect, choosing the board there; the core collects the machine key and hands it to
-the app, which keeps it in its Keychain and hands it back in `boards.set`. Four methods
+confirms it, in the app with `pair.approve` once signed in (CC-41, "An owner's
+administration"), or in the console (Settings › Connect a machine › From an editor),
+choosing the board there; the core collects the machine key and hands it to the app, which keeps it in its Keychain and hands it back in `boards.set`. Four methods
 and three requests to the board, the only ones that are not reads (pow/commitcycle
 `apps/api/src/routes/identity.ts:204-248`, `apps/api/src/pairing.ts`):
 
@@ -960,3 +964,65 @@ or a body: the core maps each action to its one request from one table
   to the next read, as `failed` with `sent: true` does.
 - **The log** says which board, which action, how it ended and how long it took: never
   the key, the fields or the board's words.
+
+## An owner's administration
+
+What an owner changes in the console's Settings, Members and Connect a machine, the app
+changes too (CC-41), each change confirmed by the person behind Touch ID or the Mac's
+password, one at a time, as every write is. Each goes with a **person's session**, never the
+Mac's key: the board takes the key for none of them. The settings routes answer a machine
+with "… is a person’s decision — sign in to change it." (pow/commitcycle
+`apps/api/src/routes/board-config.ts:353-470`), and the identity routes under `/v1` with
+"Sign in first." (`routes/identity.ts:250`). The core holds a person's session in memory once
+the person signed in in the app (CC-37); until then every one of these answers that it was
+not sent, and why: `failed`, `sent: false`, "Sign in to change pow/cc-app's settings: this
+Mac's key cannot, so nothing was sent." Whether the person may is the board's to decide: the
+settings, the members and another person's machine are an owner's (`ownersOnly`,
+`routes/identity.ts:31-32`), and its refusal is answered word for word: "The repository mode
+is an owner’s decision — ask an owner of this organization."
+
+They are rows of the same table, `WRITES`, after `access.decide`, in their own module
+(`core/src/board/admin-writes.ts`), and a test pins them whole. `board.write` sends the
+first ten; **`board.mint`** `{board, action, fields}` the last two, whose answer is secret: it
+carries what they made.
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| Choose the repository's mode, `settings.mode` | `mode`, `memory` or `governance` | `PUT /v1/<tenant>/<repo>/mode` with `{"mode": …}` | Stores what the hook enforces (board-config.ts:353-359). |
+| Choose the failure policy, `settings.failure_policy` | `policy`: `open`, `closed`, `reads` or `journal` | `PUT …/failure-policy` with `{"policy": …}` | Stores what the hook does when it cannot reach its core (board-config.ts:416-426). |
+| Change the PR policy, `settings.pr_policy` | Any of `pr_open`, true or false; `github_repo`, `owner/name`; `credential`, the name of a `CC_*` binding, never a secret | `PUT …/pr-policy` with only the fields given | Stores each, and refuses a GitHub repository another board holds, or one that does not name this board, in its own words (board-config.ts:467-588). |
+| Change where a verifier looks, `settings.proof` | Any of `notes` (1,000); `ci_required` (10, 100 each); `add_url` `{label, url}`, https; `remove_url`, a label | `GET …/proof-config` with the key, then `PUT …/proof-config` with the whole, the change made | Replaces the proof settings whole (board-config.ts:389-401): the core reads them first and keeps every address the change does not name, which the app never holds. |
+| Change a zone of the board's copy of the zone map, `zones.edit` | `zone`, its id; any of `risk`, `default_policy`, `owner`, an email; `add_paths` and `remove_paths`, 12 globs each | `GET …/zones` with the key, then `PUT …/zones` with the whole map, the one zone changed | Replaces the map whole (board-config.ts:293-330), and answers `{count}`. A member's change that loosens it is refused. With the zone gone from the map, or nothing to change, nothing is sent. The repository's `.zones/zones.yml` is the map's source: the next `cycle sync` writes it again. |
+| Add a member, `member.add` | `email`; `role`, `owner` or `member` | `POST /v1/members/<tenant>` with `{"email", "role"}` | Adds them (identity.ts:474-511). Somebody already in is `done`, with the `note` that nothing changed. |
+| Change a member's role, `member.role` | `member`, their user id; `role` | `PUT /v1/members/<tenant>/<member>` with `{"role"}` | Changes it, but never the last owner's (identity.ts:513-536). |
+| Remove a member, `member.remove` | `member` | `DELETE /v1/members/<tenant>/<member>` | Removes them, and revokes every machine they paired: the `note` says how many (identity.ts:538-561). |
+| Revoke a machine, `machine.revoke` | `machine`, its id in the list: 12 hex digits | `DELETE /v1/machines/<tenant>/<repo>/<machine>` | Revokes its key: one a person paired is theirs or an owner's to revoke (identity.ts:440-457). |
+| Confirm a pairing code, `pair.approve` | `code`, `XXXX-XXXX`; `base`, the board's service, while this Mac pairs with a board the core holds no key for | `POST /v1/pair/<code>/approve` with `{"tenant", "repo"}` | Confirms the code into the board, as Connect does in the console (identity.ts:420-427, pairing.ts:109-135): the machine waiting on it collects its key. |
+| Make an invite ticket, `pair.invite` | `label` (80) | `POST /v1/pair/invite` with `{"tenant", "repo", "label"}` | A pairing approved as it is made: `cycle connect <ticket>` collects its key, once, within 10 minutes (identity.ts:382-397). |
+| Make a connector, `pair.connector` | `label` (80) | `POST /v1/pair/connector` with `{"tenant", "repo", "label"}` | A machine of the board's, as one URL that carries its key: it is listed with the machines, and revoked there (identity.ts:399-417). |
+
+- **Sent as every write is**: once, on a connection that is not kept, with no redirect
+  followed, within 10 seconds, against the board's budget, and one write at a time. The two
+  rows that read first read with the key, as the zone map's page does, and that read counts
+  against the budget as every read does. The URL is checked twice: under the board, or one
+  of these identity routes naming the board's own tenant and repository, and never `/v1/mcp`.
+- **The answer** is `done` on a 2xx with `ok: true` (`{count}` for the zone map), `refused`
+  with the board's words on a 4xx, `failed` otherwise, as for `board.write`. A done change
+  to the settings reads the board's Settings page again, and one to the zone map its page.
+- **What `board.mint` made goes back in its answer, and nowhere else**: not in a log line,
+  not in the core's memory once answered. The ticket is a poll token, and the connector's
+  URL carries a machine key: each opens the board. The app shows it once, with Copy, and
+  forgets it when the sheet closes.
+
+**`admin.read`** `{board, list}` reads one list with the person's session, once each time the
+app asks, never retried, within 10 seconds and against the board's budget: the key is never
+sent there, since the board answers it "Sign in first." and that 401 would say nothing of the
+key.
+
+- `members`: `GET /v1/members/<tenant>` (identity.ts:459-472). `{rows, left_out}` of
+  `{user_id, email, role, joined?}`, 200 at most, and `seats`, the board's count.
+- `machines`: `GET /v1/machines/<tenant>/<repo>` (identity.ts:429-438). `{rows, left_out}` of
+  `{id, label, paired_by?, paired_at?, last_seen_at?}`, 200 at most: `id` is the first 12
+  hex digits of the key's hash, as the board gives it, never the key; `paired_by` the user id
+  of the member who paired it, which the app names from the members list. A revoked machine
+  reads nothing, and is left out, as the console leaves it out.

@@ -436,13 +436,21 @@ export class Pages {
 
   /**
    * A write the board did (board.write): its access requests' page, and the page of the task
-   * it concerns, read again now, as the next read of the board would have them.
+   * it concerns, read again now, as the next read of the board would have them. A change to
+   * the board's settings rereads its Settings page, and one to its zone map that page (CC-41).
    */
-  wrote(board: string, task?: string): void {
+  wrote(board: string, task?: string, action?: string): void {
     let any = false;
+    const settings = action?.startsWith("settings.") === true;
+    const zones = action === "zones.edit";
     for (const page of this.pages.values()) {
       if (page.board !== board) continue;
-      if (page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
+      if (
+        page.place.kind === "requests" ||
+        (page.place.kind === "task" && page.place.id === task) ||
+        (settings && page.place.kind === "settings") ||
+        (zones && page.place.kind === "zones")
+      ) {
         page.due = true;
         any = true;
       }

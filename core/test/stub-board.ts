@@ -30,6 +30,12 @@
 //
 // `handle` answers a request in this process, without the network, for tests that
 // move a clock of their own and must know when every answer is in.
+//
+// And an owner's administration, with a person's session (CC-41): the settings PUTs, the
+// members and machines routes, a pairing code confirmed, an invite ticket and a connector
+// made, for the people a test names (`people`). stub-board-admin.ts answers them.
+
+import { type AdminContext, identityAnswer, isAdminPath, settingsAnswer, type StubPerson } from "./stub-board-admin.ts";
 
 export type Recorded = {
   method: string;
@@ -321,10 +327,23 @@ export type StubPairing = {
   collected: boolean;
   /** The answer that hands the key over is lost on the way: a proxy's 502 replaces it. */
   dropCollect: boolean;
+  /** The person who confirmed the code, by their user id (CC-41). */
+  approvedBy?: string;
 };
 
 /** A paired machine: apps/api/src/pairing.ts:172-181. */
-export type StubMachine = { key: string; tenant: string; repo: string; label: string; revoked: boolean };
+export type StubMachine = {
+  key: string;
+  tenant: string;
+  repo: string;
+  label: string;
+  revoked: boolean;
+  // CC-41: what the board's machines list says of it.
+  paired_by?: string;
+  paired_at?: string;
+  last_seen_at?: string;
+  revoked_at?: string;
+};
 
 export type StubOptions = {
   /** The stub's clock, since the epoch, for a pairing's 10 minutes and the door's minute. */
@@ -335,6 +354,8 @@ export type StubOptions = {
    * answer, undefined lets the board answer. It may wait first.
    */
   before?: (request: Request) => Promise<Queued | undefined>;
+  /** The people signed in, each with a session and a role in every organization here (CC-41). */
+  people?: StubPerson[];
 };
 
 export type StubBoard = {
@@ -365,6 +386,8 @@ export type StubBoard = {
   /** Answers one request in this process, as the server does over the network. */
   handle(request: Request): Promise<Response>;
   stop(): void;
+  /** The people signed in, which the members routes change (CC-41). */
+  people: StubPerson[];
 };
 
 const AT = "2026-12-11T09:00:00.000Z";
@@ -556,6 +579,7 @@ export function startStubBoard(
   const queue: { path: string; answer: Queued; key?: string; method?: string }[] = [];
   const pairings: StubPairing[] = [];
   const machines: StubMachine[] = [];
+  const people: StubPerson[] = options.people ?? [];
   const revoked = new Set<string>();
   /** When each request to the door went, on the stub's clock. */
   const door: number[] = [];
@@ -921,6 +945,8 @@ export function startStubBoard(
         repo: pairing.approved.repo,
         label: pairing.label ?? "a machine",
         revoked: false,
+        ...(pairing.approvedBy === undefined ? {} : { paired_by: pairing.approvedBy }),
+        paired_at: new Date(at).toISOString(),
       };
       machines.push(machine);
       pairing.collected = true;
@@ -950,6 +976,8 @@ export function startStubBoard(
     if (body !== undefined && body !== "" && /^\/v1\/[^/]+\/[^/]+\/./.test(url.pathname) && !url.pathname.startsWith("/v1/pair/")) {
       recorded.body = body;
     }
+    // CC-41: the bodies of the identity writes, which carry no key.
+    if (body !== undefined && body !== "" && isAdminPath(url.pathname)) recorded.body = body;
     requests.push(recorded);
     const queued = queue.findIndex(
       (entry) =>
@@ -974,6 +1002,9 @@ export function startStubBoard(
         },
       });
     }
+    // CC-41: the identity routes a person's session writes to, before pairing's own.
+    const identity = identityAnswer(admin(), request.method, url, key, body);
+    if (identity) return reply(identity);
     if (url.pathname === "/v1/pair" || url.pathname.startsWith("/v1/pair/")) {
       return reply(await pairingAnswer(request, url, key, body));
     }
@@ -982,6 +1013,13 @@ export function startStubBoard(
     const board = `${match[1]}/${match[2]}`;
     const instead = options.before ? await options.before(request) : undefined;
     if (instead) return reply(instead);
+    // CC-41: a person's session, a member of every board here, reads it and writes its settings.
+    const person = people.find((candidate) => candidate.session === key);
+    if (person) {
+      const rest = (match[3] ?? "").split("/");
+      if (request.method === "GET") return reply(answerFor(board, rest, url.searchParams));
+      return reply(settingsAnswer(admin(), board, request.method, rest, person, body) ?? { status: 405, body: { error: "method not allowed" } });
+    }
     // routes/identity.ts:50 without a key, :97 with one the board does not know, and :81
     // with the key of another board.
     if (key === null) return reply({ status: 401, body: { error: "Sign in first — this board is not public." } });
@@ -996,6 +1034,9 @@ export function startStubBoard(
       if (request.method === "POST" && rest.length === 3 && rest[0] === "access-requests" && rest[2] === "resolve") {
         return reply(resolve(board, rest[1] ?? "", body));
       }
+      // CC-41: a settings PUT with a machine's key, which the board refuses in its own words.
+      const settings = settingsAnswer(admin(), board, request.method, rest, null, body);
+      if (settings) return reply(settings);
       return reply({ status: 405, body: { error: "method not allowed" } });
     }
     return reply(answerFor(board, (match[3] ?? "").split("/"), url.searchParams));
@@ -1096,6 +1137,16 @@ export function startStubBoard(
 
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handle });
   for (const board of Object.keys(boards)) facts(board);
+  /** CC-41: what stub-board-admin.ts reads and changes. */
+  const admin = (): AdminContext => ({
+    people,
+    boards: Object.keys(boards),
+    facts,
+    pairings,
+    machines,
+    now,
+    origin: `http://127.0.0.1:${server.port}`,
+  });
 
   const pairingOf = (code: string): StubPairing => {
     const pairing = pairings.find((candidate) => candidate.code === code);
@@ -1130,6 +1181,7 @@ export function startStubBoard(
     facts: (board = "pow/cc-app") => facts(board),
     handle,
     stop: () => server.stop(true),
+    people,
   };
 }
 

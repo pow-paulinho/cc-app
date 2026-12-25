@@ -57,7 +57,22 @@ const writesSince = (from: number) => stub.requests.slice(from).filter((request)
 
 describe("the action table", () => {
   test("holds exactly the listed actions, each mapped to one request under the board", () => {
-    expect([...WRITE_ACTIONS]).toEqual(["access.decide"]);
+    expect([...WRITE_ACTIONS]).toEqual([
+      "access.decide",
+      // CC-41: admin-writes.test.ts pins each of these.
+      "settings.mode",
+      "settings.failure_policy",
+      "settings.pr_policy",
+      "settings.proof",
+      "zones.edit",
+      "member.add",
+      "member.role",
+      "member.remove",
+      "machine.revoke",
+      "pair.approve",
+      "pair.invite",
+      "pair.connector",
+    ]);
     expect(Object.keys(WRITES)).toEqual([...WRITE_ACTIONS]);
     expect([...DECISIONS]).toEqual(["approved", "denied"]);
     // Pinned whole: a request changed, or one added, fails here.
