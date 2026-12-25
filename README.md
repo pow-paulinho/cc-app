@@ -579,13 +579,16 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   `<base>/board?board=<t>/<r>#<id>` and `<base>/requests?board=<t>/<r>`; **New task in
   the console**, at `<base>/board?board=<t>/<r>#new`; and the pairing view's **Open
   Connect a machine**, at `<base>/settings?board=<t>/<r>#connect`, which its flow hands
-  the app as a console link too. Only `ConsolePage` opens the browser, and only for a
-  console link. Each button says on its line what it does before it does it:
-  'Opens dash.commitcycle.com in your browser'. The window's one decision is a pending
-  request's **Approve** or **Deny**, which opens the confirmation sheet
+  the app as a console link too. Only `ConsolePage` opens the console, and only for a
+  console link; the one other web address the app opens in the browser is a pull request
+  or a commit of the board's repository on github.com, through `GitHubPage` (CC-36). Each
+  button says on its line what it does before it does it: 'Opens dash.commitcycle.com in
+  your browser', or 'Opens github.com in your browser'. The window's one decision is a
+  pending request's **Approve** or **Deny**, which opens the confirmation sheet
   ([Decisions from the Mac](#decisions-from-the-mac)); its other controls open a page in
   the app, read a board again, list more rows, open the pairing window, set the
-  appearance or open the Notifications window.
+  appearance, open the Notifications window or save the board's export, to the file the
+  person chooses in a save panel (CC-36).
 - Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
   its boards, the This Mac card's two buttons and the appearance control, then through the room's
   rows from the top. The window opens with focus on the first board. Return opens the
@@ -943,10 +946,12 @@ the board has, so its input stays open a moment):
   environment filter is what keeps other code out. The core, for its part, writes
   nothing that answers no request: a line it cannot answer (not JSON, or without a
   usable id) gets no answer, only a note on stderr.
-- The app reaches CC only through its core, and opens console pages with
-  `NSWorkspace`. CI fails if any source under `app/Sources`, in any target, imports
-  `Network` or uses `URLSession`, `NSURLConnection` or CFNetwork:
-  `tools/guards/no-network-in-app/check.sh`.
+- The app reaches CC only through its core, and opens with `NSWorkspace` console pages
+  and, of github.com, only a pull request or a commit of the repository a board names
+  (CC-36). The one file it writes from a board is the export, where the person chooses in
+  a save panel; the core writes nothing to disk. CI fails if any source under
+  `app/Sources`, in any target, imports `Network` or uses `URLSession`,
+  `NSURLConnection` or CFNetwork: `tools/guards/no-network-in-app/check.sh`.
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.
