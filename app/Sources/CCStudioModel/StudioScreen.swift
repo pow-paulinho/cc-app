@@ -100,6 +100,10 @@ public struct Room: Equatable, Sendable {
     /// '12 tasks · Board', or 'Board' until the counts are read: the Board page (CC-31). Nil
     /// once the board's key stopped working.
     public var boardPage: LinkRow? = nil
+    /// 'Audit trail': its page (CC-33).
+    public var audit: LinkRow? = nil
+    /// 'File history': the files changed most recently, and any file's history (CC-33).
+    public var files: LinkRow? = nil
     /// '2 owners · Owners', or 'No owners yet': the owners' page (CC-34). Nil once the
     /// board's key stopped working.
     public var owners: LinkRow? = nil

@@ -107,7 +107,7 @@ public final class StudioModel: StudioViewModel {
                 self?.appearance.appearance = appearance
                 app.setAppearance(appearance)
                 self?.onChange?()
-            }, showNotifications: app.showNotifications, decide: app.decide)
+            }, showNotifications: app.showNotifications, decide: app.decide, showMore: app.showMore)
     }
 
     public func select(_ board: BoardName) {

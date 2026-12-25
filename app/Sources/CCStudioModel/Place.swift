@@ -25,6 +25,12 @@ public enum Place: Hashable, Sendable {
     /// The board's lists (CC-31): every task by its state, with the console's filters. The
     /// board's own page, which the core answers from what it holds: no page of its reads.
     case board(BoardName)
+    /// The board's audit trail: the tasks with history, by its query (CC-33).
+    case audit(BoardName, AuditQuery = AuditQuery())
+    /// The board's files changed most recently, by page (CC-33).
+    case files(BoardName, FilesQuery = FilesQuery())
+    /// One file's or folder's history: the tasks that changed it, and why (CC-33).
+    case file(BoardName, String)
     /// The people who own the board's zones, and what waits on each (CC-34).
     case owners(BoardName)
     /// The board's settings, read-only (CC-34).
@@ -37,6 +43,7 @@ public enum Place: Hashable, Sendable {
             .plan(let board, _), .board(let board):
             board
         case .console(let link): link.board
+        case .audit(let board, _), .files(let board, _), .file(let board, _): board
         case .owners(let board), .settings(let board): board
         }
     }
@@ -57,6 +64,9 @@ public enum Place: Hashable, Sendable {
         case .zones(let board): PageAddress(board: board.description, place: .zones)
         case .plans(let board): PageAddress(board: board.description, place: .plans)
         case .plan(let board, let id): PageAddress(board: board.description, place: .plan(id))
+        case .audit(let board, let query): PageAddress(board: board.description, place: .audit(query.page))
+        case .files(let board, let query): PageAddress(board: board.description, place: .files(cursor: query.cursor))
+        case .file(let board, let path): PageAddress(board: board.description, place: .file(path))
         case .owners(let board): PageAddress(board: board.description, place: .owners)
         case .settings(let board): PageAddress(board: board.description, place: .settings)
         }
@@ -71,8 +81,32 @@ public enum Place: Hashable, Sendable {
         case .zones: self = .zones(board)
         case .plans: self = .plans(board)
         case .plan(let id): self = .plan(board, id)
+        case .audit(let query): self = .audit(board, AuditQuery(query))
+        case .files(let cursor): self = .files(board, FilesQuery(cursor: cursor))
+        case .file(let path): self = .file(board, path)
         case .owners: self = .owners(board)
         case .settings: self = .settings(board)
+        }
+    }
+
+    /// The audit trail's or the recent files' page in place of another of the same on the
+    /// same board: another search, filter, order or page of one list, which takes the
+    /// list's place rather than going over it (CC-33).
+    public func isSameList(as other: Place) -> Bool {
+        switch (self, other) {
+        case (.audit(let board, _), .audit(let other, _)), (.files(let board, _), .files(let other, _)): board == other
+        default: false
+        }
+    }
+
+    /// The place of the room's row that opens this one: the audit trail's or the recent
+    /// files' first page, whatever search or page of it this shows; any other place itself
+    /// (CC-33).
+    public var roomRow: Place {
+        switch self {
+        case .audit(let board, _): .audit(board)
+        case .files(let board, _): .files(board)
+        default: self
         }
     }
 }

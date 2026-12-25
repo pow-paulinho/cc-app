@@ -10,6 +10,8 @@
 //
 // And the reads of the app's pages (CC-21): a task, its dossier, its files and the newest
 // page of its events; every access request; a plan's computed view.
+// And those of CC-33's: the audit trail, the recently changed files, one file's history, a
+// task's older events by cursor and the records its close wrote.
 //
 // It also answers pairing's three routes: POST /v1/pair, GET /v1/pair/<poll token> and
 // DELETE /v1/pair, with the door's ten a minute for POST and DELETE. A test does what
@@ -205,6 +207,9 @@ export type StubPr = {
 /** A file a task touched: apps/api/src/store.ts:921, `TaskFile`. */
 export type StubFile = { task_id: string; path: string; status: string; source: string; recorded_at: string };
 
+/** A record a task's close wrote: apps/api/src/store.ts, `AuditRecord`, as GET tasks/<id>/audit gives it (CC-33). */
+export type StubAudit = { task_id: string; closed_at: string; closed_by: string; body: string };
+
 /** Everything the stub holds for one board, which a test changes between reads. */
 export type BoardFacts = {
   tasks: StubTask[];
@@ -231,6 +236,8 @@ export type BoardFacts = {
   members: number;
   /** The email of whoever paired the board's keys (`caller.paired_by`); null: nobody the board knows. */
   pairer: string | null;
+  /** The records each task's close wrote, oldest first (CC-33). */
+  audits: StubAudit[];
   /**
    * The organization's members' addresses, as the identity store lists them for the zone
    * owners (routes/board-reads.ts:261-279): null for a board with no identity service (CC-34).
@@ -431,6 +438,7 @@ const emptyFacts = (): BoardFacts => ({
   planRevisions: new Map(),
   members: 1,
   pairer: "owner@example.com",
+  audits: [],
   memberEmails: ["owner@example.com"],
   config: { mode: null, failure_policy: null, pr_policy: null, pr_repo: null, pr_credential: null, proof_config: null },
 });
@@ -682,19 +690,59 @@ export function startStubBoard(
       return { body: { files: facts.files.filter((file) => file.task_id === second) } };
     }
     // GET tasks/<id>/events with paging asked for: routes/tasks.ts:583-593 and
-    // audit-page.ts:111-122, newest first, 25 unless `limit` says up to 100, and `next`, a
-    // cursor, while there is more; whether or not the task exists.
+    // audit-page.ts:111-152, newest first, 25 unless `limit` says up to 100, from the
+    // cursor's time on, less the events at that time it already handed out, and `next`, a
+    // cursor, while there is more; whether or not the task exists. As the memory store
+    // (store.ts:1463-1476), ties in `t` in the order the rows were written.
     if (first === "tasks" && second && third === "events" && rest.length === 3 && query.has("limit")) {
       if ((query.get("order") ?? "newest") !== "newest") return { status: 400, body: { error: "the stub pages newest first only" } };
       const limit = Math.min(Math.max(Math.floor(Number(query.get("limit")) || 25), 1), TASK_EVENTS_PAGE);
-      const rows = inOrder(facts.events)
+      let cursor: { t: string; skip: number } | null = null;
+      const raw = query.get("cursor");
+      if (raw) {
+        try {
+          const [t, skip] = JSON.parse(atob(raw)) as unknown[];
+          if (typeof t !== "string" || !Number.isInteger(skip) || (skip as number) < 0) throw new Error("shape");
+          cursor = { t, skip: skip as number };
+        } catch {
+          return { status: 400, body: { error: '"cursor" is not one this board issued' } };
+        }
+      }
+      let rows = inOrder(facts.events)
         .filter((row) => row.event.task_id === second)
-        .reverse();
-      const events = rows.slice(0, limit).map((row) => row.event);
-      const last = events[events.length - 1];
-      const next = rows.length > limit && last ? btoa(JSON.stringify([last.t, 1])).replace(/=+$/, "") : null;
+        .reverse()
+        .map((row) => row.event);
+      if (cursor) {
+        const c = cursor;
+        rows = rows.filter((event) => event.t <= c.t);
+        let drop = 0;
+        while (drop < c.skip && drop < rows.length && rows[drop]!.t === c.t) drop++;
+        rows = rows.slice(drop);
+      }
+      const events = rows.slice(0, limit);
+      let next: string | null = null;
+      if (rows.length > limit && events.length > 0) {
+        // audit-page.ts:145-152, nextEventsCursor.
+        const t = events[events.length - 1]!.t;
+        let run = 0;
+        for (let i = events.length - 1; i >= 0 && events[i]!.t === t; i--) run++;
+        const carried = run === events.length && cursor && cursor.t === t ? cursor.skip : 0;
+        next = btoa(JSON.stringify([t, run + carried])).replace(/=+$/, "");
+      }
       return { body: { events, next, limit } };
     }
+    // GET tasks/<id>/audit: routes/tasks.ts:764-770, every record the task's close wrote,
+    // oldest first, whether or not the task exists (CC-33).
+    if (first === "tasks" && second && third === "audit" && rest.length === 3) {
+      return { body: { audits: facts.audits.filter((audit) => audit.task_id === second) } };
+    }
+    // GET audit: routes/board-reads.ts:317-331 and audit-page.ts, one page of the tasks with
+    // history, the board's totals and how many match (CC-33).
+    if (first === "audit" && rest.length === 1) return auditAnswer(facts, query);
+    // GET files/recent: routes/board-reads.ts:333-352 and store.ts:1487-1500 (CC-33).
+    if (first === "files" && second === "recent" && rest.length === 2) return recentFilesAnswer(facts, query);
+    // GET files?path=: routes/board-reads.ts:96-130 and store.ts:1304-1310 (CC-33).
+    if (first === "files" && rest.length === 1) return fileAnswer(facts, query);
     // GET access-requests?state=pending: routes/access.ts:16-19, every request in that state.
     if (first === "access-requests" && rest.length === 1) {
       const state = query.get("state");
@@ -1013,5 +1061,168 @@ export function startStubBoard(
     facts: (board = "pow/cc-app") => facts(board),
     handle,
     stop: () => server.stop(true),
+  };
+}
+
+// --- The audit trail and the files' history (CC-33) --------------------------------------
+
+/** The six kinds the audit trail counts, and the notable ones: audit-page.ts:11-16. */
+const AUDIT_KINDS = ["block", "reverted", "access_requested", "access_approved", "access_denied", "close"] as const;
+const NOTABLE_KINDS: readonly string[] = AUDIT_KINDS.filter((kind) => kind !== "close");
+/** audit-page.ts:42, `AUDIT_COUNT_CAP`. */
+export const AUDIT_COUNT_CAP = 10_000;
+
+type AuditRow = { id: string; title: string; total: number; notable: number; last_at: string | null };
+
+/** audit-page.ts:78-89, `compareAudit`. */
+function compareAudit(sort: string, a: AuditRow, b: AuditRow): number {
+  if (sort === "notable") {
+    if (a.notable !== b.notable) return b.notable - a.notable;
+    if (a.total !== b.total) return b.total - a.total;
+  } else {
+    const la = a.last_at ?? "";
+    const lb = b.last_at ?? "";
+    if (la !== lb) return la < lb ? 1 : -1;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** GET audit, as the route and the memory store answer it (board-reads.ts:317-331, store.ts:1013-1044 and 1449-1462). */
+function auditAnswer(facts: BoardFacts, params: URLSearchParams): Queued {
+  // audit-page.ts:57-73, `auditQueryFrom`.
+  const kind = params.get("kind") || undefined;
+  if (kind && !(AUDIT_KINDS as readonly string[]).includes(kind)) return { status: 400, body: { error: `"kind" is one of ${AUDIT_KINDS.join(", ")}` } };
+  const sort = params.get("sort") || "notable";
+  if (sort !== "notable" && sort !== "recent") return { status: 400, body: { error: '"sort" is notable or recent' } };
+  const notable = params.get("notable");
+  if (notable !== null && notable !== "" && notable !== "0" && notable !== "1") return { status: 400, body: { error: '"notable" is 0 or 1' } };
+  const rawLimit = params.get("limit");
+  const n = rawLimit === null || rawLimit === "" ? 50 : Number(rawLimit);
+  if (!Number.isFinite(n)) return { status: 400, body: { error: '"limit" is a number, 1 to 100' } };
+  const limit = Math.min(Math.max(Math.floor(n), 1), 100);
+  const raw = params.get("cursor");
+  let cursor: AuditRow | null = null;
+  if (raw) {
+    try {
+      const [notable, total, last_at, id] = JSON.parse(atob(raw)) as unknown[];
+      if (!Number.isInteger(notable) || !Number.isInteger(total) || typeof last_at !== "string" || typeof id !== "string") throw new Error("shape");
+      cursor = { id, title: "", total: total as number, notable: notable as number, last_at };
+    } catch {
+      return { status: 400, body: { error: '"cursor" is not one this board issued' } };
+    }
+  }
+  const q = (params.get("q") ?? "").trim().slice(0, 100).toLowerCase() || undefined;
+
+  // The rollup: every event counted against its task.
+  const rollup = new Map<string, { total: number; notable: number; last_at: string | null; kinds: Record<string, number> }>();
+  for (const event of facts.events) {
+    let row = rollup.get(event.task_id);
+    if (!row) {
+      row = { total: 0, notable: 0, last_at: null, kinds: Object.fromEntries(AUDIT_KINDS.map((k) => [k, 0])) };
+      rollup.set(event.task_id, row);
+    }
+    row.total++;
+    if (NOTABLE_KINDS.includes(event.type)) row.notable++;
+    if (event.type in row.kinds) row.kinds[event.type]! += 1;
+    if (row.last_at === null || event.t > row.last_at) row.last_at = event.t;
+  }
+  const totals = Object.fromEntries(AUDIT_KINDS.map((k) => [k, 0])) as Record<string, number>;
+  for (const row of rollup.values()) for (const k of AUDIT_KINDS) totals[k]! += row.kinds[k]!;
+  const matching: AuditRow[] = [];
+  for (const [id, row] of rollup) {
+    const task = facts.tasks.find((candidate) => candidate.id === id);
+    if (!task) continue;
+    if (kind && (row.kinds[kind] ?? 0) <= 0) continue;
+    if (notable === "1" && row.notable <= 0) continue;
+    if (q && !id.toLowerCase().includes(q) && !task.title.toLowerCase().includes(q)) continue;
+    matching.push({ id, title: task.title, total: row.total, notable: row.notable, last_at: row.last_at });
+  }
+  matching.sort((a, b) => compareAudit(sort, a, b));
+  const after = matching.filter((row) => !cursor || compareAudit(sort, row, cursor) > 0);
+  const rows = after.slice(0, limit);
+  const last = rows[rows.length - 1];
+  const next = after.length > limit && last ? btoa(JSON.stringify([last.notable, last.total, last.last_at ?? "", last.id])).replace(/=+$/, "") : null;
+  return { body: { rows, next_cursor: next, totals, count: Math.min(AUDIT_COUNT_CAP, matching.length), limit } };
+}
+
+/** GET files/recent: the latest row of each path, newest first, keyset-paged. */
+function recentFilesAnswer(facts: BoardFacts, params: URLSearchParams): Queued {
+  const n = Number(params.get("limit") ?? 50);
+  const limit = Math.min(Math.max(Number.isFinite(n) ? Math.floor(n) : 50, 1), 100);
+  let after: { at: string; task_id: string; path: string } | null = null;
+  const raw = params.get("cursor");
+  if (raw) {
+    try {
+      const [at, task_id, path] = JSON.parse(atob(raw)) as unknown[];
+      if (typeof at !== "string" || typeof task_id !== "string" || typeof path !== "string") throw new Error("shape");
+      after = { at, task_id, path };
+    } catch {
+      return { status: 400, body: { error: '"cursor" is not one this board issued' } };
+    }
+  }
+  const list = [...facts.files].sort(
+    (a, b) => b.recorded_at.localeCompare(a.recorded_at) || b.task_id.localeCompare(a.task_id) || b.path.localeCompare(a.path),
+  );
+  const latest = new Map<string, StubFile>();
+  const touched = new Map<string, Set<string>>();
+  for (const file of list) {
+    if (!latest.has(file.path)) latest.set(file.path, file);
+    let tasks = touched.get(file.path);
+    if (!tasks) touched.set(file.path, (tasks = new Set()));
+    tasks.add(file.task_id);
+  }
+  const all = [...latest.values()].filter(
+    (f) => !after || f.recorded_at < after.at || (f.recorded_at === after.at && (f.task_id < after.task_id || (f.task_id === after.task_id && f.path < after.path))),
+  );
+  const taskOf = (id: string) => facts.tasks.find((task) => task.id === id);
+  const files = all.slice(0, limit).map((f) => ({
+    path: f.path,
+    task_id: f.task_id,
+    title: taskOf(f.task_id)?.title ?? "",
+    state: taskOf(f.task_id)?.state ?? "",
+    recorded_at: f.recorded_at,
+    tasks: touched.get(f.path)!.size,
+  }));
+  const last = files[files.length - 1];
+  const next = all.length > limit && last ? btoa(JSON.stringify([last.recorded_at, last.task_id, last.path])).replace(/=+$/, "") : null;
+  return { body: { files, next, limit } };
+}
+
+/** GET files?path=: the tasks that changed a file, or anything under a folder, newest first. */
+function fileAnswer(facts: BoardFacts, params: URLSearchParams): Queued {
+  const path = (params.get("path") ?? "").trim().replace(/^\.\//, "");
+  if (!path) return { status: 400, body: { error: '"path" names the file, relative to the repository root — e.g. ?path=src/app.ts' } };
+  const folder = path.endsWith("/");
+  const rows = facts.files
+    .filter((f) => (folder ? f.path.startsWith(path) : f.path === path))
+    .sort((a, b) => b.recorded_at.localeCompare(a.recorded_at) || a.task_id.localeCompare(b.task_id));
+  const order: string[] = [];
+  const byTask = new Map<string, StubFile[]>();
+  for (const row of rows) {
+    if (!byTask.has(row.task_id)) {
+      byTask.set(row.task_id, []);
+      order.push(row.task_id);
+    }
+    byTask.get(row.task_id)!.push(row);
+  }
+  return {
+    body: {
+      path,
+      folder,
+      touched_by: order.map((taskId) => {
+        const task = facts.tasks.find((candidate) => candidate.id === taskId);
+        const files = byTask.get(taskId)!;
+        return {
+          task_id: taskId,
+          title: task?.title ?? null,
+          state: task?.state ?? null,
+          goal: task?.goal ?? null,
+          status: files[0]!.status,
+          source: files.some((f) => f.source === "git") ? "git" : "reported",
+          recorded_at: files[0]!.recorded_at,
+          files: files.map((f) => f.path).sort(),
+        };
+      }),
+    },
   };
 }

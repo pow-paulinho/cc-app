@@ -95,9 +95,10 @@ export const VIEW_MOST_MAX_BYTES = 512 * 1024;
 
 /**
  * What a page is of: a task, the board's access requests, its zones, its plans, or a plan;
- * and the zones' owners and the board's settings (CC-34).
+ * the audit trail, the recently changed files, or one file's history (CC-33); and the zones'
+ * owners and the board's settings (CC-34).
  */
-export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "owners", "settings"] as const;
+export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "audit", "files", "file", "owners", "settings"] as const;
 /**
  * A page's state: loading until its first read ends; content; not_found, the board has no
  * such task or plan; unreachable, the last read met no answer, with the facts of the last
@@ -192,6 +193,53 @@ export const OWNER_RESOLUTIONS = ["member", "stranger", "unowned", "unknown"] as
 export const REPO_MODES = ["memory", "governance"] as const;
 /** What the hook does when its core cannot answer (apps/api/src/routes/board-config.ts, failure-policy). */
 export const FAILURE_POLICIES = ["open", "closed", "reads", "journal"] as const;
+
+// --- The audit trail and the files' history (CC-33) ---------------------------------------
+
+/**
+ * The six kinds of event the audit trail counts, in the order its totals show them
+ * (pow/commitcycle apps/api/src/audit-page.ts, AUDIT_KINDS).
+ */
+export const AUDIT_KINDS = ["block", "reverted", "access_requested", "access_approved", "access_denied", "close"] as const;
+/** How the audit trail orders its tasks: the most notable first, or the most recent. */
+export const AUDIT_SORTS = ["notable", "recent"] as const;
+/**
+ * What page.more did: `reading`, the next page of the task's history is being read, or will
+ * be; `none`, the board holds no older events, or the page has none read yet; `full`, the page
+ * holds as much history as it can.
+ */
+export const MORE_OUTCOMES = ["reading", "none", "full"] as const;
+/** What page.more reads more of: a task's history, its next older page (the default); or a Done task's audit records. */
+export const MORE_PARTS = ["history", "audits"] as const;
+/** The most rows each list of the audit trail's and the files' pages holds. */
+export const HISTORY_ROWS = {
+  /** One page of the audit trail's tasks: the console's 25. */
+  audit: 25,
+  /** One page of the recently changed files: the console's 50. */
+  recent_files: 50,
+  /** The tasks that changed one file or folder, newest first. */
+  file_tasks: 40,
+  /** The files under a folder one task changed. */
+  file_paths: 8,
+  /** A task's audit records: one for each close, and a task closes once. */
+  audits: 3,
+  /** The lines of a task's history a page holds: its newest page and the older pages read on request. */
+  history_most: 200,
+} as const;
+/** The most UTF-16 code units each text of those pages holds, its ellipsis included. */
+export const HISTORY_TEXT = {
+  /** The audit trail's search: the board reads its first 100 characters. */
+  query: 100,
+  /**
+   * A cursor the board issued, which the core hands back as it came: the recent files'
+   * carries a path, base64, so it runs to four thirds of a long path.
+   */
+  cursor: 1_000,
+  /** One of a task's audit records, whole. */
+  record: 12_000,
+  /** Why a task changed a file: its goal, as File history shows it. */
+  goal: 1_000,
+} as const;
 
 export const PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
 export const RISKS = ["high", "medium", "low"] as const;
@@ -480,11 +528,34 @@ const boardView = object(
 const pageText = (max: number) => str({ max });
 /** An id the core can put in a path under the board: a task's or a plan's. */
 const plainId = str({ max: 40, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/ });
+/** A cursor the board issued for its next page, handed back to it as it came (CC-33). */
+const boardCursor = str({ max: HISTORY_TEXT.cursor, pattern: /^[A-Za-z0-9+/=_-]+$/ });
+/**
+ * The places of the audit trail and the files' history (CC-33): the audit trail with its
+ * search, its kind of event, notable only, its order and its page; the recently changed
+ * files, by page; and one file's or folder's history.
+ */
+const historyPlaces = [
+  object(
+    {
+      kind: literal("audit"),
+      q: str({ max: HISTORY_TEXT.query }),
+      event_kind: str({ values: AUDIT_KINDS }),
+      notable: bool(),
+      sort: str({ values: AUDIT_SORTS }),
+      cursor: boardCursor,
+    },
+    ["q", "event_kind", "notable", "sort", "cursor"],
+  ),
+  object({ kind: literal("files"), cursor: boardCursor }, ["cursor"]),
+  object({ kind: literal("file"), path: str({ max: PAGE_TEXT.path }) }),
+];
 /** A page's place: what it is of. */
 const place = anyOf(
   object({ kind: literal("task"), id: plainId }),
   object({ kind: literal("plan"), id: plainId }),
   object({ kind: str({ values: ["requests", "zones", "plans", "owners", "settings"] }) }),
+  ...historyPlaces,
 );
 /** The core's own name for an open page. */
 const pageId = str({ max: 40, pattern: /^page-[0-9]{1,15}$/ });
@@ -547,16 +618,27 @@ const taskPage = object(
       object({ number: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), title: pageText(PAGE_TEXT.title), state: str({ values: PR_STATES }) }),
       PAGE_ROWS.prs,
     ),
-    history: object({
-      rows: array(
-        object(
-          { at: isoTime, head: pageText(PAGE_TEXT.line), note: pageText(PAGE_TEXT.line), by: pageText(PAGE_TEXT.person) },
-          ["at", "note", "by"],
+    history: object(
+      {
+        rows: array(
+          object(
+            { at: isoTime, head: pageText(PAGE_TEXT.line), note: pageText(PAGE_TEXT.line), by: pageText(PAGE_TEXT.person) },
+            ["at", "note", "by"],
+          ),
+          HISTORY_ROWS.history_most,
         ),
-        PAGE_ROWS.history,
-      ),
-      more: bool(),
-    }),
+        more: bool(),
+        full: literal(true),
+        reading: literal(true),
+      },
+      ["full", "reading"],
+    ),
+    audits: rows(
+      object({ closed_at: isoTime, closed_by: pageText(PAGE_TEXT.person), text: pageText(HISTORY_TEXT.record) }, ["closed_at"]),
+      HISTORY_ROWS.audits,
+    ),
+    audits_reading: literal(true),
+    cut: literal(true),
   },
   [
     "goal",
@@ -570,6 +652,9 @@ const taskPage = object(
     "created_at",
     "updated_at",
     "note",
+    "audits",
+    "audits_reading",
+    "cut",
   ],
 );
 
@@ -803,6 +888,67 @@ const planPage = object(
   ["outcome", "rev", "goal", "owner", "current_phase", "summary"],
 );
 
+/** The audit trail's page of tasks with history (CC-33): PROTOCOL.md, "A page". */
+const auditPage = object(
+  {
+    totals: object(Object.fromEntries(AUDIT_KINDS.map((kind) => [kind, count]))),
+    count,
+    rows: rows(
+      object(
+        { id: viewText(VIEW_TEXT.id), title: pageText(PAGE_TEXT.title), total: count, notable: count, last_at: isoTime },
+        ["last_at"],
+      ),
+      HISTORY_ROWS.audit,
+    ),
+    next: boardCursor,
+  },
+  ["next"],
+);
+
+/** A page of the recently changed files (CC-33). */
+const recentFilesPage = object(
+  {
+    rows: rows(
+      object(
+        {
+          path: pageText(PAGE_TEXT.path),
+          task_id: viewText(VIEW_TEXT.id),
+          title: pageText(PAGE_TEXT.title),
+          state: pageText(PAGE_TEXT.name),
+          recorded_at: isoTime,
+          tasks: count,
+        },
+        ["recorded_at"],
+      ),
+      HISTORY_ROWS.recent_files,
+    ),
+    next: boardCursor,
+  },
+  ["next"],
+);
+
+/** One file's or folder's history: the tasks that changed it, newest first (CC-33). */
+const filePage = object({
+  path: pageText(PAGE_TEXT.path),
+  folder: bool(),
+  tasks: rows(
+    object(
+      {
+        task_id: viewText(VIEW_TEXT.id),
+        title: pageText(PAGE_TEXT.title),
+        state: pageText(PAGE_TEXT.name),
+        goal: pageText(HISTORY_TEXT.goal),
+        status: viewText(VIEW_TEXT.id),
+        source: str({ values: ["git", "reported"] }),
+        recorded_at: isoTime,
+        files: rows(pageText(PAGE_TEXT.path), HISTORY_ROWS.file_paths),
+      },
+      ["title", "state", "goal", "recorded_at"],
+    ),
+    HISTORY_ROWS.file_tasks,
+  ),
+});
+
 /** What one page holds: PROTOCOL.md, "A page". */
 const pageView = object(
   {
@@ -818,13 +964,19 @@ const pageView = object(
     zones: rows(zonePageRow, PAGE_ROWS.zones),
     plans: rows(planPageRow, PAGE_ROWS.plans),
     plan: planPage,
+    audit: auditPage,
+    recent_files: recentFilesPage,
+    file: filePage,
     // The zones' owners and the board's settings (CC-34).
     zone_owners: zoneOwners,
     tasks_read: bool(),
     owners: rows(ownerPageRow, PAGE_ROWS.owners),
     settings: settingsPage,
   },
-  ["message", "last_ok_at", "task", "requests", "zones", "plans", "plan", "zone_owners", "tasks_read", "owners", "settings"],
+  [
+    "message", "last_ok_at", "task", "requests", "zones", "plans", "plan", "audit", "recent_files", "file", "zone_owners",
+    "tasks_read", "owners", "settings",
+  ],
 );
 
 /**
@@ -951,6 +1103,7 @@ export const params = {
       fields: object({ request: plainId, decision: str({ values: DECISIONS }) }),
     }),
   ),
+  "page.more": object({ page: pageId, part: str({ values: MORE_PARTS }) }, ["part"]),
 } satisfies Record<string, Schema>;
 
 export type Method = keyof typeof params;
@@ -1056,6 +1209,7 @@ export const results = {
     }),
     object({ board: boardId, action: str({ values: WRITE_ACTIONS }), status: literal("failed"), sent: bool(), message }),
   ),
+  "page.more": object({ page: pageId, outcome: str({ values: MORE_OUTCOMES }) }),
 } satisfies Record<Method, Schema>;
 
 /**

@@ -6,7 +6,10 @@
 
 import {
   ACCESS_MODES,
+  AUDIT_KINDS,
   FAILURE_POLICIES,
+  HISTORY_ROWS,
+  HISTORY_TEXT,
   ITEM_STATES,
   NOTE_PARTS,
   OWNER_RESOLUTIONS,
@@ -72,8 +75,17 @@ export type TaskPage = {
     text?: string;
   };
   prs: Rows<{ number: number; title: string; state: (typeof PR_STATES)[number] }>;
-  history: { rows: { at?: string; head: string; note?: string; by?: string }[]; more: boolean };
+  history: { rows: HistoryLine[]; more: boolean; full?: true; reading?: true };
+  /** A task Done: the records its close wrote, newest first, once page.more read them (CC-33). */
+  audits?: Rows<AuditRecord>;
+  /** Those records are being read (CC-33). */
+  audits_reading?: true;
+  /** The page was cut to fit PAGE_MAX_BYTES: its oldest history, then its oldest records (CC-33). */
+  cut?: true;
 };
+
+/** One line of a task's history, as the console's drawer words it. */
+export type HistoryLine = { at?: string; head: string; note?: string; by?: string };
 
 export type RequestPageRow = {
   id: string;
@@ -172,6 +184,9 @@ export type PageFacts =
   | { map: ZoneMap }
   | { plans: Rows<PlanPageRow> }
   | { plan: PlanPage }
+  | { audit: AuditPage }
+  | { recent_files: RecentFilesPage }
+  | { file: FilePage }
   | { settings: SettingsRead };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -239,7 +254,7 @@ function noteFrom(dossier: Record<string, unknown>, state: string): TaskPage["no
 }
 
 /** One line of a task's history, as the console's drawer words it (task-panel.ts, timelineOf). */
-function historyLine(event: Record<string, unknown>) {
+function historyLine(event: Record<string, unknown>): HistoryLine {
   const reason = typeof event.reason === "string" ? event.reason : "";
   const type = typeof event.type === "string" ? event.type : "";
   const cut = reason.indexOf(" — ");
@@ -673,6 +688,163 @@ export function planPageFrom(body: unknown, id: string): PlanPage | null {
 /** Whether an id can be a path segment under the board: plain, and not shaped like a key. */
 export function plainId(id: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(id) && redact(id) === id;
+}
+
+// --- The audit trail and the files' history (CC-33) --------------------------------------
+
+type AuditKind = (typeof AUDIT_KINDS)[number];
+
+/** The audit trail's page: the board's totals, how many tasks match, and one page of them. */
+export type AuditPage = {
+  totals: Record<AuditKind, number>;
+  count: number;
+  rows: Rows<{ id: string; title: string; total: number; notable: number; last_at?: string }>;
+  next?: string;
+};
+
+/** A page of the files changed most recently, each with the task that changed it last. */
+export type RecentFilesPage = {
+  rows: Rows<{ path: string; task_id: string; title: string; state: string; recorded_at?: string; tasks: number }>;
+  next?: string;
+};
+
+/** One file's or folder's history: the tasks that changed it, newest first. */
+export type FilePage = {
+  path: string;
+  folder: boolean;
+  tasks: Rows<{
+    task_id: string;
+    title?: string;
+    state?: string;
+    goal?: string;
+    status: string;
+    source: "git" | "reported";
+    recorded_at?: string;
+    files: Rows<string>;
+  }>;
+};
+
+/** One of a task's audit records: when its close was, who closed it, and the record whole. */
+export type AuditRecord = { closed_at?: string; closed_by: string; text: string };
+
+const countOf = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0);
+
+/** A cursor the board issued, as the core hands it back: undefined when it is none, or not one it can send. */
+export function boardCursor(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= HISTORY_TEXT.cursor && /^[A-Za-z0-9+/=_-]+$/.test(value) && redact(value) === value
+    ? value
+    : undefined;
+}
+
+/**
+ * GET audit: the board's totals by kind, how many tasks match (the board stops counting at
+ * 10,000), and one page of them in the order the board sorted them, with the cursor of the
+ * next. Null when the answer is not that.
+ */
+export function auditPageFrom(body: unknown): AuditPage | null {
+  if (!isObject(body) || !Array.isArray(body.rows) || !isObject(body.totals)) return null;
+  const totals = body.totals;
+  const rows = body.rows
+    .filter((row): row is Record<string, unknown> => isObject(row) && typeof row.id === "string")
+    .map((row) => ({
+      id: line(row.id, VIEW_TEXT.id) ?? "",
+      title: line(row.title, TEXT.title) ?? "",
+      total: countOf(row.total),
+      notable: countOf(row.notable),
+      last_at: iso(row.last_at),
+    }))
+    .filter((row) => row.id !== "");
+  return {
+    totals: Object.fromEntries(AUDIT_KINDS.map((kind) => [kind, countOf(totals[kind])])) as Record<AuditKind, number>,
+    count: typeof body.count === "number" ? countOf(body.count) : rows.length,
+    rows: capped(rows, HISTORY_ROWS.audit),
+    next: boardCursor(body.next_cursor),
+  };
+}
+
+/** GET files/recent: the files changed most recently, newest first, with the cursor of the next page. */
+export function recentFilesPageFrom(body: unknown): RecentFilesPage | null {
+  if (!isObject(body) || !Array.isArray(body.files)) return null;
+  const rows = body.files
+    .filter((file): file is Record<string, unknown> => isObject(file) && typeof file.path === "string" && typeof file.task_id === "string")
+    .map((file) => ({
+      path: line(file.path, TEXT.path) ?? "",
+      task_id: line(file.task_id, VIEW_TEXT.id) ?? "",
+      title: line(file.title, TEXT.title) ?? "",
+      state: line(file.state, TEXT.name) ?? "",
+      recorded_at: iso(file.recorded_at),
+      tasks: Math.max(countOf(file.tasks), 1),
+    }))
+    .filter((file) => file.path !== "" && file.task_id !== "");
+  return { rows: capped(rows, HISTORY_ROWS.recent_files), next: boardCursor(body.next) };
+}
+
+/**
+ * GET files?path=: the tasks that changed a file, or anything under a folder, newest first,
+ * each with why (its goal), where it stands, and for a folder the files under it the task
+ * changed. Null when the answer is not that.
+ */
+export function filePageFrom(body: unknown, path: string): FilePage | null {
+  if (!isObject(body) || !Array.isArray(body.touched_by)) return null;
+  const folder = typeof body.folder === "boolean" ? body.folder : path.endsWith("/");
+  const tasks = body.touched_by
+    .filter((task): task is Record<string, unknown> => isObject(task) && typeof task.task_id === "string")
+    .map((task) => {
+      const files = listOf(task.files)
+        .map((file) => line(file, TEXT.path))
+        .filter((file): file is string => !!file)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      return {
+        task_id: line(task.task_id, VIEW_TEXT.id) ?? "",
+        title: some(task.title, TEXT.title),
+        state: some(task.state, TEXT.name),
+        goal: somePara(task.goal, HISTORY_TEXT.goal),
+        status: line(task.status, VIEW_TEXT.id) || "touched",
+        source: task.source === "reported" ? ("reported" as const) : ("git" as const),
+        recorded_at: iso(task.recorded_at),
+        // A file's own row names only itself: the files are listed for a folder alone.
+        files: folder ? capped(files, HISTORY_ROWS.file_paths) : { rows: [], left_out: 0 },
+      };
+    })
+    .filter((task) => task.task_id !== "");
+  return { path: line(typeof body.path === "string" ? body.path : path, TEXT.path) ?? "", folder, tasks: capped(tasks, HISTORY_ROWS.file_tasks) };
+}
+
+/**
+ * GET tasks/<id>/events with a cursor: one older page of a task's history, worded as its
+ * newest page is, newest first, and the cursor of the page after it. Null when the answer
+ * is not that.
+ */
+export function historyPageFrom(body: unknown): { rows: HistoryLine[]; next?: string } | null {
+  if (!isObject(body) || !Array.isArray(body.events)) return null;
+  const rows = body.events
+    .filter(isObject)
+    .map(historyLine)
+    .sort((a, b) => (a.at === b.at ? 0 : a.at === undefined ? 1 : b.at === undefined ? -1 : a.at > b.at ? -1 : 1));
+  return { rows, next: boardCursor(body.next) };
+}
+
+/** The cursor of the page after the newest page of a task's events, which page.more reads. */
+export function historyNext(body: unknown): string | undefined {
+  return isObject(body) ? boardCursor(body.next) : undefined;
+}
+
+/**
+ * GET tasks/<id>/audit: the records the task's close wrote, newest first, each whole, as the
+ * board's export prints them, cut to HISTORY_TEXT.record. A task closes once: three is more
+ * than one ever holds.
+ */
+export function auditRecordsFrom(body: unknown): Rows<AuditRecord> {
+  const records = listOf(isObject(body) ? body.audits : undefined)
+    .filter((record): record is Record<string, unknown> => isObject(record) && typeof record.body === "string")
+    .map((record) => ({
+      closed_at: iso(record.closed_at),
+      closed_by: line(record.closed_by, TEXT.person) || "the board",
+      text: paragraph(record.body, HISTORY_TEXT.record) ?? "",
+    }))
+    .filter((record) => record.text !== "")
+    .reverse();
+  return capped(records, HISTORY_ROWS.audits);
 }
 
 // --- The zones' owners and the board's settings (CC-34) ---------------------------------

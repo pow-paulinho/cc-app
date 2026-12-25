@@ -8,8 +8,9 @@ contract. `core/protocol/fixtures/` holds one example of every message type in t
 table below. The tests on both sides decode each fixture and encode it again, and
 fail on a field they do not know. `core/protocol/fixtures/page.view/` holds more answers of
 `page.view`, one for each page whose shape the one above does not show: a plan (CC-30),
-and the zone map, its owners and the board's settings (CC-34), which the tests on both
-sides read too.
+and the zone map, its owners and the board's settings (CC-34); and
+`core/protocol/fixtures/pages/` examples of the audit trail's and the files' places and
+pages, and of `page.more` (CC-33). The tests on both sides read these too.
 
 Protocol version: **1**. It changes when any message changes shape.
 
@@ -102,12 +103,14 @@ The message is plain English, fit to show a person.
 | `board.view.result` | core → app | no | The board's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `board.refresh.request` | app → core | no | Read a board now: ⌘R, or Retry. |
 | `board.refresh.result` | core → app | no | What the core did, as `outcome`. |
-| `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`. |
+| `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; or its `audit` trail, its recently changed `files`, or one `file`'s history. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
 | `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
 | `page.view.result` | core → app | no | The page's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `page.close.request` | app → core | no | Let go of a page. |
 | `page.close.result` | core → app | no | `closed`: whether the core held the page. |
+| `page.more.request` | app → core | no | Read more of a task's page: the next older page of its history, or with `part: "audits"` the records a Done task's close wrote. |
+| `page.more.result` | core → app | no | What the core did, as `outcome`: `reading`, `none` or `full`. |
 | `pair.start.request` | app → core | no | Ask the board at `base` for a code (`POST /v1/pair`), with this Mac's `label`. |
 | `pair.start.result` | core → app | no | `waiting`, with the core's name for the `pairing`, the `code` as the board wrote it and when it `expires_at`; or `failed`, with the `message`. |
 | `pair.wait.request` | app → core | no | Wait for a pairing to end, within `timeout_ms`. |
@@ -223,8 +226,9 @@ pages, 41234 bytes, 12 ms`).
 - **No other reads.** The reader never reads `export`, `files`, `audit`, `related`, a
   task's events or its dossier. The board's events feed is read only while following,
   below. A page the app opens reads a task's dossier, files and newest events, a plan,
-  every access request, the zones' owners and the board's settings (see "Pages");
-  nothing else does.
+  every access request, the zones' owners and the board's settings (see "Pages"), and the
+  audit trail, the recently changed files, a file's history, a task's older events and its
+  audit records (see "The audit trail and the files' history"); nothing else does.
 - **When a read fails**, the full read stops there, the board's status is what the
   client found, as for `board.check`, and the view keeps the lists of the last good
   read. A board `not_paired` is not read again until `boards.set` brings another key:
@@ -590,6 +594,70 @@ one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/p
 `core/protocol/fixtures/page.view/plan.result.json` is a plan's page with every part: the
 page the core builds of an active plan, from an answer the board's own `planView` gave,
 recorded in `core/test/board/recorded/`.
+
+### The audit trail and the files' history
+
+The board keeps three kinds of history beyond a task's newest events, and the app reads
+them as pages too, as the console shows them (CC-33): the audit trail, the tasks with
+history and what kind; the whole of a task's history, and the records its close wrote; and
+which tasks changed a file, and why. Each read is one `GET`, when a page asks for it,
+through the same line of page reads and under the same budget as every page read above,
+and logs its line the same way, never what it asked for: `page pow/cc-app audit: ok, 1 of 1
+reads, 38 ms`. Nothing here reads on a timer, and nothing writes.
+
+Three more places for `page.open`:
+
+| Place | Reads |
+| --- | --- |
+| `{"kind": "audit", "q"?, "event_kind"?, "notable"?, "sort"?, "cursor"?}` | `GET audit?sort=<sort>&limit=25[&q=][&kind=][&notable=1][&cursor=]`: the console's Audit trail, 25 tasks to a page. `q` is its search, 100 at most, by task id or title; `event_kind` one of `block`, `reverted`, `access_requested`, `access_approved`, `access_denied`, `close`; `notable` true for notable only; `sort` `notable` (the default) or `recent`; `cursor` the `next` of the page before, as the board issued it. |
+| `{"kind": "files", "cursor"?}` | `GET files/recent?limit=50[&cursor=]`: File history's recently changed files, 50 to a page. |
+| `{"kind": "file", "path"}` | `GET files?path=<path>`: the tasks that changed a file, or anything under a folder (a path ending in `/`). |
+
+Every value goes in the query escaped but for letters, digits and `.`, `_` and `-`. A
+search or a path with a control character, half a character or anything shaped like a key,
+an empty path, or a cursor of characters the board's cursors are not made of (letters,
+digits, `+`, `/`, `=`, `_`, `-`, 1,000 at most) is `invalid_params`, and so is a field the
+place does not have. The same place opened again is the same page; a page of another
+search or cursor is another page. These pages are read when they open, and again only after
+a read that met no answer, or a refusal, once a read of the board works: the reader's reads
+move none of them, and the page the app keeps on screen stays the page it asked for. A
+cursor the board no longer takes is a refusal, with the board's words.
+
+- **`page.more`** `{page, part?}` reads more of a task's page, in the board's line under
+  the budget, and answers `{page, outcome}` at once. With no `part`, or `"history"`, the
+  page is owed `GET tasks/<id>/events?limit=25&order=newest&cursor=<next>`, the next older
+  page of its history by the board's cursor, whose rows go after those it holds: `reading`;
+  `none`, the board holds no older events, the page has none read yet, or is not a task's;
+  `full`, the page holds 200 lines, or was cut (below). With `"audits"`, a Done task's page
+  is owed `GET tasks/<id>/audit`, the records its close wrote: `reading`; `none`, the task
+  is not Done, or the page not a task's; `full`, they were read, and are not read again, as
+  nothing changes them after a close. Asked again while its read is owed or under way, it
+  answers `reading` and asks for nothing more. A page the core does not hold is
+  `unknown_page`. A task's page reads its own four, then its parts, then its records, then
+  its older history, in that order, the page opened last first, as every page read.
+- **A task's history, as its page holds it.** Until `page.more` read an older page, the
+  newest page is the history. After, a later read of the newest page (its parts, or a full
+  read) goes before what the page holds where the two meet; where they do not, more events
+  came than one page holds since its last read, and the history starts again from the
+  newest page. A read that meets no answer says so as any read of the page does, and the
+  page keeps what it holds.
+
+What they add to a page's view:
+
+| Page | Holds |
+| --- | --- |
+| `audit` | `totals`, the board's count of each of the six kinds; `count`, how many tasks match, which the board stops counting at 10,000; `rows` (25) `{id, title, total, notable, last_at?}` in the board's order; `next?`, the cursor of the next page. |
+| `recent_files` | `rows` (50) `{path, task_id, title, state, recorded_at?, tasks}`, newest first: the task that changed the file last, and how many tasks changed it; `next?`. |
+| `file` | `path`, `folder`, and `tasks` (40) `{task_id, title?, state?, goal?, status, source, recorded_at?, files}`, newest first: `goal` is why the task changed it, as File history says; `source` `git` or `reported` (by the agent, not a git diff); `files` (8) the paths under a folder the task changed, empty for a file. |
+| `task` | Its `history` holds up to 200 lines, `{rows, more, full?, reading?}`: `more`, the board holds older ones the page can read; `full`, it holds as many as it can; `reading`, an older page is owed or being read. `audits?` (3) `{closed_at?, closed_by, text}`, newest first, once read, each record whole as the board's export prints it; `audits_reading?` while they are owed or being read; `cut?`, below. |
+
+Goals are cut at 1,000 and a record at 12,000, its line breaks kept; every other text as
+above. The largest `audit`, `recent_files` and `file` pages stay under 512 KiB, and a test
+builds each. A task's page can pass it, with 200 lines of history and three records at
+their lengths: before its view is given, a page that would encode to more than 512 KiB
+less a KiB for the answer round it drops the oldest lines of its history beyond its newest
+25, then its oldest records, counting them in `left_out`, and says `cut: true`; its
+history is then `full`, and `page.more` reads no more of it.
 
 ## Find
 
