@@ -50,8 +50,10 @@ import Testing
         #expect(PageFixtures.named(.plan).map(\.name) == PageFixtures.names(.plan))
         // The access requests' page is drawn on a team board besides (CC-37).
         #expect(PageFixtures.names(.requests) == PageFixtures.stateNames + ["team-refused", "team-signed-in"])
+        // The pages of CC-33 have their own states after the eight, which HistoryPagesTests
+        // checks.
         for kind in PageFixtures.Kind.allCases where kind != .plan && kind != .requests {
-            #expect(PageFixtures.names(kind) == PageFixtures.stateNames, "\(kind)")
+            #expect(PageFixtures.names(kind) == PageFixtures.stateNames + PageFixtures.historyStateNames(kind), "\(kind)")
         }
     }
 

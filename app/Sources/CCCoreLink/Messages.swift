@@ -384,6 +384,8 @@ public enum CoreMessages {
         Find.self,
         BoardList.self,
         BoardWrite.self,
+        // CC-33
+        PageMore.self,
         // Signing a person in (CC-37).
         AuthCode.self, AuthVerify.self, SessionSet.self, SessionList.self, SessionRevoke.self, AuthLogout.self,
     ]

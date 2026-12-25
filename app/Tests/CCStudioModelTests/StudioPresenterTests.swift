@@ -491,13 +491,14 @@ private let nb = "\u{00A0}"
     }
 }
 
-/// The appearance store, and the actions value's six members.
+/// The appearance store, and the actions value's seven members.
 @Suite @MainActor struct StudioActionsTests {
-    @Test func theActionsValueHasExactlySixMembers() {
+    @Test func theActionsValueHasExactlySevenMembers() {
         let labels = Mirror(reflecting: StudioActions.none).children.compactMap(\.label)
         // The fifth, CC-7's: the Notifications window. The sixth, CC-29's: a decision, which
-        // opens the confirmation sheet and sends nothing itself.
-        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide"])
+        // opens the confirmation sheet and sends nothing itself. The seventh, CC-33's: more of
+        // a task's page, which reads and writes nothing.
+        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide", "showMore"])
     }
 
     @Test func theAppearanceIsKeptUnderOneKeyAndOnlyThere() throws {

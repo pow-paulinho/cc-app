@@ -17,6 +17,8 @@ public enum CCCatalog {
         + [CCStudioBoardPage.entry]
         // The confirmation sheet (CC-29).
         + [CCWriteSheetPage.entry]
+        // CC-33: a Done task's audit record and earlier events, below the fold of its page.
+        + [CCStudioHistoryPage.entry]
         // Signing in (CC-37): the Account window.
         + [CCAccountPage.entry]
 

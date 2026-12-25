@@ -1,11 +1,12 @@
 import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
-/// open the pairing window, set the appearance, open the Notifications window, and propose a
-/// decision. The Studio's views get one of these from their model, and every control calls
-/// one of its six members. The window sends nothing to a board itself: a decision it proposes
-/// opens the confirmation sheet, which sends it only once the person confirmed it behind
-/// Touch ID or the Mac's password (CC-29), and every other decision is the console's.
+/// open the pairing window, set the appearance, open the Notifications window, propose a
+/// decision, and read more of a task's page. The Studio's views get one of these from their
+/// model, and every control calls one of its seven members. The window sends nothing to a
+/// board itself: a decision it proposes opens the confirmation sheet, which sends it only
+/// once the person confirmed it behind Touch ID or the Mac's password (CC-29), and every
+/// other decision is the console's.
 public struct StudioActions: Sendable {
     /// Opens a place: a page inside the app, or, for what writes, the console in the default
     /// browser. The one route every row and button of the Studio, the menu and the pages
@@ -22,6 +23,9 @@ public struct StudioActions: Sendable {
     /// Proposes one decision, as a page's Approve and Deny do (CC-29): it opens the
     /// confirmation sheet, and sends nothing itself.
     public var decide: @MainActor @Sendable (ProposedWrite) -> Void
+    /// Asks the core to read more of a task's page: its earlier events, or a Done task's
+    /// audit record (CC-33). Nothing on the board changes.
+    public var showMore: @MainActor @Sendable (Place, MoreOfPage) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
@@ -29,7 +33,8 @@ public struct StudioActions: Sendable {
         showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
         showNotifications: @escaping @MainActor @Sendable () -> Void = {},
-        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in }
+        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
+        showMore: @escaping @MainActor @Sendable (Place, MoreOfPage) -> Void = { _, _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
@@ -37,6 +42,7 @@ public struct StudioActions: Sendable {
         self.setAppearance = setAppearance
         self.showNotifications = showNotifications
         self.decide = decide
+        self.showMore = showMore
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -51,11 +57,12 @@ public struct StudioActions: Sendable {
         case .setAppearance(let appearance): setAppearance(appearance)
         case .showNotifications: showNotifications()
         case .decide(let write): decide(write)
+        case .showMore(let place, let part): showMore(place, part)
         }
     }
 }
 
-/// What one control of the Studio does: one of the six members of ``StudioActions``.
+/// What one control of the Studio does: one of the seven members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
@@ -63,6 +70,8 @@ public enum StudioAction: Hashable, Sendable {
     case setAppearance(Appearance)
     case showNotifications
     case decide(ProposedWrite)
+    /// More of a task's page: its earlier events, or its audit record (CC-33).
+    case showMore(Place, MoreOfPage)
 }
 
 /// How the app looks: as the Mac does, or always light, or always dark.
