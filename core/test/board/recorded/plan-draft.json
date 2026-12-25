@@ -1,0 +1,181 @@
+{
+  "plan": {
+    "id": "P-7",
+    "title": "The plan page, complete",
+    "state": "draft",
+    "outcome": null,
+    "rev": 2,
+    "goal": "Read every part of a plan in the app, as the console shows it.",
+    "stage_gate": "advise",
+    "owner": null,
+    "created_by": "machine:mac-mini",
+    "created_at": "2026-12-20T09:00:00.000Z",
+    "updated_at": "2026-12-20T09:30:00.000Z",
+    "closed_at": null,
+    "summary": null,
+    "current_phase": "f1",
+    "counts": {
+      "unfiled": 2,
+      "open": 0,
+      "in_progress": 1,
+      "in_review": 0,
+      "stale": 1,
+      "declared": 0,
+      "proved": 0,
+      "items": 4,
+      "unplanned": 0,
+      "holds": 0,
+      "proposals": 0
+    },
+    "not_yet": [
+      "Writing to a plan from the app",
+      "Plans on more than one board at once"
+    ],
+    "phases": [
+      {
+        "key": "f1",
+        "title": "Phase 1 — The plan page",
+        "heading": "Phase 1 — The plan page",
+        "goal": "The plan page shows what the board computed.",
+        "items": [
+          {
+            "key": "1",
+            "ref": "P-7#1",
+            "text": "Exit criteria and who checked them",
+            "consumer": null,
+            "state": "in_progress",
+            "why": "CC-30 in progress.",
+            "tasks": [
+              {
+                "task_id": "CC-30",
+                "title": "The plan page, complete",
+                "state": "In Progress",
+                "current": false,
+                "unbound": true,
+                "hold": null,
+                "proof": null
+              }
+            ]
+          },
+          {
+            "key": "2",
+            "ref": "P-7#2",
+            "text": "Holds and proposals",
+            "consumer": null,
+            "state": "stale",
+            "why": "CC-21 put on this item without a person's confirmation; confirm it, or file the difference once the plan is active.",
+            "tasks": [
+              {
+                "task_id": "CC-21",
+                "title": "Every click opens inside the app",
+                "state": "Done",
+                "current": false,
+                "unbound": true,
+                "hold": null,
+                "proof": {
+                  "proved": true,
+                  "missing": [],
+                  "closed_at": "2026-12-18T10:00:00.000Z",
+                  "closed_by": "owner@example.com",
+                  "override": null,
+                  "prs": [
+                    {
+                      "number": 22,
+                      "url": "https://github.com/pow-paulinho/cc-app/pull/22",
+                      "state": "MERGED",
+                      "verified": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "exit": [
+          {
+            "text": "The owner read the plan page on the Mac",
+            "hash": "d6b31981cfde84929db7a773f1f1c847",
+            "checked_by": null,
+            "checked_at": null
+          },
+          {
+            "text": "VoiceOver reads every row",
+            "hash": "44497b6922dcef0ebd107ec52b9d4286",
+            "checked_by": null,
+            "checked_at": null
+          }
+        ],
+        "not_yet": [
+          "Exit criteria checked from the app"
+        ],
+        "complete": false,
+        "counts": {
+          "unfiled": 0,
+          "open": 0,
+          "in_progress": 1,
+          "in_review": 0,
+          "stale": 1,
+          "declared": 0,
+          "proved": 0
+        }
+      },
+      {
+        "key": "f2",
+        "title": "Phase 2 — The history",
+        "heading": "Phase 2 — The history",
+        "goal": null,
+        "items": [
+          {
+            "key": "3",
+            "ref": "P-7#3",
+            "text": "Revisions and what each did to the work",
+            "consumer": null,
+            "state": "unfiled",
+            "why": "No task is filed for it yet.",
+            "tasks": []
+          },
+          {
+            "key": "4",
+            "ref": "P-7#4",
+            "text": "A closed plan's outcome",
+            "consumer": null,
+            "state": "unfiled",
+            "why": "No task is filed for it yet.",
+            "tasks": []
+          }
+        ],
+        "exit": [],
+        "not_yet": [],
+        "complete": false,
+        "counts": {
+          "unfiled": 2,
+          "open": 0,
+          "in_progress": 0,
+          "in_review": 0,
+          "stale": 0,
+          "declared": 0,
+          "proved": 0
+        }
+      }
+    ],
+    "unplanned": [],
+    "holds": [],
+    "proposals": []
+  },
+  "revisions": [
+    {
+      "rev": 1,
+      "author": "machine:mac-mini",
+      "at": "2026-12-20T09:00:00.000Z",
+      "note": null,
+      "impact": []
+    },
+    {
+      "rev": 2,
+      "author": "machine:mac-mini",
+      "at": "2026-12-20T09:30:00.000Z",
+      "note": "A closed plan's outcome is its own item.",
+      "impact": []
+    }
+  ]
+}

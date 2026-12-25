@@ -115,6 +115,8 @@ The message is plain English, fit to show a person.
 | `pair.revoke.result` | core → app | no | `revoked`, with the board's `tenant` and `repo`; or `not_held` (a 401) or `failed`, with the `message`. |
 | `find.request` | app → core | no | Find tasks, zones and plans on every board the core holds a key for, in what the reader holds: `query`, and `limit`, 1 to 50, when given. |
 | `find.result` | core → app | no | The `matches`, best first, at most 50, how many it `left_out`, every board the core holds a key for, `paired`, those it could not search, `unread`, and those it searched in a read its later reads failed to replace, `stale`, each with its `status`. |
+| `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them. `revision`, when given, is the one the app holds. |
+| `board.list.result` | core → app | no | The lists' `revision` and the `list`, every column's rows and counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -529,16 +531,26 @@ What each holds, each list `{rows, left_out}` as in a view:
 | `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
 | `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. |
 | `plans` (50) | `id`, `title`, `state`, `outcome?`, `counts`, `current_phase?`, `updated_at?`. Active, draft, closed; then by id. |
-| `plan` | `id`, `title`, `state`, `outcome?`, `goal?`, `owner?`, `current_phase?`, `counts`, `phases` (12) `{key, heading, goal?, complete, items}`, 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current}`; `unplanned` (30) `{task_id, title, state}`. |
+| `plan` | `id`, `title`, `state`, `outcome?`, `rev?`, `stage_gate` (`advise` or `enforce`), `goal?`, `owner?`, `current_phase?`, `summary?`, what the person wrote as the plan closed, on a closed plan only; `counts`; `not_yet` (10), what the whole plan leaves for later; `phases` (12) `{key, heading, goal?, complete, exit, not_yet, items}`: 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current, unbound}`, its canceled ones left out as the console leaves them out (`unbound`: put on the item without a person's confirmation); 20 exit criteria in the whole plan `{text, checked_by?, checked_at?}`, who checked each and when; and 12 lines of what the phases leave for later, both in the phases' order, as the items are; `unplanned` (30) `{task_id, title, state}`; `holds` (12) `{task_id, title, state, hold}`, the tasks start and renew refuse until a person settles them, and why; `proposals` (10), the open ones, newest first, `{n, kind, task_id?, item_ref?, text, author?}`: `kind` is `different`, `beyond` or `note`, `item_ref` the reference of the item its task is on, and `text` keeps its line breaks; `decided` (10), the decided ones, newest first, `{n, state, decided_by?, reason?, rev?}`: `state` is `accepted` or `rejected`, and `rev` the revision it became; `revisions` (8), newest first, `{rev, author?, at?, note?, impact}`, each with 3 `impact` `{task_id, consequence, why, move_to?, follow_up?}`, by task: what the change did to each task it touched (`consequence`, what the person chose or else the default: `cancel`, `unplanned`, `move`, `rebind`, `stale`, `confirm`, `follow_up` or `defer`), and why (its item `removed` or `changed`). |
 
 Text is cut and cleaned as in a view: ids 40; titles, headings and items' text 300 (a
 plan's tasks' titles 120); goals and non-goals 3,000; criteria and their evidence, a
 note's items, reasons and alternatives, lines of history, a phase's goal and why an
 item is in its state 500; a note shown whole 8,000; a file's path 300; a zone's path 120;
-people 100; names, topics and states 100. Goals, non-goals, reasons, alternatives and a
-note shown whole keep their line breaks. The largest task page, every list full and every
-text at its length in three-byte characters, is 474,316 bytes: under 512 KiB, half the
-app's 1 MiB line. A test builds it, and the largest plan and list of requests.
+people 100; names, topics and states 100. A plan's exit criteria, its lines of not yet,
+why a task is on hold, a proposal, why a proposal was decided and a revision's note 300; a
+closed plan's summary 2,000. Goals, non-goals, reasons, alternatives, a note shown whole, a
+proposal and a plan's summary keep their line breaks. The largest task page, every list
+full and every text at its length in three-byte characters, is 474,316 bytes, and the
+largest plan page, every part full, 508,055: both under 512 KiB, half the app's 1 MiB line.
+Tests build them, and the largest list of requests.
+
+A plan's page shows all of `GET plans/<id>` that the console's Plans page shows, from that
+one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/plans.ts,
+`planView`) and its revisions (routes/plans.ts). Beside the one fixture of `page.view`,
+`core/protocol/fixtures/page.view/plan.result.json` is a plan's page with every part: the
+page the core builds of an active plan, from an answer the board's own `planView` gave,
+recorded in `core/test/board/recorded/`.
 
 ## Find
 
@@ -585,6 +597,76 @@ the milliseconds, never the query (`find: 12 of 30 matches, 3 of 3 boards search
   status of its last read: `unreachable`, `paused`, `wrong_board`, `too_old`,
   `outside_perimeter` or `rejected`. Find searches it in that last good read, and the app
   says its matches are from that read.
+
+## The board's lists
+
+The app's Board page (CC-31) lists a paired board as the console's board does: every
+column's rows with its count, the console's filters and its stat chips. `board.list`
+answers it from what the board reader already holds of the board, as `find` does: the last
+good read of its tasks, its pending access requests, its zones, its plans and the grants of
+its tasks In Progress. It sends no request to the board, writes nothing, logs nothing (the
+app asks every 2 seconds while the page shows) and keeps the filters only as the key of the
+lists it last made: the reader keeps those until what it holds, the board's status or the
+filters change.
+
+- **`board.list`** `{board, revision?, filters?}` answers `{board, revision, list}`, or
+  `{board, revision, unchanged: true}` when `revision` is the lists' current one, as
+  `board.view` does. The revision is the first 16 hex digits of the SHA-256 of the list's
+  JSON. A board the core does not hold is `unknown_board`.
+- **`filters`** is `{query?, zone?, no_zone?, owner?, topic?, plan?, stuck?, state?}`, the
+  console's (pow/commitcycle apps/dashboard/src/lib/use-board.ts), and every one given
+  narrows with the others. `query`, up to 200 characters, matches a task whose id and title,
+  together, hold it, as find compares text: case and diacritics aside, the query trimmed and
+  its spaces one space. `zone` keeps the tasks that declare that zone, and `no_zone: true`
+  those that declare none: both at once is `invalid_params`. `owner` keeps the tasks of one
+  person as the list names them; `topic` those that declare the topic; `plan` those in the
+  plan; `stuck: true` those that are stuck; `state` those in one state, as a stat chip does.
+  An empty string, and `false`, narrow nothing.
+- **The list** is `{board, status, last_ok_at?, filters, total?, shown?, stats?, columns?,
+  options?}`. `status` and `last_ok_at` are the board's view's. `filters` are the request's,
+  as it sent them. The rest appears once the board's tasks have been read: `total`, the
+  tasks the board holds in its six states; `shown`, those the filters keep; `stats`, the
+  stat chips, which count the whole board whatever the filters: `open` (every task not Done
+  nor Canceled), `in_review`, `in_progress`, `todo` and `triage`; `columns`; and `options`,
+  each filter's choices.
+- **`columns`** holds one list `{rows, left_out}` per state, `triage`, `todo`,
+  `in_progress`, `in_review`, `done` and `canceled`, each of the tasks the filters keep: at
+  most 30 rows, and how many it left out, so a column's count is its rows and those left
+  out. Canceled is a column of its own, which the console counts and does not draw. Triage
+  lists the oldest asked for first, as the board lists its tasks; Todo by priority, `urgent`
+  to `none`, then the oldest first; In Progress, In Review, Done and Canceled the most
+  recently updated first, as the console lists Done. Ties go by id. A task whose id the
+  reader holds empty, as a view holds one it could not read, is neither listed nor counted:
+  its id is what opens its page.
+- **A row** is `{id, title, priority, owner, plan_id?, plan_item?, zones, topics,
+  updated_at?, stuck?, grant?}`. `owner` is the person as the console names one on the
+  board: the part of the task's owner before the `@`, else of whoever asked for it, and
+  `unassigned` when the board names neither. `zones` lists the zones it declares, at most 3,
+  and `topics` its topics, at most 2, as the console's card shows two, each `{rows,
+  left_out}`. A task In Progress has its `grant`: `{"state": "unread"}` until the reader
+  has read it, `{"state": "none"}`, or `{"state": "granted", "expires"?}`.
+- **Stuck** is the console's: a Todo the gate would refuse, or a task In Progress with no
+  grant behind it. A stuck row has `stuck` `{why, zone?, missing?}`: `spec`, with the
+  answers the gate asks for that the spec lacks, `missing` (`goal`, `non_goals`,
+  `acceptance_criteria`, `affected_zones`, in the gate's order); `zone`, a zone it declares
+  that the zone map does not hold; `approval`, a high-risk zone it declares for writing
+  whose access request waits on its owner; or `grant`, a task In Progress whose grant the
+  reader read and found none. What the core has not read is not counted against a task: a
+  grant not read yet is not "no grant", as the console has it; the core reads the pending
+  access requests and not the approved ones, so a high-risk zone with no request pending,
+  which may hold an approval, does not make a task stuck; and until zones are read, which
+  they are only while a window shows boards, no zone is known to be off the map.
+- **`options`** are what the board's tasks use, as the console's choices are, whatever the
+  filters: `zones` `{id, name?}` by id, its name from the zone map once read, at most 60;
+  `owners`, at most 60, and `topics`, at most 30, in order; `plans` `{id, title?}` by id, its
+  title once plans are read, at most 50. Each is `{rows, left_out}`.
+- **What it does not hold**: the console's chip "in review with PR merged" and its card's
+  flags come from the board's task facts (`GET task-facts`), which the reader does not read.
+
+Text is cut and cleaned as in a view: ids, zones, topics and plans 40, titles 120, people
+100, a zone's name 60. So the largest `board.list` answer, every column, row and choice full,
+the filters at their longest and every text at its length in three-byte characters, is
+392,028 bytes: under 512 KiB, half the app's 1 MiB line. A test builds it.
 
 ## Pairing
 

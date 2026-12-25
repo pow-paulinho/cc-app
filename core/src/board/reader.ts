@@ -27,6 +27,7 @@
 import { abortError, type Runtime } from "../runtime/index.ts";
 import { type REFRESH_OUTCOMES, VIEW_ROWS } from "../protocol/messages.ts";
 import type { BoardClient, BoardCredential, GetResult, Meter } from "./client.ts";
+import { type BoardList, buildList, type ListFilters, listRevision } from "./list.ts";
 import type { Registry } from "./registry.ts";
 import {
   boardTime,
@@ -217,6 +218,8 @@ type BoardRead = {
   /** Bumped whenever anything the view shows changes. */
   version: number;
   memo?: { key: string; view: BoardView; revision: string };
+  /** The board's lists last asked for, with the filters they were asked with (CC-31). */
+  listMemo?: { key: string; list: BoardList; revision: string };
   /** Wakes the board's loop from its sleep. */
   wake: (() => void) | null;
 };
@@ -393,6 +396,37 @@ export class Reader {
       state.memo = { key, view, revision: revisionOf(view) };
     }
     return { view: state.memo.view, revision: state.memo.revision };
+  }
+
+  /**
+   * The board's lists narrowed to `filters` and their revision (CC-31), made from what the
+   * reader holds of the board, as its view is: nothing is read for them. Undefined when the
+   * core holds no such board. The lists last asked for are kept until what the reader holds,
+   * the board's status or the filters change.
+   */
+  boardList(id: string, filters: ListFilters): { list: BoardList; revision: string } | undefined {
+    const held = this.registry.state(id);
+    const state = this.stateOf(id);
+    if (!held || !state) return undefined;
+    const status = state.reading !== null ? "updating" : held.status;
+    const key = JSON.stringify([state.version, status, state.lastOkAt, filters]);
+    if (state.listMemo?.key !== key) {
+      const list = buildList(
+        {
+          board: id,
+          status,
+          lastOkAt: state.lastOkAt,
+          tasks: state.tasks,
+          requests: state.requests,
+          zones: state.zones,
+          plans: state.plans,
+          grant: (task) => state.grants.get(task)?.grant,
+        },
+        filters,
+      );
+      state.listMemo = { key, list, revision: listRevision(list) };
+    }
+    return { list: state.listMemo.list, revision: state.listMemo.revision };
   }
 
   /**
