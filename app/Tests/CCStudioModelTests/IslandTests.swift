@@ -230,6 +230,15 @@ import Testing
         var changes = 0
     }
 
+    /// The Studio's state, which a test changes under the model.
+    final class Held {
+        var state: StudioState
+
+        init(_ state: StudioState) {
+            self.state = state
+        }
+    }
+
     func model(_ state: StudioState, _ opened: Opened) -> IslandModel {
         let context = self.context
         let model = IslandModel(screen: { IslandPresenter.screen(state, context: context) }, open: { opened.places.append($0) })
@@ -325,9 +334,10 @@ import Testing
 
     @Test func aChangeOfTheStudioDrawsTheOpenIslandAgainAndLetsGoOfARowItNoLongerShows() throws {
         let opened = Opened()
-        var state = try studio("counts")
+        let held = Held(try studio("counts"))
         let context = self.context
-        let island = IslandModel(screen: { IslandPresenter.screen(state, context: context) }, open: { opened.places.append($0) })
+        let island = IslandModel(
+            screen: { IslandPresenter.screen(held.state, context: context) }, open: { opened.places.append($0) })
         island.onChange = { opened.changes += 1 }
         // Closed: nothing to draw.
         island.studioChanged()
@@ -338,8 +348,8 @@ import Testing
         island.studioChanged()
         #expect(opened.changes == 3)
         // pow/cc-app is unpaired: the row chosen, its task, goes with it, and the first row is chosen.
-        state.pair([commitcycle])
-        state.remove(ccApp.description)
+        held.state.pair([commitcycle])
+        held.state.remove(ccApp.description)
         island.studioChanged()
         #expect(island.state.selected == island.screen.rows.first?.key)
         #expect(island.state.selected?.board == commitcycle)
@@ -352,7 +362,7 @@ import Testing
         #expect(island.state.selected?.id == "REQ-88")
         var view = StudioFixtures.commitcycleView()
         view.requests = BoardView.Rows(rows: [])
-        state.receive(view)
+        held.state.receive(view)
         island.studioChanged()
         #expect(island.state.selected == nil)
     }
