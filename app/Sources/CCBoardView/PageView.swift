@@ -545,15 +545,18 @@ public enum PageView: Sendable {
         public var text: String
         public var checkedBy: String?
         public var checkedAt: String?
+        /// CC-39: the board's hash of the criterion's whole text, which a check names it by.
+        public var hash: String?
 
-        public init(text: String, checkedBy: String? = nil, checkedAt: String? = nil) {
+        public init(text: String, checkedBy: String? = nil, checkedAt: String? = nil, hash: String? = nil) {
             self.text = text
             self.checkedBy = checkedBy
             self.checkedAt = checkedAt
+            self.hash = hash
         }
 
         enum CodingKeys: String, CodingKey {
-            case text
+            case text, hash
             case checkedBy = "checked_by"
             case checkedAt = "checked_at"
         }

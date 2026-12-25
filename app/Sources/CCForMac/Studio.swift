@@ -16,7 +16,8 @@ import CCStudioModel
 ///
 /// A pending request's Approve or Deny opens the confirmation sheet over the window (CC-29):
 /// one at a time, sent by the core once Touch ID or the Mac's password passed, and never
-/// before.
+/// before. A plan's steps (CC-39) open their form or the plan's editor over the window, and
+/// the confirmation sheet of the write it proposes over that.
 @MainActor
 final class AppStudio {
     let model: StudioModel
@@ -25,6 +26,8 @@ final class AppStudio {
     private let findPanel: CCFindPanel
     private let desk: WriteDesk
     private let sheet: CCWriteSheet
+    private let plans: PlanDesk
+    private let planSheet: CCPlanSheet
 
     /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`, whose
     /// This Mac card's Notifications… calls `showNotifications`, and whose appearance is the
@@ -43,6 +46,8 @@ final class AppStudio {
         let inApp = InAppPlaces()
         // Approve and Deny propose here: the desk, once it exists, which needs the model.
         let decisions = Decisions()
+        // A plan's steps go here: the plan desk, once it exists, which needs the model too.
+        let steps = PlanSteps()
         let actions = link.actions(
             open: { place in
                 if case .console(let console) = place {
@@ -54,7 +59,8 @@ final class AppStudio {
             showPairing: showPairing,
             setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) },
             showNotifications: showNotifications,
-            decide: { decisions.propose?($0) })
+            decide: { decisions.propose?($0) },
+            plan: { steps.perform?($0) })
         let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
@@ -77,12 +83,22 @@ final class AppStudio {
         // Decisions: one confirmation at a time, its sheet over the window, Touch ID before the
         // core sends it. The sheet goes as the confirmation closes: Cancel, Escape or Close.
         let desk = WriteLink.desk(core: core.supervisor, studio: model, authenticator: TouchIDAuthenticator())
-        let sheet = CCWriteSheet(over: { [weak window] in window?.window })
+        // A plan's form or editor hangs over the window, and the confirmation over it (CC-39).
+        let planSheet = CCPlanSheet(over: { [weak window] in window?.window })
+        let sheet = CCWriteSheet(over: { [weak window, weak planSheet] in planSheet?.window ?? window?.window })
         desk.onOpen = { [weak sheet] in sheet?.present($0) }
         desk.onClose = { [weak sheet] _ in sheet?.dismiss() }
         decisions.propose = { [weak desk] in _ = desk?.propose($0) }
         self.desk = desk
         self.sheet = sheet
+
+        // A plan's steps (CC-39): one form or editor at a time, its writes through the desk above.
+        let plans = PlanLink.desk(core: core.supervisor, writes: desk, studio: model)
+        plans.onOpen = { [weak planSheet] in planSheet?.present($0) }
+        plans.onClose = { [weak planSheet] _ in planSheet?.dismiss() }
+        steps.perform = { [weak plans] in plans?.perform($0) }
+        self.plans = plans
+        self.planSheet = planSheet
 
         // The boards with a key in use: those the core is handed, and reads.
         model.paired(core.boardsInUse)
@@ -130,6 +146,12 @@ private final class InAppPlaces {
 @MainActor
 private final class Decisions {
     var propose: ((ProposedWrite) -> Void)?
+}
+
+/// Where the Studio's plan steps go: the plan desk, set once it exists.
+@MainActor
+private final class PlanSteps {
+    var perform: ((PlanStep) -> Void)?
 }
 
 /// The find panel, for its model's close: set once the panel exists, which needs the model.

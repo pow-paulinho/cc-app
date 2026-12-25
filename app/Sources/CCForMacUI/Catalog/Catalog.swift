@@ -17,6 +17,8 @@ public enum CCCatalog {
         + [CCStudioBoardPage.entry]
         // The confirmation sheet (CC-29).
         + [CCWriteSheetPage.entry]
+        // A plan's forms and editor, and the confirmation of each of its writes (CC-39).
+        + [CCPlanSheetPage.entry, CCPlanSheetPage.writes]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.

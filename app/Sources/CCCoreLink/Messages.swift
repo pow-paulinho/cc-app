@@ -380,6 +380,8 @@ public enum CoreMessages {
         Find.self,
         BoardList.self,
         BoardWrite.self,
+        // CC-39.
+        BoardPreview.self, PlanBodyRead.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

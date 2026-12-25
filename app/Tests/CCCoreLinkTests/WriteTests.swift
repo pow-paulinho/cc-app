@@ -20,7 +20,8 @@ import Testing
         #expect(
             String(decoding: try encoder.encode(params), as: UTF8.self)
                 == #"{"action":"access.decide","board":"pow/cc-app","fields":{"decision":"denied","request":"REQ-7"}}"#)
-        #expect(BoardWrite.Action.allCases.map(\.rawValue) == ["access.decide"])
+        // The first of the list; a plan's writes follow it (CC-39, PlanWriteTests).
+        #expect(BoardWrite.Action.allCases.first?.rawValue == "access.decide")
         #expect(BoardWrite.Decision.allCases.map(\.rawValue) == ["approved", "denied"])
     }
 

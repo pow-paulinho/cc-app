@@ -28,7 +28,10 @@ public struct CoreWriter: WriteSending {
     static func outcome(_ answer: BoardWrite.Answer) -> WriteOutcome {
         switch answer.status {
         case .done:
-            return .done(recordedBy: answer.recordedBy)
+            // CC-39: what a plan's write made or changed.
+            let made = WriteMade(
+                task: answer.task, plan: answer.plan, rev: answer.rev, proposal: answer.proposal, failed: answer.failed ?? [])
+            return .done(recordedBy: answer.recordedBy, made: made.isEmpty ? nil : made)
         case .refused:
             return .refused(http: answer.http ?? 400, message: answer.message ?? "\(answer.board) refused it.")
         case .failed:

@@ -437,8 +437,12 @@ public enum PageFixtures {
         PageView.Phase(
             key: "reader", heading: "Phase 1 · The reader", goal: "The core reads each board within its budget.", complete: true,
             exit: .init(rows: [
-                .init(text: "Ten minutes of the Studio stay under 20 requests a minute", checkedBy: "owner@example.com", checkedAt: iso(-14 * 86_400)),
-                .init(text: "The owner paired a board on a clean Mac", checkedBy: "owner@example.com", checkedAt: iso(-13 * 86_400)),
+                .init(
+                    text: "Ten minutes of the Studio stay under 20 requests a minute", checkedBy: "owner@example.com", checkedAt: iso(-14 * 86_400),
+                    hash: "db8bc82094b7436dcaf19d7080786b79"),
+                .init(
+                    text: "The owner paired a board on a clean Mac", checkedBy: "owner@example.com", checkedAt: iso(-13 * 86_400),
+                    hash: "7c4505da4d748525eaec55d346dae574"),
             ]),
             items: .init(rows: [
                 .init(
@@ -457,9 +461,11 @@ public enum PageFixtures {
         PageView.Phase(
             key: "studio", heading: "Phase 2 · The Studio", goal: "A window with a room for each board, and its pages.",
             exit: .init(rows: [
-                .init(text: "Every page is drawn light and dark, at both sizes", checkedBy: "owner@example.com", checkedAt: iso(-3 * 86_400)),
-                .init(text: "VoiceOver reads every row of every page"),
-                .init(text: "The owner opened each page from the menu"),
+                .init(
+                    text: "Every page is drawn light and dark, at both sizes", checkedBy: "owner@example.com", checkedAt: iso(-3 * 86_400),
+                    hash: "90d07cc7334749e6e829cdfb9684076b"),
+                .init(text: "VoiceOver reads every row of every page", hash: "207438e12ed2bc5603321594840e253d"),
+                .init(text: "The owner opened each page from the menu", hash: "8a4302195bb14078739fdc3dd4b0b161"),
             ]),
             notYet: .init(rows: ["Deciding from the app", "A queue of tasks to start"]),
             items: .init(rows: [
@@ -600,7 +606,10 @@ public enum PageFixtures {
             phases: .init(rows: [
                 PageView.Phase(
                     key: "page", heading: "Phase 1 — The plan page", goal: "The plan page shows what the board computed.",
-                    exit: .init(rows: [.init(text: "The owner read the plan page on the Mac"), .init(text: "VoiceOver reads every row")]),
+                    exit: .init(rows: [
+                        .init(text: "The owner read the plan page on the Mac", hash: "d6b31981cfde84929db7a773f1f1c847"),
+                        .init(text: "VoiceOver reads every row", hash: "44497b6922dcef0ebd107ec52b9d4286"),
+                    ]),
                     notYet: .init(rows: ["Exit criteria checked from the app"]),
                     items: .init(rows: [
                         .init(

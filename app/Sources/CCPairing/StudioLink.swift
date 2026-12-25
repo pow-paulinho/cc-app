@@ -57,11 +57,12 @@ public final class StudioLink {
         open: @escaping @MainActor @Sendable (Place) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
         showNotifications: @escaping @MainActor @Sendable () -> Void = {},
-        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in }
+        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
+        plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in }
     ) -> StudioActions {
         StudioActions(
             open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
-            setAppearance: setAppearance, showNotifications: showNotifications, decide: decide)
+            setAppearance: setAppearance, showNotifications: showNotifications, decide: decide, plan: plan)
     }
 
     /// Hands the model every change the reader publishes, the boards the core holds as each

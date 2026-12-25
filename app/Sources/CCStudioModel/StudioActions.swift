@@ -22,6 +22,9 @@ public struct StudioActions: Sendable {
     /// Proposes one decision, as a page's Approve and Deny do (CC-29): it opens the
     /// confirmation sheet, and sends nothing itself.
     public var decide: @MainActor @Sendable (ProposedWrite) -> Void
+    /// Opens one of a plan's steps, as the plans' and a plan's pages offer them (CC-39): a form
+    /// or the plan's editor, or straight the confirmation sheet. It sends nothing itself.
+    public var plan: @MainActor @Sendable (PlanStep) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
@@ -29,7 +32,8 @@ public struct StudioActions: Sendable {
         showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
         showNotifications: @escaping @MainActor @Sendable () -> Void = {},
-        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in }
+        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
+        plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
@@ -37,6 +41,7 @@ public struct StudioActions: Sendable {
         self.setAppearance = setAppearance
         self.showNotifications = showNotifications
         self.decide = decide
+        self.plan = plan
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -51,6 +56,7 @@ public struct StudioActions: Sendable {
         case .setAppearance(let appearance): setAppearance(appearance)
         case .showNotifications: showNotifications()
         case .decide(let write): decide(write)
+        case .plan(let step): plan(step)
         }
     }
 }
@@ -63,6 +69,8 @@ public enum StudioAction: Hashable, Sendable {
     case setAppearance(Appearance)
     case showNotifications
     case decide(ProposedWrite)
+    /// One of a plan's steps (CC-39).
+    case plan(PlanStep)
 }
 
 /// How the app looks: as the Mac does, or always light, or always dark.

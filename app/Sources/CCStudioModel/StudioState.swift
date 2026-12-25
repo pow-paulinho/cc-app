@@ -406,9 +406,11 @@ public struct StudioState: Equatable, Sendable {
     /// take this Mac's decisions, as on a board with more than one member: its pages send its
     /// pending requests to the console again, with the board's words.
     public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+        // What a board said of a plan's write is not what it says of decisions (CC-39).
+        guard case .decide = write.kind else { return }
         var said = decisions[write.board] ?? BoardDecisions()
         switch outcome {
-        case .done(let recordedBy):
+        case .done(let recordedBy, _):
             if let recordedBy { said.recordedBy = recordedBy }
         case .refused(let http, let message):
             if http == 403 { said.refusal = message }

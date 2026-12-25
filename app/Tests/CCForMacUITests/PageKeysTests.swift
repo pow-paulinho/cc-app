@@ -296,8 +296,9 @@ func tabAtOnce(_ keys: WindowKeys) async -> QuickTab {
 
 /// Every control of a page's screen, in reading order, by what pressing it does, and nil for
 /// the title, which takes focus and does nothing: the sidebar, then the page's top bar,
-/// Back and its console button, the title, the line's button, and each part's links, rows,
-/// console buttons and a pending request's Approve and Deny from the top.
+/// Back and its console button, the title, the line's button, the plans' steps (CC-39), and
+/// each part's links, rows, console buttons, a pending request's Approve and Deny and a plan
+/// row's steps from the top.
 @MainActor
 func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     var stops: [StudioPress?] = screen.boards.map { StudioPress.select($0.board) }
@@ -309,6 +310,7 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     if let console = page.console { stops.append(.action(.open(console.place))) }
     stops.append(nil)
     if let button = page.notice?.button { stops.append(.action(button.action)) }
+    stops += (page.plan?.steps ?? []).map { StudioPress.action(.plan($0.step)) }
     for section in page.sections {
         for block in section.blocks {
             switch block {
@@ -320,6 +322,8 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                     if let console = row.console { stops.append(.action(.open(console.place))) }
                     // A pending request's Approve and Deny (CC-29), which open the confirmation sheet.
                     stops += row.decisions.map { StudioPress.action(.decide($0.write)) }
+                    // A plan row's steps (CC-39).
+                    stops += (page.plan?.steps(section: section.id, row: row.id) ?? []).map { StudioPress.action(.plan($0.step)) }
                 }
             default:
                 break

@@ -36,6 +36,8 @@ public struct PageScreen: Equatable, Sendable {
     /// The Board page's filter bar and stat chips, over its columns (CC-31): nil on every
     /// other page.
     public var board: BoardPageScreen? = nil
+    /// The plans' page's and a plan's steps (CC-39): nil on every other page.
+    public var plan: PlanControls? = nil
 }
 
 /// Back: to the page under this one, or to the room.

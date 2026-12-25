@@ -290,7 +290,13 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.showPairing): "open the pairing window"
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
         case .action(.showNotifications): "open the Notifications window"
-        case .action(.decide(let write)): "confirm \(write.decision.rawValue) \(write.request.id) on \(write.board)"
+        case .action(.decide(let write)):
+            if let decision = write.decision, let request = write.request {
+                "confirm \(decision.rawValue) \(request.id) on \(write.board)"
+            } else {
+                "confirm \(write.authenticationReason)"
+            }
+        case .action(.plan(let step)): "open the plan step \(step)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -310,7 +316,8 @@ final class RecordedActions {
             showPairing: { [weak self] in self?.presses.append(.action(.showPairing)) },
             setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) },
             showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) },
-            decide: { [weak self] in self?.presses.append(.action(.decide($0))) })
+            decide: { [weak self] in self?.presses.append(.action(.decide($0))) },
+            plan: { [weak self] in self?.presses.append(.action(.plan($0))) })
     }
 }
 

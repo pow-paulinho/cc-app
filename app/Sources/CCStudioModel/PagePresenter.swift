@@ -24,6 +24,9 @@ public enum PagePresenter {
         public var asked: Bool
         /// What the board said of the decisions sent from this Mac (CC-29).
         public var decisions: BoardDecisions
+        /// A person is signed in on this Mac for the board, whose session a person's plan step
+        /// carries (CC-39). Nobody is until CC-37's sign-in says so.
+        public var signedIn = false
 
         public init(
             under: Place, core: StudioCore, isNotPaired: Bool = false, isUnheld: Bool = false, asked: Bool = false,
@@ -58,7 +61,7 @@ public enum PagePresenter {
                 text: reading ? "Reading \(header.what) from \(board)…" : "Nothing has been read of \(header.what) yet.",
                 isBusy: reading)
         }
-        return PageScreen(
+        var screen = PageScreen(
             place: place, back: back(to: around.under), eyebrow: header.eyebrow, title: header.title,
             voiceOver: "\(header.eyebrow). \(header.title)",
             lastRead: lastRead(read, holdsNothing: notPaired || unheld, core: around.core, context: context),
@@ -68,6 +71,9 @@ public enum PagePresenter {
             console: hasFacts ? console(place, facts: facts, context: context) : nil,
             sections: hasFacts
                 ? sections(board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil) : [])
+        // The plans' steps (CC-39), on what was read of them.
+        screen.plan = hasFacts ? PlanStepsPresenter.controls(place, facts: facts, signedIn: around.signedIn, running: around.core.isRunning) : nil
+        return screen
     }
 
     // MARK: - The head of a page

@@ -74,6 +74,18 @@ import Testing
         #expect(entry.screen.minimumSize.width < CCStudioPage.screen.minimumSize.width)
     }
 
+    /// A plan's forms and editor, and the confirmation of each of its writes (CC-39).
+    @Test func aPlansFormsItsEditorAndEachOfItsWritesSheetsAreDrawn() throws {
+        let forms = try #require(CCCatalog.entry(CCPlanSheetPage.screen.id))
+        #expect(forms.states.map(\.name) == PlanWriteFixtures.forms.map(\.name) + PlanWriteFixtures.editors.map(\.name))
+        #expect(forms.showsFocus && !forms.screen.isResizable)
+        #expect(forms.screen.minimumSize.height < CCStudioPage.screen.minimumSize.height)
+        #expect(forms.screen.minimumSize.width < CCStudioPage.screen.minimumSize.width)
+        let writes = try #require(CCCatalog.entry(CCPlanSheetPage.writeScreen.id))
+        #expect(writes.states.map(\.name) == PlanWriteFixtures.sheets.map(\.name))
+        #expect(["plan-activate-sign-in", "plan-activate-refused", "plan-change-person"].allSatisfy { writes.state(named: $0) != nil })
+    }
+
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
         let ids = CCCatalog.entries.map(\.screen.id)
         #expect(Set(ids).count == ids.count)
@@ -99,7 +111,12 @@ import Testing
         // confirmation sheet's, at that size only.
         let resizable = CCCatalog.entries.filter(\.screen.isResizable).reduce(0) { $0 + $1.states.count }
         let fixed = CCCatalog.entries.filter { !$0.screen.isResizable }.reduce(0) { $0 + $1.states.count }
-        #expect(CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == ["onboarding", "find", "island", "write-sheet"])
+        #expect(
+            CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == [
+                "onboarding", "find", "island", "write-sheet",
+                // CC-39.
+                "plan-sheet", "plan-write-sheet",
+            ])
         #expect(pictures.count == resizable * 2 * 2 + fixed * 2)
         for entry in CCCatalog.entries {
             let sizes = CCCatalog.sizes(of: entry.screen).map(\.name)
