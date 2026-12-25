@@ -13,13 +13,18 @@ final class AppMenu: ObservableObject {
     private let pairing: AppPairing
     private let notifications: AppNotifications
     private let island: AppIsland
+    private let account: AppAccount
     private var keyed: [BoardName]
 
-    init(core: CoreModel, studio: AppStudio, pairing: AppPairing, notifications: AppNotifications, island: AppIsland) {
+    init(
+        core: CoreModel, studio: AppStudio, pairing: AppPairing, notifications: AppNotifications, island: AppIsland,
+        account: AppAccount
+    ) {
         self.studio = studio
         self.pairing = pairing
         self.notifications = notifications
         self.island = island
+        self.account = account
         keyed = core.boards
         screen = studio.model.menu(keyed: core.boards, notificationsDenied: notifications.notifier.authorization == .denied)
         studio.model.observe { [weak self] in self?.update() }
@@ -48,6 +53,7 @@ final class AppMenu: ObservableObject {
         case .unpair(let board): pairing.showUnpair(board)
         case .showNotifications: notifications.show()
         case .openNotificationSettings: AppNotifications.openSystemSettings()
+        case .showAccount: account.show()
         case .quit: NSApplication.shared.terminate(nil)
         case .compose(let kind): studio.compose(kind)
         }
@@ -115,6 +121,8 @@ struct CoreMenu: View {
         }
         Divider()
         Text(core.status)
+        // Sign in…, or who is signed in: the Account window (CC-37).
+        row(screen.account)
         Button(copy[.menuSetUp]) { onboarding.showFromTheStart() }
         row(screen.notifications)
         if let off = screen.notificationsOff {

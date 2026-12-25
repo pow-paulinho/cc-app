@@ -233,13 +233,18 @@ import Testing
     @Test func everyFixtureStateHasASheetThatSaysWhereItIs() {
         #expect(WriteFixtures.all.map(\.name) == [
             "ready", "ready-deny", "touch-id-cancelled", "authenticating", "sending", "done", "refused", "failed",
+            "team-ready", "team-ready-deny", "team-owner-check", "team-placeholder", "team-placeholder-owner", "team-sending",
+            "team-done", "team-session-ended",
         ])
         for fixture in WriteFixtures.all {
             let sheet = fixture.screen
             #expect(!sheet.facts.isEmpty, "\(fixture.name)")
-            #expect(sheet.isBusy == ["authenticating", "sending"].contains(fixture.name), "\(fixture.name)")
-            #expect(sheet.canCancel == (fixture.name != "sending"), "\(fixture.name)")
-            #expect((sheet.confirm == nil) == ["done", "refused", "failed"].contains(fixture.name), "\(fixture.name)")
+            #expect(sheet.isBusy == ["authenticating", "sending", "team-sending"].contains(fixture.name), "\(fixture.name)")
+            #expect(sheet.canCancel == !["sending", "team-sending"].contains(fixture.name), "\(fixture.name)")
+            #expect(
+                (sheet.confirm == nil)
+                    == ["done", "refused", "failed", "team-owner-check", "team-placeholder", "team-done", "team-session-ended"]
+                    .contains(fixture.name), "\(fixture.name)")
         }
         #expect(WriteFixtures.state(named: "failed")?.screen.status?.text == "No answer came back that CC can read.")
     }

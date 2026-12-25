@@ -483,11 +483,14 @@ public enum PageView: Sendable {
         public var decidedBy: String?
         public var decidedAt: String?
         public var createdAt: String?
+        /// The zone's owner, as the zone map names it: whose decision the board takes on the
+        /// request from a person (CC-37).
+        public var zoneOwner: String?
 
         public init(
             id: String, taskId: String, taskTitle: String? = nil, zoneId: String, zoneName: String? = nil,
             mode: BoardView.Mode, reason: String, alternative: String = "", requestedBy: String, state: State,
-            decidedBy: String? = nil, decidedAt: String? = nil, createdAt: String? = nil
+            decidedBy: String? = nil, decidedAt: String? = nil, createdAt: String? = nil, zoneOwner: String? = nil
         ) {
             self.id = id
             self.taskId = taskId
@@ -502,6 +505,7 @@ public enum PageView: Sendable {
             self.decidedBy = decidedBy
             self.decidedAt = decidedAt
             self.createdAt = createdAt
+            self.zoneOwner = zoneOwner
         }
 
         enum CodingKeys: String, CodingKey {
@@ -514,6 +518,7 @@ public enum PageView: Sendable {
             case decidedBy = "decided_by"
             case decidedAt = "decided_at"
             case createdAt = "created_at"
+            case zoneOwner = "zone_owner"
         }
     }
 

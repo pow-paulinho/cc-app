@@ -81,7 +81,10 @@ struct MenuBarLabel: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Where the machine keys live: the login keychain, and nowhere else.
     let keys = KeychainKeyStore()
-    lazy var core: CoreModel = CoreModel(keys: keys)
+    /// Where the person's session lives once they sign in (CC-37): the login keychain, an item
+    /// of its own, and nowhere else.
+    let sessions = KeychainSessionStore()
+    lazy var core: CoreModel = CoreModel(keys: keys, sessions: sessions)
     /// Every window the app opens, and the activation policy that goes with them.
     let windows = CCWindowController()
     /// The pairing view's window, and the flow behind it.
@@ -118,7 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launched = false
     /// CC's menu, from the Studio's model: one state for the window and the menu.
     lazy var menu: AppMenu = AppMenu(
-        core: core, studio: studio, pairing: pairing, notifications: notifications, island: island)
+        core: core, studio: studio, pairing: pairing, notifications: notifications, island: island, account: account)
+    /// The Account window (CC-37): sign in with an emailed code, and the person's sessions. Made
+    /// at launch, so that the Studio decides as the person kept in the Keychain from the start.
+    lazy var account: AppAccount = AppAccount(core: core, store: sessions, studio: studio.model, windows: windows)
     /// The Island (CC-28), on the Studio's model, at the top of the screen with the menu bar.
     lazy var island: AppIsland = AppIsland(studio: studio, defaults: .standard)
     /// The onboarding's window: at launch while no board is paired, and from the menu's
@@ -173,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = studio
         _ = notifications
         _ = island
+        _ = account
         _ = menu
         _ = onboarding
         core.start()
@@ -346,22 +353,33 @@ final class CoreModel: ObservableObject {
     let supervisor: CoreSupervisor?
     private let keys: any KeyStore
 
-    init(keys: any KeyStore) {
+    init(keys: any KeyStore, sessions: any SessionStore) {
         self.keys = keys
         // Each core the supervisor starts gets every paired board's key in use, read from
-        // the Keychain as it starts: at launch, and again after each restart.
+        // the Keychain as it starts: at launch, and again after each restart. And the person's
+        // session, once they signed in (CC-37), after it answered hello.
         supervisor = Self.coreExecutable().map { executable in
-            CoreSupervisor(executable: executable) {
-                do {
-                    return try PairedBoards.credentials(in: keys) { entry, error in
-                        keysLog.error(
-                            "the key of \(entry.board.description, privacy: .public) was left out: \(String(describing: error), privacy: .public)")
+            CoreSupervisor(
+                executable: executable,
+                boards: {
+                    do {
+                        return try PairedBoards.credentials(in: keys) { entry, error in
+                            keysLog.error(
+                                "the key of \(entry.board.description, privacy: .public) was left out: \(String(describing: error), privacy: .public)")
+                        }
+                    } catch {
+                        keysLog.error("the Keychain did not list the keys, and the core was not handed them: \(String(describing: error), privacy: .public)")
+                        throw error
                     }
-                } catch {
-                    keysLog.error("the Keychain did not list the keys, and the core was not handed them: \(String(describing: error), privacy: .public)")
-                    throw error
-                }
-            }
+                },
+                sessions: {
+                    do {
+                        return try SessionHandOver.credentials(from: sessions)
+                    } catch {
+                        keysLog.error("the Keychain did not hand over the session, and the core holds none: \(String(describing: error), privacy: .public)")
+                        throw error
+                    }
+                })
         }
         if supervisor == nil {
             availability = .notRunning("The core is missing from this build.")

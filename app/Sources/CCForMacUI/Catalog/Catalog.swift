@@ -21,6 +21,8 @@ public enum CCCatalog {
         + [CCStudioHistoryPage.entry]
         // New task, scoping and asking for access: the forms, and the pages that open them (CC-38).
         + [CCTaskFormPage.entry, CCTaskFormPage.pages]
+        // Signing in (CC-37): the Account window.
+        + [CCAccountPage.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.
