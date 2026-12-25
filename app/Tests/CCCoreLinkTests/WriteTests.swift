@@ -20,7 +20,7 @@ import Testing
         #expect(
             String(decoding: try encoder.encode(params), as: UTF8.self)
                 == #"{"action":"access.decide","board":"pow/cc-app","fields":{"decision":"denied","request":"REQ-7"}}"#)
-        #expect(BoardWrite.Action.allCases.map(\.rawValue) == ["access.decide"])
+        #expect(BoardWrite.Action.allCases.map(\.rawValue) == ["access.decide", "access.decide.person"])
         #expect(BoardWrite.Decision.allCases.map(\.rawValue) == ["approved", "denied"])
     }
 

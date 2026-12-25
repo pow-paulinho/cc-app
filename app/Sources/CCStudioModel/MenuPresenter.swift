@@ -32,6 +32,8 @@ public struct MenuScreen: Equatable, Sendable {
     public let showIsland: String
     /// Quit CC.
     public let quit: MenuRow
+    /// Sign in…, or who is signed in (CC-37): the Account window.
+    public var account: MenuRow = MenuRow(text: AccountPresenter.menuSignIn, voiceOver: "Sign in to CC", action: .showAccount)
 }
 
 /// One board in the menu: the board's row, its parts, its state when it is not current,
@@ -88,6 +90,8 @@ public enum MenuAction: Equatable, Sendable {
     case openNotificationSettings
     /// Quit CC.
     case quit
+    /// The Account window: sign in, who is signed in, the person's sessions (CC-37).
+    case showAccount
 
     /// The place the row opens, if it opens one.
     public var place: Place? {
@@ -121,7 +125,7 @@ public enum MenuPresenter {
             section(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), context: context)
         }
-        return MenuScreen(
+        var screen = MenuScreen(
             openStudio: MenuRow(text: "Open CC", voiceOver: "Open CC", action: .openStudio),
             find: MenuRow(text: findText, voiceOver: FindPresenter.placeholder, action: .find),
             openIsland: MenuRow(
@@ -142,6 +146,13 @@ public enum MenuPresenter {
                     action: .openNotificationSettings) : nil,
             showIsland: IslandPresenter.settingText,
             quit: MenuRow(text: "Quit CC", voiceOver: "Quit CC", action: .quit))
+        // Who is signed in on this Mac (CC-37).
+        if let person = state.signedIn {
+            screen.account = MenuRow(
+                text: AccountPresenter.menuSignedIn(person.email), voiceOver: "Signed in to CC as \(person.email). Account",
+                action: .showAccount)
+        }
+        return screen
     }
 
     /// A board's section. `unheld`: the core holds no key for it, so nothing reads it.

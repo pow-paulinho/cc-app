@@ -47,7 +47,7 @@ public enum StudioPresenter {
             let around = PagePresenter.Around(
                 under: state.stack.dropLast().last ?? .room(board), core: state.core, isNotPaired: state.isNotPaired(board),
                 isUnheld: state.isUnheld(board), asked: state.asked.contains(board),
-                decisions: state.decisions[board] ?? BoardDecisions())
+                decisions: state.decisions[board] ?? BoardDecisions(), signedIn: state.signedIn)
             return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
         }
         return StudioScreen(

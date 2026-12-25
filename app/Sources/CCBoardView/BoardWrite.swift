@@ -12,6 +12,31 @@ public enum BoardWrite: Sendable {
     public enum Action: String, Codable, Sendable, CaseIterable, Hashable {
         /// Approve or deny a pending access request, recorded "via mac".
         case accessDecide = "access.decide"
+        /// The same, as the person signed in on this Mac, with their session and a time box (CC-37).
+        case accessDecidePerson = "access.decide.person"
+
+        /// The credential the core sends the action's request with, as its action table names it.
+        public var credential: Credential {
+            switch self {
+            case .accessDecide: .machine
+            case .accessDecidePerson: .person
+            }
+        }
+    }
+
+    /// The credential a write's request carries (CC-37): the board's machine key, or the session
+    /// of the person signed in on this Mac.
+    public enum Credential: String, Sendable, CaseIterable, Hashable {
+        case machine, person
+    }
+
+    /// How long an approval made as a person opens the zone for (CC-37): 1, 4 or 8 hours, or
+    /// until the task closes.
+    public enum TimeBox: String, Codable, Sendable, CaseIterable, Hashable {
+        case oneHour = "1h"
+        case fourHours = "4h"
+        case eightHours = "8h"
+        case untilClose = "close"
     }
 
     /// A decision on an access request, as the board spells it.
@@ -19,15 +44,24 @@ public enum BoardWrite: Sendable {
         case approved, denied
     }
 
-    /// The fields of ``Action/accessDecide``: which request, and the decision.
+    /// The fields of ``Action/accessDecide``: which request, and the decision; and of
+    /// ``Action/accessDecidePerson``, with the time box too.
     public struct Fields: Codable, Sendable, Hashable {
         /// The access request's id, as `REQ-7`.
         public var request: String
         public var decision: Decision
+        /// ``Action/accessDecidePerson`` only: how long an approval opens the zone for.
+        public var timeBox: TimeBox?
 
-        public init(request: String, decision: Decision) {
+        public init(request: String, decision: Decision, timeBox: TimeBox? = nil) {
             self.request = request
             self.decision = decision
+            self.timeBox = timeBox
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case request, decision
+            case timeBox = "time_box"
         }
     }
 
@@ -47,6 +81,13 @@ public enum BoardWrite: Sendable {
         /// Approve or deny `request` on `board`.
         public static func decide(board: String, request: String, decision: Decision) -> Params {
             Params(board: board, action: .accessDecide, fields: Fields(request: request, decision: decision))
+        }
+
+        /// Approve or deny `request` on `board` as the signed-in person, an approval for `timeBox` (CC-37).
+        public static func decideAsPerson(board: String, request: String, decision: Decision, timeBox: TimeBox) -> Params {
+            Params(
+                board: board, action: .accessDecidePerson,
+                fields: Fields(request: request, decision: decision, timeBox: timeBox))
         }
     }
 

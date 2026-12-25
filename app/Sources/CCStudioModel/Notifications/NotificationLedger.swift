@@ -32,10 +32,14 @@ public struct NotificationLedger: Codable, Equatable, Sendable {
         /// The end announced or scheduled as expired for the grant of each task In Progress, by
         /// its id (CC-32): when it shows, or showed, is that end.
         public var ends: [String: Grant]
+        /// The decisions this Mac sent, by their kind and task (``SentWrite/key``), with when
+        /// (CC-37): the board's event for one is this Mac's own, recorded as seen and not
+        /// announced. Kept while within the catch-up window, or until its event comes.
+        public var mine: [String: Date]
 
         public init(
             requests: [String: Date]? = nil, inReview: [String: Date]? = nil, grants: [String: Grant] = [:],
-            since: Date? = nil, events: [String: Date]? = nil, ends: [String: Grant] = [:]
+            since: Date? = nil, events: [String: Date]? = nil, ends: [String: Grant] = [:], mine: [String: Date] = [:]
         ) {
             self.requests = requests
             self.inReview = inReview
@@ -43,10 +47,11 @@ public struct NotificationLedger: Codable, Equatable, Sendable {
             self.since = since
             self.events = events
             self.ends = ends
+            self.mine = mine
         }
 
-        /// A board as kept, by this app or an earlier one, which kept no `since`, `events` or
-        /// `ends`.
+        /// A board as kept, by this app or an earlier one, which kept no `since`, `events`,
+        /// `ends` or `mine`.
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             requests = try container.decodeIfPresent([String: Date].self, forKey: .requests)
@@ -55,10 +60,11 @@ public struct NotificationLedger: Codable, Equatable, Sendable {
             since = try container.decodeIfPresent(Date.self, forKey: .since)
             events = try container.decodeIfPresent([String: Date].self, forKey: .events)
             ends = try container.decodeIfPresent([String: Grant].self, forKey: .ends) ?? [:]
+            mine = try container.decodeIfPresent([String: Date].self, forKey: .mine) ?? [:]
         }
 
         enum CodingKeys: String, CodingKey {
-            case requests, grants, since, events, ends
+            case requests, grants, since, events, ends, mine
             case inReview = "in_review"
         }
     }

@@ -48,7 +48,9 @@ import Testing
     @Test func aPlansPageIsDrawnInEveryStateAndADraftAndAClosedPlanToo() {
         #expect(PageFixtures.names(.plan) == PageFixtures.stateNames + ["draft", "closed"])
         #expect(PageFixtures.named(.plan).map(\.name) == PageFixtures.names(.plan))
-        for kind in PageFixtures.Kind.allCases where kind != .plan {
+        // The access requests' page is drawn on a team board besides (CC-37).
+        #expect(PageFixtures.names(.requests) == PageFixtures.stateNames + ["team-refused", "team-signed-in"])
+        for kind in PageFixtures.Kind.allCases where kind != .plan && kind != .requests {
             #expect(PageFixtures.names(kind) == PageFixtures.stateNames, "\(kind)")
         }
     }
