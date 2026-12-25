@@ -16,6 +16,9 @@ public protocol StudioViewModel: AnyObject {
     func showMore(_ list: BoardView.GrowingList, of board: BoardName)
     /// Goes back from the page shown, to the page under it or the room: Back, ⌘[ and Escape.
     func back()
+    /// Narrows a board's Board page to the filters a person chose (CC-31): the window's own
+    /// way through the board's lists, which writes nothing.
+    func filter(_ board: BoardName, _ filters: BoardList.Filters)
     /// Called after every change of the screen: the view's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
 }
@@ -23,6 +26,9 @@ public protocol StudioViewModel: AnyObject {
 extension StudioViewModel {
     /// A model that shows no page has none to go back from.
     public func back() {}
+
+    /// A model that shows no Board page has nothing to filter.
+    public func filter(_ board: BoardName, _ filters: BoardList.Filters) {}
 }
 
 /// The Studio's model: it holds what the app hands it, the Keychain's boards, the board
@@ -122,6 +128,10 @@ public final class StudioModel: StudioViewModel {
         state.back()
     }
 
+    public func filter(_ board: BoardName, _ filters: BoardList.Filters) {
+        state.filter(board, filters)
+    }
+
     /// The appearance was set elsewhere, in the onboarding or in CC's menu: the control
     /// draws the choice again.
     public func appearanceChanged() {
@@ -143,6 +153,11 @@ public final class StudioModel: StudioViewModel {
     /// What the core read of a page, from the board reader.
     public func received(_ page: PageView.Snapshot) {
         state.receive(page)
+    }
+
+    /// A board's lists, from the board reader (CC-31).
+    public func received(_ list: BoardList.Snapshot) {
+        state.receive(list)
     }
 
     /// The core holds a board no more.

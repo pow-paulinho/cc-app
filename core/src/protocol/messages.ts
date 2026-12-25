@@ -234,6 +234,38 @@ export const FIND_ROWS = 50;
 /** The longest query find takes, in UTF-16 code units. */
 export const FIND_QUERY_MAX = 200;
 
+// --- The board's lists (CC-31) ----------------------------------------------------------
+
+/**
+ * The board's task states (pow/commitcycle packages/contracts/src/states.ts), in the order
+ * the board's lists draw their columns: the console's five, and Canceled, which the console
+ * counts and draws no column for.
+ */
+export const BOARD_LIST_STATES = ["Triage", "Todo", "In Progress", "In Review", "Done", "Canceled"] as const;
+/** The spec's four answers, in the gate's order (pow/commitcycle apps/api/src/rules.ts, validateSpec). */
+export const SPEC_FIELDS = ["goal", "non_goals", "acceptance_criteria", "affected_zones"] as const;
+/**
+ * Why a task is stuck, as the console's Stuck filter has it: a Todo the gate would refuse,
+ * for its spec, a zone the zone map does not hold, or a high-risk zone whose access request
+ * waits on its owner; or a task In Progress with no grant behind it.
+ */
+export const STUCK_REASONS = ["spec", "zone", "approval", "grant"] as const;
+/** The most rows each list of the board's lists holds; each list says how many it left out. */
+export const BOARD_LIST_ROWS = {
+  /** The rows of one column. */
+  column: 30,
+  /** The zones one row names, and its topics. */
+  row_zones: 3,
+  row_topics: 2,
+  /** The filters' choices: zones, owners, topics and plans. */
+  zones: 60,
+  owners: 60,
+  topics: 30,
+  plans: 50,
+} as const;
+/** The most bytes one board's lists may encode to: half of the app's 1 MiB line. */
+export const BOARD_LIST_MAX_BYTES = 512 * 1024;
+
 export const ERROR_CODES = [
   "malformed",
   "unknown_method",
@@ -636,6 +668,70 @@ const pageView = object(
   ["message", "last_ok_at", "task", "requests", "zones", "plans", "plan"],
 );
 
+/**
+ * What the board's lists narrow to (CC-31): every field a filter, and every filter given
+ * narrows with the others. PROTOCOL.md, "The board's lists".
+ */
+const boardListFilters = object(
+  {
+    query: str({ max: FIND_QUERY_MAX }),
+    zone: viewText(VIEW_TEXT.id),
+    no_zone: bool(),
+    owner: viewText(VIEW_TEXT.person),
+    topic: viewText(VIEW_TEXT.id),
+    plan: viewText(VIEW_TEXT.id),
+    stuck: bool(),
+    state: str({ values: BOARD_LIST_STATES }),
+  },
+  ["query", "zone", "no_zone", "owner", "topic", "plan", "stuck", "state"],
+);
+
+/** One task in a column of the board's lists. */
+const boardListRow = object(
+  {
+    id: viewText(VIEW_TEXT.id),
+    title: viewText(VIEW_TEXT.title),
+    priority: str({ values: PRIORITIES }),
+    owner: viewText(VIEW_TEXT.person),
+    plan_id: viewText(VIEW_TEXT.id),
+    plan_item: viewText(VIEW_TEXT.id),
+    zones: rows(viewText(VIEW_TEXT.id), BOARD_LIST_ROWS.row_zones),
+    topics: rows(viewText(VIEW_TEXT.id), BOARD_LIST_ROWS.row_topics),
+    updated_at: isoTime,
+    stuck: object(
+      {
+        why: str({ values: STUCK_REASONS }),
+        zone: viewText(VIEW_TEXT.id),
+        missing: array(str({ values: SPEC_FIELDS }), SPEC_FIELDS.length),
+      },
+      ["zone", "missing"],
+    ),
+    grant: object({ state: str({ values: ["unread", "none", "granted"] }), expires: isoTime }, ["expires"]),
+  },
+  ["plan_id", "plan_item", "updated_at", "stuck", "grant"],
+);
+
+/** One board's lists: PROTOCOL.md, "The board's lists". */
+const boardList = object(
+  {
+    board: boardId,
+    status: str({ values: VIEW_STATUSES }),
+    last_ok_at: isoTime,
+    filters: boardListFilters,
+    total: count,
+    shown: count,
+    stats: counts(["open", "in_review", "in_progress", "todo", "triage"]),
+    columns: object(Object.fromEntries(STATE_COUNTS.map((key) => [key, rows(boardListRow, BOARD_LIST_ROWS.column)]))),
+    options: object({
+      zones: rows(object({ id: viewText(VIEW_TEXT.id), name: viewText(VIEW_TEXT.name) }, ["name"]), BOARD_LIST_ROWS.zones),
+      owners: rows(viewText(VIEW_TEXT.person), BOARD_LIST_ROWS.owners),
+      topics: rows(viewText(VIEW_TEXT.id), BOARD_LIST_ROWS.topics),
+      plans: rows(object({ id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title) }, ["title"]), BOARD_LIST_ROWS.plans),
+    }),
+  },
+  ["last_ok_at", "total", "shown", "stats", "columns", "options"],
+);
+
 /** A machine key, as the board writes it: `ccm_` and 32 hex digits. */
 const machineKey = str({ max: 200, pattern: /^ccm_[A-Za-z0-9_-]{8,}$/ });
 /** The core's own name for a pairing: never the poll token, which stays in the core. */
@@ -687,6 +783,7 @@ export const params = {
   "pair.cancel": object({ pairing: pairingId }),
   "pair.revoke": object({ base: baseUrl, key: machineKey }),
   find: object({ query: str({ max: FIND_QUERY_MAX }), limit: int({ min: 1, max: FIND_ROWS }) }, ["limit"]),
+  "board.list": object({ board: boardId, revision, filters: boardListFilters }, ["revision", "filters"]),
 } satisfies Record<string, Schema>;
 
 export type Method = keyof typeof params;
@@ -769,6 +866,10 @@ export const results = {
     unread: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
     stale: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
   }),
+  "board.list": anyOf(
+    object({ board: boardId, revision, list: boardList }),
+    object({ board: boardId, revision, unchanged: literal(true) }),
+  ),
 } satisfies Record<Method, Schema>;
 
 /**
