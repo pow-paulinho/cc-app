@@ -518,10 +518,10 @@ Tests build them, and the largest list of requests.
 
 A plan's page shows all of `GET plans/<id>` that the console's Plans page shows, from that
 one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/plans.ts,
-`planView`) and its revisions (routes/plans.ts). `core/protocol/fixtures/page.view/` holds
-a page of each kind beyond the task the top fixture shows: `plan.result.json` is the page
-the core builds of an active plan with every part, an answer the board's own `planView`
-gave, recorded in `core/test/board/recorded/`.
+`planView`) and its revisions (routes/plans.ts). Beside the one fixture of `page.view`,
+`core/protocol/fixtures/page.view/plan.result.json` is a plan's page with every part: the
+page the core builds of an active plan, from an answer the board's own `planView` gave,
+recorded in `core/test/board/recorded/`.
 
 ## Find
 
