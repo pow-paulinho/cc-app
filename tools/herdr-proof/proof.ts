@@ -173,7 +173,11 @@ async function commandRun(args: string[]): Promise<void> {
     notes: [],
   };
   console.log(`herdr-proof: writing ${dir}`);
-  run.hc = installHc(join(out, "cache"), { archive: option(args, "--archive"), offline: args.includes("--offline") });
+  try {
+    run.hc = installHc(join(out, "cache"), { archive: option(args, "--archive"), offline: args.includes("--offline") });
+  } catch (error) {
+    fail(`the pinned hc did not pass its checks, so nothing ran: ${(error as Error).message}`);
+  }
   console.log(`herdr-proof: hc ${run.hc.version} checked: ${run.hc.checks.map((c) => c.check).join(", ")}`);
   writeReplays(dir);
   const ctx = context(run);
