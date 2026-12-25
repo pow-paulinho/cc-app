@@ -8,6 +8,11 @@ extension Box {
     var again: CCIcon { value }
 }
 
+extension Box where CCIcon: Equatable {
+    // And in an extension's where clause.
+    func same(_ other: CCIcon) -> Bool { value == other }
+}
+
 func first<CCIcon: Equatable>(_ items: [CCIcon]) -> CCIcon? {
     items.first
 }

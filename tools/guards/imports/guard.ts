@@ -222,8 +222,8 @@ export type Import = { module: string; testable: boolean; exported: boolean; sco
 /** A run of tokens in which some names are the file's own: a scope's types, a generic's parameters. */
 type Shadow = { from: number; to: number; names: Set<string> };
 
-/** A brace scope that is the body of a type or of an extension of one. */
-type Body = { from: number; to: number; owner: string };
+/** A type's declaration or an extension of one, from its keyword to the end of its body. */
+type Body = { from: number; open: number; to: number; owner: string };
 
 export type SwiftFile = {
   path: string;
@@ -468,7 +468,8 @@ export function readSwift(path: string, source: string): SwiftFile {
       }
     }
     if (params.size > 0) shadows.push({ from: k, to: end, names: params });
-    if (body !== -1 && name && keyword !== "func") bodies.push({ from: body, to: close.get(body)!, owner: name });
+    // From the keyword: an extension's where clause names the type's parameters before its body.
+    if (body !== -1 && name && keyword !== "func") bodies.push({ from: k, open: body, to: close.get(body)!, owner: name });
     // An extension of a generic type names its parameters as the type's body does.
     if (isType && name && keyword !== "typealias") for (const p of params) ensure(name).add(p);
   }
@@ -477,7 +478,7 @@ export function readSwift(path: string, source: string): SwiftFile {
   for (const [scope, names] of scopeNames) {
     if (scope === -1) continue;
     shadows.push({ from: scope, to: close.get(scope)!, names });
-    const owner = bodies.find((b) => b.from === scope)?.owner;
+    const owner = bodies.find((b) => b.open === scope)?.owner;
     if (owner) for (const n of names) ensure(owner).add(n);
   }
 
@@ -670,9 +671,17 @@ export function check(pkg: Package): Finding[] {
       byName.set(d.name, list);
     }
   }
+  // The types nested in each type, and its generic parameters, from every file that declares
+  // or extends it: an extension in one file sees what the type's declaration in another holds.
   const nested = new Map<string, Set<string>>();
   for (const files of pkg.files.values()) {
-    for (const f of files) for (const [owner, names] of f.nested) for (const n of names) (nested.get(owner) ?? nested.set(owner, new Set()).get(owner)!).add(n);
+    for (const f of files) {
+      for (const [owner, names] of f.nested) {
+        const all = nested.get(owner) ?? new Set<string>();
+        for (const n of names) all.add(n);
+        nested.set(owner, all);
+      }
+    }
   }
 
   const findings: Finding[] = [];
