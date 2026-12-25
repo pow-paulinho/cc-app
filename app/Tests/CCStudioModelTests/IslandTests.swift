@@ -105,7 +105,9 @@ import Testing
         #expect(cc.latest.map(\.place) == [.task(commitcycle, "CC-1425"), .requests(commitcycle)])
         // pow/cc-app has no request: its one task In Review.
         let app = try board(island, ccApp)
-        #expect(app.latest.map(\.title) == ["CC-5 · Pair this Mac with a board: a code the person types in the console"])
+        // Its title cut as the menu cuts it; VoiceOver reads it whole.
+        #expect(app.latest.map(\.title) == ["CC-5 · Pair this Mac with a board: a code the person t…"])
+        #expect(app.latest.first?.voiceOver.contains("a code the person types in the console") == true)
         #expect(app.latest.map(\.detail) == ["3\(noBreak)h ago"])
         // Up and Down go through every row, board by board.
         #expect(island.rows.map(\.key.id) == ["", "CC-5", "", "CC-1425", "REQ-88"])
@@ -424,7 +426,8 @@ import Testing
         var moved = flat
         moved.frame.origin.x = 1440
         moved.visibleFrame.origin.x = 1440
-        #expect(IslandPlacement.frame(CGSize(width: 168, height: 32), on: moved).midX == 1440 + 960)
+        let middle: CGFloat = 2400
+        #expect(IslandPlacement.frame(CGSize(width: 168, height: 32), on: moved).midX == middle)
     }
 
     // MARK: - The setting
