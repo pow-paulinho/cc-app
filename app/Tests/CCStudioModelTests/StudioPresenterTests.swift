@@ -514,8 +514,9 @@ private let nb = "\u{00A0}"
         let keys = Set((defaults.persistentDomain(forName: suite) ?? [:]).keys)
         #expect(keys == ["appearance"])
         #expect(keys.isSubset(of: AppDefaults.owned))
-        // The third, CC-7's: the kinds of notification turned off, board by board.
-        #expect(AppDefaults.owned == ["appearance", "onboardingFinished", "notifications"])
+        // The third, CC-7's: the kinds of notification turned off, board by board; the fourth,
+        // CC-28's: whether the Island shows.
+        #expect(AppDefaults.owned == ["appearance", "onboardingFinished", "notifications", "showIsland"])
     }
 
     @Test func theModelKeepsTheChoiceThenHandsItToTheApp() {

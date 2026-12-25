@@ -79,8 +79,11 @@ public enum AppDefaults {
     /// The kinds of notification a person turned off, by board (CC-7): every kind is on
     /// until then, and the key is written only once one is off.
     public static let notifications = "notifications"
+    /// Whether the Island shows (CC-28): it does until a person turns it off, and the key is
+    /// written only while it is off.
+    public static let showIsland = "showIsland"
     /// Every key the app owns.
-    public static let owned: Set<String> = [appearance, onboardingFinished, notifications]
+    public static let owned: Set<String> = [appearance, onboardingFinished, notifications, showIsland]
 }
 
 /// The appearance a person chose, kept in the app's defaults under one key, `appearance`.

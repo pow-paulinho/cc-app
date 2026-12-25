@@ -94,6 +94,16 @@ import Testing
             await Task.yield()
         }
 
+        // The Island (CC-28): every state of the Studio, and every state the catalog draws.
+        for (name, state) in StudioFixtures.named {
+            found.walk(IslandPresenter.screen(state, context: context), from: "island, \(name)")
+            await Task.yield()
+        }
+        for fixture in IslandFixtures.all {
+            found.walk(IslandFixtures.screen(fixture), from: "island, \(fixture.name)")
+            await Task.yield()
+        }
+
         // Pairing: every phase the catalog draws.
         for state in PairingFixtures.all {
             let screen = PairingPresenter.screen(
@@ -104,11 +114,12 @@ import Testing
         }
 
         // Each presenter yielded places: a presenter the test did not reach would yield none.
-        for source in ["Studio", "page", "menu", "find", "pairing"] {
+        for source in ["Studio", "page", "menu", "find", "island", "pairing"] {
             #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
         }
-        // Find opens pages in the app, and never the console: nothing in its panel writes.
-        for (source, place) in found.places where source.hasPrefix("find") {
+        // Find and the Island open pages in the app, and never the console: nothing in them
+        // decides or writes.
+        for (source, place) in found.places where source.hasPrefix("find") || source.hasPrefix("island") {
             #expect(place.isInApp, "\(source): \(place)")
         }
         #expect(found.places.count > 100, "only \(found.places.count) places")

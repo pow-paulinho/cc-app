@@ -9,6 +9,9 @@ public struct MenuScreen: Equatable, Sendable {
     public let openStudio: MenuRow
     /// Find…, with ⌘K: the Studio's find panel, over it (CC-24).
     public let find: MenuRow
+    /// Open the Island, with its shortcut: the Island opened, its first row chosen (CC-28).
+    /// The menu shows it while the Island is shown.
+    public let openIsland: MenuRow
     /// A section per board the Studio lists, in its order.
     public let sections: [MenuSection]
     /// What the menu says while no board is paired.
@@ -24,6 +27,9 @@ public struct MenuScreen: Equatable, Sendable {
     /// While notifications are off for CC in System Settings, one line that says so and opens
     /// System Settings at Notifications: never the console.
     public let notificationsOff: MenuRow?
+    /// Show the Island: the setting that shows the Island or takes it away, checked while it
+    /// shows (CC-28).
+    public let showIsland: String
     /// Quit CC.
     public let quit: MenuRow
 }
@@ -64,6 +70,8 @@ public enum MenuAction: Equatable, Sendable {
     case openStudio
     /// Find…: the find panel, over the Studio, with the app brought forward first.
     case find
+    /// Open the Island: the Island opened from the keyboard, its first row chosen (CC-28).
+    case openIsland
     /// A place: the Studio, forward, at its page.
     case open(Place)
     /// Pair a board…: the pairing window.
@@ -113,6 +121,8 @@ public enum MenuPresenter {
         return MenuScreen(
             openStudio: MenuRow(text: "Open CC", voiceOver: "Open CC", action: .openStudio),
             find: MenuRow(text: findText, voiceOver: FindPresenter.placeholder, action: .find),
+            openIsland: MenuRow(
+                text: IslandPresenter.openText, voiceOver: IslandPresenter.openText, action: .openIsland),
             sections: sections,
             empty: sections.isEmpty ? StudioPresenter.emptyRoom.title : nil,
             pairBoard: MenuRow(text: StudioPresenter.pairBoard, voiceOver: "Pair a board", action: .showPairing),
@@ -127,6 +137,7 @@ public enum MenuPresenter {
                     text: "Notifications are off · \(NotificationsPresenter.openSettings)…",
                     voiceOver: "\(NotificationsPresenter.deniedText). \(NotificationsPresenter.openSettings)",
                     action: .openNotificationSettings) : nil,
+            showIsland: IslandPresenter.settingText,
             quit: MenuRow(text: "Quit CC", voiceOver: "Quit CC", action: .quit))
     }
 
@@ -146,14 +157,14 @@ public enum MenuPresenter {
                 parts: nil, status: "\(StudioPresenter.notPairedWords) · pair it again to read it", rows: [])
         }
         let status = Self.status(board, held: held, core: core, unheld: unheld, context: context)
-        guard let view, let waiting = StudioPresenter.waiting(in: view) else {
+        guard let view, let tally = tally(view) else {
             return MenuSection(
                 board: board, header: MenuRow(text: name, voiceOver: "\(name), not read yet", action: boardLink),
                 parts: nil, status: status, rows: [])
         }
+        let (waiting, working) = (tally.waiting, tally.working)
         let requests = view.requests?.total ?? 0
         let review = view.counts?.inReview ?? view.inReview?.total ?? 0
-        let working = view.counts?.inProgress ?? view.inProgress?.total ?? 0
         let spoken = "\(name), \(number(waiting, context)) waiting, \(number(working, context)) working"
         let shown = "\(name) · \(number(waiting, context)) waiting · \(number(working, context)) working"
         return MenuSection(
@@ -161,6 +172,14 @@ public enum MenuPresenter {
             header: MenuRow(text: shown, voiceOver: status.map { "\(spoken), \($0)" } ?? spoken, action: boardLink),
             parts: parts(requests: requests, review: review, working: working, context: context), status: status,
             rows: rows(view, board: board, context: context))
+    }
+
+    /// A board's 'N waiting · M working', as the menu counts it: N its pending access requests
+    /// and its tasks In Review, M its tasks In Progress, whoever they are for. Nil until the
+    /// board has been read. The Island counts with it too (CC-28), so the two never disagree.
+    public static func tally(_ view: BoardView.Snapshot) -> (waiting: Int, working: Int)? {
+        guard let waiting = StudioPresenter.waiting(in: view) else { return nil }
+        return (waiting, view.counts?.inProgress ?? view.inProgress?.total ?? 0)
     }
 
     /// '2 requests · 5 in review · 3 working', each part left out at zero, or 'Nothing
