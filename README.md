@@ -586,9 +586,10 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   your browser', or 'Opens github.com in your browser'. The window's one decision is a
   pending request's **Approve** or **Deny**, which opens the confirmation sheet
   ([Decisions from the Mac](#decisions-from-the-mac)); its other controls open a page in
-  the app, read a board again, list more rows, open the pairing window, set the
-  appearance, open the Notifications window or save the board's export, to the file the
-  person chooses in a save panel (CC-36).
+  the app, read a board again, list more rows, show a task's earlier events or its audit
+  record (CC-33), copy a task's prompt for Claude Code or its branch (CC-35), open the
+  pairing window, set the appearance, open the Notifications window or save the board's
+  export, to the file the person chooses in a save panel (CC-36).
 - Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
   its boards, the This Mac card's two buttons and the appearance control, then through the room's
   rows from the top. The window opens with focus on the first board. Return opens the
