@@ -2,7 +2,8 @@
 // not installed: CI compiles it next to the core (`bun run build:stub`).
 //
 // It serves one board, pow/cc-app, on this machine's loopback, with a few of every
-// fact the reader reads, and what the app's pages read of CC-4 and P-1, and writes one line to stdout: where it listens, the board, and
+// fact the reader reads, and what the app's pages read of CC-4 and P-1, the record CC-1's
+// close wrote, CC-4's file and the audit trail its events make (CC-33), and writes one line to stdout: where it listens, the board, and
 // the key it accepts. Then it reads commands from stdin, one JSON object a line, and
 // answers each with one line:
 //
@@ -115,6 +116,12 @@ facts.notes.push(
 facts.checks.push({ task_id: "CC-4", idx: 1, checked_by: "owner@example.com", checked_at: at(-4e5), text_hash: null });
 facts.files.push({ task_id: "CC-4", path: "app/Sources/Studio.swift", status: "added", source: "diff", recorded_at: at(-5e5) });
 facts.prs.push(stubPr({ task_id: "CC-4", number: 4, title: "CC-4: The window", state: "OPEN" }));
+facts.audits.push({
+  task_id: "CC-1",
+  closed_at: at(-9e6),
+  closed_by: "owner@example.com",
+  body: "---\ntask: CC-1\ntitle: \"The zones\"\n---\n\n# CC-1 — audit record\n\n## What was asked\n\nThe zones, as the board keeps them.",
+});
 facts.events.push(stubEvent({ task_id: "CC-4", t: at(-5e5), type: "transition", reason: "In Progress → In Review — handed in", actor: "agent" }));
 facts.planViews.set("P-1", {
   id: "P-1",

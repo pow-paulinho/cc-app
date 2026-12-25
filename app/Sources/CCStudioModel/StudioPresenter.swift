@@ -149,7 +149,8 @@ public enum StudioPresenter {
             inProgress: view.flatMap { inProgress($0, rows: rows.inProgress ?? StudioState.rowsAtFirst, context: context) },
             waiting: view.flatMap { waiting($0, rows: rows.inReview ?? StudioState.rowsAtFirst, context: context) },
             zones: view.flatMap { zones($0, context: context) },
-            plans: view.flatMap { plans($0, context: context) })
+            plans: view.flatMap { plans($0, context: context) },
+            audit: view.flatMap(auditLink), files: view.flatMap(filesLink))
         // The Board page's way in (CC-31).
         room.boardPage = BoardPagePresenter.roomLink(board, view: view, notPaired: notPaired, context: context)
         return room
