@@ -111,6 +111,7 @@ export function writeReport(run: Run): string {
       if (r.samples.some((s) => s.blank)) lines.push("  **A reattach drew a blank screen.**");
       if (r.match && !r.match.matches) lines.push(`  Differences from the screen before: ${r.match.differences.slice(0, 6).join("; ")}`);
       if (r.match_read && !r.match_read.matches) lines.push(`  Differences from hc read: ${r.match_read.differences.slice(0, 6).join("; ")}`);
+      if (r.match_read?.matches && r.match_read.differences.length) lines.push(`  Matches hc read but for ${r.match_read.differences[0]}.`);
       if (r.after_state) lines.push(`  After: ${JSON.stringify(r.after_state)}`);
       if (r.error) lines.push(`  ${r.error}`);
     }
