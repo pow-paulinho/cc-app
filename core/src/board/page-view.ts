@@ -34,6 +34,7 @@ import {
   RISKS,
   SCOPE_FIELDS,
   STAGE_GATES,
+  TASK_MENTIONS,
   TASK_MODES,
   TASK_PAGE_ROWS,
   TASK_PAGE_TEXT,
@@ -92,10 +93,15 @@ export type TaskPage = TaskSpec & TaskReview & {
   audits?: Rows<AuditRecord>;
   /** Those records are being read (CC-33). */
   audits_reading?: true;
-  /** The page was cut to fit PAGE_MAX_BYTES: its oldest history, then its oldest records (CC-33). */
+  /**
+   * The page was cut to fit PAGE_MAX_BYTES: its oldest history, then its oldest records (CC-33),
+   * and last its oldest mentions (CC-42).
+   */
   cut?: true;
   /** CC-38: in Triage and Todo only, what the scoping form needs (scopeFrom). */
   scope?: TaskScope;
+  /** CC-42: the mentions addressed to the task that no acknowledgement discharged, read after the page (Pages). */
+  mentions?: Mentions;
 };
 
 /** A draft of the four answers (PROTOCOL.md, "Writes"): the interview's or auto-triage's. */
@@ -678,13 +684,93 @@ export function relatedFrom(body: unknown, id: string): Related | null {
   return { state: "read", rows: capped(rows, TASK_PAGE_ROWS.related) };
 }
 
+// --- A task's mentions (CC-42) -------------------------------------------------------------
+
+/**
+ * A mention addressed to a task, as its page shows it: when the board wrote it, the task that
+ * sent it, the rest of the board's sentence (the fact, its zone, and the checkout the sender
+ * claims, which the board marks "claims" itself), and who the board stamped it as, a person's
+ * address or `machine:<label>`. Never an acknowledgement: the app sends none.
+ */
+export type MentionRow = { at?: string; from_task?: string; words: string; by?: string };
+
+/** A task's mentions as its page holds them: not read yet, read, or why the board's answer could not be. */
+export type Mentions = { state: "unread" } | { state: "read"; rows: Rows<MentionRow> } | { state: "failed"; message: string };
+
+/** The board's sentence: "<from> → <to>: <fact>", then " · zone <zone>" and " · claims checkout <path>" (mention.ts, renderMention). */
+const MENTION_SENTENCE = /^(\S+) → (\S+): ([\s\S]+)$/;
+
+/**
+ * GET tasks/<id>/mentions's answer (pow/commitcycle apps/api/src/routes/tasks.ts:830-834,
+ * mention.ts `unacknowledged`): `{mentions: [{t, to_task, zone, actor, reason}]}`, the open
+ * ones in the order the board wrote them, shown newest first. `reason` is the board's rendered
+ * sentence, whose head names the sending task: the page keeps that task, to open its page,
+ * and the rest of the sentence word for word, as `cycle status` prints it. A row with no
+ * sentence is left out and counted. An answer in another shape says so in place of the rows.
+ */
+export function mentionsFrom(body: unknown, id: string, board: string): Mentions {
+  if (!isObject(body) || !Array.isArray(body.mentions)) {
+    return { state: "failed", message: `${board} answered the mentions in a shape this app cannot read.` };
+  }
+  const rows: MentionRow[] = [];
+  let unreadable = 0;
+  for (const entry of body.mentions) {
+    const sentence = isObject(entry) ? line(entry.reason, Number.MAX_SAFE_INTEGER) : undefined;
+    if (!isObject(entry) || !sentence) {
+      unreadable += 1;
+      continue;
+    }
+    const head = MENTION_SENTENCE.exec(sentence);
+    const from = head && head[2] === id && plainId(head[1] ?? "") ? head[1] : undefined;
+    rows.push({
+      at: iso(entry.t),
+      from_task: from,
+      words: line(from ? head?.[3] : sentence, TASK_MENTIONS.words) ?? "",
+      by: some(entry.actor, TEXT.person),
+    });
+  }
+  // Newest first; a row with no time last, each in the board's order among equals.
+  const order = rows.map((row, index) => ({ row, index }));
+  order.sort((a, b) => {
+    if (a.row.at === b.row.at) return b.index - a.index;
+    if (a.row.at === undefined) return 1;
+    if (b.row.at === undefined) return -1;
+    return a.row.at > b.row.at ? -1 : 1;
+  });
+  const shown = capped(
+    order.map(({ row }) => row),
+    TASK_MENTIONS.rows,
+  );
+  return { state: "read", rows: { rows: shown.rows, left_out: shown.left_out + unreadable } };
+}
+
+/**
+ * The last thing a task's page gives up to fit its line (CC-42): its oldest mentions, one at a
+ * time, each counted in `left_out`, and the page marked cut, so the app says there are more
+ * than it shows. They go after its history, its records and its scope's draft: a mention is
+ * what another task told this one, which nothing else on the page shows. True when it cut one.
+ */
+export function cutMentionsToFit(view: Record<string, unknown>, most: number): boolean {
+  const task = view.task as { mentions?: Mentions; cut?: true } | undefined;
+  const mentions = task?.mentions;
+  if (!task || mentions?.state !== "read") return false;
+  let cut = false;
+  while (mentions.rows.rows.length > 0 && Buffer.byteLength(JSON.stringify(view), "utf8") > most) {
+    mentions.rows = { rows: mentions.rows.rows.slice(0, -1), left_out: mentions.rows.left_out + 1 };
+    task.cut = true;
+    cut = true;
+  }
+  return cut;
+}
+
 // --- New task, scoping and asking for access (CC-38) -------------------------------------
 
 /**
- * The last thing a task's page gives up to fit its line (CC-38): its scope's draft, which the
- * scoping form offers as choices and does without. Its history and its records go first
- * (Pages.fit, CC-33). The page is not marked cut: nothing of the task's own is missing, and
- * `triage_draft` still says the board holds a draft. True when it dropped one.
+ * What a task's page gives up to fit its line once its history and its records went (CC-38,
+ * Pages.fit, CC-33): its scope's draft, which the scoping form offers as choices and does
+ * without. Only its oldest mentions go after it (CC-42). The page is not marked cut: nothing
+ * of the task's own is missing, and `triage_draft` still says the board holds a draft. True
+ * when it dropped one.
  */
 export function dropDraftToFit(view: Record<string, unknown>, most: number): boolean {
   const task = view.task as { scope?: { draft?: unknown } } | undefined;

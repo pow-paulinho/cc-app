@@ -649,8 +649,12 @@ export const MINT_ACTIONS = ["pair.invite", "pair.connector"] as const;
 export const MEMBER_ROLES = ["owner", "member"] as const;
 /** What a zone's risk and its default policy say, as the zone map holds them (board-config.ts:105-108). */
 export const ZONE_RISKS = ["high", "medium", "low"] as const;
-/** The lists admin.read reads with a person's session (CC-41): the organization's members, the board's machines. */
-export const ADMIN_LISTS = ["members", "machines"] as const;
+/**
+ * The lists admin.read reads with a person's session (CC-41): the organization's members, the
+ * board's machines; and the organization's plan, which the board refuses to a machine's key on
+ * purpose (CC-42, "A task's mentions and the organization's plan").
+ */
+export const ADMIN_LISTS = ["members", "machines", "entitlement"] as const;
 /** How admin.read ended: read, no person signed in, refused in the board's words, or no usable answer. */
 export const ADMIN_READ_STATUSES = ["read", "signed_out", "refused", "failed"] as const;
 /** The most rows each list admin.read answers holds; each says how many it left out. */
@@ -696,6 +700,22 @@ export const DECISIONS = ["approved", "denied"] as const;
 export const WRITE_STATUSES = ["done", "refused", "failed"] as const;
 /** The most UTF-16 code units of the board's own words a refused write carries: whole, as the board wrote them. */
 export const WRITE_REFUSAL_MAX = 2_000;
+
+// --- A task's mentions and the organization's plan (CC-42) --------------------------------
+
+/**
+ * What a task's page holds of the mentions addressed to it that no acknowledgement discharged
+ * (pow/commitcycle apps/api/src/mention.ts, `unacknowledged`): ten, newest first, each the
+ * board's own sentence after "<from> → <to>: ", the fact, its zone and the checkout the sender
+ * claims. The board keeps a fact to 500 characters and a checkout to 300 (mention.ts:164-165).
+ */
+export const TASK_MENTIONS = { rows: 10, words: 1_000 } as const;
+/** An organization's plan, in the board's words (pow/commitcycle apps/api/src/entitlement.ts, `Plan`). */
+export const PLANS = ["solo", "team", "lapsed"] as const;
+/** The most rows each list of the plan holds: the Team plan's capabilities, and what is free on every plan. */
+export const ENTITLEMENT_ROWS = { team: 10, free: 12 } as const;
+/** The most UTF-16 code units each text of the plan holds: a capability's or a free surface's name, and each line of the notice. */
+export const ENTITLEMENT_TEXT = { name: 60, notice: 600 } as const;
 
 // --- Signing a person in (CC-37) ---------------------------------------------------------
 
@@ -979,6 +999,14 @@ const relatedRow = object(
   },
   ["why"],
 );
+/**
+ * A mention addressed to the task (CC-42): when the board wrote it, the task that sent it when
+ * the board's sentence names one, the rest of that sentence, and who the board stamped it as.
+ */
+const mentionRow = object(
+  { at: isoTime, from_task: viewText(VIEW_TEXT.id), words: pageText(TASK_MENTIONS.words), by: pageText(PAGE_TEXT.person) },
+  ["at", "from_task", "by"],
+);
 /** What a task's page adds to the console's drawer of CC-21: each part the board returns (CC-35). */
 const taskPageComplete = {
   mode: str({ values: TASK_MODES }),
@@ -1033,8 +1061,14 @@ const taskPageComplete = {
     object({ state: literal("read"), rows: rows(relatedRow, TASK_PAGE_ROWS.related) }),
     object({ state: literal("failed"), message }),
   ),
+  // CC-42: the mentions addressed to it that no acknowledgement discharged, newest first.
+  mentions: anyOf(
+    object({ state: literal("unread") }),
+    object({ state: literal("read"), rows: rows(mentionRow, TASK_MENTIONS.rows) }),
+    object({ state: literal("failed"), message }),
+  ),
 };
-const TASK_PAGE_OPTIONAL = ["time_box", "suggestion", "plan", "proof", "attention", "grant_details"];
+const TASK_PAGE_OPTIONAL = ["time_box", "suggestion", "plan", "proof", "attention", "grant_details", "mentions"];
 
 const taskPage = object(
   {
@@ -1806,6 +1840,21 @@ const machineRow = object(
   ["paired_by", "paired_at", "last_seen_at"],
 );
 const adminList = str({ values: ADMIN_LISTS });
+/** CC-42: the organization's plan, as GET entitlement answers a person (entitlement.ts, `EntitlementView`). */
+const entitlement = object(
+  {
+    plan: str({ values: PLANS }),
+    team: rows(object({ capability: str({ max: ENTITLEMENT_TEXT.name }), open: bool() }), ENTITLEMENT_ROWS.team),
+    free: rows(str({ max: ENTITLEMENT_TEXT.name }), ENTITLEMENT_ROWS.free),
+    notice: object({
+      headline: str({ max: ENTITLEMENT_TEXT.notice }),
+      changed: str({ max: ENTITLEMENT_TEXT.notice }),
+      unchanged: str({ max: ENTITLEMENT_TEXT.notice }),
+      action: str({ max: ENTITLEMENT_TEXT.notice }),
+    }),
+  },
+  ["notice"],
+);
 
 /** A request's envelope around its method's params, which hello and boards.status may leave out. */
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
@@ -2185,6 +2234,7 @@ export const results = {
   "admin.read": anyOf(
     object({ board: boardId, list: literal("members"), status: literal("read"), members: rows(memberRow, ADMIN_ROWS.members), seats: count }),
     object({ board: boardId, list: literal("machines"), status: literal("read"), machines: rows(machineRow, ADMIN_ROWS.machines) }),
+    object({ board: boardId, list: literal("entitlement"), status: literal("read"), entitlement }),
     object({ board: boardId, list: adminList, status: literal("signed_out"), message }),
     object({ board: boardId, list: adminList, status: literal("refused"), http: int({ min: 400, max: 499 }), message: str({ max: WRITE_REFUSAL_MAX }) }),
     object({ board: boardId, list: adminList, status: literal("failed"), message }),

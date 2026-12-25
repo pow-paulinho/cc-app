@@ -13,7 +13,10 @@
 // is kept in memory while the page is open, and only there: nothing goes to disk, and the
 // log says how many requests a page read took, never what they brought. A task's page asks
 // the board for its related tasks once, after its first read that worked, only in the room
-// beyond the pages' share (CC-35).
+// beyond the pages' share (CC-35). After each read of a task's page that worked, whole or of
+// its parts, it asks for the mentions addressed to the task that no acknowledgement discharged
+// (CC-42), one GET in the same room beyond the pages' share: they move no updated_at either,
+// and the page shows meanwhile with the mentions its last read of them found.
 //
 // Page reads share the board's budget with the reader. Every GET goes through the same
 // client, and so counts on the same per-board meter, and none goes once the board has had
@@ -46,6 +49,7 @@ import {
   auditPageFrom,
   auditRecordsFrom,
   boardCursor,
+  cutMentionsToFit,
   dropDraftToFit,
   filePageFrom,
   grantDetails,
@@ -53,6 +57,8 @@ import {
   historyPageFrom,
   type HistoryLine,
   type Live,
+  type Mentions,
+  mentionsFrom,
   ownersPageWith,
   type PageFacts,
   plainId,
@@ -101,7 +107,8 @@ export const PAGES = {
   /**
    * A task's page the app reads (page.view: the one on screen) has its parts that no
    * updated_at moves for, its history, its note, its checks and its pull requests, read again
-   * this long after its last read: two GETs a minute, for that page only.
+   * this long after its last read: two GETs a minute, for that page only, and then its
+   * mentions (CC-42), beyond the pages' share.
    */
   partsEveryMs: 60_000,
 } as const;
@@ -184,6 +191,14 @@ type Page = {
   related?: Related;
   relatedOwed: boolean;
   relating: AbortController | null;
+  /**
+   * A task's page: the mentions addressed to it that no acknowledgement discharged, as the
+   * last read of them found (CC-42); `mentionsOwed` after each read of the page that worked,
+   * and `mentioning` while they are read, which closing the page aborts.
+   */
+  mentions?: Mentions;
+  mentionsOwed: boolean;
+  mentioning: AbortController | null;
   /** The key the read under way goes with. */
   readingWith?: BoardCredential;
   /** A task's page is owed a read of the next older page of its history: page.more asked (CC-33). */
@@ -254,6 +269,8 @@ export class Pages {
       reading: null,
       relatedOwed: place.kind === "task",
       relating: null,
+      mentionsOwed: false,
+      mentioning: null,
       older: false,
       olderReading: false,
       records: false,
@@ -323,7 +340,7 @@ export class Pages {
     if (page.lastOkAt !== undefined) view.last_ok_at = new Date(page.lastOkAt).toISOString();
     // What the last good read found, but for a page the board no longer has.
     if (page.facts && state !== "not_found" && state !== "not_paired") {
-      Object.assign(view, this.shown(page, this.withRelated(page, this.withHistory(page, page.facts))));
+      Object.assign(view, this.shown(page, this.withMentions(page, this.withRelated(page, this.withHistory(page, page.facts)))));
     }
     const clean = this.fit(page, JSON.parse(JSON.stringify(view)) as Record<string, unknown>);
     const revision = createHash("sha256").update(JSON.stringify(clean)).digest("hex").slice(0, 16);
@@ -370,6 +387,12 @@ export class Pages {
     return { task: { ...facts.task, grant: grantView(grant), grant_details: grantDetails(grant) } };
   }
 
+  /** A task's mentions as their last read found them, unread until one ended (CC-42). */
+  private withMentions(page: Page, facts: PageFacts): PageFacts {
+    if (!("task" in facts)) return facts;
+    return { task: { ...facts.task, mentions: page.mentions ?? { state: "unread" } } };
+  }
+
   /** A task's related tasks as GET related gave them, once it has been asked (CC-35). */
   private withRelated(page: Page, facts: PageFacts): PageFacts {
     if (!("task" in facts) || !page.related) return facts;
@@ -398,7 +421,8 @@ export class Pages {
   /**
    * A view cut to PAGE_MAX_BYTES, less a KiB for the answer round it (CC-33): a task's page
    * drops the oldest of its history beyond its newest page, then its oldest records, and
-   * says it was cut. Every other page fits as it is: its lists are capped.
+   * says it was cut; then its scope's draft (CC-38), and last its oldest mentions, which say
+   * so (CC-42). Every other page fits as it is: its lists are capped.
    */
   private fit(page: Page, view: Record<string, unknown>): Record<string, unknown> {
     page.cut = false;
@@ -416,7 +440,8 @@ export class Pages {
       task.audits = { rows: task.audits.rows.slice(0, -1), left_out: task.audits.left_out + 1 };
       task.cut = true;
     }
-    dropDraftToFit(view, most); // CC-38: last, a scope's draft.
+    dropDraftToFit(view, most); // CC-38: a scope's draft.
+    cutMentionsToFit(view, most); // CC-42: last, the oldest mentions.
     page.cut = task.cut === true;
     return view;
   }
@@ -526,6 +551,8 @@ export class Pages {
     page.reading = null;
     page.relating?.abort();
     page.relating = null;
+    page.mentioning?.abort();
+    page.mentioning = null;
     this.pages.delete(page.id);
   }
 
@@ -571,7 +598,8 @@ export class Pages {
           .filter((candidate) => candidate.board === board && (candidate.due || candidate.parts || candidate.records || candidate.older))
           .sort((a, b) => b.order - a.order)[0];
       const relating = [...this.pages.values()].filter((candidate) => candidate.board === board && relatedDue(candidate)).sort((a, b) => b.order - a.order)[0];
-      if (!owed() && !relating) return end();
+      const mentioning = [...this.pages.values()].filter((candidate) => candidate.board === board && mentionsDue(candidate)).sort((a, b) => b.order - a.order)[0];
+      if (!owed() && !relating && !mentioning) return end();
       const credential = this.registry.credential(board);
       const blocked = this.client.blocked(board);
       if (!credential || blocked?.kind === "not_paired") {
@@ -591,12 +619,14 @@ export class Pages {
         await this.wait(line, blocked.resumeAt - this.runtime.monotonic(), signal);
         continue;
       }
-      if (!owed() && relating) {
-        // Owed only a page's related tasks (CC-35), which go only in the room beyond the
-        // pages' share: a page opened meanwhile wakes the line, and is read first.
+      if (!owed() && (relating || mentioning)) {
+        // Owed only a page's mentions (CC-42) or its related tasks (CC-35), which go only in the
+        // room beyond the pages' share, the mentions first: a page opened meanwhile wakes the
+        // line, and is read first.
         const room = this.relatedRoom(board);
         if (room === undefined) await this.wait(line, PAGES.recheckMs, signal);
-        else await this.readRelated(relating, credential, room, signal);
+        else if (mentioning) await this.readMentions(mentioning, credential, room, signal);
+        else if (relating) await this.readRelated(relating, credential, room, signal);
         continue;
       }
       try {
@@ -802,6 +832,8 @@ export class Pages {
       page.lastOkAt = this.runtime.now();
       page.readAt = this.runtime.monotonic();
       this.settle(page, "content");
+      // CC-42: its mentions, after it, beyond the pages' share.
+      if (place.kind === "task") page.mentionsOwed = true;
     } finally {
       if (!signal.aborted) {
         const ms = Math.round(this.runtime.monotonic() - started);
@@ -1026,6 +1058,59 @@ export class Pages {
   }
 
   /**
+   * A task's mentions (CC-42): GET tasks/<id>/mentions, after each read of its page that
+   * worked, in the same room beyond the pages' share as its related tasks. What it meets is the
+   * mentions' alone: the page keeps its state. The board's refusal, a route it has not, or an
+   * answer in another shape says so in their place; no answer keeps what the last read of them
+   * found. One the board's pause, a refused key or the budget stopped is asked again once the
+   * board takes requests again. Nothing is sent but the GET: the app acknowledges none.
+   */
+  private async readMentions(page: Page, credential: BoardCredential, room: number, signal: AbortSignal): Promise<void> {
+    if (page.place.kind !== "task") return;
+    const id = page.place.id;
+    page.mentionsOwed = false;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    page.mentioning = controller;
+    const started = this.runtime.monotonic();
+    let outcome = "ok";
+    try {
+      // Not counted in the pages' share, which it never takes (relatedRoom).
+      const result = await this.client.get(credential, `tasks/${id}/mentions`, controller.signal, { limit: room, timeoutMs: READER.requestTimeoutMs });
+      if (controller.signal.aborted) throw abortError();
+      if (result.kind === "paused" || result.kind === "not_paired" || result.kind === "over_budget") {
+        page.mentionsOwed = true;
+        outcome = result.kind;
+        return;
+      }
+      if (result.kind === "unreachable" || result.kind === "outside_perimeter") {
+        outcome = result.kind;
+        if (page.mentions?.state !== "read") page.mentions = { state: "failed", message: line(result.message, 500) ?? "" };
+        return;
+      }
+      if (result.kind === "ok" && result.http >= 200 && result.http < 300) {
+        page.mentions = mentionsFrom(result.body, id, page.board);
+      } else {
+        // A 404 (a board older than the route), another refusal, or an answer that says the board cannot be read.
+        const said = refusalOf(result, page.board, "mentions")?.message ?? ("message" in result ? result.message : "");
+        page.mentions = { state: "failed", message: line(said, 500) ?? "" };
+      }
+      if (page.mentions.state !== "read") outcome = "refused";
+    } catch (error) {
+      outcome = "aborted";
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
+      if (page.mentioning === controller) page.mentioning = null;
+      if (outcome !== "aborted") {
+        // The board and how it went: never what the mentions say.
+        this.runtime.log(`page ${page.board} task (mentions): ${outcome}, ${Math.round(this.runtime.monotonic() - started)} ms`);
+      }
+    }
+  }
+
+  /**
    * The limit a page's related query goes with, or undefined while it may not go: only in
    * the pages' room beyond their share, their ceiling less the grants the reader has still to
    * read within the minute, so that it keeps no page from showing at once (CC-35).
@@ -1234,6 +1319,11 @@ function mergeNewest(newest: HistoryLine[], held: HistoryLine[]): HistoryLine[] 
     if (meets) return [...newest.slice(0, start), ...held];
   }
   return newest.length === 0 ? held : null;
+}
+
+/** A task's page owed its mentions (CC-42): after each read of it that worked, and not while another read of it runs. */
+function mentionsDue(page: Page): boolean {
+  return page.mentionsOwed && page.state === "content" && !page.reading && !page.mentioning;
 }
 
 /** A task's page owed its related tasks (CC-35): asked once its first read worked, and not while another read of it runs. */

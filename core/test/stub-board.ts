@@ -65,6 +65,11 @@
 // And an owner's administration, with a person's session (CC-41): the settings PUTs, the
 // members and machines routes, a pairing code confirmed, an invite ticket and a connector
 // made, for the people a test names (`people`). stub-board-admin.ts answers them.
+//
+// And what CC-42 reads: GET tasks/<id>/mentions, the mentions addressed to a task that no
+// acknowledgement discharged, from the board's events (`stubMention`, `stubMentionAck`); and
+// GET entitlement, the organization's plan, which a person's session reads and a machine's key
+// gets the board's 403 for, on purpose (D-10).
 
 import { type AdminContext, identityAnswer, isAdminPath, settingsAnswer, type StubPerson } from "./stub-board-admin.ts";
 
@@ -327,6 +332,11 @@ export type BoardFacts = {
   /** The records each task's close wrote, oldest first (CC-33). */
   audits: StubAudit[];
   /**
+   * CC-42: the organization's plan, as the identity store holds it for the board's tenant
+   * (entitlement.ts, `entitlementKey`): null when nobody ever paid, which reads as solo.
+   */
+  plan: StubPlanName | null;
+  /**
    * The organization's members' addresses, as the identity store lists them for the zone
    * owners (routes/board-reads.ts:261-279): null for a board with no identity service (CC-34).
    */
@@ -576,6 +586,88 @@ export function stubEvent(fields: Partial<StubEvent> & { task_id: string; t: str
 /** The most events one GET events answers: apps/api/src/routes/board-reads.ts:21. */
 export const EVENTS_PAGE = 1000;
 
+/**
+ * A mention, as the board writes one (CC-42, pow/commitcycle apps/api/src/mention.ts:258-290):
+ * an event on the task addressed, `result` unacknowledged, `reason` the board's own sentence
+ * (renderMention: the fact, then its zone and the checkout the sender claims), and `actor`
+ * stamped from the sender's credential, a machine's label for a paired machine.
+ */
+export function stubMention(fields: {
+  from: string;
+  to: string;
+  fact: string;
+  t: string;
+  zone?: string | null;
+  checkout?: string | null;
+  actor?: string;
+}): StubEvent {
+  const parts = [`${fields.from} → ${fields.to}: ${fields.fact}`];
+  if (fields.zone) parts.push(`zone ${fields.zone}`);
+  if (fields.checkout) parts.push(`claims checkout ${fields.checkout}`);
+  return stubEvent({
+    task_id: fields.to,
+    t: fields.t,
+    type: "mention",
+    zone: fields.zone ?? null,
+    result: "unacknowledged",
+    reason: parts.join(" · "),
+    actor: fields.actor ?? "machine:cycle on build-runner-2",
+  });
+}
+
+/** A mention's acknowledgement, by the task it was addressed to: mention.ts:314-340, a second event, never an erasure. */
+export function stubMentionAck(fields: { task: string; mention: string; t: string; actor?: string }): StubEvent {
+  return stubEvent({ task_id: fields.task, t: fields.t, type: "mention_ack", reason: `acknowledged the mention of ${fields.mention}`, actor: fields.actor ?? "agent" });
+}
+
+/** mention.ts, `unacknowledged`: the mentions addressed to `task` that no acknowledgement discharged, in the order written. */
+function openMentions(events: StubEvent[], task: string) {
+  const acked = new Set<string>();
+  for (const event of events) {
+    const match = event.type === "mention_ack" ? /acknowledged the mention of (\S+)/.exec(event.reason ?? "") : null;
+    if (match) acked.add(`${event.task_id}@${match[1]}`);
+  }
+  return events
+    .filter((event) => event.type === "mention" && event.task_id === task && !acked.has(`${task}@${event.t}`))
+    .map((event) => ({ t: event.t, to_task: event.task_id, zone: event.zone, actor: event.actor ?? "", reason: event.reason ?? "" }));
+}
+
+/** An organization's plan, in the board's words (entitlement.ts, `Plan`). */
+export type StubPlanName = "solo" | "team" | "lapsed";
+
+/** What GET entitlement answers a machine's key: routes/board-reads.ts:389-393, word for word. */
+export const ENTITLEMENT_REFUSAL =
+  "The plan is a person’s to read — sign in. A machine token is refused here on purpose: nothing may carry billing state down to where the hook reads (D-10).";
+
+/**
+ * GET entitlement (CC-42): routes/board-reads.ts:382-397 and entitlement.ts, `view`. A person
+ * reads the plan; a machine's key gets the board's 403. `solo` and `lapsed` open nothing of
+ * the Team plan, and only a lapse has a notice.
+ */
+function entitlementAnswer(plan: StubPlanName | null, person: boolean): Queued {
+  if (!person) return { status: 403, body: { error: ENTITLEMENT_REFUSAL } };
+  const held = plan ?? "solo";
+  const team = held === "team";
+  return {
+    body: {
+      plan: held,
+      team: { "members-past-the-first": team, "cross-person-approvals": team, "audit-across-people": team, "required-check": team },
+      free: ["board", "cycle-start", "grant-issue", "layer-2-enforcement", "layer-3-advisory", "agent-to-human-approvals", "audit-record"],
+      notice:
+        held === "lapsed"
+          ? {
+              headline: "The Team plan on this organization has lapsed.",
+              changed:
+                "Closed until it is paid again: seats past the first, cross-person approvals, the audit record gathered across more than one person, and the org-grade required check.",
+              unchanged:
+                "Everything Solo mode includes keeps working and is free: the board, cycle start, the grants already issued — which run to their own expiry — and the enforcement on your machine, which has never asked this board for permission and does not now.",
+              action: "Renew the Team plan to reopen them. Your tasks, specs, decisions, playbooks and audit records stay exactly where they are.",
+            }
+          : null,
+    },
+  };
+}
+
 export function stubNote(fields: Partial<StubNote> & { task_id: string; body: string }): StubNote {
   return { kind: "hand_in", at: AT, author: "agent", summary: null, criteria: {}, ...fields };
 }
@@ -635,6 +727,7 @@ const emptyFacts = (): BoardFacts => ({
   members: 1,
   pairer: "owner@example.com",
   audits: [],
+  plan: null,
   memberEmails: ["owner@example.com"],
   config: { mode: null, failure_policy: null, pr_policy: null, pr_repo: null, pr_credential: null, proof_config: null },
   github: {
@@ -993,6 +1086,10 @@ export function startStubBoard(
       }
       return { body: { events, next, limit } };
     }
+    // GET tasks/<id>/mentions: routes/tasks.ts:830-834, whether or not the task exists (CC-42).
+    if (first === "tasks" && second && third === "mentions" && rest.length === 3) {
+      return { body: { mentions: openMentions(facts.events, second) } };
+    }
     // GET tasks/<id>/audit: routes/tasks.ts:764-770, every record the task's close wrote,
     // oldest first, whether or not the task exists (CC-33).
     if (first === "tasks" && second && third === "audit" && rest.length === 3) {
@@ -1330,6 +1427,8 @@ export function startStubBoard(
     const owner = people.find((candidate) => candidate.session === key);
     if (owner) {
       const rest = (match[3] ?? "").split("/");
+      // CC-42: the plan is a person's to read.
+      if (request.method === "GET" && rest.length === 1 && rest[0] === "entitlement") return reply(entitlementAnswer(facts(board).plan, true));
       if (request.method === "GET") return reply(answerFor(board, rest, url.searchParams));
       return reply(settingsAnswer(admin(), board, request.method, rest, owner, body) ?? { status: 405, body: { error: "method not allowed" } });
     }
@@ -1370,6 +1469,8 @@ export function startStubBoard(
       if (settings) return reply(settings);
       return reply({ status: 405, body: { error: "method not allowed" } });
     }
+    // CC-42: the plan is a person's to read; a machine's key gets the board's 403 on purpose.
+    if (match[3] === "entitlement") return reply(entitlementAnswer(facts(board).plan, person !== null));
     return reply(answerFor(board, (match[3] ?? "").split("/"), url.searchParams));
   };
 
