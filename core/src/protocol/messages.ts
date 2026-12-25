@@ -189,6 +189,19 @@ export const FIND_ROWS = 50;
 /** The longest query find takes, in UTF-16 code units. */
 export const FIND_QUERY_MAX = 200;
 
+/**
+ * The writes the core can send a board (CC-29): a closed list, each with its typed fields,
+ * which board.write names by action. Never a method or a path: the core maps each action to
+ * its one request itself (board/writes.ts, WRITES).
+ */
+export const WRITE_ACTIONS = ["access.decide"] as const;
+/** What a decision on an access request says, as the board spells it (routes/access.ts:61). */
+export const DECISIONS = ["approved", "denied"] as const;
+/** How a write ended: the board did it, refused it in its own words, or no usable answer came. */
+export const WRITE_STATUSES = ["done", "refused", "failed"] as const;
+/** The most UTF-16 code units of the board's own words a refused write carries: whole, as the board wrote them. */
+export const WRITE_REFUSAL_MAX = 2_000;
+
 export const ERROR_CODES = [
   "malformed",
   "unknown_method",
@@ -584,6 +597,14 @@ export const params = {
   "pair.cancel": object({ pairing: pairingId }),
   "pair.revoke": object({ base: baseUrl, key: machineKey }),
   find: object({ query: str({ max: FIND_QUERY_MAX }), limit: int({ min: 1, max: FIND_ROWS }) }, ["limit"]),
+  // One option for each action of WRITE_ACTIONS, with its fields: a later action adds its own.
+  "board.write": anyOf(
+    object({
+      board: boardId,
+      action: literal("access.decide"),
+      fields: object({ request: plainId, decision: str({ values: DECISIONS }) }),
+    }),
+  ),
 } satisfies Record<string, Schema>;
 
 export type Method = keyof typeof params;
@@ -666,6 +687,25 @@ export const results = {
     unread: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
     stale: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
   }),
+  "board.write": anyOf(
+    object(
+      {
+        board: boardId,
+        action: str({ values: WRITE_ACTIONS }),
+        status: literal("done"),
+        recorded_by: pageText(PAGE_TEXT.person),
+      },
+      ["recorded_by"],
+    ),
+    object({
+      board: boardId,
+      action: str({ values: WRITE_ACTIONS }),
+      status: literal("refused"),
+      http: int({ min: 400, max: 499 }),
+      message: str({ max: WRITE_REFUSAL_MAX }),
+    }),
+    object({ board: boardId, action: str({ values: WRITE_ACTIONS }), status: literal("failed"), sent: bool(), message }),
+  ),
 } satisfies Record<Method, Schema>;
 
 /**
