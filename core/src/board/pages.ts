@@ -42,6 +42,7 @@ import {
   taskPageWith,
   zonesPageFrom,
 } from "./page-view.ts";
+import { githubPageFrom, GITHUB_READS } from "./github-view.ts";
 import { READER, type Reader, type ReaderChange } from "./reader.ts";
 import type { Registry } from "./registry.ts";
 import { grantView, line } from "./view.ts";
@@ -78,7 +79,8 @@ export type PlaceParam =
   | { kind: "plan"; id: string }
   | { kind: "requests" }
   | { kind: "zones" }
-  | { kind: "plans" };
+  | { kind: "plans" }
+  | { kind: "github" };
 
 type PageState = "loading" | "content" | "not_found" | "unreachable" | "not_paired" | "refused";
 
@@ -202,6 +204,7 @@ export class Pages {
     const page = this.pages.get(id);
     if (!page) return undefined;
     this.partsDue(page);
+    this.githubDue(page);
     let state = page.state;
     let message = page.message;
     // Not paired any more: the board refused the key, or the core holds none for it now.
@@ -234,6 +237,18 @@ export class Pages {
     if (page.place.kind !== "task" || page.state !== "content" || page.reading || page.due || page.parts) return;
     if (page.readAt === undefined || this.runtime.monotonic() - page.readAt < PAGES.partsEveryMs) return;
     page.parts = true;
+    this.serve(page.board);
+  }
+
+  /**
+   * The GitHub page the app reads (CC-36): once its last read is a minute old, it is owed a
+   * read. What it shows, a pull request merged or a proof left, moves no task the reader
+   * reads, so nothing else calls for one: it is read on demand, while it is on screen.
+   */
+  private githubDue(page: Page): void {
+    if (page.place.kind !== "github" || page.state !== "content" || page.reading || page.due) return;
+    if (page.readAt === undefined || this.runtime.monotonic() - page.readAt < PAGES.partsEveryMs) return;
+    page.due = true;
     this.serve(page.board);
   }
 
@@ -467,7 +482,9 @@ export class Pages {
           ? [`plans/${place.id}`]
           : place.kind === "requests"
             ? ["access-requests"]
-            : [place.kind];
+            : place.kind === "github"
+              ? [...GITHUB_READS]
+              : [place.kind];
     const bodies: unknown[] = [];
     let outcome = "ok";
     try {
@@ -549,6 +566,10 @@ export class Pages {
       case "plan": {
         const plan = planPageFrom(bodies[0], place.id);
         return plan && { facts: { plan } };
+      }
+      case "github": {
+        const github = githubPageFrom({ github: bodies[0], items: bodies[1], proofs: bodies[2] });
+        return github && { facts: { github } };
       }
     }
   }
