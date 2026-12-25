@@ -54,9 +54,9 @@ final class AppMenu: ObservableObject {
 }
 
 /// The menu of CC's menu bar item: Open CC first; a section per board, its row opening the
-/// board, its parts and what stops them being current, and its rows; Pair a board… and
-/// Unpair; the core's state, Set up CC for Mac…, Notifications…, with a line while System
-/// Settings has them off, Show the Island and Appearance; and Quit CC. macOS draws it
+/// board, its parts and what stops them being current, its rows and its Board page; Pair a
+/// board… and Unpair; the core's state, Set up CC for Mac…, Notifications…, with a line while
+/// System Settings has them off, Show the Island and Appearance; and Quit CC. macOS draws it
 /// and moves through it with the keyboard and VoiceOver; every word comes from the
 /// presenter, tested on Linux.
 struct CoreMenu: View {
@@ -93,6 +93,10 @@ struct CoreMenu: View {
             }
             ForEach(Array(section.rows.enumerated()), id: \.offset) { _, item in
                 row(item)
+            }
+            // The board's Board page, every column with the console's filters (CC-31).
+            if let board = section.boardPage {
+                row(board)
             }
             Divider()
         }

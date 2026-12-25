@@ -97,6 +97,9 @@ public struct Room: Equatable, Sendable {
     public let zones: LinkRow?
     /// '2 plans · Plans', or 'No plans yet': the plans page.
     public let plans: LinkRow?
+    /// '12 tasks · Board', or 'Board' until the counts are read: the Board page (CC-31). Nil
+    /// once the board's key stopped working.
+    public var boardPage: LinkRow? = nil
 }
 
 /// A room with nothing read yet: what it waits for, and whether a read is under way.
@@ -189,7 +192,7 @@ public struct ThisMacCard: Equatable, Sendable {
     public let core: String
     /// The core line's colour, when it needs one: a core that stopped.
     public let coreTone: StudioTone?
-    /// 'This Mac's keys only read. You decide in the console.'
+    /// 'This Mac's keys read, and send a decision only once you confirm it with Touch ID.'
     public let note: String
     /// Pair a board…, which opens the pairing window.
     public let pair: String
