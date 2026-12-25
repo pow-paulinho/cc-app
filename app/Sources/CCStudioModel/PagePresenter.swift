@@ -64,10 +64,14 @@ public enum PagePresenter {
             lastRead: lastRead(read, holdsNothing: notPaired || unheld, core: around.core, context: context),
             chips: hasFacts ? chips(facts, context: context) : [],
             notice: unheld ? unheldNotice(board) : notice(board, read: read, notPaired: notPaired, around: around, context: context),
-            loading: loading, empty: notFound ? self.notFound(place, message: read?.message) : hasFacts ? empty(facts, board: board) : nil,
+            loading: loading,
+            empty: notFound
+                ? self.notFound(place, message: read?.message)
+                : hasFacts ? historyEmpty(place, facts: facts) ?? empty(facts, board: board) : nil,
             console: hasFacts ? console(place, facts: facts, context: context) : nil,
             sections: hasFacts
-                ? sections(board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil) : [])
+                ? historySections(place, facts: facts, context: context)
+                    ?? sections(board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil) : [])
         return withTaskWrites(page, read: facts, around: around)  // CC-38
     }
 
@@ -96,12 +100,15 @@ public enum PagePresenter {
             return (link.label, link.label, link.label)
         case .board(let board):
             return (board.description, BoardPagePresenter.title, "the board")
+        case .audit, .files, .file:
+            return historyHeader(place)
         }
     }
 
     static func hasFacts(_ read: PageView.Snapshot?) -> Bool {
         guard let read else { return false }
         return read.task != nil || read.requests != nil || read.zones != nil || read.plans != nil || read.plan != nil
+            || read.audit != nil || read.recentFiles != nil || read.file != nil
     }
 
     /// Back, named by what it shows: the room's board, or the page under this one.
@@ -115,6 +122,9 @@ public enum PagePresenter {
         case .plans: name = "Plans"
         case .console(let link): name = link.label
         case .board: name = BoardPagePresenter.title
+        case .audit: name = "Audit trail"
+        case .files: name = "File history"
+        case .file(_, let path): name = path
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }
@@ -245,6 +255,8 @@ public enum PagePresenter {
             return PageEmpty(title: "No task \(id) on \(board)", text: "The board has no task by this id. Its room lists the tasks it holds.", isNotFound: true)
         case .plan(_, let id):
             return PageEmpty(title: "No plan \(id) on \(board)", text: "The board has no plan by this id. Its plans page lists the plans it holds.", isNotFound: true)
+        case .audit, .file:
+            return historyRefused(place)
         default:
             return PageEmpty(title: "\(board) is not at its address", text: "If the board was renamed, pair it again under its new name.", isNotFound: true)
         }
@@ -307,12 +319,15 @@ public enum PagePresenter {
         }
         sections.append(criteria(task, context: context))
         sections.append(grant(task, context: context))
-        sections.append(files(task, context: context))
+        sections.append(files(task, board: board, context: context))
         sections.append(note(task, context: context))
         if !task.prs.rows.isEmpty {
             sections.append(pullRequests(task, context: context))
         }
-        sections.append(history(task, context: context))
+        if let records = auditRecords(task, board: board, context: context) {
+            sections.append(records)
+        }
+        sections.append(history(task, board: board, context: context))
         return sections
     }
 
@@ -395,13 +410,14 @@ public enum PagePresenter {
         StudioPresenter.left(until: end, now: context.now) ?? "expired"
     }
 
-    static func files(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
+    /// The files the task touched; each opens that file's history (CC-33).
+    static func files(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> PageSection {
         let rows = task.files.rows.enumerated().map { index, file in
             let name = file.path.split(separator: "/").last.map(String.init) ?? file.path
             let status = file.status.uppercasedFirst
             return PageRow(
                 id: "file-\(index)", title: name, code: [file.path], chip: Chip(text: status, tone: .neutral),
-                voiceOver: "\(file.path), \(file.status)")
+                voiceOver: "\(file.path), \(file.status). Opens its history", place: .file(board, file.path))
         }
         let total = task.files.rows.count + task.files.leftOut
         var blocks: [PageBlock] = [rows.isEmpty ? .empty("The task has touched no files yet.") : .rows(rows)]
@@ -464,8 +480,8 @@ public enum PagePresenter {
         return PageSection(id: "prs", title: "Pull requests", count: StudioPresenter.number(task.prs.rows.count + task.prs.leftOut, context), blocks: [.rows(rows)])
     }
 
-    /// The newest events first, one page of them.
-    static func history(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
+    /// The newest events first: the newest page, and the older pages asked for since.
+    static func history(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> PageSection {
         let rows = task.history.rows.enumerated().map { index, line in
             let when = line.at.flatMap(PairingPresenter.date).map { StudioPresenter.ago($0, context: context) }
             let by = [line.by, when].compactMap { $0 }.joined(separator: " · ")
@@ -473,9 +489,7 @@ public enum PagePresenter {
             return PageRow(id: "event-\(index)", title: line.head, lines: lines, voiceOver: ([line.head] + lines).joined(separator: ", "))
         }
         var blocks: [PageBlock] = [rows.isEmpty ? .empty("Nothing has happened to the task yet.") : .rows(rows)]
-        if task.history.more {
-            blocks.append(.more("The newest \(StudioPresenter.number(rows.count, context)) events: the board holds older ones."))
-        }
+        blocks += earlierEvents(task, board: board, shown: rows.count, context: context)
         return PageSection(id: "history", title: "History", blocks: blocks)
     }
 

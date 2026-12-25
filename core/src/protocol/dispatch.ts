@@ -10,7 +10,7 @@
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { find } from "../board/find.ts";
 import type { ListFilters } from "../board/list.ts";
-import { Pages, type PlaceParam, validPlace } from "../board/pages.ts";
+import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
 import { type WriteAction, Writes } from "../board/writes.ts";
@@ -95,6 +95,7 @@ export class Core {
       find: (params) => this.find(params),
       "board.list": (params) => this.boardList(params),
       "board.write": (params, signal) => this.write(params, signal),
+      "page.more": (params) => this.morePage(params),
     };
   }
 
@@ -281,7 +282,8 @@ export class Core {
   private openPage(params: Record<string, unknown>) {
     const id = params.board as string;
     const place = params.place as PlaceParam;
-    if (!validPlace(place)) throw new Refusal("invalid_params", "$.params.place.id is not an id the core can read.");
+    const problem = placeProblem(place);
+    if (problem) throw new Refusal("invalid_params", problem);
     const page = this.pages.open(id, place);
     if (!page) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     return { page };
@@ -298,6 +300,14 @@ export class Core {
   private closePage(params: Record<string, unknown>) {
     const id = params.page as string;
     return { page: id, closed: this.pages.close(id) };
+  }
+
+  /** page.more (CC-33): the next older page of a task's history, or a Done task's records, owed a read in the board's line. */
+  private morePage(params: Record<string, unknown>) {
+    const id = params.page as string;
+    const outcome = this.pages.more(id, (params.part as "history" | "audits" | undefined) ?? "history");
+    if (!outcome) throw new Refusal("unknown_page", `This core holds no page ${id}: it was closed.`);
+    return { page: id, outcome };
   }
 
   /**

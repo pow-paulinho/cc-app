@@ -326,6 +326,21 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                     // An active plan's item's File a task… (CC-38).
                     stops += row.actions.map { StudioPress.action($0.action) }
                 }
+            // CC-33: a search field takes focus and presses nothing, as the title does; its
+            // button, a choice, Previous and Next, and a button that reads more, each while on.
+            case .search(let search):
+                stops.append(nil)
+                if search.button != nil, let place = search.place(for: search.text) { stops.append(.action(.open(place))) }
+            case .choices(let choices):
+                for choice in choices {
+                    if let place = choice.place { stops.append(.action(.open(place))) }
+                }
+            case .pager(let pager):
+                for step in [pager.previous, pager.next] {
+                    if let place = step { stops.append(.action(.open(place))) }
+                }
+            case .button(let button):
+                if !button.isBusy { stops.append(.action(button.action)) }
             default:
                 break
             }
@@ -358,6 +373,11 @@ func pageTexts(in state: StudioState) -> [String] {
         if let plan = page.plan {
             texts += [plan.title] + plan.phases.rows.flatMap { $0.items.rows.map(\.text) }
         }
+        // CC-33: the audit trail's tasks, the files, why each task changed them, and the records.
+        texts += page.audit?.rows.rows.map(\.title) ?? []
+        texts += page.recentFiles?.rows.rows.map(\.path) ?? []
+        texts += page.file?.tasks.rows.compactMap(\.goal) ?? []
+        texts += page.task?.audits?.rows.map(\.text) ?? []
         // Long enough to be the board's own words, not a word the app writes anyway.
         return texts.filter { $0.count >= 12 }
     }
@@ -390,7 +410,8 @@ final class NavigatingStudio: StudioViewModel {
                 readAgain: { recorded.studio?.presses.append(.action(.readAgain($0))) },
                 showPairing: { recorded.studio?.presses.append(.action(.showPairing)) },
                 setAppearance: { recorded.studio?.presses.append(.action(.setAppearance($0))) },
-                showNotifications: { recorded.studio?.presses.append(.action(.showNotifications)) }))
+                showNotifications: { recorded.studio?.presses.append(.action(.showNotifications)) },
+                showMore: { recorded.studio?.presses.append(.action(.showMore($0, $1))) }))
         box.model = model
         recorded.studio = self
     }

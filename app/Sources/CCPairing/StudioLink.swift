@@ -50,9 +50,10 @@ public final class StudioLink {
             closed: { await reader?.windowClosed() })
     }
 
-    /// The Studio's actions: places, the pairing window, the appearance, the Notifications
-    /// window, the confirmation of a decision and CC-38's forms as the app gives them, and
-    /// reading a board again through this link.
+    /// The Studio's eight actions: places, the pairing window, the appearance, the
+    /// Notifications window, the confirmation of a decision and CC-38's forms as the app
+    /// gives them, and reading a board again and more of a task's page (CC-33) through this
+    /// link.
     public func actions(
         open: @escaping @MainActor @Sendable (Place) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
@@ -62,7 +63,22 @@ public final class StudioLink {
     ) -> StudioActions {
         StudioActions(
             open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
-            setAppearance: setAppearance, showNotifications: showNotifications, decide: decide, compose: compose)
+            setAppearance: setAppearance, showNotifications: showNotifications, decide: decide,
+            showMore: { [weak self] place, part in self?.showMore(of: place, part) }, compose: compose)
+    }
+
+    // MARK: - More of a page (CC-33)
+
+    /// Asks the reader to read more of a page the window shows, after the pages the model
+    /// asked for were handed to it: a task's earlier events, or its audit record. A place
+    /// that is no page asks nothing.
+    public func showMore(of place: Place, _ part: MoreOfPage) {
+        guard let reader, let address = place.page else { return }
+        let previous = handing
+        handing = Task {
+            await previous?.value
+            await reader.more(address, part: part == .audits ? .audits : .history)
+        }
     }
 
     /// Hands the model every change the reader publishes, the boards the core holds as each
