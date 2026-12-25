@@ -2,7 +2,9 @@ import Foundation
 
 /// What the app keeps to notify each item once, across restarts: per board, the pending
 /// access requests and the tasks In Review it has seen, and the grant expiry it notified or
-/// scheduled for each task In Progress. Ids and times only: no title, no reason, no key. The
+/// scheduled for each task In Progress; and, since CC-32, when it first read the board, the
+/// board's events it has seen, and the end of each grant it announced or scheduled as
+/// expired. Ids and times only: no title, no reason, no key. The
 /// app keeps it in one file in its Application Support (``NotificationLedgerFile``); the core
 /// writes nothing.
 public struct NotificationLedger: Codable, Equatable, Sendable {
@@ -18,15 +20,45 @@ public struct NotificationLedger: Codable, Equatable, Sendable {
         public var inReview: [String: Date]?
         /// The grant notified or scheduled for each task In Progress, by its id.
         public var grants: [String: Grant]
+        /// When the app first read the board, which stands for its pairing: no event of the
+        /// board's before it is announced (CC-32). Nil in a ledger an earlier app kept, until the
+        /// board's next read.
+        public var since: Date?
+        /// Each of the board's events seen, by its key (``NotificationPresenter/eventKey(_:)``),
+        /// with the time the board wrote on it (CC-32). Kept while that time is within the
+        /// catch-up window: an older event is never announced. Nil until the board's events were
+        /// first read.
+        public var events: [String: Date]?
+        /// The end announced or scheduled as expired for the grant of each task In Progress, by
+        /// its id (CC-32): when it shows, or showed, is that end.
+        public var ends: [String: Grant]
 
-        public init(requests: [String: Date]? = nil, inReview: [String: Date]? = nil, grants: [String: Grant] = [:]) {
+        public init(
+            requests: [String: Date]? = nil, inReview: [String: Date]? = nil, grants: [String: Grant] = [:],
+            since: Date? = nil, events: [String: Date]? = nil, ends: [String: Grant] = [:]
+        ) {
             self.requests = requests
             self.inReview = inReview
             self.grants = grants
+            self.since = since
+            self.events = events
+            self.ends = ends
+        }
+
+        /// A board as kept, by this app or an earlier one, which kept no `since`, `events` or
+        /// `ends`.
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            requests = try container.decodeIfPresent([String: Date].self, forKey: .requests)
+            inReview = try container.decodeIfPresent([String: Date].self, forKey: .inReview)
+            grants = try container.decodeIfPresent([String: Grant].self, forKey: .grants) ?? [:]
+            since = try container.decodeIfPresent(Date.self, forKey: .since)
+            events = try container.decodeIfPresent([String: Date].self, forKey: .events)
+            ends = try container.decodeIfPresent([String: Grant].self, forKey: .ends) ?? [:]
         }
 
         enum CodingKeys: String, CodingKey {
-            case requests, grants
+            case requests, grants, since, events, ends
             case inReview = "in_review"
         }
     }

@@ -4,7 +4,8 @@ import CCStudioModel
 import SwiftUI
 
 /// The Notifications window (CC-7): CC's menu, Notifications…, and the Studio's This Mac
-/// card open it. Per paired board, a switch for each kind of notification, every one on
+/// card open it. Per paired board, a switch for each kind of notification, in two groups
+/// (CC-32), every one on
 /// until a person turns it off; while System Settings has notifications off for CC, one line
 /// that says so, and a button that opens System Settings at Notifications.
 public enum CCNotificationsPage {
@@ -134,7 +135,8 @@ struct NotificationsDeniedLine: View {
     }
 }
 
-/// A board's card: its name, and a row for each kind of notification with its switch.
+/// A board's card: its name, and a row for each kind of notification with its switch, under
+/// the heading of its group: what needs you, and what happened (CC-32).
 struct NotificationsBoardCard: View {
     let board: NotificationsBoard
     let perform: @MainActor (NotificationsAction) -> Void
@@ -147,9 +149,14 @@ struct NotificationsBoardCard: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: CCSpace.space4) {
-                ForEach(board.switches) { item in
-                    NotificationsSwitchRow(item: item, perform: perform)
+            ForEach(board.groups) { group in
+                VStack(alignment: .leading, spacing: CCSpace.space4) {
+                    Text(group.title)
+                        .ccTextStyle(.micro, color: CCColor.textSecondary)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(group.switches) { item in
+                        NotificationsSwitchRow(item: item, perform: perform)
+                    }
                 }
             }
         }

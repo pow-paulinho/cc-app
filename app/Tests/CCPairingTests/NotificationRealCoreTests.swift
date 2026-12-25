@@ -28,7 +28,10 @@ import Testing
         let model: StudioModel
         let notifier: Notifier
 
-        init(_ stub: StubBoard, center: RecordingNotificationCenter, ledger: URL, clock: Clock, window: Bool = false) async throws {
+        init(
+            _ stub: StubBoard, center: RecordingNotificationCenter, ledger: URL, clock: Clock, window: Bool = false,
+            settings: NotificationSettingsStore = NotificationSettingsStore()
+        ) async throws {
             let credential = stub.credential
             supervisor = CoreSupervisor(
                 executable: try #require(Fixtures.realCore), policy: CoreSupervisor.Policy(startTimeout: .seconds(20)),
@@ -45,8 +48,7 @@ import Testing
                 state: StudioState(paired: [BoardName(tenant: "pow", repo: "cc-app")!], core: .running(version: "0.1.0")))
             link.feed(model)
             notifier = Notifier(
-                center: center, store: NotificationLedgerFile(url: ledger), settings: NotificationSettingsStore(),
-                clock: { clock.now })
+                center: center, store: NotificationLedgerFile(url: ledger), settings: settings, clock: { clock.now })
             notifier.watch(model)
             // As the app does from launch: the menu shows every board, so the reader follows.
             await link.reader?.follow(true)
@@ -83,6 +85,12 @@ import Testing
         return formatter.string(from: date)
     }
 
+    /// CC-7's kinds: every kind on but grants expired (CC-32), which would schedule beside the
+    /// grants about to end that CC-7's test counts. CC-32's test turns it on.
+    static var cc7: NotificationSettingsStore {
+        NotificationSettingsStore(holding: NotificationSettings(off: [BoardName(tenant: "pow", repo: "cc-app")!: [.expired]]))
+    }
+
     /// Whether the view's lists of requests and of tasks In Review were read.
     static func read(_ view: BoardView.Snapshot) -> Bool {
         view.status == .ok && view.requests != nil && view.inReview != nil
@@ -99,7 +107,7 @@ import Testing
         let clock = Clock()
 
         // The first read: REQ-1 pending and CC-4 In Review are seen, and notify nothing.
-        let first = try await App(stub, center: center, ledger: ledger, clock: clock)
+        let first = try await App(stub, center: center, ledger: ledger, clock: clock, settings: Self.cc7)
         try await first.until { Self.read($0) }
         #expect(first.view?.requests?.rows.map(\.id) == ["REQ-1"])
         #expect(first.view?.inReview?.rows.map(\.id) == ["CC-4"])
@@ -133,7 +141,7 @@ import Testing
         // A restart: the same items, read again from the start, notify nothing.
         center.clearRecord()
         clock.now = Date()
-        let second = try await App(stub, center: center, ledger: ledger, clock: clock)
+        let second = try await App(stub, center: center, ledger: ledger, clock: clock, settings: Self.cc7)
         try await second.until { Self.read($0) && $0.inReview?.rows.contains { $0.id == "CC-5" } == true }
         #expect(center.posted.isEmpty)
         await second.quit()
@@ -145,7 +153,7 @@ import Testing
         }
         center.clearRecord()
         clock.now = Date()
-        let third = try await App(stub, center: center, ledger: ledger, clock: clock)
+        let third = try await App(stub, center: center, ledger: ledger, clock: clock, settings: Self.cc7)
         try await third.until { Self.read($0) && $0.requests?.rows.count == 9 }
         let posted = center.posted
         #expect(posted.count == 6)
@@ -157,7 +165,7 @@ import Testing
 
         // And once: the launch after notifies none of them.
         center.clearRecord()
-        let fourth = try await App(stub, center: center, ledger: ledger, clock: clock)
+        let fourth = try await App(stub, center: center, ledger: ledger, clock: clock, settings: Self.cc7)
         try await fourth.until { Self.read($0) && $0.requests?.rows.count == 9 }
         #expect(center.posted.isEmpty)
         await fourth.quit()

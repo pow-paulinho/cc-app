@@ -1,0 +1,1 @@
+{"id":33,"method":"board.list","params":{"board":"pow/cc-app","revision":"5d0c2f1e9a7b3c84","filters":{"query":"page","zone":"release","owner":"agent","topic":"frontend","plan":"P-1","stuck":true,"state":"In Progress"}},"timeout_ms":2000}

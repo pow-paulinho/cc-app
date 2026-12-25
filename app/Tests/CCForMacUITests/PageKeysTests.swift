@@ -296,8 +296,8 @@ func tabAtOnce(_ keys: WindowKeys) async -> QuickTab {
 
 /// Every control of a page's screen, in reading order, by what pressing it does, and nil for
 /// the title, which takes focus and does nothing: the sidebar, then the page's top bar,
-/// Back and its console button, the title, the line's button, and each part's links, rows
-/// and console buttons from the top.
+/// Back and its console button, the title, the line's button, and each part's links, rows,
+/// console buttons and a pending request's Approve and Deny from the top.
 @MainActor
 func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     var stops: [StudioPress?] = screen.boards.map { StudioPress.select($0.board) }
@@ -318,6 +318,8 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                 for row in rows {
                     if let place = row.place { stops.append(.action(.open(place))) }
                     if let console = row.console { stops.append(.action(.open(console.place))) }
+                    // A pending request's Approve and Deny (CC-29), which open the confirmation sheet.
+                    stops += row.decisions.map { StudioPress.action(.decide($0.write)) }
                 }
             default:
                 break

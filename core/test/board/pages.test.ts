@@ -1537,6 +1537,15 @@ describe("the room's 'Show 30 more'", () => {
       zones: Array.from({ length: 100 }, () => ({ id: wide(VIEW_TEXT.id), name: wide(VIEW_TEXT.name), risk: "medium" as const, owner: wide(VIEW_TEXT.person), policy: "read-only" as const, paths: Number.MAX_SAFE_INTEGER })),
       plans: Array.from({ length: 100 }, () => ({ id: wide(VIEW_TEXT.id), title: wide(VIEW_TEXT.title), state: "active" as const, counts, phase: wide(VIEW_TEXT.title) })),
       grants: new Map(tasks.map((task) => [task.id, grant])),
+      // What happened (CC-32): every row of the list, each naming a task with the longest title.
+      events: Array.from({ length: VIEW_ROWS.events }, () => ({
+        t: new Date(time).toISOString(),
+        kind: "sent_back" as const,
+        task: tasks[0]!.id,
+        zone: wide(VIEW_TEXT.name),
+        mode: "write" as const,
+      })),
+      eventsLeftOut: Number.MAX_SAFE_INTEGER,
     };
     const bytes = (rows?: number) => {
       const view = buildView({ ...input, rows: { inProgress: rows, inReview: rows } });
@@ -1552,7 +1561,7 @@ describe("the room's 'Show 30 more'", () => {
 });
 
 /** The largest board.view answer at its most rows, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_AT_MOST_BYTES = 505_630;
+const LARGEST_VIEW_AT_MOST_BYTES = 517_243;
 
 describe("size", () => {
   test("the largest task page this core can build, every text at its length in three-byte characters, stays under 512 KiB", () => {

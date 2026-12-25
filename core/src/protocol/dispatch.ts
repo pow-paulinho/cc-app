@@ -9,9 +9,11 @@
 
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { find } from "../board/find.ts";
+import type { ListFilters } from "../board/list.ts";
 import { Pages, type PlaceParam, validPlace } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
+import { type WriteAction, Writes } from "../board/writes.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
 import pkg from "../../package.json" with { type: "json" };
@@ -61,6 +63,8 @@ export class Core {
   private readonly handlers: Record<Method, Handler>;
   /** The services, by origin, whose /health this core has read, or is reading, since it started. */
   private readonly servicesChecked = new Set<string>();
+  /** A board.write under way: the core sends one write at a time, to any board. */
+  private writing = false;
 
   constructor(
     private readonly runtime: Runtime,
@@ -69,6 +73,7 @@ export class Core {
     private readonly reader: Reader = new Reader(runtime, client, registry),
     private readonly pairings: Pairings = new Pairings(runtime),
     private readonly pages: Pages = new Pages(runtime, client, registry, reader),
+    private readonly writes: Writes = new Writes(runtime, client),
   ) {
     this.handlers = {
       hello: (params) => this.hello(params),
@@ -88,6 +93,8 @@ export class Core {
       "pair.cancel": (params, signal) => this.cancelPairing(params, signal),
       "pair.revoke": (params, signal) => this.revokeKey(params, signal),
       find: (params) => this.find(params),
+      "board.list": (params) => this.boardList(params),
+      "board.write": (params, signal) => this.write(params, signal),
     };
   }
 
@@ -312,6 +319,60 @@ export class Core {
       `find: ${result.matches.length} of ${found} matches, ${boards.length - result.unread.length} of ${boards.length} boards searched, ${result.stale.length} stale, ${ms.toFixed(1)} ms`,
     );
     return result;
+  }
+
+  /**
+   * The board's lists (CC-31): every column's rows and counts, narrowed to the filters, from
+   * what the reader holds of the board. It reads nothing and writes nothing, as find does,
+   * and logs nothing: the app asks for it every two seconds while the Board page shows.
+   */
+  private boardList(params: Record<string, unknown>) {
+    const id = params.board as string;
+    const filters = (params.filters ?? {}) as ListFilters;
+    if (filters.no_zone === true && filters.zone !== undefined) {
+      throw new Refusal("invalid_params", "$.params.filters names a zone and no_zone: a task cannot both declare one and none.");
+    }
+    const held = this.reader.boardList(id, filters);
+    if (!held) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    if (params.revision === held.revision) return { board: id, revision: held.revision, unchanged: true };
+    return { board: id, revision: held.revision, list: held.list };
+  }
+
+  /**
+   * Sends one write a person confirmed in the app, once (board/writes.ts), and answers how it
+   * ended: done, refused in the board's own words, or failed, saying whether it was sent.
+   * Done, the board's next read comes as soon as the reader's floor allows, and the pages it
+   * concerns read again.
+   */
+  private async write(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.board as string;
+    const action = params.action as WriteAction;
+    const credential = this.registry.credential(id);
+    if (!credential) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    if (this.writing) {
+      return { board: id, action, status: "failed", sent: false, message: "Another decision is on its way to a board, so nothing was sent." };
+    }
+    this.writing = true;
+    try {
+      const outcome = await this.writes.send(credential, action, params.fields, signal);
+      switch (outcome.status) {
+        case "over_budget":
+          throw new Refusal("over_budget", outcome.message);
+        case "done": {
+          this.reader.wrote(id);
+          this.pages.wrote(id, outcome.task);
+          return outcome.recorded_by === undefined
+            ? { board: id, action, status: "done" }
+            : { board: id, action, status: "done", recorded_by: outcome.recorded_by };
+        }
+        case "refused":
+          return { board: id, action, status: "refused", http: outcome.http, message: outcome.message };
+        case "failed":
+          return { board: id, action, status: "failed", sent: outcome.sent, message: outcome.message };
+      }
+    } finally {
+      this.writing = false;
+    }
   }
 
   private async startPairing(params: Record<string, unknown>, signal: AbortSignal) {

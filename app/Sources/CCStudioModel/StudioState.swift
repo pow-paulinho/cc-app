@@ -86,6 +86,18 @@ public struct StudioState: Equatable, Sendable {
     /// The page Back closed last to show the room again: the room's row that opened it
     /// takes focus back. Nil once anything else is opened or pressed.
     public private(set) var closedToRoom: Place?
+    /// What each board said of the decisions sent from this Mac (CC-29), in memory only, for
+    /// as long as the app runs and the board stays paired with the same key.
+    public private(set) var decisions: [BoardName: BoardDecisions] = [:]
+
+    // The board's lists (CC-31).
+
+    /// The filters a person chose on each board's Board page, kept while the board is paired
+    /// and the app runs: in memory only, and never written anywhere.
+    public private(set) var boardFilters: [BoardName: BoardList.Filters] = [:]
+    /// What the core last answered of each board's lists: held only while the stack holds the
+    /// board's Board page, and never written anywhere.
+    public private(set) var lists: [BoardName: BoardList.Snapshot] = [:]
 
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
@@ -122,8 +134,11 @@ public struct StudioState: Equatable, Sendable {
     public mutating func pair(_ boards: [BoardName]) {
         handing.formUnion(boards.filter { !paired.contains($0) })
         paired = boards.sorted()
+        for board in decisions.keys where !paired.contains(board) {
+            decisions[board] = nil
+        }
         // A board unpaired takes its pages with it: paired again, it opens on its room.
-        for board in Set(stack.compactMap(\.board)).union(rows.keys) where !paired.contains(board) {
+        for board in Set(stack.compactMap(\.board)).union(rows.keys).union(boardFilters.keys) where !paired.contains(board) {
             forget(board)
         }
     }
@@ -134,9 +149,11 @@ public struct StudioState: Equatable, Sendable {
         if stack.contains(where: { $0.board == board }) || closedToRoom?.board == board {
             stack = []
             pages = [:]
+            lists = [:]
             closedToRoom = nil
         }
         rows[board] = nil
+        boardFilters[board] = nil
     }
 
     /// A board's view from the reader. A view with nothing read yet, a new core's after a
@@ -189,6 +206,8 @@ public struct StudioState: Equatable, Sendable {
     /// refused until the core says anything else of it.
     public mutating func keyStored(_ board: BoardName) {
         views[board]?.isNotPairedFromBefore = false
+        // Another key may be another person's: what the board said of the last one is not its.
+        decisions[board] = nil
     }
 
     /// Whether a read again keeps a status's line until it settles: every status the room
@@ -225,6 +244,7 @@ public struct StudioState: Equatable, Sendable {
         selected = board
         stack = []
         pages = [:]
+        lists = [:]
         closedToRoom = nil
     }
 
@@ -242,13 +262,14 @@ public struct StudioState: Equatable, Sendable {
     }
 
     /// Opens a place inside the app: a room shows its board with no page over it; a page of
-    /// the board shown goes on top of the stack, or, when the stack holds it already, the
-    /// pages over it close; a page of another board shows that board with the page alone over
-    /// its room. The console is not a place in the window: nothing changes.
+    /// the board shown, its Board page among them, goes on top of the stack, or, when the
+    /// stack holds it already, the pages over it close; a page of another board shows that
+    /// board with the page alone over its room. The console is not a place in the window:
+    /// nothing changes.
     public mutating func open(_ place: Place) {
         guard place.isInApp, let board = place.board else { return }
         closedToRoom = nil
-        guard place.page != nil else {
+        if case .room = place {
             select(board)
             return
         }
@@ -296,6 +317,35 @@ public struct StudioState: Equatable, Sendable {
     private mutating func forgetClosedPages() {
         let open = Set(stack.compactMap(\.page))
         pages = pages.filter { open.contains($0.key) }
+        lists = lists.filter { stack.contains(.board($0.key)) }
+    }
+
+    // MARK: - The board's lists (CC-31)
+
+    /// The filters chosen on a board's Board page: none until a person chose one.
+    public func filters(of board: BoardName) -> BoardList.Filters {
+        boardFilters[board] ?? .unfiltered
+    }
+
+    /// A person chose filters on a board's Board page: the lists are asked for again with
+    /// them, and the lists held stay shown, as being read again, until the answer comes.
+    public mutating func filter(_ board: BoardName, _ filters: BoardList.Filters) {
+        let filters = filters.normalized
+        boardFilters[board] = filters == .unfiltered ? nil : filters
+    }
+
+    /// The lists the window shows, with the filters chosen: the board's, while its Board page
+    /// is on top. The board reader asks the core for these.
+    public var listShown: BoardList.Address? {
+        guard case .board(let board) = page else { return nil }
+        return BoardList.Address(board: board.description, filters: filters(of: board))
+    }
+
+    /// What the core answered of a board's lists. Kept only while the stack holds its Board
+    /// page.
+    public mutating func receive(_ list: BoardList.Snapshot) {
+        guard let board = BoardName(list.board), stack.contains(.board(board)) else { return }
+        lists[board] = list
     }
 
     /// The boards the core holds a key for, from the board reader: each round of its poll
@@ -349,5 +399,37 @@ public struct StudioState: Equatable, Sendable {
     /// The ask is done: the read it started is over, or the core started none.
     public mutating func answered(_ board: BoardName) {
         asked.remove(board)
+    }
+
+    /// How a decision sent from this Mac ended (CC-29). Done, the board's answer named who it
+    /// recorded: the next sheet for the board says it. Refused with 403, the board does not
+    /// take this Mac's decisions, as on a board with more than one member: its pages send its
+    /// pending requests to the console again, with the board's words.
+    public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+        var said = decisions[write.board] ?? BoardDecisions()
+        switch outcome {
+        case .done(let recordedBy):
+            if let recordedBy { said.recordedBy = recordedBy }
+        case .refused(let http, let message):
+            if http == 403 { said.refusal = message }
+        case .failed:
+            return
+        }
+        decisions[write.board] = said
+    }
+}
+
+/// What a board said of the decisions sent from this Mac (CC-29).
+public struct BoardDecisions: Equatable, Sendable {
+    /// The board's own words when it refused a decision from this Mac with 403: on a board with
+    /// more than one member, a paired Mac's key cannot be the one that says yes. Until then,
+    /// nil, and the pages offer Approve and Deny.
+    public var refusal: String?
+    /// The name the board recorded for a decision from this Mac: whoever paired it.
+    public var recordedBy: String?
+
+    public init(refusal: String? = nil, recordedBy: String? = nil) {
+        self.refusal = refusal
+        self.recordedBy = recordedBy
     }
 }
