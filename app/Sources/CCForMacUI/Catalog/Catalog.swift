@@ -15,6 +15,8 @@ public enum CCCatalog {
         + CCStudioPages.entries + [CCOnboardingPage.entry, CCNotificationsPage.entry, CCFindPage.entry, CCIslandPage.entry]
         // The Board page (CC-31), filters off and on.
         + [CCStudioBoardPage.entry]
+        // The confirmation sheet (CC-29).
+        + [CCWriteSheetPage.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.

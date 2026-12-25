@@ -117,6 +117,8 @@ The message is plain English, fit to show a person.
 | `find.result` | core → app | no | The `matches`, best first, at most 50, how many it `left_out`, every board the core holds a key for, `paired`, those it could not search, `unread`, and those it searched in a read its later reads failed to replace, `stale`, each with its `status`. |
 | `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them. `revision`, when given, is the one the app holds. |
 | `board.list.result` | core → app | no | The lists' `revision` and the `list`, every column's rows and counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
+| `board.write.request` | app → core | no | Send a board one write a person confirmed in the app: the `board`, an `action` from the closed list and its typed `fields`, never a method or a path (see "Writes"). |
+| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one; `refused`, with the board's `http` status and its own `message`, whole; or `failed`, with the `message` and whether it was `sent`. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -143,12 +145,14 @@ The message is plain English, fit to show a person.
   same key and offers writes. A test fails on any other method or path. The only other
   requests are pairing's three, `POST /v1/pair`, `GET /v1/pair/<poll token>` and
   `DELETE /v1/pair`, which a module of their own sends (see "Pairing"), and their own
-  test holds the pairing tests to them.
+  test holds the pairing tests to them; and the writes of the closed list in "Writes",
+  which a module of their own sends too, each once for one `board.write`, and which the
+  tests hold to that list. The readers send only `GET`, and their tests hold them to it.
 - Every call sends `cc-protocol: 1` and follows no redirect.
 - A board gets at most 60 calls in any minute, retries included, against the key's
   allowance of 300 a minute that it shares with the board's MCP connector.
 - Only reads of a board and of `/health` are retried: twice, after 250 ms and 1 s, on
-  no answer or a 5xx. Pairing's `POST` and `DELETE` never are.
+  no answer or a 5xx. Pairing's `POST` and `DELETE` never are, and neither is a write.
 - **`/health` at the start.** The first time `boards.set` brings a board on a service,
   the core reads that service's `GET /health` once, without a key, and `boards.set`
   answers without waiting for it. The read answers nothing itself: a service behind a
@@ -436,7 +440,9 @@ Asked for 150 rows, it is 517,243 bytes: under 512 KiB, half the line. Tests bui
 ## Pages
 
 The app shows a task, a board's access requests, its zones, its plans and a plan as pages
-of its own, read-only: what the console shows of them, read through the core. A page reads
+of its own: what the console shows of them, read through the core. Reading a page writes
+nothing: a pending request's Approve and Deny go to the board as `board.write`, once a
+person confirmed them ([Writes](#writes)). A page reads
 the board with the board's key, through the same client and the same budget as the
 reader, with `GET` only, and keeps what it read in memory while it is open, and only
 there: nothing goes to disk, and per page read stderr gets one line with the board, the
@@ -740,3 +746,52 @@ and three requests to the board, the only ones that are not reads (pow/commitcyc
   follows no redirect, and waits at most 10 seconds for its whole answer.
 - **The poll token never leaves the core**: no answer carries it, and no log line. The
   core's log says only that a pairing started and how it ended.
+
+## Writes
+
+The app reads, and makes the decisions its tasks name, each confirmed by the person
+behind Touch ID or the Mac's password before the app sends it (CC-29). The core sends
+what a person confirmed, and nothing else: it never writes to a board on its own, and
+never twice for one request.
+
+**`board.write`** `{board, action, fields}` names a board the core holds a key for, one
+action of a closed list, and that action's typed fields. It never carries a method, a path
+or a body: the core maps each action to its one request from one table
+(`core/src/board/writes.ts`, `WRITES`), and a test pins the table whole. The list:
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| Decide an access request, `access.decide` | `request`, an access request's id; `decision`, `approved` or `denied` | `POST /v1/<tenant>/<repo>/access-requests/<request>/resolve` with `{"state": <decision>, "ttl_hours": null, "channel": "mac"}` | Decides a pending access request, until the task closes, in the name of whoever paired the key, and writes the event "via mac". On a board with more than one member, it refuses: a paired machine's key is one the agent holds too (pow/commitcycle `apps/api/src/routes/access.ts:53-171`). |
+
+- **Sent once.** The write goes on a connection of its own that is not kept
+  (`keepalive: false`), with `authorization: Bearer <key>` and `cc-protocol: 1`, follows
+  no redirect, and waits at most 10 seconds for its whole answer. It is never sent again,
+  on no answer, a 5xx or anything else: a decision sent twice meets "already decided".
+  The core sends one write at a time, to any board: a `board.write` that comes while one
+  is on its way is answered `failed`, not sent.
+- **Within the board's routes and budget.** Its URL is checked as every read's is, under
+  `/v1/<tenant>/<repo>/` and never `/v1/mcp`. It counts against the board's 60 requests a
+  minute; with that spent, the answer is the error `over_budget`, and nothing was sent.
+  Nothing is sent while the board refuses the key or asks to be left alone, either: that
+  is `failed`, with `sent: false`.
+- **The answer.**
+  - `done`, when the board answers 2xx with `ok: true`, with `recorded_by`, the name it
+    recorded, when its answer carries one: for `access.decide`, the email of whoever paired
+    the key, which the app has no other way to learn. The board's next full read comes as
+    soon as the reader's floor allows, and the board's access requests' page and the page
+    of the request's task read again, so the next read shows the decision.
+  - `refused`, when the board answers a 4xx: `http`, its status, and `message`, the
+    board's own words, whole up to 2,000 characters: every message of its `failures`
+    joined by a space, as the console joins them, or its `error`. On a board with more
+    than one member, `access.decide` is refused with 403 and the board's own sentence,
+    which runs past the 500 characters other messages have.
+  - `failed`, with `sent` and the core's `message`: `sent: false` when nothing left this
+    Mac; `sent: true` when the request went and no answer the core can take came back (no
+    answer within 10 seconds, a 5xx, a redirect, a web page, an answer without the
+    `cc-protocol` header, or one it cannot read). Then the board may have done it, and the
+    next read shows whether it did.
+- **The request's `timeout_ms`** is more than the write's 10 seconds, so the core's own
+  answer comes first. A `timeout` error, or a core that exited, leaves the write's fate
+  to the next read, as `failed` with `sent: true` does.
+- **The log** says which board, which action, how it ended and how long it took: never
+  the key, the fields or the board's words.
