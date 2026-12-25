@@ -46,6 +46,11 @@
 // And CC-38's writes, as stub-board.ts answers them: POST tasks, POST plans/<id>/items/<key>/tasks,
 // PUT tasks/<id>, POST tasks/<id>/transition, POST interview (no model configured: its 501)
 // and POST access-requests, which `{"writes": true}` lists with the rest.
+// And the writes of plans (CC-39, stub-plans.ts): with the paired machine's key, a draft from
+// Markdown, which is P-2 first; a change of a draft or its preview; a proposal; a task linked
+// or taken out. P-1 is active, so its change from the key is refused with the board's 403, as
+// every person's step is; with the session of a person signed in (CC-37, below), who belongs to
+// the board's organization, the stub takes each of a person's steps.
 //
 // And signing a person in (CC-37), which do what the person's mail and their other sessions do.
 // owner@example.com is an owner of pow to begin with; the board takes a session of a member of

@@ -24,8 +24,9 @@ afterAll(() => stub.stop());
 const facts = stub.facts();
 
 const fixture = (name: string) => JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), "utf8"));
+// CC-39's plan.requests and plan.results beside them are pinned in plans.test.ts.
 const names = readdirSync(FIXTURES)
-  .filter((file) => file.endsWith(".json"))
+  .filter((file) => file.endsWith(".json") && !file.startsWith("plan."))
   .map((file) => file.slice(0, -".json".length))
   .sort();
 /** The actions in the order the fixtures are sent: each one's board state follows from the last. */

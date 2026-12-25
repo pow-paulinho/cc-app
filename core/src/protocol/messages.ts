@@ -413,6 +413,91 @@ export const PLAN_PAGE_TEXT = {
   summary: 2_000,
 } as const;
 
+// --- Plans from the Mac (CC-39) ----------------------------------------------------------
+
+/**
+ * The sizes a plan may have, as the board holds it (pow/commitcycle apps/api/src/plans.ts,
+ * PLAN_LIMITS, and routes/plans.ts, PLAN_MARKDOWN_MAX): what plan.body answers whole and
+ * what a change carries, never cut, since a cut text sent back would change the plan.
+ */
+export const PLAN_LIMITS = {
+  title: 200,
+  goal: 4_000,
+  /** An item, an exit criterion, a line of not yet, an item's consumer. */
+  text: 600,
+  phases: 30,
+  items_per_phase: 100,
+  items: 300,
+  exit_per_phase: 30,
+  not_yet_per_phase: 30,
+  /** A change's note, a proposal, a closing summary, why a proposal was rejected. */
+  note: 2_000,
+  /** The Markdown a plan is made from. */
+  markdown: 200_000,
+} as const;
+/**
+ * The writes of plans, a machine key's first, then a person's session's (board/plan-writes.ts):
+ * in WRITE_ACTIONS after CC-40's moves, and before CC-41's administration.
+ */
+export const PLAN_WRITE_ACTIONS = [
+  "plan.create",
+  "plan.change",
+  "plan.propose",
+  "plan.link",
+  "plan.unlink",
+  "plan.change.person",
+  "plan.activate",
+  "plan.close",
+  "plan.exit",
+  "plan.decide",
+  "plan.confirm",
+  "plan.link.person",
+  "plan.unlink.person",
+] as const;
+/** How a plan ends (plans.ts, PlanOutcome). */
+export const PLAN_OUTCOMES = ["achieved", "abandoned"] as const;
+/** What a person answers a proposal (routes/plans.ts:487). */
+export const PROPOSAL_DECISIONS = ["accept", "reject"] as const;
+/** The writes the board previews before they are sent: a change to a plan, as each credential sends it. */
+export const PREVIEW_ACTIONS = ["plan.change", "plan.change.person"] as const;
+/**
+ * What a change does to a plan, a line each, as the board's preview says it (plans.ts,
+ * PlanDiff): its title, goal or stage gate; an item added, removed, reworded or moved to
+ * another phase; a phase added, removed or renamed; an exit criterion or a line of not yet
+ * added or removed, a phase's or the whole plan's.
+ */
+export const PLAN_CHANGE_KINDS = [
+  "title",
+  "goal",
+  "stage_gate",
+  "item_added",
+  "item_removed",
+  "item_changed",
+  "item_moved",
+  "phase_added",
+  "phase_removed",
+  "phase_renamed",
+  "exit_added",
+  "exit_removed",
+  "not_yet_added",
+  "not_yet_removed",
+  "plan_not_yet_added",
+  "plan_not_yet_removed",
+] as const;
+/** The most rows each list of a preview holds; each says how many it left out. */
+export const PREVIEW_ROWS = {
+  /** What the change does to the plan. */
+  changes: 60,
+  /** The tasks it touches, each with its choices: one left out takes the board's default. */
+  impact: 60,
+} as const;
+/** The most UTF-16 code units each text of a preview holds, its ellipsis included. */
+export const PREVIEW_TEXT = { line: 300 } as const;
+/** The most tasks a done change names whose consequence could not land. */
+export const WRITE_FAILED_ROWS = 10;
+/** The most bytes plan.body may encode to: half of the app's 1 MiB line. */
+export const PLAN_BODY_MAX_BYTES = 512 * 1024;
+
 /** What board.refresh did. */
 export const REFRESH_OUTCOMES = ["reading", "too_soon", "paused", "not_paired", "hidden"] as const;
 
@@ -593,7 +678,18 @@ export const ADMIN_TEXT = {
  * which board.write names by action. Never a method or a path: the core maps each action to
  * its one request itself (board/writes.ts, WRITES).
  */
-export const WRITE_ACTIONS = ["access.decide", ...TASK_WRITE_ACTIONS, "access.decide.person", ...MOVE_ACTIONS, ...ADMIN_ACTIONS, ...MINT_ACTIONS] as const;
+// CC-37's decision as the person signed in after CC-38's tasks, CC-40's moves after it,
+// CC-39's plans after them (PLAN_WRITE_ACTIONS, under "Plans from the Mac"), and CC-41's
+// administration last.
+export const WRITE_ACTIONS = [
+  "access.decide",
+  ...TASK_WRITE_ACTIONS,
+  "access.decide.person",
+  ...MOVE_ACTIONS,
+  ...PLAN_WRITE_ACTIONS,
+  ...ADMIN_ACTIONS,
+  ...MINT_ACTIONS,
+] as const;
 /** What a decision on an access request says, as the board spells it (routes/access.ts:61). */
 export const DECISIONS = ["approved", "denied"] as const;
 /** How a write ended: the board did it, refused it in its own words, or no usable answer came. */
@@ -1176,7 +1272,12 @@ const itemTask = object({
 
 const planLine = pageText(PLAN_PAGE_TEXT.line);
 const planTask = { task_id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), state: pageText(PAGE_TEXT.name) };
-const exitCriterion = object({ text: planLine, checked_by: pageText(PAGE_TEXT.person), checked_at: isoTime }, ["checked_by", "checked_at"]);
+/** CC-39: `hash`, the board's for the criterion's text, which a check names it by (plans.ts, ExitView). */
+const exitHash = str({ max: 32, pattern: /^[0-9a-f]{32}$/ });
+const exitCriterion = object(
+  { text: planLine, checked_by: pageText(PAGE_TEXT.person), checked_at: isoTime, hash: exitHash },
+  ["checked_by", "checked_at", "hash"],
+);
 const openProposal = object(
   {
     n: count,
@@ -1272,6 +1373,118 @@ const planPage = object(
   ["outcome", "rev", "goal", "owner", "current_phase", "summary"],
 );
 
+// --- Plans from the Mac (CC-39) ----------------------------------------------------------
+
+/** A plan's id, as the board makes them: `P-` and a number. */
+const planId = str({ max: 40, pattern: /^P-[0-9]{1,15}$/ });
+/** A phase's or an item's key, as the board hands them out and keeps them. */
+const planKey = str({ max: 40, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/ });
+const planText = str({ max: PLAN_LIMITS.text });
+const planNote = str({ max: PLAN_LIMITS.note });
+/**
+ * A plan's body as the board takes a change and as plan.body gives it, whole: its goal,
+ * whether its phases advise or enforce their order, what the whole plan leaves for later,
+ * and its phases, each with its key, title, goal, exit criteria, lines of not yet and items.
+ * In a change, a phase or an item without a key is new; with `keyed`, as plan.body gives
+ * them, each has its key.
+ */
+const planBody = (keyed: boolean): Schema =>
+  object(
+    {
+      goal: str({ max: PLAN_LIMITS.goal }),
+      stage_gate: str({ values: STAGE_GATES }),
+      not_yet: array(planText, PLAN_LIMITS.not_yet_per_phase),
+      phases: array(
+        object(
+          {
+            key: planKey,
+            title: str({ max: PLAN_LIMITS.title }),
+            goal: str({ max: PLAN_LIMITS.goal }),
+            exit: array(planText, PLAN_LIMITS.exit_per_phase),
+            not_yet: array(planText, PLAN_LIMITS.not_yet_per_phase),
+            items: array(object({ key: planKey, text: planText, consumer: planText }, keyed ? ["consumer"] : ["key", "consumer"]), PLAN_LIMITS.items_per_phase),
+          },
+          keyed ? ["goal"] : ["key", "goal"],
+        ),
+        PLAN_LIMITS.phases,
+      ),
+    },
+    ["goal"],
+  );
+/** A change to a plan, as plan.change and its preview carry it: the revision it was made against, the title and the body. */
+const planChange = { plan: planId, base_rev: int({ min: 1, max: Number.MAX_SAFE_INTEGER }), title: str({ max: PLAN_LIMITS.title }), body: planBody(false) };
+/** What a person chose for each task a change touches; a task not named takes the board's default. */
+const planDecisions = array(
+  object({ task: plainId, do: str({ values: PLAN_CONSEQUENCES }), to: planKey }, ["to"]),
+  PLAN_LIMITS.items,
+);
+/** The writes of plans, each with its fields (board/plan-writes.ts, PLAN_WRITES). */
+const planWrites: Schema[] = ([
+  { action: "plan.create", fields: object({ markdown: str({ max: PLAN_LIMITS.markdown }), title: str({ max: PLAN_LIMITS.title }) }, ["title"]) },
+  { action: "plan.change", fields: object({ ...planChange, note: planNote }, ["note"]) },
+  { action: "plan.propose", fields: object({ plan: planId, text: planNote }) },
+  { action: "plan.link", fields: object({ task: plainId, plan: planId, item: planKey }, ["item"]) },
+  { action: "plan.unlink", fields: object({ task: plainId }) },
+  { action: "plan.change.person", fields: object({ ...planChange, note: planNote, decisions: planDecisions }, ["note", "decisions"]) },
+  { action: "plan.activate", fields: object({ plan: planId, base_rev: int({ min: 1, max: Number.MAX_SAFE_INTEGER }) }) },
+  { action: "plan.close", fields: object({ plan: planId, outcome: str({ values: PLAN_OUTCOMES }), summary: planNote }, ["summary"]) },
+  { action: "plan.exit", fields: object({ plan: planId, phase: planKey, hash: exitHash, checked: bool() }) },
+  {
+    action: "plan.decide",
+    fields: object({ plan: planId, proposal: int({ min: 1, max: Number.MAX_SAFE_INTEGER }), decision: str({ values: PROPOSAL_DECISIONS }), reason: planNote }, ["reason"]),
+  },
+  { action: "plan.confirm", fields: object({ task: plainId }) },
+  { action: "plan.link.person", fields: object({ task: plainId, plan: planId, item: planKey }, ["item"]) },
+  { action: "plan.unlink.person", fields: object({ task: plainId }) },
+] as { action: string; fields: Schema }[]).map(({ action, fields }) => object({ board: boardId, action: literal(action), fields }));
+/**
+ * board.write's done answer to a plan's write: the plan it made or changed, its revision now,
+ * the proposal it made or decided, the task it linked, and the tasks whose consequence of a
+ * change could not land. Its refusals and failures are CC-29's.
+ */
+const planWriteDone = object(
+  {
+    board: boardId,
+    action: str({ values: PLAN_WRITE_ACTIONS }),
+    status: literal("done"),
+    recorded_by: pageText(PAGE_TEXT.person),
+    plan: planId,
+    rev: count,
+    proposal: count,
+    task: viewText(VIEW_TEXT.id),
+    failed: array(object({ task_id: viewText(VIEW_TEXT.id), message: pageText(PAGE_TEXT.line) }), WRITE_FAILED_ROWS),
+  },
+  ["recorded_by", "plan", "rev", "proposal", "task", "failed"],
+);
+const previewText = pageText(PREVIEW_TEXT.line);
+/** One line of what a change does to the plan: its kind, and what it names. */
+const planChangeLine = object(
+  {
+    what: str({ values: PLAN_CHANGE_KINDS }),
+    key: planKey,
+    phase: previewText,
+    text: previewText,
+    before: previewText,
+    after: previewText,
+  },
+  ["key", "phase", "text", "before", "after"],
+);
+/** A task a change touches: what it is, the item, why, and the choices the board offers, with its default. */
+const planImpact = object(
+  {
+    task_id: viewText(VIEW_TEXT.id),
+    title: viewText(VIEW_TEXT.title),
+    state: pageText(PAGE_TEXT.name),
+    item: planKey,
+    why: str({ values: ["removed", "changed"] }),
+    before: previewText,
+    after: previewText,
+    options: array(str({ values: PLAN_CONSEQUENCES }), PLAN_CONSEQUENCES.length),
+    default: str({ values: PLAN_CONSEQUENCES }),
+  },
+  ["after"],
+);
+const previewAction = str({ values: PREVIEW_ACTIONS });
 /** The audit trail's page of tasks with history (CC-33): PROTOCOL.md, "A page". */
 const auditPage = object(
   {
@@ -1656,6 +1869,8 @@ export const params = {
     }),
     // CC-40: moving a task.
     ...moveWriteParams(),
+    // CC-39: plans.
+    ...planWrites,
     // CC-41: the board's settings, members, machines and the pairing code.
     ...ADMIN_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: adminFields[action] })),
   ),
@@ -1672,6 +1887,12 @@ export const params = {
   "session.list": object({ base: baseUrl }),
   "session.revoke": object({ base: baseUrl, session: sessionId }),
   "auth.logout": object({ base: baseUrl }),
+  // CC-39: what a change to a plan would do, which the board answers and writes nothing for;
+  // and a plan's body whole, for a person to change.
+  "board.preview": anyOf(
+    ...PREVIEW_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: object(planChange) })),
+  ),
+  "plan.body": object({ board: boardId, plan: planId }),
   // CC-41
   "board.mint": anyOf(...MINT_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: mintFields }))),
   "admin.read": object({ board: boardId, list: adminList }),
@@ -1852,6 +2073,8 @@ export const results = {
     ...taskWriteResults(),
     // CC-40: a move the board did, with what its answer says; and its refusal field by field.
     ...moveResults(),
+    // CC-39: what a plan's write adds to its answer.
+    planWriteDone,
   ),
   "page.more": object({ page: pageId, outcome: str({ values: MORE_OUTCOMES }) }),
   "pair.ticket": anyOf(object({ status: literal("waiting"), pairing: pairingId }), object({ status: literal("failed"), message })),
@@ -1903,6 +2126,38 @@ export const results = {
   ),
   "session.revoke": anyOf(object({ status: literal("revoked") }), signedOut, authRefused, authFailed),
   "auth.logout": anyOf(object({ status: literal("signed_out") }), authFailed),
+  // CC-39.
+  "board.preview": anyOf(
+    object({
+      board: boardId,
+      action: previewAction,
+      status: literal("preview"),
+      rev: count,
+      changes: rows(planChangeLine, PREVIEW_ROWS.changes),
+      impact: rows(planImpact, PREVIEW_ROWS.impact),
+    }),
+    object({ board: boardId, action: previewAction, status: literal("unchanged") }),
+    object({
+      board: boardId,
+      action: previewAction,
+      status: literal("refused"),
+      http: int({ min: 400, max: 499 }),
+      message: str({ max: WRITE_REFUSAL_MAX }),
+    }),
+    object({ board: boardId, action: previewAction, status: literal("failed"), sent: bool(), message }),
+  ),
+  "plan.body": anyOf(
+    object({
+      board: boardId,
+      plan: planId,
+      status: literal("content"),
+      rev: count,
+      state: str({ values: PLAN_STATES }),
+      title: str({ max: PLAN_LIMITS.title }),
+      body: planBody(true),
+    }),
+    object({ board: boardId, plan: planId, status: str({ values: ["not_found", "unreachable", "not_paired", "refused"] }), message }),
+  ),
   // CC-41
   "board.mint": anyOf(
     object({

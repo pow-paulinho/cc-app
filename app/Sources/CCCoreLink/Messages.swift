@@ -392,6 +392,8 @@ public enum CoreMessages {
         PairTicket.self, ExportStart.self, ExportPart.self, ExportClose.self,
         // Signing a person in (CC-37).
         AuthCode.self, AuthVerify.self, SessionSet.self, SessionList.self, SessionRevoke.self, AuthLogout.self,
+        // CC-39.
+        BoardPreview.self, PlanBodyRead.self,
         // CC-41
         BoardMint.self, AdminRead.self,
     ]

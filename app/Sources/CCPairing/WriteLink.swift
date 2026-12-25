@@ -42,10 +42,12 @@ public struct CoreWriter: WriteSending {
             return .changed(note: answer.note)
         case .done:
             // CC-38: what a task's write made, when its answer says it; CC-40: what a move moved,
-            // the branch its grant binds and when the grant ends.
+            // the branch its grant binds and when the grant ends; CC-39: what a plan's write made
+            // or changed.
             let made = WriteMade(
                 task: answer.task, item: answer.item, request: answer.request, draft: answer.draft, branch: answer.branch,
-                expires: answer.expires, noteKept: answer.noteKept)
+                expires: answer.expires, noteKept: answer.noteKept, plan: answer.plan, rev: answer.rev, proposal: answer.proposal,
+                failed: answer.failed ?? [])
             return .done(recordedBy: answer.recordedBy, made: made.isEmpty ? nil : made)
         case .refused:
             return .refused(

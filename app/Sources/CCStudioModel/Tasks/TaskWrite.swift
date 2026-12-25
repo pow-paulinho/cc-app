@@ -61,9 +61,10 @@ public enum TaskWrite: Hashable, Sendable {
     }
 }
 
-/// What a task's write made, from the board's answer (CC-38), or what a move moved (CC-40).
+/// What a task's write made, from the board's answer (CC-38), what a move moved (CC-40), or what
+/// a plan's write made or changed (CC-39).
 public struct WriteMade: Hashable, Sendable {
-    /// The task it made or concerns.
+    /// The task it made or concerns; a plan's write's, the task it linked, took out or confirmed.
     public var task: String?
     /// The plan item a task was filed on, as `P-1#2`.
     public var item: String?
@@ -79,9 +80,20 @@ public struct WriteMade: Hashable, Sendable {
     /// Whether the board kept a hand-in's note.
     public var noteKept: Bool?
 
+    // CC-39: what a plan's write made or changed.
+    /// The plan it made or changed, as `P-3`.
+    public var plan: String?
+    /// The plan's revision now.
+    public var rev: Int?
+    /// The proposal it made or decided.
+    public var proposal: Int?
+    /// Each task whose consequence of a change could not land, in the board's words.
+    public var failed: [PlanFailure]
+
     public init(
         task: String? = nil, item: String? = nil, request: String? = nil, draft: BoardWrite.Draft? = nil, branch: String? = nil,
-        expires: String? = nil, noteKept: Bool? = nil
+        expires: String? = nil, noteKept: Bool? = nil, plan: String? = nil, rev: Int? = nil, proposal: Int? = nil,
+        failed: [PlanFailure] = []
     ) {
         self.task = task
         self.item = item
@@ -90,10 +102,15 @@ public struct WriteMade: Hashable, Sendable {
         self.branch = branch
         self.expires = expires
         self.noteKept = noteKept
+        self.plan = plan
+        self.rev = rev
+        self.proposal = proposal
+        self.failed = failed
     }
 
     public var isEmpty: Bool {
-        task == nil && item == nil && request == nil && draft == nil && branch == nil && expires == nil && noteKept == nil
+        task == nil && item == nil && request == nil && draft == nil && branch == nil && expires == nil && noteKept == nil && plan == nil
+            && rev == nil && proposal == nil && failed.isEmpty
     }
 }
 

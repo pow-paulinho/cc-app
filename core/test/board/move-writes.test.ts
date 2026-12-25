@@ -93,7 +93,7 @@ const sentSince = (from: number) =>
 const task = (id: string) => facts.tasks.find((candidate) => candidate.id === id);
 
 describe("the moves' rows", () => {
-  test("are the listed actions, after access.decide.person in the action table, each one request under the board", () => {
+  test("are the listed actions, after CC-37's row in the action table, each one request under the board", () => {
     expect([...MOVE_ACTIONS]).toEqual([
       "task.start",
       "task.pause",
@@ -105,7 +105,8 @@ describe("the moves' rows", () => {
       "task.close",
     ]);
     expect(Object.keys(MOVE_WRITES)).toEqual([...MOVE_ACTIONS]);
-    // CC-41's rows follow them, which admin-writes.test.ts pins.
+    // CC-39's writes of plans follow them, pinned in plan-writes.test.ts; then CC-41's rows,
+    // which admin-writes.test.ts pins.
     const after = Object.keys(WRITES).indexOf("access.decide.person") + 1;
     expect(Object.keys(WRITES).slice(after, after + MOVE_ACTIONS.length)).toEqual([...MOVE_ACTIONS]);
     // Pinned whole: a request changed, or one added, fails here.

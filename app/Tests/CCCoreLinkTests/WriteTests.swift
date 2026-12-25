@@ -21,12 +21,16 @@ import Testing
             String(decoding: try encoder.encode(params), as: UTF8.self)
                 == #"{"action":"access.decide","board":"pow/cc-app","fields":{"decision":"denied","request":"REQ-7"}}"#)
         // CC-38's follow CC-29's one, in the core's order, then CC-37's decision as a person, and
-        // CC-40's moves of a task after them, then CC-41's, each with a person's session.
+        // CC-40's moves of a task after them; a plan's writes follow those (CC-39, PlanWriteTests).
         #expect(
-            BoardWrite.Action.allCases.map(\.rawValue) == [
+            BoardWrite.Action.allCases.prefix(16).map(\.rawValue) == [
                 "access.decide", "task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request",
                 "access.decide.person", "task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back",
                 "task.check", "task.close",
+            ])
+        // CC-41's last, each with a person's session.
+        #expect(
+            BoardWrite.Action.allCases.suffix(12).map(\.rawValue) == [
                 "settings.mode", "settings.failure_policy", "settings.pr_policy", "settings.proof", "zones.edit",
                 "member.add", "member.role", "member.remove", "machine.revoke", "pair.approve", "pair.invite", "pair.connector",
             ])

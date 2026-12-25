@@ -18,7 +18,7 @@ import Testing
     @Test func everyMoveOfTheTableHasItsFixtures() throws {
         let names = try Self.names()
         // The moves come after CC-29's decision, CC-38's writes and CC-37's decision as a
-        // person, and before CC-41's administration.
+        // person, and before CC-39's plans and CC-41's administration.
         let all = BoardWrite.Action.allCases
         let after = try #require(all.firstIndex(of: .accessDecidePerson)) + 1
         let actions = all[after..<after + 8].map(\.rawValue)

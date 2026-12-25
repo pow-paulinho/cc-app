@@ -108,7 +108,7 @@ public final class StudioModel: StudioViewModel {
                 app.setAppearance(appearance)
                 self?.onChange?()
             }, showNotifications: app.showNotifications, decide: app.decide, showMore: app.showMore, copy: app.copy,
-            exportBoard: app.exportBoard, compose: app.compose)
+            exportBoard: app.exportBoard, compose: app.compose, plan: app.plan)
     }
 
     public func select(_ board: BoardName) {
@@ -174,7 +174,8 @@ public final class StudioModel: StudioViewModel {
 
     // MARK: Signing in (CC-37)
 
-    /// Called when a board refused a decision made as the signed-in person with 401: the
+    /// Called when a board refused a decision, or a plan's step (CC-39), made as the signed-in
+    /// person with 401: the
     /// app's Account, which forgets the session and says so.
     public var onSessionEnded: (@MainActor (String) -> Void)?
 

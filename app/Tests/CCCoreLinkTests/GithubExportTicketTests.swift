@@ -48,10 +48,11 @@ import Testing
 
     @Test func theNewMethodsAndTheirErrorAreTheCoresOwn() throws {
         let names = CoreMessages.methods.map { $0.name }
-        // CC-36's four, then signing in's six (CC-37), in the order they landed; CC-41's follow them.
+        // CC-36's four, then signing in's six (CC-37), in the order they landed; CC-39's two
+        // follow them, then CC-41's two.
         let signIn = ["auth.code", "auth.verify", "session.set", "session.list", "session.revoke", "auth.logout"]
-        #expect(
-            Array(names.drop { $0 != "pair.ticket" }.prefix(10)) == ["pair.ticket", "export.start", "export.part", "export.close"] + signIn)
+        #expect(Array(names.suffix(14).prefix(10)) == ["pair.ticket", "export.start", "export.part", "export.close"] + signIn)
+        #expect(names.suffix(4) == ["board.preview", "plan.body", "board.mint", "admin.read"])
         #expect(CoreError.Code(rawValue: "unknown_export") == .unknownExport)
         for name in ["pair.ticket.request", "pair.ticket.result", "export.start.result", "export.part.result", "export.close.result"] {
             let fixture = try ProtocolFiles.fixture(name)

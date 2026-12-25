@@ -105,10 +105,12 @@ public enum WriteSheetPresenter {
     /// board's last decision from this Mac, when the app has learned it.
     public static func sheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
         // CC-38: a task's write has its own facts and words (TaskWriteSheet.swift); CC-40: a move
-        // of a task its own facts, fields and words (TaskMoveSheet.swift); and CC-41's change of
-        // an owner's administration its own (AdminSheet.swift).
+        // of a task its own facts, fields and words (TaskMoveSheet.swift); CC-39: a plan's write
+        // its own (Plans/PlanWriteSheet.swift); and CC-41's change of an owner's administration
+        // its own (AdminSheet.swift).
         guard case .decide(let request, let decision) = write.kind else {
             if case .move = write.kind { return moveSheet(write, recorder: recorder, state: state) }
+            if case .plan = write.kind { return planSheet(write, recorder: recorder, state: state) }
             if case .admin = write.kind { return AdminSheetPresenter.sheet(write, state: state) }
             return taskSheet(write, recorder: recorder, state: state)
         }
@@ -227,7 +229,7 @@ public enum WriteSheetPresenter {
             return WriteSheetStatus(
                 tone: sent ? .warning : .danger, text: sent ? "No answer came back that CC can read." : "Nothing was sent.",
                 detail: message)
-        case .cancelled, .made:
+        case .cancelled, .signIn, .made:
             return nil
         }
     }
@@ -236,7 +238,7 @@ public enum WriteSheetPresenter {
 extension WriteConfirmationState {
     /// The state without what it carries.
     enum Kind: Equatable {
-        case ready, authenticating, sending, done, refused, failed, cancelled
+        case ready, authenticating, sending, done, refused, failed, cancelled, signIn
         // CC-41
         case changed, made
     }
@@ -250,6 +252,7 @@ extension WriteConfirmationState {
         case .refused: .refused
         case .failed: .failed
         case .cancelled: .cancelled
+        case .signIn: .signIn
         case .changed: .changed
         case .made: .made
         }

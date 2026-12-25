@@ -454,18 +454,21 @@ export class Pages {
   /**
    * A write the board did (board.write): its access requests' page, and the page of the task
    * it concerns, read again now, as the next read of the board would have them. CC-38: and
-   * the plan's page, and the plans', for a task filed on a plan's item. CC-41: a change to the
-   * board's settings rereads its Settings page, and one to its zone map that page.
+   * the plan's page, and the plans', for a task filed on a plan's item. CC-39: and every
+   * plan's page, and the plans', for a plan's write. CC-41: a change to the board's settings
+   * rereads its Settings page, and one to its zone map that page. `action`: the write's.
    */
   wrote(board: string, task?: string, plan?: string, action?: string): void {
     let any = false;
     const settings = action?.startsWith("settings.") === true;
     const zones = action === "zones.edit";
+    const plans = action?.startsWith("plan.") === true;
     for (const page of this.pages.values()) {
       if (page.board !== board) continue;
       const filed = plan !== undefined && (page.place.kind === "plans" || (page.place.kind === "plan" && page.place.id === plan));
+      const planned = plans && (page.place.kind === "plan" || page.place.kind === "plans");
       const admin = (settings && page.place.kind === "settings") || (zones && page.place.kind === "zones");
-      if (filed || admin || page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
+      if (filed || planned || admin || page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
         page.due = true;
         any = true;
       }
@@ -691,6 +694,17 @@ export class Pages {
     }
     while (sent.length > 0 && now - (sent[0] ?? now) >= 60_000) sent.shift();
     return sent;
+  }
+
+  /**
+   * CC-39: one GET for something that is not a page held here (a plan's body, for a person to
+   * change: plan.body), under the pages' budget and in line with them. Null: no key for the
+   * board now.
+   */
+  async readOnce(board: string, path: string, signal: AbortSignal): Promise<GetResult | null> {
+    const credential = this.registry.credential(board);
+    if (!credential) return null;
+    return this.get(board, credential, path, signal);
   }
 
   /**

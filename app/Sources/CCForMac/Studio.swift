@@ -17,7 +17,9 @@ import CCStudioModel
 /// A pending request's Approve or Deny opens the confirmation sheet over the window (CC-29):
 /// one at a time, sent by the core once Touch ID or the Mac's password passed, and never
 /// before. New task…, File a task…, Scope it… and Ask for access… open a form over the window
-/// (CC-38), whose write goes through the same sheet, which hangs from the form.
+/// (CC-38), whose write goes through the same sheet, which hangs from the form. A plan's steps
+/// (CC-39) open their form or the plan's editor over the window, and the confirmation sheet
+/// of the write it proposes over that.
 @MainActor
 final class AppStudio {
     let model: StudioModel
@@ -28,6 +30,8 @@ final class AppStudio {
     private let sheet: CCWriteSheet
     private let forms: TaskFormDesk
     private let formSheet: CCTaskFormSheet
+    private let plans: PlanDesk
+    private let planSheet: CCPlanSheet
 
     /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`, whose
     /// This Mac card's Notifications… calls `showNotifications`, and whose appearance is the
@@ -50,6 +54,8 @@ final class AppStudio {
         let exports = Exports()
         // New task… and the other forms open here: the forms' desk, once it exists (CC-38).
         let composer = Composer()
+        // A plan's steps go here: the plan desk, once it exists, which needs the model too.
+        let steps = PlanSteps()
         let actions = link.actions(
             open: { place in
                 if case .githubLink(let github) = place {
@@ -65,7 +71,8 @@ final class AppStudio {
             decide: { decisions.propose?($0) },
             pasteboard: SystemPasteboard(),
             exportBoard: { exports.exporter?.export($0) },
-            compose: { composer.open?($0) })
+            compose: { composer.open?($0) },
+            plan: { steps.perform?($0) })
         let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
@@ -93,9 +100,13 @@ final class AppStudio {
         // Decisions: one confirmation at a time, its sheet over the window, Touch ID before the
         // core sends it. The sheet goes as the confirmation closes: Cancel, Escape or Close.
         let desk = WriteLink.desk(core: core.supervisor, studio: model, authenticator: TouchIDAuthenticator())
-        // A form's write hangs its sheet from the form, which waits under it (CC-38).
+        // A form's write hangs its sheet from the form, which waits under it (CC-38); so does a
+        // plan's form's or editor's (CC-39).
         let formSheet = CCTaskFormSheet(over: { [weak window] in window?.window })
-        let sheet = CCWriteSheet(over: { [weak window, weak formSheet] in formSheet?.window ?? window?.window })
+        let planSheet = CCPlanSheet(over: { [weak window] in window?.window })
+        let sheet = CCWriteSheet(over: { [weak window, weak formSheet, weak planSheet] in
+            planSheet?.window ?? formSheet?.window ?? window?.window
+        })
         desk.onOpen = { [weak sheet] in sheet?.present($0) }
         desk.onClose = { [weak sheet] _ in sheet?.dismiss() }
         decisions.propose = { [weak desk] in _ = desk?.propose($0) }
@@ -115,6 +126,14 @@ final class AppStudio {
         }
         self.forms = forms
         self.formSheet = formSheet
+
+        // A plan's steps (CC-39): one form or editor at a time, its writes through the desk above.
+        let plans = PlanLink.desk(core: core.supervisor, writes: desk, studio: model)
+        plans.onOpen = { [weak planSheet] in planSheet?.present($0) }
+        plans.onClose = { [weak planSheet] _ in planSheet?.dismiss() }
+        steps.perform = { [weak plans] in plans?.perform($0) }
+        self.plans = plans
+        self.planSheet = planSheet
 
         // The boards with a key in use: those the core is handed, and reads.
         model.paired(core.boardsInUse)
@@ -189,6 +208,12 @@ private final class Exports {
 @MainActor
 private final class Composer {
     var open: ((TaskFormKind) -> Void)?
+}
+
+/// Where the Studio's plan steps go: the plan desk, set once it exists.
+@MainActor
+private final class PlanSteps {
+    var perform: ((PlanStep) -> Void)?
 }
 
 /// The find panel, for its model's close: set once the panel exists, which needs the model.

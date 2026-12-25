@@ -132,7 +132,7 @@ The message is plain English, fit to show a person.
 | `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them. `revision`, when given, is the one the app holds. |
 | `board.list.result` | core → app | no | The lists' `revision` and the `list`, every column's rows and counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
 | `board.write.request` | app → core | no | Send a board one write a person confirmed in the app: the `board`, an `action` from the closed list and its typed `fields`, never a method or a path (see "Writes"). |
-| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one, what a task's write made (CC-38), and a `note`, what the board said beside it (CC-41); `refused`, with the board's `http` status and its own `message`, whole, and its `failures` field by field when it gave them; or `failed`, with the `message` and whether it was `sent`. A move of a task's `done` says more (see "Moving a task"). |
+| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one, what a task's write made (CC-38) or a plan's write (CC-39), and a `note`, what the board said beside it (CC-41); `refused`, with the board's `http` status and its own `message`, whole, and its `failures` field by field when it gave them; or `failed`, with the `message` and whether it was `sent`. A move of a task's `done` says more (see "Moving a task"). |
 | `pair.ticket.request` | app → core | **yes** | Collect the key of an invite `ticket` the console made, at `base` (`GET /v1/pair/<ticket>`). |
 | `pair.ticket.result` | core → app | no | `waiting`, with the core's name for the `pairing`, which `pair.wait` and `pair.cancel` take as a code's; or `failed`, with the `message`. |
 | `export.start.request` | app → core | no | Read a `board`'s export (`GET /v1/<tenant>/<repo>/export`). |
@@ -153,6 +153,10 @@ The message is plain English, fit to show a person.
 | `session.revoke.result` | core → app | no | `revoked`; `signed_out`, `refused` or `failed`, as above. |
 | `auth.logout.request` | app → core | no | Sign this Mac out at `base`: the core forgets the session and asks the board to end it (`POST /v1/auth/logout`). |
 | `auth.logout.result` | core → app | no | `signed_out`; or `failed`, with the `message`, when the board may not have ended the session. The core forgot it either way. |
+| `board.preview.request` | app → core | no | What a change to a plan would do: the `board`, `plan.change` or `plan.change.person`, and the change's `fields`. The board writes nothing for it (see "Plans"). |
+| `board.preview.result` | core → app | no | `preview`, with the plan's `rev`, the `changes` it makes and the tasks it touches, `impact`, each with the board's choices; `unchanged`; `refused`, with the board's `http` and `message`; or `failed`, with the `message` and whether it was `sent`. |
+| `plan.body.request` | app → core | no | A plan's body whole, for a person to change: the `board` and the `plan`. |
+| `plan.body.result` | core → app | no | `content`, with the plan's `rev`, `state`, `title` and `body`, every text as the board holds it; or `not_found`, `unreachable`, `not_paired` or `refused`, with the `message`. |
 | `board.mint.request` | app → core | no | Make a credential for a board, with a person's session, once a person confirmed it: an invite ticket, `pair.invite`, or a connector, `pair.connector`, with its `label` (see "An owner's administration"). |
 | `board.mint.result` | core → app | **yes** | How it ended: `done`, with the `ticket` and when it `expires_at`, or the connector's `url`, which carries a machine key; `refused` or `failed`, as `board.write` answers. |
 | `admin.read.request` | app → core | no | Read one of a board's `list`s with a person's session: its organization's `members`, or the `machines` paired with it. |
@@ -652,7 +656,7 @@ What each holds, each list `{rows, left_out}` as in a view:
 | `owners` (60) | One row a person who owns zones, and one with `owner` `""` for the zones that name none: `owner`, `resolution`, `high_risk`, the zones it owns rated high; `zones` `{id, name, risk, default_policy, declared, waiting}`; `waiting` `{id, task_id, task_title?, zone_id, zone_name?, mode, created_at?}`, its zones' pending requests, newest first. 60 zones and 60 requests in the whole page, in the rows' order. The most waiting first, then the most zones, then by address, the zones nobody owns last among equals (CC-34). |
 | `settings` | Five parts, each `{"state": "read", …}` or `{"state": "unread", message}` (CC-34): `mode` `{mode, chosen}`, the repository's mode (`memory`, `governance`) and whether a person chose it; `failure_policy` `{policy}` (`open`, `closed`, `reads`, `journal`); `pr_policy` `{pr_open, github_repo?, credential?, never}`, `never` (10) what never turns on; `proof` `{url_labels, notes?, ci_required}`, where a verifier looks by its labels only, 5, never its addresses, the note, and the checks a CI close requires, 10; `gates` `{tasks, counts}`, the tasks the reader holds and how many carry each quality gate, `counts` (20) `{gate, tasks}`, the most carried first. |
 | `plans` (50) | `id`, `title`, `state`, `outcome?`, `counts`, `current_phase?`, `updated_at?`. Active, draft, closed; then by id. |
-| `plan` | `id`, `title`, `state`, `outcome?`, `rev?`, `stage_gate` (`advise` or `enforce`), `goal?`, `owner?`, `current_phase?`, `summary?`, what the person wrote as the plan closed, on a closed plan only; `counts`; `not_yet` (10), what the whole plan leaves for later; `phases` (12) `{key, heading, goal?, complete, exit, not_yet, items}`: 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current, unbound}`, its canceled ones left out as the console leaves them out (`unbound`: put on the item without a person's confirmation); 20 exit criteria in the whole plan `{text, checked_by?, checked_at?}`, who checked each and when; and 12 lines of what the phases leave for later, both in the phases' order, as the items are; `unplanned` (30) `{task_id, title, state}`; `holds` (12) `{task_id, title, state, hold}`, the tasks start and renew refuse until a person settles them, and why; `proposals` (10), the open ones, newest first, `{n, kind, task_id?, item_ref?, text, author?}`: `kind` is `different`, `beyond` or `note`, `item_ref` the reference of the item its task is on, and `text` keeps its line breaks; `decided` (10), the decided ones, newest first, `{n, state, decided_by?, reason?, rev?}`: `state` is `accepted` or `rejected`, and `rev` the revision it became; `revisions` (8), newest first, `{rev, author?, at?, note?, impact}`, each with 3 `impact` `{task_id, consequence, why, move_to?, follow_up?}`, by task: what the change did to each task it touched (`consequence`, what the person chose or else the default: `cancel`, `unplanned`, `move`, `rebind`, `stale`, `confirm`, `follow_up` or `defer`), and why (its item `removed` or `changed`). |
+| `plan` | `id`, `title`, `state`, `outcome?`, `rev?`, `stage_gate` (`advise` or `enforce`), `goal?`, `owner?`, `current_phase?`, `summary?`, what the person wrote as the plan closed, on a closed plan only; `counts`; `not_yet` (10), what the whole plan leaves for later; `phases` (12) `{key, heading, goal?, complete, exit, not_yet, items}`: 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current, unbound}`, its canceled ones left out as the console leaves them out (`unbound`: put on the item without a person's confirmation); 20 exit criteria in the whole plan `{text, checked_by?, checked_at?, hash?}`, who checked each and when, and the board's hash of its text (CC-39); and 12 lines of what the phases leave for later, both in the phases' order, as the items are; `unplanned` (30) `{task_id, title, state}`; `holds` (12) `{task_id, title, state, hold}`, the tasks start and renew refuse until a person settles them, and why; `proposals` (10), the open ones, newest first, `{n, kind, task_id?, item_ref?, text, author?}`: `kind` is `different`, `beyond` or `note`, `item_ref` the reference of the item its task is on, and `text` keeps its line breaks; `decided` (10), the decided ones, newest first, `{n, state, decided_by?, reason?, rev?}`: `state` is `accepted` or `rejected`, and `rev` the revision it became; `revisions` (8), newest first, `{rev, author?, at?, note?, impact}`, each with 3 `impact` `{task_id, consequence, why, move_to?, follow_up?}`, by task: what the change did to each task it touched (`consequence`, what the person chose or else the default: `cancel`, `unplanned`, `move`, `rebind`, `stale`, `confirm`, `follow_up` or `defer`), and why (its item `removed` or `changed`). |
 | `github` | See "The GitHub page" below. |
 
 A task's page also holds, from the same reads (CC-35):
@@ -692,7 +696,7 @@ proposal and a plan's summary keep their line breaks. The largest task page, eve
 full and every text at its length in three-byte characters, its `scope` too but for its
 draft, is 513,657 bytes with its newest 25 lines of history and none of its records (more
 of either is cut to fit, as "The audit trail and the files' history" says, and then the
-scope's draft, CC-38), and the largest plan page, every part full, 508,055: both under
+scope's draft, CC-38), and the largest plan page, every part full, 508,895: both under
 512 KiB, half the app's 1 MiB line. Tests build them, and the largest list of requests;
 and the largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings,
 27,788 (CC-34).
@@ -1109,6 +1113,8 @@ it with the table:
 | Draft the four answers, `task.interview` | The board's machine key (CC-38). |
 | Ask for access, `access.request` | The board's machine key (CC-38). |
 | Decide as the signed-in person, `access.decide.person` | The session of the person signed in at the board's service, from `session.set` (CC-37). |
+| A plan's writes with the machine key, `plan.create`, `plan.change`, `plan.propose`, `plan.link`, `plan.unlink` | The board's machine key (CC-39, "Plans" below). |
+| A person's plan steps, `plan.change.person`, `plan.activate`, `plan.close`, `plan.exit`, `plan.decide`, `plan.confirm`, `plan.link.person`, `plan.unlink.person` | The session of the person signed in at the board's service (CC-39). |
 | An owner's administration: `settings.mode`, `settings.failure_policy`, `settings.pr_policy`, `settings.proof`, `zones.edit`, `member.add`, `member.role`, `member.remove`, `machine.revoke`, `pair.approve`, and `board.mint`'s `pair.invite` and `pair.connector` | The person's session, as above (CC-41): see "An owner's administration". |
 
 A write that names the person's session is not sent when the core holds none for the
@@ -1197,12 +1203,11 @@ its result for each of these actions, which both sides decode: sent in order to 
 reading the stub board, each is answered as its result says (a new task, a task filed on
 P-1#2, a scope the board refuses for a zone it does not hold, Triage to Todo, the rules'
 draft, and an access request).
-
 ### Moving a task (CC-40)
 
-The moves of a task are rows of their own in `WRITES`, after `access.decide.person` and
-before an owner's administration (`core/src/board/move-writes.ts`, `MOVE_WRITES`), sent as
-the decision is: once, within the
+The moves of a task are rows of their own in `WRITES`, after CC-37's and before CC-39's
+plans and an owner's administration (`core/src/board/move-writes.ts`, `MOVE_WRITES`), sent
+as the decision is: once, within the
 budget, one at a time, never again. Six go with the board's machine key; a reviewer's two,
 which the board refuses to a machine key, go with the session of the person signed in on
 this Mac. Each is a person's decision, confirmed in the app's sheet behind Touch ID or the
@@ -1253,6 +1258,80 @@ Mac's password; the core sends no move on its own, and none of them starts a ses
 order the stub board answers them in, and an illegal move with the board's refusal. A
 reviewer's two answer as they do without a person's session; core/test/board/move-writes.test.ts
 sends them with one.
+
+### Plans
+
+CC-39 adds the writes of plans to the same table, after CC-40's moves
+(`core/src/board/plan-writes.ts`, `PLAN_WRITES`, which `WRITES` spreads at its end), each
+sent once as every write is, and each naming the credential it carries. The board's routes
+are pow/commitcycle `apps/api/src/routes/plans.ts`. With the machine key:
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| A new plan from Markdown, `plan.create` | `markdown`, what the person wrote, at most 200,000 characters; `title?` | `POST plans` with `{"markdown", "title"?, "state": "draft"}` | Reads the plan from its "## Phase" headings and "- item" bullets and makes it a draft, until a person activates it, recorded as made by whoever paired the key. It refuses Markdown with no items (422) and a plan with no title (400). |
+| Change a draft, `plan.change` | `plan`; `base_rev`, the revision the person read; `title`; `body`; `note?`, why | `PUT plans/<plan>` with `{"base_rev", "title", "body", "note"?}` | Makes the next revision. It refuses a change made against an older revision (409, saying what moved), a closed plan (409) and an active plan's change from a machine (403: a person's act). |
+| Propose a change, `plan.propose` | `plan`; `text`, the person's words, at most 2,000 characters | `POST plans/<plan>/proposals` with `{"text"}` | Opens a proposal on a draft or an active plan, by whoever paired the key, for a person to decide. |
+| Link a task, `plan.link` | `task`; `plan`; `item?`, the item's key; none: the plan's unplanned work | `PUT tasks/<task>/plan` with `{"plan": "P-n#item"}` or `{"plan": "P-n"}` | Puts the task on the item, or on the plan as unplanned work. Finished work on an item, and a held task, are a person's call (403, in the board's words). |
+| Take a task out, `plan.unlink` | `task` | `PUT tasks/<task>/plan` with `{"plan": null}` | Takes the task out of its plan, unless it is held (403). |
+
+And a person's, with the session of the person signed in at the board's service, which
+`session.set` hands the core (CC-37, "Signing in"), never the machine key. Without one, each
+is answered `failed` with `sent: false`, "This Mac is not signed in at <host>, so nothing was
+sent.", and nothing leaves the Mac; the board's 401 to one means the session is no longer
+live, and the core forgets it, as it does for `access.decide.person`:
+
+| Action | Fields | The request |
+| --- | --- | --- |
+| Change a draft or an active plan, `plan.change.person` | as `plan.change`, and `decisions?`, what the person chose for each task the change touches: `{task, do, to?}`, `do` one of the board's consequences and `to` the item a `move` goes to | `PUT plans/<plan>` with `{"base_rev", "title", "body", "note"?, "decisions"?}`, the decisions as the board's map |
+| Activate a draft, `plan.activate` | `plan`, `base_rev` | `POST plans/<plan>/activate` with `{"base_rev"}` |
+| Close a plan, `plan.close` | `plan`; `outcome`, `achieved` or `abandoned`; `summary?` | `POST plans/<plan>/close` with `{"outcome", "summary"?}` |
+| Check an exit criterion, `plan.exit` | `plan`; `phase`, its key; `hash`, the criterion's, from the plan's page; `checked` | `PUT plans/<plan>/exit/<phase>/<hash>` with `{"checked"}` |
+| Decide a proposal, `plan.decide` | `plan`; `proposal`, its number; `decision`, `accept` or `reject`; `reason?`, which a rejection needs | `PUT plans/<plan>/proposals/<proposal>` with `{"decision", "reason"?}` |
+| Confirm finished work, `plan.confirm` | `task` | `PUT tasks/<task>/plan` with `{"confirm": true}` |
+| Settle a hold, or place finished work, `plan.link.person` | as `plan.link` | `PUT tasks/<task>/plan` with `{"plan": "P-n#item"}` or `{"plan": "P-n"}` |
+| Settle a hold by taking the task out, `plan.unlink.person` | `task` | `PUT tasks/<task>/plan` with `{"plan": null}` |
+
+The app writes no plan text for the person: every text is what they wrote, sent as it is.
+The core checks each field again against the board's own limits (a title 200 characters, a
+goal 4,000, an item, an exit criterion or a line of not yet 600, 30 phases, 100 items in a
+phase and 300 in all, 30 exit criteria and 30 lines of not yet a phase, a note 2,000) and
+refuses fields past them with `invalid_params`, never cutting one.
+
+- **`done`** carries, besides `recorded_by`: `plan` and `rev`, the plan a write made or
+  changed and its revision now; `proposal`, the number of the proposal it made or decided;
+  `task`, the task it linked, took out or confirmed; and `failed` (10), `{task_id,
+  message}`, each task whose consequence of a change could not land, in the board's words.
+  After a plan write the board's plans' page and each plan's page read again. A plan
+  write's `refused` is CC-29's: the board's words whole, without `failures`.
+- **A change is previewed first.** **`board.preview`** `{board, action, fields}`, with
+  `plan.change` or `plan.change.person` and the change's fields (no `note`, no
+  `decisions`), sends the same request with `"preview": true`, which the board answers and
+  writes nothing for. It goes as a write does: once, one at a time with the writes, within
+  the budget, logged the same way, and a person's is not sent without the person's session.
+  It is not confirmed behind Touch ID: the change it shows is, when the person sends it.
+  The answer: `preview`, with the plan's `rev`; `changes` (60), a line for each thing the
+  change does to the plan, `{what, key?, phase?, text?, before?, after?}`, `what` one of
+  `title`, `goal`, `stage_gate`, `item_added`, `item_removed`, `item_changed`,
+  `item_moved`, `phase_added`, `phase_removed`, `phase_renamed`, `exit_added`,
+  `exit_removed`, `not_yet_added`, `not_yet_removed`, `plan_not_yet_added` or
+  `plan_not_yet_removed`, each text 300 characters; and `impact` (60), each task it
+  touches, `{task_id, title, state, item, why, before, after?, options, default}`: its item
+  `removed` or `changed`, the item's text before and after, the consequences the board
+  offers and the one it takes when the person chooses none. A draft's impact is always
+  empty: a draft has no work to protect. Or `unchanged`, for a body the plan already has;
+  or `refused` and `failed`, as a write's.
+- **A plan's body whole.** A page cuts its texts and its rows, so a change is made from
+  **`plan.body`** `{board, plan}`, one `GET plans/<plan>` within the pages' budget, never
+  held once answered: `content`, with the plan's `rev`, `state`, `title` and `body`
+  `{goal?, stage_gate, not_yet, phases}`, each phase `{key, title, goal?, exit, not_yet,
+  items}` and each item `{key, text, consumer?}`, every text as the board holds it. A plan
+  with a text past the board's limits, or one this core would redact as a key, answers
+  `refused`, and the person changes it in the console; so does an answer over 512 KiB.
+- **An exit criterion's `hash`.** The plan's page gives each exit criterion the board's
+  `hash` of its whole text, `hash?` in its row, which `plan.exit` names it by.
+- **Fixtures.** `board.write/plan.requests.json` holds a request for each plan action,
+  `board.write/plan.results.json` the answers a plan write has, and
+  `board.preview/impact.result.json` a person's preview that touches two tasks.
 
 ## Signing in
 
@@ -1323,8 +1402,8 @@ settings, the members and another person's machine are an owner's (`ownersOnly`,
 `routes/identity.ts:31-32`), and its refusal is answered word for word: "The repository mode
 is an owner’s decision — ask an owner of this organization."
 
-They are rows of the same table, `WRITES`, after CC-38's, CC-37's and CC-40's, in their own module
-(`core/src/board/admin-writes.ts`), and a test pins them whole. `board.write` sends the
+They are rows of the same table, `WRITES`, after CC-38's, CC-37's, CC-40's and CC-39's, the
+last, in their own module (`core/src/board/admin-writes.ts`), and a test pins them whole. `board.write` sends the
 first ten; **`board.mint`** `{board, action, fields}` the last two, whose answer is secret: it
 carries what they made.
 
