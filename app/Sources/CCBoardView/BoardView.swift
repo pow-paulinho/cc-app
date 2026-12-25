@@ -232,17 +232,28 @@ public enum BoardView: Sendable {
         public var id: String
         public var title: String
         public var updatedAt: String?
+        /// The review signals GET task-facts gives it (CC-35), when it has any.
+        public var signals: [Signal]?
 
-        public init(id: String, title: String, updatedAt: String? = nil) {
+        public init(id: String, title: String, updatedAt: String? = nil, signals: [Signal]? = nil) {
             self.id = id
             self.title = title
             self.updatedAt = updatedAt
+            self.signals = signals
         }
 
         enum CodingKeys: String, CodingKey {
-            case id, title
+            case id, title, signals
             case updatedAt = "updated_at"
         }
+    }
+
+    /// A task In Review's signal, as the console's board flags it from GET task-facts
+    /// (CC-35): every pull request merged, a merge the closing gate refused, no pull request
+    /// 14 days into review.
+    public enum Signal: String, Codable, Sendable, CaseIterable {
+        case merged, attention
+        case noPR = "no_pr"
     }
 
     public enum Priority: String, Codable, Sendable, CaseIterable {

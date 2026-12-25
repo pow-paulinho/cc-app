@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { buildView, type GrantFacts, type PlanFacts, revisionOf, type TaskFacts } from "../../src/board/view.ts";
 import { PAGES, Pages } from "../../src/board/pages.ts";
-import { type PlanPage, planPageFrom, requestsPageFrom, type TaskPage, taskPageFrom } from "../../src/board/page-view.ts";
+import { type PlanPage, planPageFrom, relatedFrom, requestsPageFrom, type TaskPage, taskPageFrom } from "../../src/board/page-view.ts";
 import { READER, Reader } from "../../src/board/reader.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
@@ -22,6 +22,9 @@ import {
   PLAN_COUNTS,
   PLAN_PAGE_ROWS,
   PLAN_PAGE_TEXT,
+  SIGNALS,
+  TASK_PAGE_ROWS,
+  TASK_PAGE_TEXT,
   VIEW_LEFT_OUT_IDS,
   VIEW_MAX_BYTES,
   VIEW_MOST_MAX_BYTES,
@@ -205,7 +208,7 @@ function planView(id: string, title: string) {
 }
 
 describe("a task's page", () => {
-  test("four reads, and the task as the console's drawer shows it", async () => {
+  test("four reads, then its related tasks once, and the task as the console's drawer shows it", async () => {
     const t = setup();
     fullTask(t);
     await t.pair();
@@ -219,6 +222,8 @@ describe("a task's page", () => {
       "tasks/CC-7/dossier",
       "tasks/CC-7/files",
       "tasks/CC-7/events?limit=25&order=newest",
+      // Its related tasks, once it shows (CC-35): its title, the task itself left out.
+      "related?q=Every%20click%20opens%20inside%20the%20app&task=CC-7&limit=5",
     ]);
     const view = await t.page(id);
     expect(view.state).toBe("content");
@@ -290,8 +295,9 @@ describe("a task's page", () => {
     });
     // The log says how the read went, never what it brought.
     const lines = t.logged.filter((message) => message.startsWith("page "));
-    expect(lines).toHaveLength(1);
+    expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^page pow\/cc-app task: ok, 4 of 4 reads, \d+ ms$/);
+    expect(lines[1]).toMatch(/^page pow\/cc-app task \(related\): ok, \d+ ms$/);
     for (const message of t.logged) expect(message).not.toContain("Every click");
   });
 
@@ -969,7 +975,8 @@ describe("when a page reads", () => {
     const second = await t.open({ kind: "task", id: "CC-7" });
     expect(second).toBe(first);
     await t.clock.advance(0);
-    expect(t.reads()).toHaveLength(4);
+    // Its four reads, and its related tasks once (CC-35).
+    expect(t.reads()).toHaveLength(5);
     expect(await t.call("page.close", { page: first })).toMatchObject({ result: { page: first, closed: true } });
     expect((await t.page(first)).state).toBe("content");
     expect(await t.call("page.close", { page: first })).toMatchObject({ result: { closed: true } });
@@ -1247,12 +1254,13 @@ describe("the budget", () => {
     // Ten pages a minute ask more than the budget has room for: the pages wait their turn,
     // the one on screen first. In the first two minutes the reader reads the 20 grants, ten a
     // minute, and few pages show; after them, pages show every minute. At a reader's pace,
-    // each page shows within the minute it is open.
+    // each page shows within the minute it is open. A task's page shown asks for its related
+    // tasks once, in the room beyond the pages' share (CC-35): one request more than its four.
     for (let minute = 2; minute < 5; minute++) {
       const shown = pages.filter((page) => page.content !== undefined && Math.floor(page.second / 60) === minute);
       expect({ minute, shown: shown.length >= 2 }).toEqual({ minute, shown: true });
     }
-    expect(pages.filter((page) => page.second < 300 && page.content !== undefined).length).toBeGreaterThanOrEqual(8);
+    expect(pages.filter((page) => page.second < 300 && page.content !== undefined).length).toBeGreaterThanOrEqual(7);
     const slow = pages.filter((page) => page.second >= 300);
     expect(slow).toHaveLength(5);
     for (const page of slow) expect({ page: page.second, shown: page.content !== undefined }).toEqual({ page: page.second, shown: true });
@@ -1557,6 +1565,8 @@ describe("the room's 'Show 30 more'", () => {
       zones: Array.from({ length: 100 }, () => ({ id: wide(VIEW_TEXT.id), name: wide(VIEW_TEXT.name), risk: "medium" as const, owner: wide(VIEW_TEXT.person), policy: "read-only" as const, paths: Number.MAX_SAFE_INTEGER })),
       plans: Array.from({ length: 100 }, () => ({ id: wide(VIEW_TEXT.id), title: wide(VIEW_TEXT.title), state: "active" as const, counts, phase: wide(VIEW_TEXT.title) })),
       grants: new Map(tasks.map((task) => [task.id, grant])),
+      // Every task with the most review signals the core gives one: merged, and attention (CC-35).
+      reviews: new Map(tasks.map((task) => [task.id, { prs: 1, merged: true, attention: true, stale: true }])),
       // What happened (CC-32): every row of the list, each naming a task with the longest title.
       events: Array.from({ length: VIEW_ROWS.events }, () => ({
         t: new Date(time).toISOString(),
@@ -1581,7 +1591,7 @@ describe("the room's 'Show 30 more'", () => {
 });
 
 /** The largest board.view answer at its most rows, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_AT_MOST_BYTES = 517_243;
+const LARGEST_VIEW_AT_MOST_BYTES = 522_193;
 
 describe("size", () => {
   test("the largest task page this core can build, every text at its length in three-byte characters, stays under 512 KiB", () => {
@@ -1606,25 +1616,98 @@ describe("size", () => {
       affected_zones: many(PAGE_ROWS.task_zones + 3, () => ({ id: wide(50), mode: "write" })),
       created_at: at,
       updated_at: at,
+      // CC-35's parts, each at its length.
+      mode: "spike",
+      time_box: wide(TASK_PAGE_TEXT.time_box + 5),
+      expected_files: many(TASK_PAGE_ROWS.expected_files + 3, () => wide(PAGE_TEXT.glob + 5)),
+      triage_draft: JSON.stringify({ goal: "Draft." }),
+      plan_hold: wide(TASK_PAGE_TEXT.item + 5),
+    };
+    const planContext = {
+      plan: { id: "P-1", title: wide(TASK_PAGE_TEXT.plan + 5), goal: wide(3000), rev: Number.MAX_SAFE_INTEGER, state: wide(PAGE_TEXT.name + 5) },
+      phase: { title: wide(200), heading: wide(TASK_PAGE_TEXT.plan + 5), goal: null, not_yet: [] },
+      item: { ref: wide(50), text: wide(TASK_PAGE_TEXT.item + 5) },
+      bound_text_changed: true,
+      hold: wide(TASK_PAGE_TEXT.item + 5),
+      siblings: many(50, (i) => ({ ref: String(i), text: wide(300), state: "open", tasks: [] })),
     };
     const summary = Object.fromEntries(["done", "extra", "different", "verification", "review", "danger"].map((key) => [key, many(PAGE_ROWS.note_items + 3, () => wide(PAGE_TEXT.line + 5))]));
     const dossier = {
       hand_in: { kind: "hand_in", at, author: wide(PAGE_TEXT.person + 5), body: wide(20_000), summary, criteria: Object.fromEntries(many(PAGE_ROWS.criteria, (i) => [i, wide(PAGE_TEXT.line + 5)]) as [string, string][]) },
       reply: null,
       checks: many(PAGE_ROWS.criteria, (i) => ({ task_id: "CC-1", idx: i, checked_by: wide(PAGE_TEXT.person + 5), checked_at: at, text_hash: null })),
-      prs: many(PAGE_ROWS.prs + 3, (i) => ({ number: Number.MAX_SAFE_INTEGER - i, title: wide(PAGE_TEXT.title + 5), state: "MERGED" })),
+      prs: many(PAGE_ROWS.prs + 3, (i) => ({ number: Number.MAX_SAFE_INTEGER - i, title: wide(PAGE_TEXT.title + 5), state: "MERGED", verified: true })),
+      meta: { task_id: "CC-1", attention: wide(TASK_PAGE_TEXT.summary + 5), stale_since: at },
+      proof: {
+        task_id: "CC-1",
+        verdict: "unclear",
+        verifier: wide(PAGE_TEXT.person + 5),
+        by: wide(PAGE_TEXT.person + 5),
+        at,
+        summary: wide(TASK_PAGE_TEXT.summary + 5),
+        criteria: many(PAGE_ROWS.criteria + 3, (i) => ({ n: i + 1, verdict: "unclear", note: wide(TASK_PAGE_TEXT.proof_note + 5), evidence: many(999, () => "u") })),
+        evidence: many(999, () => "u"),
+      },
     };
     const files = { files: many(PAGE_ROWS.files + 3, (i) => ({ path: `${wide(PAGE_TEXT.path)}${i}`, status: wide(PAGE_TEXT.name + 5) })) };
     const events = {
       events: many(PAGE_ROWS.history, () => ({ t: at, type: "transition", reason: `${wide(PAGE_TEXT.line + 5)} — ${wide(PAGE_TEXT.line + 5)}`, actor: wide(PAGE_TEXT.person + 5) })),
       next: "more",
     };
-    const page = taskPageFrom("CC-1", { task: { task }, dossier, files, events }, null)!;
+    const page = taskPageFrom("CC-1", { task: { task, plan_context: planContext }, dossier, files, events }, null)!;
     page.grant = {
       state: "granted",
       expires: at,
       zones: { rows: Array.from({ length: 4 }, () => ({ id: wide(40), mode: "write" as const, expires: at })), left_out: Number.MAX_SAFE_INTEGER },
     };
+    // What only a task in Triage, or In Progress, shows, and what only the core's later reads
+    // bring, each at its length on this one page all the same (CC-35).
+    const triage = taskPageFrom(
+      "CC-1",
+      {
+        task: {
+          task: {
+            ...task,
+            state: "Triage",
+            triage_draft: JSON.stringify({
+              goal: wide(TASK_PAGE_TEXT.suggestion + 5),
+              non_goals: wide(TASK_PAGE_TEXT.suggestion + 5),
+              acceptance_criteria: many(TASK_PAGE_ROWS.suggestion_criteria + 3, () => wide(TASK_PAGE_TEXT.suggestion + 5)),
+            }),
+          },
+        },
+        dossier: {},
+        files: {},
+        events: {},
+      },
+      null,
+    )!;
+    page.suggestion = triage.suggestion;
+    page.signals = [...SIGNALS];
+    page.grant_details = {
+      branch: wide(PAGE_TEXT.path),
+      holder: { path: wide(PAGE_TEXT.path), branch: wide(PAGE_TEXT.path) },
+      issued_by: wide(PAGE_TEXT.person),
+      issued_at: at,
+    };
+    page.related = relatedFrom(
+      {
+        related: many(TASK_PAGE_ROWS.related + 3, (i) => ({
+          task_id: `${wide(39)}${i}`,
+          title: wide(TASK_PAGE_TEXT.related + 5),
+          state: wide(TASK_PAGE_TEXT.state + 5),
+          score: 1,
+          shared: many(TASK_PAGE_ROWS.related_shared + 3, () => wide(TASK_PAGE_TEXT.related + 5)),
+          why: wide(TASK_PAGE_TEXT.related + 5),
+          via: ["meaning", "files", "words"],
+        })),
+      },
+      "CC-1",
+    )!;
+    expect(page.suggestion?.criteria.rows).toHaveLength(TASK_PAGE_ROWS.suggestion_criteria);
+    expect(page.related.state === "read" && page.related.rows.rows).toHaveLength(TASK_PAGE_ROWS.related);
+    expect(page.criteria.rows.every((row) => row.proof?.note?.length === TASK_PAGE_TEXT.proof_note)).toBe(true);
+    expect(page.plan?.hold?.length).toBe(TASK_PAGE_TEXT.item);
     const view = {
       page: "page-999999999999999",
       board: `${"a".repeat(63)}/${"b".repeat(63)}`,
@@ -2044,7 +2127,7 @@ describe("the zones' owners and the board's settings", () => {
 const LARGEST_CC34_PAGES_BYTES: Record<"zones" | "owners" | "settings", number> = { zones: 481_544, owners: 130_064, settings: 27_788 };
 
 /** The largest page.view answer of a task, in bytes, as PROTOCOL.md states it. */
-const LARGEST_TASK_PAGE_BYTES = 474_316;
+const LARGEST_TASK_PAGE_BYTES = 513_539;
 
 /** The largest page.view answer of a plan, every part full, in bytes, as PROTOCOL.md states it (CC-30). */
 const LARGEST_PLAN_PAGE_BYTES = 508_055;

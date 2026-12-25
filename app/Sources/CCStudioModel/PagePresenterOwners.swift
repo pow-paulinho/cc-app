@@ -449,7 +449,7 @@ extension PagePresenter {
     /// Where a verifier looks, by its labels, and the checks a CI close requires: the board's
     /// proof settings (apps/api/src/proofs.ts), which the console has no page for. The board
     /// keeps an address for each label; the app shows none.
-    static func proofSection(_ part: PageView.Part<PageView.Proof>) -> PageSection {
+    static func proofSection(_ part: PageView.Part<PageView.ProofConfig>) -> PageSection {
         var blocks: [PageBlock] = [
             .text(
                 "Where a verifier looks to prove a task, and the checks that must be present and green before CI closes one. An owner sets them on the board; the console has no page for them."

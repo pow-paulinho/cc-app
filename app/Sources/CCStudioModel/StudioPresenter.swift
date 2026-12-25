@@ -249,10 +249,12 @@ public enum StudioPresenter {
     /// Review, Updated 2 h ago', as the row shows it.
     public static func reviewRow(_ task: BoardView.ReviewTask, board: BoardName, context: StudioContext) -> TaskRow {
         let updated = task.updatedAt.flatMap(PairingPresenter.date).map { "Updated \(ago($0, context: context))" }
+        // CC-35: the signals of GET task-facts, after its state, as the console flags its card.
+        let signals = (task.signals ?? []).map(PagePresenter.signalText)
         return TaskRow(
             id: task.id, title: task.title, plan: nil, detail: updated ?? "In Review", detailTone: nil,
-            voiceOver: [task.id, task.title, "In Review", updated].compactMap { $0 }.joined(separator: ", "),
-            place: .task(board, task.id))
+            voiceOver: ([task.id, task.title, "In Review"] + signals + [updated].compactMap { $0 }).joined(separator: ", "),
+            place: .task(board, task.id), flags: (task.signals ?? []).map(PagePresenter.signalChip))
     }
 
     /// The zones, in one line: '4 zones · Zone map', or 'No zones agreed yet'. Both open the

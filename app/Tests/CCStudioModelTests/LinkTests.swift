@@ -297,6 +297,45 @@ import Testing
         }
     }
 
+    /// The false renew link is gone (CC-35, criterion 3): the console offers no renew, so a
+    /// task's page links to it only to close or send back a task in review. A task in any
+    /// other state, under way among them, has no console link at all, and nothing on its page
+    /// offers to renew its grant. Every state of the task page is walked, and the content
+    /// task in each state the board has.
+    @Test func onlyATaskInReviewLinksToTheConsoleAndNoTaskOffersToRenewItsGrant() async throws {
+        let context = StudioFixtures.model(StudioState()).context
+        let board = StudioFixtures.ccApp
+        let address = try #require(PageFixtures.place(.task).page)
+        var states = PageFixtures.named(.task).map { (name: "task \($0.name)", state: $0.state) }
+        for taskState in ["Triage", "Todo", "In Progress", "In Review", "Done", "Canceled"] {
+            var state = PageFixtures.state(.task, "content")
+            var read = PageView.Snapshot(page: "page-1", board: address.board, place: address.place, state: .content, lastOkAt: StudioFixtures.iso(-9))
+            var task = PageFixtures.task()
+            task.state = taskState
+            read.task = task
+            state.receive(read)
+            states.append(("a task \(taskState)", state))
+        }
+        var reviewed = 0
+        for (name, state) in states {
+            let screen = StudioPresenter.screen(state, appearance: .system, context: context)
+            var found = Found()
+            found.walk(screen.page as Any, from: name)
+            let consoles = found.places.compactMap(\.place.console)
+            let inReview = screen.page?.chips.first?.text == "In Review"
+            if inReview {
+                reviewed += 1
+                #expect(consoles == [.decide(board, .task("CC-14"))], "\(name): \(consoles)")
+                #expect(screen.page?.console?.voiceOver.contains("close or send back") == true, "\(name)")
+            } else {
+                #expect(consoles.isEmpty, "\(name): \(consoles)")
+            }
+            #expect(!String(describing: screen.page as Any).contains("renew the grant"), "\(name)")
+            await Task.yield()
+        }
+        #expect(reviewed >= 2, "only \(reviewed) pages of a task in review were walked")
+    }
+
     @Test func aWalkThatFindsAURLOrAnAddressFailsIt() {
         struct Smuggled { let row: LinkRow; let url: URL; let text: String }
         var found = Found()

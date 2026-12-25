@@ -123,7 +123,7 @@ public enum ConsoleLink: Hashable, Sendable {
     public enum Decision: Hashable, Sendable {
         /// Approve or deny an access request.
         case request(String)
-        /// Close, send back or renew a task.
+        /// Close or send back a task in review: no task offers to renew in the console (CC-35).
         case task(String)
     }
 
@@ -134,7 +134,7 @@ public enum ConsoleLink: Hashable, Sendable {
         case newTask
     }
 
-    /// Deciding on the board: approve or deny a request; close, send back or renew a task.
+    /// Deciding on the board: approve or deny a request; close or send back a task in review.
     case decide(BoardName, Decision)
     /// Pairing's Connect a machine, for a board, or for the one the console last showed.
     case connectMachine(BoardName?)

@@ -18,7 +18,26 @@ import Testing
         #expect(task.zones.rows == [PageView.TaskZone(id: "app", mode: .write), PageView.TaskZone(id: "core", mode: .read)])
         #expect(task.note?.kind == .reply)
         #expect(task.note?.parts.map(\.part) == [.done, .verification])
-        #expect(task.prs.rows == [PageView.PullRequest(number: 41, title: "CC-14: The Studio window", state: .open)])
+        #expect(task.prs.rows == [PageView.PullRequest(number: 41, title: "CC-14: The Studio window", state: .open, verified: true)])
+        // CC-35: the parts of a task's page beyond the drawer.
+        #expect(task.mode == .standard && task.timeBox == nil && !task.triageDraft && task.suggestion == nil)
+        #expect(task.expectedFiles.rows == ["app/Sources/CCForMacUI/Studio/**"])
+        #expect(task.criteria.rows.map(\.proof?.verdict) == [.pass, .fail, nil])
+        #expect(task.criteria.rows.first?.proof == PageView.CriterionProof(verdict: .pass, note: "Drawn in light and dark.", captures: 1))
+        #expect(task.plan == PageView.TaskPlan(
+            id: "P-1", title: "CC for Mac", state: "active", rev: 3, phase: "The Studio", item: .init(ref: "11", text: "The Studio window")))
+        #expect(task.proof == PageView.Proof(
+            verdict: .fail, verifier: "verifier", by: "agent", at: "2026-12-11T18:20:00.000Z",
+            summary: "Two of three criteria met; Tab order fails.", captures: 1))
+        #expect(task.attention == nil && task.signals.isEmpty)
+        #expect(task.grantDetails == PageView.GrantDetails(
+            branch: "task/CC-14-the-studio-window", holder: .init(path: "/Users/owner/code/cc-app", branch: "task/CC-14-the-studio-window"),
+            issuedBy: "owner@example.com", issuedAt: "2026-12-11T09:14:05.000Z"))
+        #expect(task.related == .read(PageView.Rows(rows: [
+            PageView.RelatedTask(
+                taskId: "CC-12", title: "The menu bar's list of tasks", state: "Done", why: "The menu lists the same tasks.",
+                shared: ["app/Sources/CCStudioModel/StudioPresenter.swift"], via: [.files, .words])
+        ])))
         #expect(task.history.more)
         #expect(task.history.rows.first?.head == "mutation · Edit")
         if case .granted(let expires, let zones) = task.grant {
@@ -39,6 +58,23 @@ import Testing
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         #expect(String(decoding: try encoder.encode(place), as: UTF8.self) == json)
+    }
+
+    /// A task's related tasks (CC-35): not read yet, read, or failed with the core's words;
+    /// a state this app does not know fails the answer.
+    @Test(arguments: [
+        (#"{"state":"unread"}"#, PageView.Related.unread),
+        (#"{"rows":{"left_out":0,"rows":[]},"state":"read"}"#, PageView.Related.read(PageView.Rows(rows: []))),
+        (#"{"message":"No.","state":"failed"}"#, PageView.Related.failed("No.")),
+    ])
+    func relatedTasksDecodeAndEncodeAgainAsTheCoreWritesThem(_ json: String, _ related: PageView.Related) throws {
+        #expect(try JSONDecoder().decode(PageView.Related.self, from: Data(json.utf8)) == related)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        #expect(String(decoding: try encoder.encode(related), as: UTF8.self) == json)
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(PageView.Related.self, from: Data(#"{"state":"asking"}"#.utf8))
+        }
     }
 
     @Test func aPlaceOfAnotherKindFailsTheMessage() {

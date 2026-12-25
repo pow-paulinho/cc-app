@@ -148,10 +148,10 @@ extension PageView {
         public var mode: Part<RepoMode>
         public var failurePolicy: Part<FailurePolicy>
         public var prPolicy: Part<PrPolicy>
-        public var proof: Part<Proof>
+        public var proof: Part<ProofConfig>
         public var gates: Part<Gates>
 
-        public init(mode: Part<RepoMode>, failurePolicy: Part<FailurePolicy>, prPolicy: Part<PrPolicy>, proof: Part<Proof>, gates: Part<Gates>) {
+        public init(mode: Part<RepoMode>, failurePolicy: Part<FailurePolicy>, prPolicy: Part<PrPolicy>, proof: Part<ProofConfig>, gates: Part<Gates>) {
             self.mode = mode
             self.failurePolicy = failurePolicy
             self.prPolicy = prPolicy
@@ -256,8 +256,9 @@ extension PageView {
     }
 
     /// Where a verifier looks, by its labels alone, the note beside them, and the checks a
-    /// CI close requires.
-    public struct Proof: Codable, Sendable, Equatable {
+    /// CI close requires: the board's proof settings (proofs.ts, ProofConfig), not a task's
+    /// proof.
+    public struct ProofConfig: Codable, Sendable, Equatable {
         public var urlLabels: Rows<String>
         public var notes: String?
         public var ciRequired: Rows<String>
