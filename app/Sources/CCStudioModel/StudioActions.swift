@@ -1,11 +1,12 @@
 import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
-/// open the pairing window, set the appearance, open the Notifications window, and propose a
-/// decision. The Studio's views get one of these from their model, and every control calls
-/// one of its members. The window sends nothing to a board itself: a decision it proposes
-/// opens the confirmation sheet, which sends it only once the person confirmed it behind
-/// Touch ID or the Mac's password (CC-29), and every other decision is the console's.
+/// open the pairing window, set the appearance, open the Notifications window, propose a
+/// decision, and open a form that writes a task before the gate or asks for access (CC-38).
+/// The Studio's views get one of these from their model, and every control calls one of its
+/// members. The window sends nothing to a board itself: a decision it proposes, and a form's
+/// write, open the confirmation sheet, which sends it only once the person confirmed it
+/// behind Touch ID or the Mac's password (CC-29), and every other decision is the console's.
 public struct StudioActions: Sendable {
     /// Opens a place: a page inside the app, or, for what writes, the console in the default
     /// browser. The one route every row and button of the Studio, the menu and the pages
