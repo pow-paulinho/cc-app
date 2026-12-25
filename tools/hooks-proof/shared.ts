@@ -75,18 +75,39 @@ export const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 // The most one message to the listener may hold.
 export const MAX_MESSAGE_BYTES = 256 * 1024;
 
-// The time now, in Unix milliseconds with a fraction, on the clock every program of the
-// proof reads. performance.timeOrigin is the wall clock when this process's runtime
-// started, and performance.now() counts from it without jumps, so two processes on one
-// Mac compare to well under a millisecond.
+// The time now, in Unix milliseconds with a fraction: the wall clock when this process's
+// runtime started (performance.timeOrigin), plus a clock that counts from it without
+// jumps. Within one short process, such as the hook, it times each step to a fraction of
+// a millisecond. A process that lives for the whole run does not use it for a time
+// another process compares with: the monotonic clock does not follow the corrections the
+// system makes to the wall clock, so over a run of three quarters of an hour the two
+// drift apart. Those use wallClock().
 export function now(): number {
   return performance.timeOrigin + performance.now();
 }
 
-// When this process started, on the same clock: what "the hook process starting" means
-// in the proof's timings.
+// When this process started, on the wall clock: what "the hook process starting" means
+// in the proof's timings. The hook reads its other times with now(), within a second and
+// a half of this.
 export function processStart(): number {
   return performance.timeOrigin;
+}
+
+// The wall clock as it reads now, with a fraction: the time the listener receives a hook
+// and the marker takes a mark, compared with the hooks' own times. Date.now() keeps whole
+// milliseconds, so this waits, for one millisecond at most, for it to tick over: the
+// moment it does is a whole millisecond, and the time asked for is that, less the time
+// spent waiting.
+export function wallClock(): number {
+  const asked = performance.now();
+  const first = Date.now();
+  let wall = first;
+  let at = asked;
+  while (wall === first && at - asked < 5) {
+    at = performance.now();
+    wall = Date.now();
+  }
+  return wall === first ? first : wall - (at - asked);
 }
 
 // The p-th percentile of some numbers, by nearest rank: the smallest value with at

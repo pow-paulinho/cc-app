@@ -22,7 +22,7 @@ import { appendFileSync, existsSync, mkdirSync, realpathSync, unlinkSync } from 
 import { createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { privateFolderProblem } from "./folder.ts";
-import { LABELS, MAX_MESSAGE_BYTES, now } from "./shared.ts";
+import { LABELS, MAX_MESSAGE_BYTES, now, wallClock } from "./shared.ts";
 
 function argument(name: string): string {
   const at = process.argv.indexOf(`--${name}`);
@@ -233,7 +233,7 @@ function serve(socket: Socket): void {
   socket.setEncoding("utf8");
   socket.on("data", (chunk: string) => {
     if (done) return;
-    const received = now();
+    const received = wallClock();
     size += Buffer.byteLength(chunk);
     if (size > MAX_MESSAGE_BYTES) {
       done = true;

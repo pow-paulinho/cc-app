@@ -24,7 +24,7 @@ import { readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { privateFolderProblem } from "./folder.ts";
-import { now, percentile } from "./shared.ts";
+import { now, percentile, wallClock } from "./shared.ts";
 
 const at = process.argv.indexOf("--private");
 const privateFolder = at >= 0 ? process.argv[at + 1] : undefined;
@@ -177,7 +177,10 @@ if (problem !== null) {
 console.log(HELP);
 process.stdin.setRawMode(true);
 process.stdin.on("data", (chunk: Buffer) => {
+  // The reaction time is an interval within this process, on now(); a mark is compared with
+  // the hooks' times, on the wall clock.
   const pressed = now();
+  const pressedOnWall = wallClock();
   const key = chunk.toString("utf8");
   if (key === "\u0003" || key === "\u0004") {
     process.stdin.setRawMode(false);
@@ -190,6 +193,6 @@ process.stdin.on("data", (chunk: Buffer) => {
   } else if (key === "h" || key === "?") {
     console.log(HELP);
   } else {
-    void mark(key, pressed);
+    void mark(key, pressedOnWall);
   }
 });
