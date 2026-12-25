@@ -20,8 +20,12 @@ task, files one on a plan's item, answers a task's four questions before the gat
 task from Triage to Todo, and asks for access, each through the same sheet (CC-38). It moves
 a task on: starts it, pauses it, cancels it, hands it in, renews its grant and sends it back,
 each through the same sheet, and, as the person signed in, checks its criteria and closes
-it, with an override when the closing gate asks for one (CC-40). Connect a machine still
-opens the console, and says so before it does.
+it, with an override when the closing gate asks for one (CC-40). On the plans, it makes a
+new plan from Markdown, a draft, changes a plan with what the change does shown first,
+proposes a change and links or takes out a task, and, as the person signed in, activates and
+closes a plan, checks its exit criteria, decides proposals, confirms finished work and
+settles holds, each through the same sheet (CC-39). Connect a machine still opens the
+console, and says so before it does.
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
 (CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
@@ -937,6 +941,13 @@ decode every fixture, encode it again, and fail on a field they do not know.
 - `board.write` is the one other request that has the core send a board anything but a
   read: one action of a closed list, with its fields, which a person confirmed in the app
   behind Touch ID, sent once and never again ([Decisions from the Mac](#decisions-from-the-mac)).
+- `board.preview` asks the board what a change to a plan would do (CC-39): the same request
+  as the change, with `"preview": true`, which the board answers with the change's lines and
+  the tasks it touches, each with its choices, and writes nothing for. It goes as a write
+  does, once, within the budget, with the change's credential; it is not confirmed behind
+  Touch ID, because it changes nothing: the change is, when the person sends it.
+  `plan.body` reads a plan's body whole, every text as the board holds it, with one `GET`,
+  for the person to change it: a page cuts its texts.
 - Signing in is six requests, `auth.code`, `auth.verify`, `session.set`, `session.list`,
   `session.revoke` and `auth.logout`, each sent once, and only to the service's own
   `/v1/auth/*` routes. `auth.verify`'s answer and `session.set`'s request carry the
@@ -987,8 +998,9 @@ The app reads, and makes the decisions its tasks name, each confirmed by the per
 behind Touch ID or the Mac's password (CC-29): approve or deny an access request, as the
 paired Mac on a board with one member (CC-29), or as the zone's owner, signed in, on any
 board of their organizations (CC-37, [Signing in](#signing-in)); and, since CC-38, a task's
-writes before the gate and an access request; and, since CC-40, the moves of a task, a
-reviewer's check and close as the person signed in.
+writes before the gate and an access request; since CC-40, the moves of a task, a
+reviewer's check and close as the person signed in; and, since CC-39, a plan's writes, its
+person steps as the person signed in.
 
 - On the board's access requests' page, a pending request carries **Approve** and
   **Deny**. Each opens one confirmation sheet over the Studio, `WriteConfirmation`: the
@@ -1046,6 +1058,28 @@ reviewer's check and close as the person signed in.
   override's field: the person says why in at least four words and confirms again behind
   Touch ID, and the board records the override signed with their address, never as a pass.
   There is no queue and no start next.
+- Since CC-39, the plans go through the same sheet. The plans' page offers **New plan from
+  Markdown…**: the person's Markdown, sent as they wrote it, makes a draft, which changes
+  nothing until a person activates it, and its page opens. A plan's page offers the steps
+  its state allows: on a draft, **Activate…**, **Change the plan…**, **Propose a change…** and
+  **Link a task…**; on an active plan, **Change the plan…**, **Close…**, **Propose a change…**
+  and **Link a task…**. Beside its rows: **Check…** or **Uncheck…** on each exit criterion,
+  **Accept as is** and **Reject…** on each open proposal, **Already satisfies it** on
+  finished work bound to an earlier text of its item, **Keep as unplanned**, **Move…** or
+  **Take out of the plan** on a held task, and **Move…** or **Take out of the plan** on
+  unplanned work. A closed plan offers none. **Change the plan…** reads the plan's body whole and edits it in place; before
+  anything is sent, the board's preview shows each line the change makes and each task it
+  touches, with the board's choices for it and its default, and the person chooses. A new
+  plan, a draft's change, a proposal, and linking or taking out a task go with the board's
+  machine key (`plan.create`, `plan.change`, `plan.propose`, `plan.link`, `plan.unlink`);
+  an active plan's change, activating, closing, an exit criterion, a proposal's decision,
+  confirming finished work and settling a hold are a person's steps, which the board
+  refuses to a machine key, and go as the person signed in on this Mac, with their session
+  (`plan.change.person`, `plan.activate`, `plan.close`, `plan.exit`, `plan.decide`,
+  `plan.confirm`, `plan.link.person`, `plan.unlink.person`). While nobody of the board's
+  organization is signed in, the page says so once, and their sheets say **Sign in to …**
+  and send nothing. Every text is the person's: the app writes nothing into a plan for
+  them, and a plan never starts a task. Each row that names a task still opens its page.
 - The app never types into a terminal or sends to a Claude Code session, and it makes
   no decision a task has not named.
 
