@@ -3,7 +3,8 @@ import CCStudioModel
 import Foundation
 
 /// The Studio's pages in each state the task names, with fixture data: a task, a board's
-/// access requests, its zones, its plans and a plan, each loading, read, read with long
+/// access requests, its zones, its plans and a plan, its zones' owners and its settings
+/// (CC-34, PageFixturesOwners.swift), each loading, read, read with long
 /// content, empty, not found, unreachable, refused and not paired any more. Each state is the
 /// Studio's, with the page open over its board's room, at the fixtures' clock. Foundation
 /// only, so that the tests on Linux read the same pages as the pictures.
@@ -15,6 +16,7 @@ public enum PageFixtures {
         // whole history with its audit record.
         case audit, files, file
         case taskHistory = "task-history"
+        case owners, settings
     }
 
     /// The states every page is drawn in, in order.
@@ -60,6 +62,8 @@ public enum PageFixtures {
         case .plans: .plans(lists)
         case .plan: .plan(board, notFound ? "P-404" : "P-1")
         case .audit, .files, .file, .taskHistory: historyPlace(kind, notFound: notFound)
+        case .owners: .owners(lists)
+        case .settings: .settings(lists)
         }
     }
 
@@ -142,6 +146,8 @@ public enum PageFixtures {
         case .audit: kind = .audit
         case .files: kind = .files
         case .file: kind = .file
+        case .owners: kind = .owners
+        case .settings: kind = .settings
         }
         return snapshot(address, kind: kind, facts: .content)
     }
@@ -156,12 +162,20 @@ public enum PageFixtures {
             page.requests = facts == .content ? requests() : facts == .long ? longRequests() : .init(rows: [])
         case .zones:
             page.zones = facts == .content ? zones() : facts == .long ? longZones() : .init(rows: [])
+            page.zoneOwners = facts == .long ? longZoneOwners : zoneOwners
+            page.tasksRead = true
         case .plans:
             page.plans = facts == .content ? plans() : facts == .long ? longPlans() : .init(rows: [])
         case .plan:
             page.plan = plan(facts)
         case .audit, .files, .file, .taskHistory:
             history(&page, kind: kind, facts: facts)
+        case .owners:
+            page.owners = facts == .content ? owners() : facts == .long ? longOwners() : .init(rows: [])
+            page.zoneOwners = facts == .long ? longZoneOwners : zoneOwners
+            page.tasksRead = true
+        case .settings:
+            page.settings = facts == .content ? settings() : facts == .long ? longSettings() : emptySettings()
         }
         return page
     }
@@ -469,18 +483,33 @@ public enum PageFixtures {
             decidedAt: decidedAt, createdAt: iso(Double(-index * 700)))
     }
 
+    /// The zone map with what is live on it (CC-34): a task writing the schema and one waiting
+    /// on its owner, a zone owned by somebody who is not a member, and one still naming cycle
+    /// init's placeholder. The same map as core/protocol/fixtures/page.view/zones.result.json.
     static func zones() -> PageView.Rows<PageView.Zone> {
         .init(rows: [
             .init(
                 id: "schema", name: "Database schema", risk: .high, owner: "owner@example.com", defaultPolicy: .deny,
-                paths: .init(rows: ["apps/api/migrations/**", "apps/api/src/db/schema/**"])),
-            .init(id: "contracts", name: "Shared contracts", risk: .high, owner: "owner@example.com", defaultPolicy: .readOnly, paths: .init(rows: ["packages/contracts/**"])),
+                paths: .init(rows: ["apps/api/migrations/**", "apps/api/src/db/schema/**"]), resolution: .member, open: 1, waiting: 1,
+                ownerZones: 2, ownerWaiting: 1,
+                declared: .init(
+                    rows: [
+                        .init(taskId: "CC-1430", title: "Keep each zone's risk in its own column", state: "In Progress", mode: .write, granted: true),
+                        .init(taskId: "CC-1431", title: "Show a zone's risk in the task drawer", state: "In Progress", mode: .write, waiting: true),
+                        .init(taskId: "CC-1200", title: "The first schema", state: "Done", mode: .write),
+                    ], leftOut: 2)),
             .init(
-                id: "enforcement", name: "Enforcement layers", risk: .medium, owner: "owner@example.com", defaultPolicy: .readOnly,
-                paths: .init(rows: ["packages/hook/**", "packages/action/**"])),
+                id: "contracts", name: "Shared contracts", risk: .high, owner: "owner@example.com", defaultPolicy: .readOnly,
+                paths: .init(rows: ["packages/contracts/**"]), resolution: .member, ownerZones: 2, ownerWaiting: 1),
+            .init(
+                id: "enforcement", name: "Enforcement layers", risk: .medium, owner: "TODO@example.com", defaultPolicy: .readOnly,
+                paths: .init(rows: ["packages/hook/**", "packages/action/**"]), resolution: .unowned, ownerZones: 1,
+                declared: .init(rows: [.init(taskId: "CC-1402", title: "Name the zone in the hook's refusal", state: "Done", mode: .write)])),
             .init(
                 id: "brand", name: "Brand and design system", risk: .low, owner: "design@example.com", defaultPolicy: .open,
-                paths: .init(rows: [".claude/skills/cc-brand/assets/brand/**", ".claude/skills/cc-brand/references/cc-tokens.css"])),
+                paths: .init(rows: [".claude/skills/cc-brand/assets/brand/**"], leftOut: 1), resolution: .stranger, waiting: 1, ownerZones: 1,
+                ownerWaiting: 1,
+                declared: .init(rows: [.init(taskId: "CC-1419", title: "Keep the board's filters in the address", state: "In Progress", mode: .read, waiting: true)])),
         ])
     }
 
@@ -488,15 +517,23 @@ public enum PageFixtures {
         PageView.Rows(rows: (0..<60).map(longZone), leftOut: 5)
     }
 
-    /// A zone whose every text runs long, with 12 paths and 20 more.
+    /// A zone whose every text runs long, with 12 paths and 20 more, three tasks that
+    /// declared it and more, each owner's verdict unchecked: the board could not say (CC-34).
     static func longZone(_ index: Int) -> PageView.Zone {
         let risks: [BoardView.Risk] = [.high, .medium, .low]
         let policies: [BoardView.Policy] = [.deny, .readOnly, .open]
         let paths: [String] = (0..<12).map { "packages/a-long-package-name-\(index)/src/components/brand/assets/\($0)/**" }
+        let declared: [PageView.DeclaredTask] = (0..<3).map { task in
+            PageView.DeclaredTask(
+                taskId: "CC-\(14_000 + index * 10 + task)",
+                title: "Explain, beside each zone of the map, which paths it holds, who owns it, and what a person asks for to write",
+                state: task == 0 ? "In Progress" : "In Review", mode: task == 2 ? .read : .write, granted: task == 0, waiting: task == 1)
+        }
         return PageView.Zone(
             id: "zone-with-a-long-id-\(index)", name: "Brand, design system and every asset the website and the console share \(index)",
             risk: risks[index % 3], owner: "an-owner-with-a-long-address@example.com", defaultPolicy: policies[index % 3],
-            paths: PageView.Rows(rows: paths, leftOut: 20))
+            paths: PageView.Rows(rows: paths, leftOut: 20), resolution: .unknown, open: 1, waiting: 12, ownerZones: 65, ownerWaiting: 740,
+            declared: PageView.Rows(rows: declared, leftOut: 37))
     }
 
     static func plans() -> PageView.Rows<PageView.PlanRow> {

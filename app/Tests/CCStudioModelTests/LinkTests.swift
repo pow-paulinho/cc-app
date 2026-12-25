@@ -176,13 +176,15 @@ import Testing
             case .file(_, let path):
                 kinds.insert("file")
                 #expect(!path.isEmpty, "\(source): a file with no path")
+            case .owners: kinds.insert("owners")
+            case .settings: kinds.insert("settings")
             }
             #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
         for kind in [
             "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console connectMachine",
-            "audit", "files", "file",
+            "audit", "files", "file", "owners", "settings",
         ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
@@ -276,6 +278,8 @@ import Testing
                 #expect(!id.isEmpty, "\(source): a task with no id")
             case .requests: kinds.insert("requests")
             case .zones, .plans, .plan, .board, .console, .audit, .files, .file:
+                Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
+            case .owners, .settings:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             }
             #expect(place.isInApp && place.console == nil, "\(source): \(place)")

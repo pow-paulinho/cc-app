@@ -293,10 +293,31 @@ export type BoardFacts = {
   /** The records each task's close wrote, oldest first (CC-33). */
   audits: StubAudit[];
   /**
+   * The organization's members' addresses, as the identity store lists them for the zone
+   * owners (routes/board-reads.ts:261-279): null for a board with no identity service (CC-34).
+   */
+  memberEmails: string[] | null;
+  /** The board's settings as its config table holds them, each null when unset (CC-34). */
+  config: StubConfig;
+  /**
    * CC-38: what POST interview meets: no model configured (501), the rules' draft that a
    * deployment without one answers with, or a model that does not answer (503).
    */
   interview: "not_configured" | "rules" | "unavailable";
+};
+
+/**
+ * What the board's config table holds for one repository (routes/board-config.ts:345-470):
+ * each null when nobody set it, which each route answers with its default (CC-34).
+ */
+export type StubConfig = {
+  mode: "memory" | "governance" | null;
+  failure_policy: string | null;
+  pr_policy: "on" | "off" | null;
+  pr_repo: string | null;
+  pr_credential: string | null;
+  /** proofs.ts:9-14, `ProofConfig`, as PUT proof-config stored it. */
+  proof_config: { urls: { label: string; url: string }[]; notes: string; ci_required: string[] } | null;
 };
 
 /** A pairing as the board's store holds it: apps/api/src/pairing.ts:82-91. */
@@ -437,6 +458,27 @@ export function stubPr(fields: Partial<StubPr> & { task_id: string; number: numb
   };
 }
 
+/** routes/board-reads.ts:261-279: the zone map against the organization's members (CC-34). */
+function zoneOwners(facts: BoardFacts) {
+  const reason =
+    facts.memberEmails === null
+      ? "This board has no identity service, so who belongs to it cannot be established from here."
+      : "This board knows no members for this organization, so whether an owner is one of them cannot be established. " +
+        "An organization always has at least one member, so this is a board that cannot answer rather than an empty one.";
+  const members = facts.memberEmails?.length ? facts.memberEmails : null;
+  const roll = new Set((members ?? []).map((member) => member.trim().toLowerCase()));
+  return {
+    determined: members !== null,
+    reason: members !== null ? null : reason,
+    seats: members === null ? null : members.length,
+    zones: facts.zones.map((zone) => {
+      const owner = zone.owner.trim().toLowerCase();
+      const resolution = owner === "" || owner.startsWith("todo@") ? "unowned" : members === null ? "unknown" : roll.has(owner) ? "member" : "stranger";
+      return { zone_id: zone.zone_id, name: zone.name, risk: zone.risk, owner: zone.owner.trim() || null, resolution };
+    }),
+  };
+}
+
 /** The most events one page of a task's events holds: audit-page.ts:122, `LIMIT_MAX`. */
 export const TASK_EVENTS_PAGE = 100;
 
@@ -460,6 +502,8 @@ const emptyFacts = (): BoardFacts => ({
   members: 1,
   pairer: "owner@example.com",
   audits: [],
+  memberEmails: ["owner@example.com"],
+  config: { mode: null, failure_policy: null, pr_policy: null, pr_repo: null, pr_credential: null, proof_config: null },
   interview: "not_configured",
 });
 
@@ -606,7 +650,36 @@ export function startStubBoard(
   const answerFor = (board: string, rest: string[], query: URLSearchParams): Queued => {
     const facts = held.get(board) ?? emptyFacts();
     const [first, second, third] = rest;
-    if (first === "mode" && rest.length === 1) return { body: { mode: "memory", chosen: false } };
+    // GET mode: routes/board-config.ts:349-351 and repo-mode.ts:21-30, what a person chose,
+    // else governance for a board with zones and memory for one without (CC-34).
+    if (first === "mode" && rest.length === 1) {
+      const chosen = facts.config.mode;
+      return { body: chosen ? { mode: chosen, chosen: true } : { mode: facts.zones.length ? "governance" : "memory", chosen: false } };
+    }
+    // GET failure-policy: routes/board-config.ts:406-415, open unless a person chose another.
+    if (first === "failure-policy" && rest.length === 1) {
+      const stored = facts.config.failure_policy;
+      return { body: { policy: stored === "closed" || stored === "reads" || stored === "journal" || stored === "open" ? stored : "open" } };
+    }
+    // GET pr-policy: routes/board-config.ts:445-466.
+    if (first === "pr-policy" && rest.length === 1) {
+      return {
+        body: {
+          pr_open: facts.config.pr_policy === "on",
+          github_repo: facts.config.pr_repo || null,
+          credential: facts.config.pr_credential ?? "CC_GITHUB_TOKEN",
+          never: ["pr.merge", "pr.automerge", "trunk-push"],
+        },
+      };
+    }
+    // GET proof-config: routes/board-config.ts:390-391 and proofs.ts:38-49, empty when unset.
+    if (first === "proof-config" && rest.length === 1) {
+      return { body: facts.config.proof_config ?? { urls: [], notes: "", ci_required: [] } };
+    }
+    // GET zone-owners: routes/board-reads.ts:261-279 and zone-owners.ts:120-150, each zone's
+    // owner against the members: unowned when blank or cycle init's TODO@ placeholder, and
+    // every row unknown, with the reason, when the members cannot be established.
+    if (first === "zone-owners" && rest.length === 1) return { body: zoneOwners(facts) };
     // GET tasks: routes/tasks.ts:251, `json({ tasks: await store.listTasks(scope) })`, in the
     // order D1 reads them, ORDER BY created_at (d1.ts:492).
     if (first === "tasks" && rest.length === 1) {

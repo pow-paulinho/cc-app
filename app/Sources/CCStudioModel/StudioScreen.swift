@@ -105,6 +105,12 @@ public struct Room: Equatable, Sendable {
     public var audit: LinkRow? = nil
     /// 'File history': the files changed most recently, and any file's history (CC-33).
     public var files: LinkRow? = nil
+    /// '2 owners · Owners', or 'No owners yet': the owners' page (CC-34). Nil once the
+    /// board's key stopped working.
+    public var owners: LinkRow? = nil
+    /// 'Settings · Read-only': the board's settings (CC-34). Nil until the board's counts are
+    /// read, and once its key stopped working.
+    public var settings: LinkRow? = nil
 }
 
 /// A room with nothing read yet: what it waits for, and whether a read is under way.
