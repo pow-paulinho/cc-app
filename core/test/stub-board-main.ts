@@ -19,12 +19,29 @@
 //   {"set_grant": {"task": "CC-2", "expires": "…", "zones"?: [{"id", "mode", "expires"?}]}}
 //                                                      → {"ok": true}; the task's grant, and the
 //                                                        board's gate_passed event (CC-7)
+//   {"board_event": {"task", "type", "reason", "state"?, "request"?: {"id", "state"}, "ago_ms"?}}
+//                                                      → {"ok": true}; one of the board's own
+//                                                        events, as escalation.ts and gate.ts
+//                                                        word it, dated ago_ms before now
+//                                                        (CC-32). The task moves to `state`
+//                                                        first, its grant gone once it leaves
+//                                                        In Progress; the request named is
+//                                                        decided, approved or denied.
 //
 // And the board's state as the menu shows it (CC-6), for every request to the board's routes:
 //
 //   {"hold": true|false}    → {"ok": true}; while true, no answer comes until it is false again
 //   {"down": true|false}    → {"ok": true}; while true, every answer is a 503: cannot be reached
 //   {"revoke": true}        → {"ok": true}; the key stops working: every answer is a 401
+//
+// And the one write the core sends (CC-29), POST access-requests/<id>/resolve, which
+// decides REQ-1 and any request added, in the name of owner@example.com, who paired KEY:
+//
+//   {"members": 2}          → {"ok": true}; the board counts this many members: more than one
+//                              is a team board, which refuses a paired machine's decision
+//                              with its own 403 sentence; 1 again decides
+//   {"writes": true}        → {"writes": [{"method", "path", "body"}, …]}: every request to the
+//                              board's routes that was not a GET, with the body it carried
 //
 // And pairing's, which do what the person and the network do (stub-board.ts):
 //
@@ -188,6 +205,39 @@ const answer = (line: string) => {
     write({ ok: true });
     return;
   }
+  const happened = command.board_event as
+    | { task?: unknown; type?: unknown; reason?: unknown; state?: unknown; request?: { id?: unknown; state?: unknown }; ago_ms?: unknown }
+    | undefined;
+  if (happened && typeof happened.task === "string" && typeof happened.type === "string" && typeof happened.reason === "string") {
+    const now = Date.now();
+    const task = facts.tasks.find((candidate) => candidate.id === happened.task);
+    if (typeof happened.state === "string") {
+      if (!task) {
+        write({ error: `no task ${happened.task}` });
+        return;
+      }
+      task.state = happened.state;
+      task.updated_at = new Date(now).toISOString();
+      if (happened.state !== "In Progress") facts.grants.delete(task.id);
+    }
+    const decided = happened.request;
+    if (decided && typeof decided.id === "string" && (decided.state === "approved" || decided.state === "denied")) {
+      const request = facts.requests.find((candidate) => candidate.id === decided.id);
+      if (!request) {
+        write({ error: `no request ${decided.id}` });
+        return;
+      }
+      request.state = decided.state;
+      request.decided_by = "owner@example.com";
+      request.decided_at = new Date(now).toISOString();
+    }
+    const ago = typeof happened.ago_ms === "number" ? happened.ago_ms : 0;
+    facts.events.push(
+      stubEvent({ task_id: happened.task, t: new Date(now - ago).toISOString(), type: happened.type, reason: happened.reason, actor: "owner@example.com" }),
+    );
+    write({ ok: true });
+    return;
+  }
   const granted = command.set_grant as { task?: unknown; expires?: unknown; zones?: unknown } | undefined;
   if (granted && typeof granted.task === "string" && typeof granted.expires === "string") {
     const zones = Array.isArray(granted.zones) ? (granted.zones as StubGrant["zones"]) : [];
@@ -211,6 +261,17 @@ const answer = (line: string) => {
     if (field === "down") down = on;
     if (field === "revoke") revoked = on;
     write({ ok: true });
+    return;
+  }
+  if (typeof command.members === "number" && Number.isInteger(command.members) && command.members >= 1) {
+    facts.members = command.members;
+    write({ ok: true });
+    return;
+  }
+  if (command.writes === true) {
+    write({
+      writes: stub.requests.filter((r) => r.method !== "GET").map(({ method, path, body }) => ({ method, path, body: body ?? null })),
+    });
     return;
   }
   if (command.requests === true) {

@@ -19,7 +19,7 @@
 
 /* Step 1: welcome. The logo stands over it. */
 "welcome.title" = "Your agents work. You hold the keys.";
-"welcome.lede" = "This version shows what each paired board holds. For anything to decide, it opens the console.";
+"welcome.lede" = "This version shows what each paired board holds. For most decisions, it opens the console.";
 "welcome.cycle" = "The cycle";
 "welcome.cycle.task" = "Task";
 "welcome.cycle.gate" = "Gate";
@@ -28,11 +28,11 @@
 "welcome.cycle.close" = "Close";
 "welcome.notYet" = "Not in this version yet";
 "welcome.notYet.sessions" = "Agent sessions on this Mac";
-"welcome.notYet.deciding" = "Deciding from the Mac";
+"welcome.notYet.deciding" = "Most decisions from the Mac";
 "welcome.notYet.worlds" = "Worlds other than Studio";
 
 /* Step 2: pair. The pairing view, as the menu's Pair a board… shows it, says the rest. */
-"pair.keychain" = "The keys are kept in your Keychain. This app uses them only to read.";
+"pair.keychain" = "The keys are kept in your Keychain. This app reads with them, and sends only what you confirm.";
 /* Under the pairing view, while this Mac holds a key in use for a board it paired before: the
    board, then both boards, then how many there are. */
 "pair.pairedWith.one" = "This Mac is paired with %@.";
@@ -46,8 +46,8 @@
 "decisions.title" = "How decisions work";
 "decisions.grant" = "A grant opens a task's zones and branch for up to 8 hours.";
 "decisions.ask" = "An agent that needs more asks, with a reason and an alternative.";
-"decisions.console" = "You decide in the console.";
-"decisions.never" = "This app never approves, denies, starts or closes anything.";
+"decisions.console" = "You make most decisions in the console.";
+"decisions.never" = "Here you can answer an access request on a board with one member, after Touch ID or your Mac's password.";
 
 /* Step 4: appearance. The three choices are the Studio's, and CC's menu offers them too. */
 "appearance.title" = "Appearance";

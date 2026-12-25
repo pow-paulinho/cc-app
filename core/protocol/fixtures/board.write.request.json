@@ -1,0 +1,1 @@
+{"id":41,"method":"board.write","params":{"board":"pow/cc-app","action":"access.decide","fields":{"request":"REQ-1","decision":"approved"}},"timeout_ms":20000}

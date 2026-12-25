@@ -33,6 +33,9 @@ public struct PageScreen: Equatable, Sendable {
     public let console: LinkRow?
     /// The page's parts, in reading order.
     public let sections: [PageSection]
+    /// The Board page's filter bar and stat chips, over its columns (CC-31): nil on every
+    /// other page.
+    public var board: BoardPageScreen? = nil
 }
 
 /// Back: to the page under this one, or to the room.
@@ -121,7 +124,7 @@ public enum PageBlock: Equatable, Sendable {
     /// A heading inside a part: a hand-in note's 'Done', a phase.
     case subheading(String)
     /// Rows, each with a title and its lines; a row may open a place, and a pending request
-    /// carries its console button.
+    /// carries Approve and Deny, or its console button.
     case rows([PageRow])
     /// What an empty list says.
     case empty(String)
@@ -177,12 +180,17 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     public let voiceOver: String
     /// The page the row opens; nil for a row that only reads.
     public let place: Place?
-    /// The console's button on the row: a pending request's Decide in the console.
+    /// The console's button on the row: a pending request's Decide in the console, where the
+    /// app cannot decide it.
     public let console: LinkRow?
+    /// The row's decisions: a pending request's Approve and Deny, where the app can decide it
+    /// (CC-29). Each opens the confirmation sheet; none sends anything itself.
+    public let decisions: [DecisionButton]
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
-        mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil
+        mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil,
+        decisions: [DecisionButton] = []
     ) {
         self.id = id
         self.eyebrow = eyebrow
@@ -195,6 +203,23 @@ public struct PageRow: Equatable, Sendable, Identifiable {
         self.voiceOver = voiceOver
         self.place = place
         self.console = console
+        self.decisions = decisions
+    }
+}
+
+/// A decision's button on a row: Approve or Deny. Pressed, it proposes its write through
+/// ``StudioActions/decide``, which opens the confirmation sheet.
+public struct DecisionButton: Equatable, Sendable, Identifiable {
+    public let text: String
+    public let voiceOver: String
+    public let write: ProposedWrite
+
+    public var id: String { text }
+
+    public init(text: String, voiceOver: String, write: ProposedWrite) {
+        self.text = text
+        self.voiceOver = voiceOver
+        self.write = write
     }
 }
 

@@ -13,6 +13,10 @@ public enum CCCatalog {
     public static let entries: [CCCatalogEntry] =
         [CCSpecimen.entry, CCCanary.entry, CCPairingPage.entry, CCStudioPage.entry]
         + CCStudioPages.entries + [CCOnboardingPage.entry, CCNotificationsPage.entry, CCFindPage.entry, CCIslandPage.entry]
+        // The Board page (CC-31), filters off and on.
+        + [CCStudioBoardPage.entry]
+        // The confirmation sheet (CC-29).
+        + [CCWriteSheetPage.entry]
         // CC-33: a Done task's audit record and earlier events, below the fold of its page.
         + [CCStudioHistoryPage.entry]
 

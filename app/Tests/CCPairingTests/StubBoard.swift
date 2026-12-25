@@ -132,6 +132,19 @@ struct StubBoard {
         #expect(try await send(#"{"add_request":{"id":"\#(id)","task":"\#(task)","zone":"\#(zone)"}}"#) == #"{"ok":true}"#)
     }
 
+    /// One of the board's own events, as the board words it, dated `ago` seconds before now
+    /// (CC-32): the task moves to `state` first, and the request named is decided.
+    func event(
+        task: String, type: String, reason: String, state: String? = nil, request: (id: String, state: String)? = nil,
+        ago: TimeInterval = 0
+    ) async throws {
+        var fields: [String: Any] = ["task": task, "type": type, "reason": reason, "ago_ms": Int(ago * 1_000)]
+        if let state { fields["state"] = state }
+        if let request { fields["request"] = ["id": request.id, "state": request.state] }
+        let line = String(decoding: try JSONSerialization.data(withJSONObject: ["board_event": fields], options: [.sortedKeys]), as: UTF8.self)
+        #expect(try await send(line) == #"{"ok":true}"#)
+    }
+
     /// The gate issues a task's grant, ending at `expires`, and the board writes its event.
     func grant(_ task: String, expires: String) async throws {
         #expect(try await send(#"{"set_grant":{"task":"\#(task)","expires":"\#(expires)"}}"#) == #"{"ok":true}"#)

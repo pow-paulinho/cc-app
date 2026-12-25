@@ -1,3 +1,4 @@
+import CCBoardView
 import Foundation
 
 /// Something that sends the core's methods and waits for their answers: a core, or the
@@ -94,6 +95,10 @@ extension CoreCalling {
 /// a board's view; a page the stack lets go of is closed. The core forgets every page as the
 /// window closes, and the poll opens again what the window shows when it opens.
 ///
+/// While the window shows a board's lists, its Board page (CC-31), each round asks for them
+/// too, with the filters chosen and the revision it holds, as it does for a page; and it asks
+/// at once when the filters change.
+///
 /// The core is never asked to do anything else: the poll reads what the core holds,
 /// and only the core reads the board.
 public actor BoardViewPoller {
@@ -104,6 +109,8 @@ public actor BoardViewPoller {
         case page(PageView.Snapshot, revision: String)
         /// The core holds the board no more: it was unpaired.
         case removed(board: String)
+        /// A board's lists, new or changed, with their revision (CC-31).
+        case list(BoardList.Snapshot, revision: String)
     }
 
     /// A page the core holds open for the window: its name, and the revision of what the poll
@@ -159,6 +166,12 @@ public actor BoardViewPoller {
     private var refusedPages: [PageAddress: CoreError.Code] = [:]
     /// The boards the core held at the last round, in order.
     private var heldBoards: [String]?
+    /// The lists the window shows, with the filters chosen: nil while no Board page is on top.
+    private var shownList: BoardList.Address?
+    /// The revision of the shown lists' last published answer.
+    private var listRevision: String?
+    /// The last round of the lists, which the next one waits for: one at a time.
+    private var listWork: Task<Void, Never>?
 
     public init(core: any CoreCalling, interval: Duration = .seconds(2), followInterval: Duration = .seconds(5)) {
         self.core = core
@@ -273,6 +286,9 @@ public actor BoardViewPoller {
         await pageWork?.value
         openPages = [:]
         refusedPages = [:]
+        // The window opens again on its lists as they are: the first round publishes them.
+        await listWork?.value
+        listRevision = nil
         for board in readWaits.keys { endReads(of: board, before: .max) }
         if following, !windowOpen, self.polling == nil { self.polling = Task { await self.run() } }
     }
@@ -358,6 +374,46 @@ public actor BoardViewPoller {
             // The next round asks again.
         }
         if windowOpen, !Task.isCancelled { await pagesRound().value }
+        if windowOpen, !Task.isCancelled { await listRound().value }
+    }
+
+    // MARK: - The board's lists
+
+    /// The board's lists the window shows, with the filters chosen, or nil once no Board page
+    /// is on top: the poll asks for them at once and at each round after. Returns once the
+    /// core has answered.
+    public func show(list: BoardList.Address?) async {
+        guard list != shownList else { return }
+        shownList = list
+        listRevision = nil
+        guard windowOpen, list != nil else { return }
+        await listRound().value
+    }
+
+    /// A round of the lists, after the one before it: one at a time.
+    private func listRound() -> Task<Void, Never> {
+        let previous = listWork
+        let work = Task {
+            await previous?.value
+            await self.readList()
+        }
+        listWork = work
+        return work
+    }
+
+    /// Asks for the lists shown with the revision held, and publishes them when it changed.
+    /// An answer for lists no longer shown, as filters changed while it came, is dropped: the
+    /// next round asks for the ones shown. A failure publishes nothing, and the next round
+    /// asks again.
+    private func readList() async {
+        guard windowOpen, let address = shownList else { return }
+        guard
+            let answer = try? await core.boardList(address.board, filters: address.filters, holding: listRevision),
+            shownList == address, windowOpen
+        else { return }
+        guard let list = answer.list, answer.revision != listRevision else { return }
+        listRevision = answer.revision
+        publish.yield(.list(list, revision: answer.revision))
     }
 
     // MARK: - Pages

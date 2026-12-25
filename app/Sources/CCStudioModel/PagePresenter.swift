@@ -2,10 +2,13 @@ import CCBoardView
 import Foundation
 
 /// The pages' words: what the core read of a task, a board's access requests, its zones,
-/// its plans or a plan, as the Studio shows it, read-only. Every row that leads somewhere
-/// opens another page inside the app; the only button that leaves it is Decide in the
-/// console, on a task in review or under way and on a pending request, and it says where
-/// it goes before it goes there.
+/// its plans or a plan, as the Studio shows it. Every row that leads somewhere opens another
+/// page inside the app. A pending access request carries Approve and Deny, which open the
+/// confirmation sheet: the one decision the app makes, each confirmed behind Touch ID or the
+/// Mac's password (CC-29). The only button that leaves the app is Decide in the console, on a
+/// task in review or under way, and on a pending request where the app cannot decide: the
+/// core is not running, or the board refused a decision from this Mac. It says where it goes
+/// before it goes there.
 public enum PagePresenter {
     /// What the page needs to know besides what the core read of it.
     public struct Around: Sendable {
@@ -19,13 +22,19 @@ public enum PagePresenter {
         public var isUnheld: Bool
         /// A person asked to read the board again, and the read is not over.
         public var asked: Bool
+        /// What the board said of the decisions sent from this Mac (CC-29).
+        public var decisions: BoardDecisions
 
-        public init(under: Place, core: StudioCore, isNotPaired: Bool = false, isUnheld: Bool = false, asked: Bool = false) {
+        public init(
+            under: Place, core: StudioCore, isNotPaired: Bool = false, isUnheld: Bool = false, asked: Bool = false,
+            decisions: BoardDecisions = BoardDecisions()
+        ) {
             self.under = under
             self.core = core
             self.isNotPaired = isNotPaired
             self.isUnheld = isUnheld
             self.asked = asked
+            self.decisions = decisions
         }
     }
 
@@ -60,7 +69,9 @@ public enum PagePresenter {
                 ? self.notFound(place, message: read?.message)
                 : hasFacts ? historyEmpty(place, facts: facts) ?? empty(facts, board: board) : nil,
             console: hasFacts ? console(place, facts: facts, context: context) : nil,
-            sections: hasFacts ? historySections(place, facts: facts, context: context) ?? sections(board, facts: facts, context: context) : [])
+            sections: hasFacts
+                ? historySections(place, facts: facts, context: context)
+                    ?? sections(board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil) : [])
     }
 
     // MARK: - The head of a page
@@ -86,6 +97,8 @@ public enum PagePresenter {
             return (board.description, board.description, board.description)
         case .console(let link):
             return (link.label, link.label, link.label)
+        case .board(let board):
+            return (board.description, BoardPagePresenter.title, "the board")
         case .audit, .files, .file:
             return historyHeader(place)
         }
@@ -107,6 +120,7 @@ public enum PagePresenter {
         case .zones: name = "Zone map"
         case .plans: name = "Plans"
         case .console(let link): name = link.label
+        case .board: name = BoardPagePresenter.title
         case .audit: name = "Audit trail"
         case .files: name = "File history"
         case .file(_, let path): name = path
@@ -278,9 +292,15 @@ public enum PagePresenter {
 
     // MARK: - The parts of a page
 
-    static func sections(_ board: BoardName, facts: PageView.Snapshot?, context: StudioContext) -> [PageSection] {
+    /// `decisions`: what the board said of this Mac's decisions, while the app can send one;
+    /// nil while it cannot, the core not running.
+    static func sections(
+        _ board: BoardName, facts: PageView.Snapshot?, context: StudioContext, decisions: BoardDecisions? = nil
+    ) -> [PageSection] {
         if let task = facts?.task { return taskSections(task, board: board, context: context) }
-        if let requests = facts?.requests { return requestSections(requests, board: board, context: context) }
+        if let requests = facts?.requests {
+            return requestSections(requests, board: board, context: context, decisions: decisions)
+        }
         if let zones = facts?.zones { return zoneSections(zones, context: context) }
         if let plans = facts?.plans { return planListSections(plans, board: board, context: context) }
         if let plan = facts?.plan { return planSections(plan, board: board, context: context) }
@@ -474,15 +494,27 @@ public enum PagePresenter {
 
     // MARK: The board's access requests
 
-    static func requestSections(_ requests: PageView.Rows<PageView.Request>, board: BoardName, context: StudioContext) -> [PageSection] {
+    static func requestSections(
+        _ requests: PageView.Rows<PageView.Request>, board: BoardName, context: StudioContext, decisions: BoardDecisions? = nil
+    ) -> [PageSection] {
         let pending = requests.rows.filter { $0.state == .pending }
         let decided = requests.rows.filter { $0.state != .pending }
         var sections: [PageSection] = []
         if !requests.rows.isEmpty {
+            var blocks: [PageBlock] = []
+            // The board refused a decision from this Mac: its words, whole, over the requests it
+            // sends to the console again.
+            if let refusal = decisions?.refusal, !pending.isEmpty {
+                blocks.append(.text("\(board) refused a decision sent from this Mac, in its words: \(refusal)"))
+            }
+            blocks.append(
+                pending.isEmpty
+                    ? .empty("No request waits on a decision.")
+                    : .rows(pending.map { request($0, board: board, context: context, decisions: decisions) }))
             sections.append(
                 PageSection(
                     id: "pending", title: "Waiting on a decision", count: StudioPresenter.number(pending.count, context),
-                    blocks: [pending.isEmpty ? .empty("No request waits on a decision.") : .rows(pending.map { request($0, board: board, context: context) })]))
+                    blocks: blocks))
         }
         if !decided.isEmpty {
             sections.append(
@@ -499,8 +531,12 @@ public enum PagePresenter {
     }
 
     /// A request: who asked, for which task and zone, why, and its state. Pressed, the task's
-    /// page opens; a pending one carries Decide in the console.
-    static func request(_ request: PageView.Request, board: BoardName, context: StudioContext) -> PageRow {
+    /// page opens. A pending one carries Approve and Deny, each opening the confirmation sheet,
+    /// while the app can decide: `decisions` holds what the board said of this Mac's decisions,
+    /// and no refusal. Otherwise it carries Decide in the console.
+    static func request(
+        _ request: PageView.Request, board: BoardName, context: StudioContext, decisions: BoardDecisions? = nil
+    ) -> PageRow {
         let zone = request.zoneName ?? request.zoneId
         let mode = request.mode == .write ? "write" : "read"
         let title = "\(request.taskId) asks to \(mode) in \(zone)"
@@ -517,11 +553,26 @@ public enum PagePresenter {
         case .denied: state = Chip(text: "Denied", tone: .danger)
         }
         if request.state != .pending, !decided.isEmpty { lines.append("\(state.text) by \(decided)") }
+        let here = request.state == .pending && decisions != nil && decisions?.refusal == nil
         return PageRow(
             id: request.id, eyebrow: request.id, title: title, lines: lines, chip: state,
             voiceOver: "\(request.id), \(state.text): \(title). " + lines.joined(separator: ". ") + ". Opens \(request.taskId)",
             place: .task(board, request.taskId),
-            console: request.state == .pending ? decide(board, .request(request.id), what: "approve or deny", context: context) : nil)
+            console: request.state == .pending && !here ? decide(board, .request(request.id), what: "approve or deny", context: context) : nil,
+            decisions: here ? decisionButtons(request, board: board) : [])
+    }
+
+    /// Approve and Deny on a pending request: each proposes its one decision, which the
+    /// confirmation sheet shows and sends only once the person confirmed it.
+    static func decisionButtons(_ request: PageView.Request, board: BoardName) -> [DecisionButton] {
+        let proposed = ProposedWrite.Request(request)
+        return [BoardWrite.Decision.approved, .denied].map { decision in
+            let text = decision == .approved ? "Approve" : "Deny"
+            return DecisionButton(
+                text: text,
+                voiceOver: "\(text) \(request.id). Opens a sheet to confirm it with \(WriteSheetPresenter.confirmation) first",
+                write: ProposedWrite(board: board, request: proposed, decision: decision))
+        }
     }
 
     // MARK: The zone map

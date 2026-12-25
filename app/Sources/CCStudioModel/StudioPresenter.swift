@@ -40,9 +40,14 @@ public enum StudioPresenter {
         // The page over the room, if one is open: Back shows the page under it, or the room.
         let page = state.page.flatMap { place -> PageScreen? in
             guard let board = place.board else { return nil }
+            // The Board page, which the board's lists draw (CC-31).
+            if case .board = place {
+                return BoardPagePresenter.screen(board, state: state, under: state.stack.dropLast().last ?? .room(board), context: context)
+            }
             let around = PagePresenter.Around(
                 under: state.stack.dropLast().last ?? .room(board), core: state.core, isNotPaired: state.isNotPaired(board),
-                isUnheld: state.isUnheld(board), asked: state.asked.contains(board))
+                isUnheld: state.isUnheld(board), asked: state.asked.contains(board),
+                decisions: state.decisions[board] ?? BoardDecisions())
             return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
         }
         return StudioScreen(
@@ -111,7 +116,7 @@ public enum StudioPresenter {
         }
         return ThisMacCard(
             title: "This Mac", core: status, coreTone: tone,
-            note: "This Mac's keys only read. You decide in the console.", pair: pairBoard,
+            note: "This Mac's keys read, and send a decision only once you confirm it with Touch ID.", pair: pairBoard,
             notifications: NotificationsPresenter.open)
     }
 
@@ -136,7 +141,7 @@ public enum StudioPresenter {
                 text: reading ? "Reading \(board) for the first time…" : "Nothing has been read from \(board) yet.",
                 isBusy: reading)
         }
-        return Room(
+        var room = Room(
             board: board, title: board.description, lastRead: lastRead(view, core: core, unheld: unheld, context: context),
             newTask: newTask(board, context: context),
             notice: notice(board, held: held, core: core, unheld: unheld, asked: asked, context: context), loading: loading,
@@ -146,6 +151,9 @@ public enum StudioPresenter {
             zones: view.flatMap { zones($0, context: context) },
             plans: view.flatMap { plans($0, context: context) },
             audit: view.flatMap(auditLink), files: view.flatMap(filesLink))
+        // The Board page's way in (CC-31).
+        room.boardPage = BoardPagePresenter.roomLink(board, view: view, notPaired: notPaired, context: context)
+        return room
     }
 
     /// The room's last read: 'Updating…' while a read is under way, the first one included,

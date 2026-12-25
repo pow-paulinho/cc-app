@@ -68,8 +68,10 @@ repository ships stops a write; whether a machine checks anyway is what
 
 These hold in every task, whatever it touches.
 
-- **CC is read-only from here** unless a task says otherwise. The app shows what
-  the board holds; changing the board is a decision for a task to make.
+- **The app reads, and makes the decisions its tasks name**, each confirmed by the
+  person behind Touch ID or the Mac's password before it is sent, one at a time. It
+  shows what the board holds; any other change to the board is a decision for a task to
+  make.
 - **Never type into the owner's terminals, and never send to their Claude Code
   sessions.** The app watches and shows; it does not drive.
 - **Keys live in the Keychain**: never in a file, a log, the environment or a
