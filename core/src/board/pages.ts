@@ -279,6 +279,22 @@ export class Pages {
     return { task: { ...facts.task, related: page.related } };
   }
 
+  /**
+   * A write the board did (board.write): its access requests' page, and the page of the task
+   * it concerns, read again now, as the next read of the board would have them.
+   */
+  wrote(board: string, task?: string): void {
+    let any = false;
+    for (const page of this.pages.values()) {
+      if (page.board !== board) continue;
+      if (page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
+        page.due = true;
+        any = true;
+      }
+    }
+    if (any) this.serve(board);
+  }
+
   /** What the reader's reads found changed: the pages it concerns read again. */
   private changed(board: string, change: ReaderChange): void {
     let any = false;

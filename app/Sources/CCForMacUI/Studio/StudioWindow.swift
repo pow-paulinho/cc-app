@@ -122,8 +122,8 @@ public final class CCStudioWindow {
 
     /// ⌘R reads the board shown again. ⌘[ and Escape go back from a page, to the page under
     /// it or the room, as Back does. ⌘K opens the find panel. Return and Enter press the
-    /// control that has focus, as Space does. ⌘W finds Close in the main menu, which closes
-    /// the window. Every other key goes on as it came.
+    /// control that has focus, as Space does, but in a field being typed in. ⌘W finds Close
+    /// in the main menu, which closes the window. Every other key goes on as it came.
     private func key(_ event: NSEvent) -> NSEvent? {
         // Caps Lock changes no shortcut: ⌘R, ⌘[ and Return work with it on.
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
@@ -151,6 +151,9 @@ public final class CCStudioWindow {
         }
         let isReturn = event.keyCode == Self.returnKey || event.keyCode == Self.enterKey
         guard isReturn, modifiers.subtracting([.numericPad, .function]).isEmpty else { return event }
+        // A field being typed in, the Board page's search (CC-31): Return is the field's, and
+        // a space there would be typed.
+        if event.window?.firstResponder is NSText { return event }
         return NSEvent.keyEvent(
             with: event.type, location: event.locationInWindow, modifierFlags: [], timestamp: event.timestamp,
             windowNumber: event.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",

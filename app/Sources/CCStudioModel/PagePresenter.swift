@@ -2,10 +2,14 @@ import CCBoardView
 import Foundation
 
 /// The pages' words: what the core read of a task, a board's access requests, its zones,
-/// its plans or a plan, as the Studio shows it, read-only. Every row that leads somewhere
-/// opens another page inside the app; the only button that leaves it is Decide in the
-/// console, on a task in review and on a pending request, and it says where it goes before
-/// it goes there. A task's Copy prompt and Copy branch put text on the pasteboard (CC-35).
+/// its plans or a plan, as the Studio shows it. Every row that leads somewhere opens another
+/// page inside the app. A pending access request carries Approve and Deny, which open the
+/// confirmation sheet: the one decision the app makes, each confirmed behind Touch ID or the
+/// Mac's password (CC-29). The only button that leaves the app is Decide in the console, on a
+/// task in review (CC-35: none under way, as the console has no renew), and on a pending
+/// request where the app cannot decide: the core is not running, or the board refused a
+/// decision from this Mac. It says where it goes before it goes there. A task's Copy prompt
+/// and Copy branch put text on the pasteboard (CC-35).
 public enum PagePresenter {
     /// What the page needs to know besides what the core read of it.
     public struct Around: Sendable {
@@ -19,13 +23,19 @@ public enum PagePresenter {
         public var isUnheld: Bool
         /// A person asked to read the board again, and the read is not over.
         public var asked: Bool
+        /// What the board said of the decisions sent from this Mac (CC-29).
+        public var decisions: BoardDecisions
 
-        public init(under: Place, core: StudioCore, isNotPaired: Bool = false, isUnheld: Bool = false, asked: Bool = false) {
+        public init(
+            under: Place, core: StudioCore, isNotPaired: Bool = false, isUnheld: Bool = false, asked: Bool = false,
+            decisions: BoardDecisions = BoardDecisions()
+        ) {
             self.under = under
             self.core = core
             self.isNotPaired = isNotPaired
             self.isUnheld = isUnheld
             self.asked = asked
+            self.decisions = decisions
         }
     }
 
@@ -57,7 +67,8 @@ public enum PagePresenter {
             notice: unheld ? unheldNotice(board) : notice(board, read: read, notPaired: notPaired, around: around, context: context),
             loading: loading, empty: notFound ? self.notFound(place, message: read?.message) : hasFacts ? empty(facts, board: board) : nil,
             console: hasFacts ? console(place, facts: facts, context: context) : nil,
-            sections: hasFacts ? sections(board, facts: facts, context: context) : [],
+            sections: hasFacts
+                ? sections(board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil) : [],
             copies: hasFacts ? copies(place, facts: facts) : [])
     }
 
@@ -84,6 +95,8 @@ public enum PagePresenter {
             return (board.description, board.description, board.description)
         case .console(let link):
             return (link.label, link.label, link.label)
+        case .board(let board):
+            return (board.description, BoardPagePresenter.title, "the board")
         }
     }
 
@@ -102,6 +115,7 @@ public enum PagePresenter {
         case .zones: name = "Zone map"
         case .plans: name = "Plans"
         case .console(let link): name = link.label
+        case .board: name = BoardPagePresenter.title
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }
@@ -144,7 +158,7 @@ public enum PagePresenter {
             return chips
         }
         if let plan = read?.plan {
-            return planChips(plan.state, outcome: plan.outcome)
+            return planChips(plan.state, outcome: plan.outcome) + [stageGate(plan.stageGate)].compactMap { $0 }
         }
         return []
     }
@@ -272,9 +286,15 @@ public enum PagePresenter {
 
     // MARK: - The parts of a page
 
-    static func sections(_ board: BoardName, facts: PageView.Snapshot?, context: StudioContext) -> [PageSection] {
+    /// `decisions`: what the board said of this Mac's decisions, while the app can send one;
+    /// nil while it cannot, the core not running.
+    static func sections(
+        _ board: BoardName, facts: PageView.Snapshot?, context: StudioContext, decisions: BoardDecisions? = nil
+    ) -> [PageSection] {
         if let task = facts?.task { return taskSections(task, board: board, context: context) }
-        if let requests = facts?.requests { return requestSections(requests, board: board, context: context) }
+        if let requests = facts?.requests {
+            return requestSections(requests, board: board, context: context, decisions: decisions)
+        }
         if let zones = facts?.zones { return zoneSections(zones, context: context) }
         if let plans = facts?.plans { return planListSections(plans, board: board, context: context) }
         if let plan = facts?.plan { return planSections(plan, board: board, context: context) }
@@ -484,15 +504,27 @@ public enum PagePresenter {
 
     // MARK: The board's access requests
 
-    static func requestSections(_ requests: PageView.Rows<PageView.Request>, board: BoardName, context: StudioContext) -> [PageSection] {
+    static func requestSections(
+        _ requests: PageView.Rows<PageView.Request>, board: BoardName, context: StudioContext, decisions: BoardDecisions? = nil
+    ) -> [PageSection] {
         let pending = requests.rows.filter { $0.state == .pending }
         let decided = requests.rows.filter { $0.state != .pending }
         var sections: [PageSection] = []
         if !requests.rows.isEmpty {
+            var blocks: [PageBlock] = []
+            // The board refused a decision from this Mac: its words, whole, over the requests it
+            // sends to the console again.
+            if let refusal = decisions?.refusal, !pending.isEmpty {
+                blocks.append(.text("\(board) refused a decision sent from this Mac, in its words: \(refusal)"))
+            }
+            blocks.append(
+                pending.isEmpty
+                    ? .empty("No request waits on a decision.")
+                    : .rows(pending.map { request($0, board: board, context: context, decisions: decisions) }))
             sections.append(
                 PageSection(
                     id: "pending", title: "Waiting on a decision", count: StudioPresenter.number(pending.count, context),
-                    blocks: [pending.isEmpty ? .empty("No request waits on a decision.") : .rows(pending.map { request($0, board: board, context: context) })]))
+                    blocks: blocks))
         }
         if !decided.isEmpty {
             sections.append(
@@ -509,8 +541,12 @@ public enum PagePresenter {
     }
 
     /// A request: who asked, for which task and zone, why, and its state. Pressed, the task's
-    /// page opens; a pending one carries Decide in the console.
-    static func request(_ request: PageView.Request, board: BoardName, context: StudioContext) -> PageRow {
+    /// page opens. A pending one carries Approve and Deny, each opening the confirmation sheet,
+    /// while the app can decide: `decisions` holds what the board said of this Mac's decisions,
+    /// and no refusal. Otherwise it carries Decide in the console.
+    static func request(
+        _ request: PageView.Request, board: BoardName, context: StudioContext, decisions: BoardDecisions? = nil
+    ) -> PageRow {
         let zone = request.zoneName ?? request.zoneId
         let mode = request.mode == .write ? "write" : "read"
         let title = "\(request.taskId) asks to \(mode) in \(zone)"
@@ -527,11 +563,26 @@ public enum PagePresenter {
         case .denied: state = Chip(text: "Denied", tone: .danger)
         }
         if request.state != .pending, !decided.isEmpty { lines.append("\(state.text) by \(decided)") }
+        let here = request.state == .pending && decisions != nil && decisions?.refusal == nil
         return PageRow(
             id: request.id, eyebrow: request.id, title: title, lines: lines, chip: state,
             voiceOver: "\(request.id), \(state.text): \(title). " + lines.joined(separator: ". ") + ". Opens \(request.taskId)",
             place: .task(board, request.taskId),
-            console: request.state == .pending ? decide(board, .request(request.id), what: "approve or deny", context: context) : nil)
+            console: request.state == .pending && !here ? decide(board, .request(request.id), what: "approve or deny", context: context) : nil,
+            decisions: here ? decisionButtons(request, board: board) : [])
+    }
+
+    /// Approve and Deny on a pending request: each proposes its one decision, which the
+    /// confirmation sheet shows and sends only once the person confirmed it.
+    static func decisionButtons(_ request: PageView.Request, board: BoardName) -> [DecisionButton] {
+        let proposed = ProposedWrite.Request(request)
+        return [BoardWrite.Decision.approved, .denied].map { decision in
+            let text = decision == .approved ? "Approve" : "Deny"
+            return DecisionButton(
+                text: text,
+                voiceOver: "\(text) \(request.id). Opens a sheet to confirm it with \(WriteSheetPresenter.confirmation) first",
+                write: ProposedWrite(board: board, request: proposed, decision: decision))
+        }
     }
 
     // MARK: The zone map
@@ -594,44 +645,40 @@ public enum PagePresenter {
 
     // MARK: A plan
 
+    /// A plan's parts in the console's order (CC-30): its details, its goal, what it leaves
+    /// for later and a closed plan's summary; what waits on a person, the tasks on hold and
+    /// the proposals; each phase with its items and their tasks, its exit criteria and what
+    /// it leaves for later; the unplanned work; the decided proposals; and its changes, newest
+    /// first. Every row that names a task opens that task's page.
     static func planSections(_ plan: PageView.Plan, board: BoardName, context: StudioContext) -> [PageSection] {
-        var facts = [PageFact(label: "Items", value: progress(plan.counts, context: context))]
-        if let owner = plan.owner { facts.insert(PageFact(label: "Owner", value: owner), at: 0) }
-        let current = plan.phases.rows.first { $0.key == plan.currentPhase }
-        if let current { facts.append(PageFact(label: "Current phase", value: current.heading)) }
-        var sections = [PageSection(id: "details", title: "Details", blocks: [.facts(facts)])]
+        var sections = [planDetails(plan, context: context)]
         if let goal = plan.goal {
             sections.append(PageSection(id: "goal", title: "Goal", blocks: [.text(goal)]))
+        }
+        if !plan.notYet.rows.isEmpty {
+            sections.append(
+                notYet(
+                    plan.notYet, id: "not-yet", title: "Not in this plan", spoken: "Not in this plan", context: context))
+        }
+        if plan.state == .closed {
+            sections.append(
+                PageSection(
+                    id: "summary", title: "Closing summary",
+                    blocks: [plan.summary.map(PageBlock.text) ?? .empty("No summary was written as the plan closed.")]))
+        }
+        // What waits on a person first: the holds, then the proposals. An active plan says
+        // when none waits; a draft or a closed plan shows them only when some do.
+        if plan.state == .active || !plan.holds.rows.isEmpty || plan.holds.leftOut > 0 {
+            sections.append(holds(plan.holds, board: board, context: context))
+        }
+        if plan.state == .active || !plan.proposals.rows.isEmpty || plan.proposals.leftOut > 0 {
+            sections.append(proposals(plan.proposals, board: board, context: context))
         }
         if plan.phases.rows.isEmpty {
             sections.append(PageSection(id: "phases", title: "Phases", blocks: [.empty("The plan has no phases yet.")]))
         }
         for phase in plan.phases.rows {
-            var blocks: [PageBlock] = []
-            if let goal = phase.goal { blocks.append(.text(goal)) }
-            var rows: [PageRow] = []
-            for item in phase.items.rows {
-                rows.append(self.item(item, phase: phase.key))
-                rows += item.tasks.rows.map { itemTask($0, board: board, item: item.key) }
-                if item.tasks.leftOut > 0 {
-                    rows.append(
-                        PageRow(
-                            id: "\(phase.key)-\(item.key)-more", title: "\(StudioPresenter.number(item.tasks.leftOut, context)) earlier tasks",
-                            isIndented: true, voiceOver: "\(StudioPresenter.number(item.tasks.leftOut, context)) earlier tasks not listed here"))
-                }
-            }
-            blocks.append(rows.isEmpty ? .empty("No items in this phase yet.") : .rows(rows))
-            if phase.items.leftOut > 0 {
-                blocks.append(.more("\(StudioPresenter.number(phase.items.leftOut, context)) more items not listed here"))
-            }
-            let chip: Chip? =
-                phase.key == plan.currentPhase
-                ? Chip(text: "Current", tone: .primary, voiceOver: "the current phase")
-                : phase.complete ? Chip(text: "Complete", tone: .success, voiceOver: "complete") : nil
-            sections.append(
-                PageSection(
-                    id: "phase-\(phase.key)", title: phase.heading,
-                    count: StudioPresenter.number(phase.items.rows.count + phase.items.leftOut, context), chip: chip, blocks: blocks))
+            sections.append(self.phase(phase, plan: plan, board: board, context: context))
         }
         if plan.phases.leftOut > 0 {
             sections.append(
@@ -639,39 +686,311 @@ public enum PagePresenter {
                     id: "phases-more", title: "More phases",
                     blocks: [.more("\(StudioPresenter.number(plan.phases.leftOut, context)) more phases not listed here")]))
         }
-        if !plan.unplanned.rows.isEmpty {
-            var blocks: [PageBlock] = [.rows(plan.unplanned.rows.map { task in
-                PageRow(
-                    id: "unplanned-\(task.taskId)", eyebrow: task.taskId, title: task.title,
-                    chip: Chip(text: task.state, tone: tone(ofTask: task.state)),
-                    voiceOver: "\(task.taskId), \(task.title), \(task.state)", place: .task(board, task.taskId))
-            })]
-            if plan.unplanned.leftOut > 0 {
-                blocks.append(.more("\(StudioPresenter.number(plan.unplanned.leftOut, context)) more not listed here"))
-            }
-            sections.append(
-                PageSection(
-                    id: "unplanned", title: "Tasks on no item",
-                    count: StudioPresenter.number(plan.unplanned.rows.count + plan.unplanned.leftOut, context), blocks: blocks))
+        sections.append(unplanned(plan.unplanned, board: board, context: context))
+        if !plan.decided.rows.isEmpty {
+            sections.append(decided(plan.decided, context: context))
         }
+        sections.append(changes(plan.revisions, board: board, context: context))
         return sections
     }
 
-    /// An item of a plan: its text, its state and why.
-    static func item(_ item: PageView.Item, phase: String) -> PageRow {
-        let state = itemState(item.state)
-        let ref = item.ref.map { "#\($0)" } ?? "#\(item.key)"
-        return PageRow(
-            id: "\(phase)-\(item.key)", eyebrow: ref, title: item.text, lines: item.why.map { [$0] } ?? [], chip: state,
-            voiceOver: "Item \(ref.dropFirst()), \(state.text): \(item.text)" + (item.why.map { ". \($0)" } ?? ""))
+    /// The plan's details, under the console's line for a draft: who owns it, its revision,
+    /// its items and where the work is.
+    static func planDetails(_ plan: PageView.Plan, context: StudioContext) -> PageSection {
+        var facts: [PageFact] = []
+        if let owner = plan.owner { facts.append(PageFact(label: "Owner", value: owner)) }
+        if let rev = plan.rev {
+            facts.append(PageFact(label: "Revision", value: "r\(rev)", voiceOver: "Revision: \(rev)"))
+        }
+        facts.append(PageFact(label: "Items", value: progress(plan.counts, context: context)))
+        if let current = plan.phases.rows.first(where: { $0.key == plan.currentPhase }) {
+            facts.append(PageFact(label: "Current phase", value: current.heading))
+        }
+        var blocks: [PageBlock] = []
+        if plan.state == .draft {
+            blocks.append(
+                .text(
+                    "This plan is a draft: an agent made it, and a draft changes nothing until a person activates it. "
+                        + "Activating it also confirms the work it already puts on its items, as this page shows them."))
+        }
+        blocks.append(.facts(facts))
+        return PageSection(id: "details", title: "Details", blocks: blocks)
     }
 
-    /// A task filed on an item: pressed, its page opens.
+    /// 'Phases enforced', beside the plan's state, as the console says it: a task waits until
+    /// the phases before it are complete. A plan that only advises says nothing of it.
+    static func stageGate(_ gate: PageView.StageGate) -> Chip? {
+        guard gate == .enforce else { return nil }
+        return Chip(
+            text: "Phases enforced", tone: .neutral,
+            voiceOver: "Phases enforced: a task waits until the phases before it are complete")
+    }
+
+    /// What a plan or a phase leaves for later, a line each.
+    static func notYet(_ lines: PageView.Rows<String>, id: String, title: String, spoken: String, context: StudioContext) -> PageSection {
+        var blocks: [PageBlock] = [
+            .rows(lines.rows.enumerated().map { index, line in PageRow(id: "\(id)-\(index)", title: line, voiceOver: "\(spoken): \(line)") })
+        ]
+        if lines.leftOut > 0 {
+            blocks.append(.more("\(StudioPresenter.number(lines.leftOut, context)) more not listed here"))
+        }
+        return PageSection(id: id, title: title, blocks: blocks)
+    }
+
+    /// The tasks on hold, each with why: pressed, the task's page opens.
+    static func holds(_ holds: PageView.Rows<PageView.Hold>, board: BoardName, context: StudioContext) -> PageSection {
+        let rows = holds.rows.map { task in
+            PageRow(
+                id: "hold-\(task.taskId)", eyebrow: task.taskId, title: task.title, lines: [task.hold],
+                chip: Chip(text: task.state, tone: tone(ofTask: task.state)),
+                voiceOver: "\(task.taskId), \(task.title), \(task.state). On hold: \(task.hold)", place: .task(board, task.taskId))
+        }
+        var blocks: [PageBlock] = []
+        if rows.isEmpty {
+            blocks.append(.empty("No task is on hold."))
+        } else {
+            blocks.append(.text("Start and renew refuse these until a person settles them."))
+            blocks.append(.rows(rows))
+        }
+        if holds.leftOut > 0 {
+            blocks.append(.more("\(StudioPresenter.number(holds.leftOut, context)) more not listed here"))
+        }
+        let total = holds.rows.count + holds.leftOut
+        return PageSection(id: "holds", title: "On hold", count: total == 0 ? nil : StudioPresenter.number(total, context), blocks: blocks)
+    }
+
+    /// A proposal's kind, as the console words it.
+    static func proposalKind(_ kind: PageView.Proposal.Kind) -> String {
+        switch kind {
+        case .different: "Done differently"
+        case .beyond: "Done beyond the ask"
+        case .note: "Note"
+        }
+    }
+
+    /// Text as its lines, list markers dropped: how the console shows a proposal.
+    static func listLines(_ text: String) -> [String] {
+        text.split(separator: "\n", omittingEmptySubsequences: true).compactMap { raw in
+            var line = Substring(raw).drop { $0 == " " || $0 == "\t" }
+            for marker in ["- ", "* ", "• ", "[ ] ", "[x] ", "[X] "] where line.hasPrefix(marker) {
+                line = line.dropFirst(marker.count)
+                break
+            }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    /// Lines read as sentences: each ends in a full stop unless it already ends in one.
+    static func sentences(_ lines: [String]) -> String {
+        lines.map { line in [".", "!", "?", ":"].contains { line.hasSuffix($0) } ? line : line + "." }.joined(separator: " ")
+    }
+
+    /// The open proposals from finished work, newest first: what each task's hand-in said it
+    /// did differently or beyond the ask. Pressed, a proposal's task opens.
+    static func proposals(_ proposals: PageView.Rows<PageView.Proposal>, board: BoardName, context: StudioContext) -> PageSection {
+        let rows = proposals.rows.map { proposal in
+            let kind = proposalKind(proposal.kind)
+            let from = proposal.taskId.map { task in proposal.itemRef.map { "\(task) on \($0)" } ?? task } ?? proposal.author
+            let lines = listLines(proposal.text)
+            let eyebrow = ["#\(proposal.n)", from].compactMap { $0 }.joined(separator: " · ")
+            let spoken =
+                "Proposal \(proposal.n), \(kind.lowercasedFirst)" + (from.map { ", from \($0)" } ?? "") + ": "
+                + sentences(lines) + (proposal.taskId.map { " Opens \($0)" } ?? "")
+            return PageRow(
+                id: "proposal-\(proposal.n)", eyebrow: eyebrow, title: kind, lines: lines, voiceOver: spoken,
+                place: proposal.taskId.map { .task(board, $0) })
+        }
+        var blocks: [PageBlock] = [rows.isEmpty ? .empty("No proposal waits on a person.") : .rows(rows)]
+        if proposals.leftOut > 0 {
+            blocks.append(.more("\(StudioPresenter.number(proposals.leftOut, context)) more not listed here"))
+        }
+        let total = proposals.rows.count + proposals.leftOut
+        return PageSection(
+            id: "proposals", title: "Proposals from finished work", count: total == 0 ? nil : StudioPresenter.number(total, context),
+            blocks: blocks)
+    }
+
+    /// A phase: its goal, its items and their tasks, its exit criteria with who checked each,
+    /// and what it leaves for later.
+    static func phase(_ phase: PageView.Phase, plan: PageView.Plan, board: BoardName, context: StudioContext) -> PageSection {
+        var blocks: [PageBlock] = []
+        if let goal = phase.goal { blocks.append(.text(goal)) }
+        var rows: [PageRow] = []
+        for item in phase.items.rows {
+            rows.append(self.item(item, phase: phase.key))
+            rows += item.tasks.rows.map { itemTask($0, board: board, item: item.key) }
+            if item.tasks.leftOut > 0 {
+                let more = StudioPresenter.number(item.tasks.leftOut, context)
+                rows.append(
+                    PageRow(
+                        id: "\(phase.key)-\(item.key)-more", title: "\(more) earlier tasks", isIndented: true,
+                        voiceOver: "\(more) earlier tasks not listed here"))
+            }
+        }
+        blocks.append(rows.isEmpty ? .empty("No items in this phase yet.") : .rows(rows))
+        if phase.items.leftOut > 0 {
+            blocks.append(.more("\(StudioPresenter.number(phase.items.leftOut, context)) more items not listed here"))
+        }
+        blocks += exitCriteria(phase, context: context)
+        if !phase.notYet.rows.isEmpty || phase.notYet.leftOut > 0 {
+            blocks.append(.subheading("Not in this phase"))
+            let lines = notYet(phase.notYet, id: "\(phase.key)-later", title: "", spoken: "Not in this phase", context: context)
+            blocks += lines.blocks
+        }
+        let chip: Chip? =
+            phase.key == plan.currentPhase
+            ? Chip(text: "Current", tone: .primary, voiceOver: "the current phase")
+            : phase.complete ? Chip(text: "Complete", tone: .success, voiceOver: "complete") : nil
+        return PageSection(
+            id: "phase-\(phase.key)", title: phase.heading,
+            count: StudioPresenter.number(phase.items.rows.count + phase.items.leftOut, context), chip: chip, blocks: blocks)
+    }
+
+    /// A phase's exit criteria, each with the person who checked it and when, or not yet.
+    static func exitCriteria(_ phase: PageView.Phase, context: StudioContext) -> [PageBlock] {
+        let total = phase.exit.rows.count + phase.exit.leftOut
+        var blocks: [PageBlock] = [.subheading("Exit criteria")]
+        guard total > 0 else {
+            blocks.append(.empty("No exit criteria: the phase is complete once its items are proved."))
+            return blocks
+        }
+        let rows = phase.exit.rows.enumerated().map { index, criterion in
+            let check = criterion.checkedBy.map { by in
+                ["Checked by \(by)", criterion.checkedAt.flatMap(PairingPresenter.date).map { StudioPresenter.ago($0, context: context) }]
+                    .compactMap { $0 }.joined(separator: " · ")
+            }
+            return PageRow(
+                id: "\(phase.key)-exit-\(index)", title: criterion.text, lines: [check ?? "Not checked yet"],
+                mark: criterion.checkedBy == nil ? .open : .checked,
+                voiceOver: "Exit criterion \(index + 1) of \(total), \(check?.lowercasedFirst ?? "not checked yet"): \(criterion.text)")
+        }
+        blocks.append(.rows(rows))
+        if phase.exit.leftOut > 0 {
+            blocks.append(.more("\(StudioPresenter.number(phase.exit.leftOut, context)) more exit criteria not listed here"))
+        }
+        return blocks
+    }
+
+    /// The tasks in the plan that no item names: work the plan did not foresee.
+    static func unplanned(_ tasks: PageView.Rows<PageView.PlanTask>, board: BoardName, context: StudioContext) -> PageSection {
+        let total = tasks.rows.count + tasks.leftOut
+        guard total > 0 else {
+            return PageSection(id: "unplanned", title: "Unplanned work", blocks: [.empty("No unplanned work: every task in the plan is on an item.")])
+        }
+        var blocks: [PageBlock] = [.text("In the plan, on no item: work the plan did not foresee.")]
+        blocks.append(
+            .rows(
+                tasks.rows.map { task in
+                    PageRow(
+                        id: "unplanned-\(task.taskId)", eyebrow: task.taskId, title: task.title,
+                        chip: Chip(text: task.state, tone: tone(ofTask: task.state)),
+                        voiceOver: "\(task.taskId), \(task.title), \(task.state)", place: .task(board, task.taskId))
+                }))
+        if tasks.leftOut > 0 {
+            blocks.append(.more("\(StudioPresenter.number(tasks.leftOut, context)) more not listed here"))
+        }
+        return PageSection(id: "unplanned", title: "Unplanned work", count: StudioPresenter.number(total, context), blocks: blocks)
+    }
+
+    /// The decided proposals, newest first: who decided each, why, and the revision it became.
+    static func decided(_ decided: PageView.Rows<PageView.DecidedProposal>, context: StudioContext) -> PageSection {
+        let rows = decided.rows.map { proposal in
+            let state = proposal.state == .accepted ? "Accepted" : "Rejected"
+            let title = proposal.decidedBy.map { "\(state) by \($0)" } ?? state
+            let lines = [proposal.reason, proposal.rev.map { "Became r\($0)" }].compactMap { $0 }
+            return PageRow(
+                id: "decided-\(proposal.n)", eyebrow: "#\(proposal.n)", title: title, lines: lines,
+                voiceOver: "Proposal \(proposal.n), \(title.lowercasedFirst)." + (lines.isEmpty ? "" : " " + sentences(lines)))
+        }
+        var blocks: [PageBlock] = [.rows(rows)]
+        if decided.leftOut > 0 {
+            blocks.append(.more("\(StudioPresenter.number(decided.leftOut, context)) more not listed here"))
+        }
+        return PageSection(
+            id: "decided", title: "Decided proposals", count: StudioPresenter.number(decided.rows.count + decided.leftOut, context),
+            blocks: blocks)
+    }
+
+    /// What a change did to a task, as the console words it.
+    static func consequence(_ consequence: PageView.Impact.Consequence) -> String {
+        switch consequence {
+        case .cancel: "Cancel it"
+        case .unplanned: "Keep it, as unplanned work"
+        case .move: "Move it to another item"
+        case .rebind: "Keep it, against the new text"
+        case .stale: "Keep it on the old text — stale, not proof of the new one"
+        case .confirm: "It already satisfies the new text"
+        case .followUp: "File a task for the difference"
+        case .deferred: "Decide later (start and renew wait)"
+        }
+    }
+
+    /// Every revision, newest first: who made it, when and why, and under it what it did to
+    /// each task it touched, each opening that task's page.
+    static func changes(_ revisions: PageView.Rows<PageView.Revision>, board: BoardName, context: StudioContext) -> PageSection {
+        var rows: [PageRow] = []
+        for revision in revisions.rows {
+            let when = revision.at.flatMap(PairingPresenter.date).map { StudioPresenter.ago($0, context: context) }
+            let by = [revision.author, when].compactMap { $0 }.joined(separator: " · ")
+            var lines = [by.isEmpty ? nil : by, revision.note].compactMap { $0 }
+            let untouched = revision.rev > 1 && revision.impact.rows.isEmpty && revision.impact.leftOut == 0
+            if untouched { lines.append("No task was touched.") }
+            let spoken = [revision.author.map { "by \($0)" }, when].compactMap { $0 }.joined(separator: ", ")
+            let head = "Revision \(revision.rev)" + (spoken.isEmpty ? "" : ", \(spoken)")
+            let rest = Array(lines.dropFirst(by.isEmpty ? 0 : 1))
+            rows.append(
+                PageRow(
+                    id: "rev-\(revision.rev)", title: "r\(revision.rev)", lines: lines,
+                    voiceOver: rest.isEmpty ? head : "\(head). " + sentences(rest)))
+            for (index, entry) in revision.impact.rows.enumerated() {
+                let done = consequence(entry.consequence)
+                var said = ["Item \(entry.why.rawValue)"]
+                if let to = entry.moveTo { said.append("To #\(to)") }
+                if let filed = entry.followUp { said.append("\(filed) filed") }
+                rows.append(
+                    PageRow(
+                        id: "rev-\(revision.rev)-\(index)-\(entry.taskId)", eyebrow: entry.taskId, title: done, lines: said, isIndented: true,
+                        voiceOver: "\(entry.taskId): \(done.lowercasedFirst). " + said.joined(separator: ". ") + ". Opens \(entry.taskId)",
+                        place: .task(board, entry.taskId)))
+            }
+            if revision.impact.leftOut > 0 {
+                let more = StudioPresenter.number(revision.impact.leftOut, context)
+                rows.append(
+                    PageRow(
+                        id: "rev-\(revision.rev)-more", title: "\(more) more tasks touched", isIndented: true,
+                        voiceOver: "\(more) more tasks touched, not listed here"))
+            }
+        }
+        var blocks: [PageBlock] = [rows.isEmpty ? .empty("The board sent no revisions of this plan.") : .rows(rows)]
+        if revisions.leftOut > 0 {
+            blocks.append(.more("\(StudioPresenter.number(revisions.leftOut, context)) older revisions not listed here"))
+        }
+        let total = revisions.rows.count + revisions.leftOut
+        return PageSection(id: "changes", title: "Changes", count: total == 0 ? nil : StudioPresenter.number(total, context), blocks: blocks)
+    }
+
+    /// An item of a plan: its reference, its text, its state and, once work is under way,
+    /// why, as the console shows it.
+    static func item(_ item: PageView.Item, phase: String) -> PageRow {
+        let state = itemState(item.state)
+        // The board's reference names the plan, 'P-1#5'; a bare key reads '#5'.
+        let ref = item.ref.map { $0.contains("#") ? $0 : "#\($0)" } ?? "#\(item.key)"
+        let spoken = ref.hasPrefix("#") ? String(ref.dropFirst()) : ref
+        let why = item.state == .unfiled || item.state == .open ? nil : item.why
+        return PageRow(
+            id: "\(phase)-\(item.key)", eyebrow: ref, title: item.text, lines: why.map { [$0] } ?? [], chip: state,
+            voiceOver: "Item \(spoken), \(state.text): \(item.text)" + (why.map { ". \($0)" } ?? ""))
+    }
+
+    /// A task filed on an item: pressed, its page opens. One bound to an earlier text of the
+    /// item, or put on it without a person's confirmation, says so.
     static func itemTask(_ task: PageView.ItemTask, board: BoardName, item: String) -> PageRow {
-        PageRow(
-            id: "\(item)-\(task.taskId)", eyebrow: task.taskId, title: task.title, lines: task.current ? [] : ["Earlier task"],
+        let binding: String? = task.current ? nil : task.unbound ? "Not confirmed by a person" : "Bound to an earlier text"
+        return PageRow(
+            id: "\(item)-\(task.taskId)", eyebrow: task.taskId, title: task.title, lines: binding.map { [$0] } ?? [],
             chip: Chip(text: task.state, tone: tone(ofTask: task.state)), isIndented: true,
-            voiceOver: "\(task.taskId), \(task.title), \(task.state)" + (task.current ? "" : ", an earlier task"),
+            voiceOver: "\(task.taskId), \(task.title), \(task.state)" + (binding.map { ", \($0.lowercasedFirst)" } ?? ""),
             place: .task(board, task.taskId))
     }
 

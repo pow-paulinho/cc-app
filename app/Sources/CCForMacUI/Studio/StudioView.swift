@@ -1,4 +1,5 @@
 import AppKit
+import CCBoardView
 import CCDesign
 import CCStudioModel
 import CCTokens
@@ -278,7 +279,8 @@ public struct CCStudioView: View {
                 screen: observer.model.screen, actions: observer.model.actions,
                 select: { board in observer.model.select(board) },
                 showMore: { more in observer.model.showMore(more.list, of: more.board) },
-                back: { observer.model.back() })
+                back: { observer.model.back() },
+                filter: { board, filters in observer.model.filter(board, filters) })
         }
     }
 }
@@ -318,6 +320,8 @@ public struct CCStudioContent: View {
     let select: @MainActor (BoardName) -> Void
     let showMore: @MainActor (MoreRow) -> Void
     let back: @MainActor () -> Void
+    /// Narrows a board's Board page to the filters its bar sets (CC-31).
+    let filter: @MainActor (BoardName, BoardList.Filters) -> Void
     @FocusState private var focus: StudioFocus?
     /// Raised each time a board of the sidebar takes focus while a page shows: the page goes
     /// back to its top, so that Tab comes back to it at Back, then its title, in reading order.
@@ -325,13 +329,15 @@ public struct CCStudioContent: View {
 
     public init(
         screen: StudioScreen, actions: StudioActions, select: @escaping @MainActor (BoardName) -> Void,
-        showMore: @escaping @MainActor (MoreRow) -> Void = { _ in }, back: @escaping @MainActor () -> Void = {}
+        showMore: @escaping @MainActor (MoreRow) -> Void = { _ in }, back: @escaping @MainActor () -> Void = {},
+        filter: @escaping @MainActor (BoardName, BoardList.Filters) -> Void = { _, _ in }
     ) {
         self.screen = screen
         self.actions = actions
         self.select = select
         self.showMore = showMore
         self.back = back
+        self.filter = filter
     }
 
     public var body: some View {
@@ -414,8 +420,11 @@ public struct CCStudioContent: View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
         return Group {
             if let page = screen.page {
-                StudioPage(page: page, actions: actions, back: back, focus: $focus, toTop: sidebarTookFocus)
-                    .id(page.place)
+                StudioPage(
+                    page: page, actions: actions, back: back, focus: $focus, toTop: sidebarTookFocus,
+                    filter: { filters in if let board = page.board?.board { filter(board, filters) } }
+                )
+                .id(page.place)
             } else if let room = screen.room {
                 StudioRoom(room: room, actions: actions, showMore: showMore, focus: $focus, returnTo: screen.focusOnReturn)
             } else if let empty = screen.empty {
@@ -631,7 +640,7 @@ struct StudioAppearanceButton: View {
 
 /// A board's room: the top bar with its name, its last read and New task in the console,
 /// then the line about its state, its counts, its tasks In Progress, what waits, and its
-/// zones and plans.
+/// Board page, zones and plans.
 struct StudioRoom: View {
     let room: Room
     let actions: StudioActions
@@ -717,11 +726,22 @@ struct StudioRoom: View {
                             }
                         }
                     }
-                    if room.zones != nil || room.plans != nil {
+                    if room.boardPage != nil || room.zones != nil || room.plans != nil {
                         StudioCard {
+                            // The Board page, every column of the board with the console's
+                            // filters (CC-31).
+                            if let board = room.boardPage {
+                                StudioLinkButton(
+                                    row: board, icon: .task01, isFirst: true, isFocused: focus == .row(board.place),
+                                    anchor: anchor(for: board.place)
+                                ) {
+                                    actions.open(board.place)
+                                }
+                                .focused($focus, equals: .row(board.place))
+                            }
                             if let zones = room.zones {
                                 StudioLinkButton(
-                                    row: zones, icon: .shield01, isFirst: true, isFocused: focus == .row(zones.place),
+                                    row: zones, icon: .shield01, isFirst: room.boardPage == nil, isFocused: focus == .row(zones.place),
                                     anchor: anchor(for: zones.place)
                                 ) {
                                     actions.open(zones.place)
@@ -730,7 +750,8 @@ struct StudioRoom: View {
                             }
                             if let plans = room.plans {
                                 StudioLinkButton(
-                                    row: plans, icon: .queue01, isFirst: room.zones == nil, isFocused: focus == .row(plans.place),
+                                    row: plans, icon: .queue01, isFirst: room.boardPage == nil && room.zones == nil,
+                                    isFocused: focus == .row(plans.place),
                                     anchor: anchor(for: plans.place)
                                 ) {
                                     actions.open(plans.place)

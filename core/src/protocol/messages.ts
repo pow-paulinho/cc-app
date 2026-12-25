@@ -50,6 +50,11 @@ export const VIEW_ROWS = {
   plans: 20,
   /** The zones of one task's grant. */
   grant_zones: 4,
+  /**
+   * What happened on the board, from its own events the reader read in its feed (CC-32):
+   * the newest 15, so that the largest view stays under VIEW_MAX_BYTES.
+   */
+  events: 15,
 } as const;
 
 /**
@@ -207,6 +212,12 @@ export const RISKS = ["high", "medium", "low"] as const;
 export const POLICIES = ["deny", "read-only", "open"] as const;
 export const PLAN_STATES = ["active", "draft", "closed"] as const;
 export const ACCESS_MODES = ["read", "write"] as const;
+/**
+ * What happened, as the board's own events in its feed say it, that the app's notifications
+ * announce (CC-32): an access request approved or denied, and a task closed, sent back,
+ * paused or canceled.
+ */
+export const EVENT_KINDS = ["approved", "denied", "closed", "sent_back", "paused", "canceled"] as const;
 /** A view's counts of tasks, one for each of the board's states. */
 export const STATE_COUNTS = ["triage", "todo", "in_progress", "in_review", "done", "canceled"] as const;
 /** The counts of a plan's summary, as the board gives them. */
@@ -223,6 +234,51 @@ export const PLAN_COUNTS = [
   "holds",
   "proposals",
 ] as const;
+
+// --- A plan's page, complete (CC-30) ----------------------------------------------------
+
+/** Whether a plan's phases advise or enforce their order (pow/commitcycle apps/api/src/plans.ts, StageGate). */
+export const STAGE_GATES = ["advise", "enforce"] as const;
+/** Where a proposal came from: a hand-in's "Different from the ask" or "Beyond the ask", or a note (plans.ts, ProposalKind). */
+export const PROPOSAL_KINDS = ["different", "beyond", "note"] as const;
+/** What a change to a plan did to one task (plans.ts, Consequence). */
+export const PLAN_CONSEQUENCES = ["cancel", "unplanned", "move", "rebind", "stale", "confirm", "follow_up", "defer"] as const;
+
+/**
+ * The most rows each list of a plan's page holds beyond its phases and items (CC-30); each
+ * list says how many it left out. Sized so that the largest plan page, every list full and
+ * every text at its length, stays under PAGE_MAX_BYTES beside the 60 items.
+ */
+export const PLAN_PAGE_ROWS = {
+  /** What the whole plan leaves for later. */
+  not_yet: 10,
+  /** The exit criteria of the whole plan, in its phases' order; each phase says how many of its own it left out. */
+  exit: 20,
+  /** What the phases leave for later, in their order, as the exit criteria are. */
+  phase_not_yet: 12,
+  /** The tasks on hold. */
+  holds: 12,
+  /** The open proposals, newest first. */
+  proposals: 10,
+  /** The decided proposals, newest first: the ten the console lists. */
+  decided: 10,
+  /** The revisions, newest first. */
+  revisions: 8,
+  /** The tasks one revision touched. */
+  impact: 3,
+} as const;
+
+/** The most UTF-16 code units each of those texts holds, its ellipsis included. */
+export const PLAN_PAGE_TEXT = {
+  /**
+   * An exit criterion, a line of not yet, why a task is on hold, a proposal (its line
+   * breaks kept), why a proposal was decided, a revision's note.
+   */
+  line: 300,
+  /** A closed plan's summary, its line breaks kept: the board keeps 2,000. */
+  summary: 2_000,
+} as const;
+
 /** What board.refresh did. */
 export const REFRESH_OUTCOMES = ["reading", "too_soon", "paused", "not_paired", "hidden"] as const;
 
@@ -235,6 +291,50 @@ export const FIND_KINDS = ["task", "zone", "plan", "request"] as const;
 export const FIND_ROWS = 50;
 /** The longest query find takes, in UTF-16 code units. */
 export const FIND_QUERY_MAX = 200;
+
+// --- The board's lists (CC-31) ----------------------------------------------------------
+
+/**
+ * The board's task states (pow/commitcycle packages/contracts/src/states.ts), in the order
+ * the board's lists draw their columns: the console's five, and Canceled, which the console
+ * counts and draws no column for.
+ */
+export const BOARD_LIST_STATES = ["Triage", "Todo", "In Progress", "In Review", "Done", "Canceled"] as const;
+/** The spec's four answers, in the gate's order (pow/commitcycle apps/api/src/rules.ts, validateSpec). */
+export const SPEC_FIELDS = ["goal", "non_goals", "acceptance_criteria", "affected_zones"] as const;
+/**
+ * Why a task is stuck, as the console's Stuck filter has it: a Todo the gate would refuse,
+ * for its spec, a zone the zone map does not hold, or a high-risk zone whose access request
+ * waits on its owner; or a task In Progress with no grant behind it.
+ */
+export const STUCK_REASONS = ["spec", "zone", "approval", "grant"] as const;
+/** The most rows each list of the board's lists holds; each list says how many it left out. */
+export const BOARD_LIST_ROWS = {
+  /** The rows of one column. */
+  column: 30,
+  /** The zones one row names, and its topics. */
+  row_zones: 3,
+  row_topics: 2,
+  /** The filters' choices: zones, owners, topics and plans. */
+  zones: 60,
+  owners: 60,
+  topics: 30,
+  plans: 50,
+} as const;
+/** The most bytes one board's lists may encode to: half of the app's 1 MiB line. */
+export const BOARD_LIST_MAX_BYTES = 512 * 1024;
+/**
+ * The writes the core can send a board (CC-29): a closed list, each with its typed fields,
+ * which board.write names by action. Never a method or a path: the core maps each action to
+ * its one request itself (board/writes.ts, WRITES).
+ */
+export const WRITE_ACTIONS = ["access.decide"] as const;
+/** What a decision on an access request says, as the board spells it (routes/access.ts:61). */
+export const DECISIONS = ["approved", "denied"] as const;
+/** How a write ended: the board did it, refused it in its own words, or no usable answer came. */
+export const WRITE_STATUSES = ["done", "refused", "failed"] as const;
+/** The most UTF-16 code units of the board's own words a refused write carries: whole, as the board wrote them. */
+export const WRITE_REFUSAL_MAX = 2_000;
 
 export const ERROR_CODES = [
   "malformed",
@@ -381,8 +481,23 @@ const boardView = object(
       ),
       VIEW_ROWS.plans,
     ),
+    // What happened, from the board's own events in its feed (CC-32).
+    events: rows(
+      object(
+        {
+          t: isoTime,
+          kind: str({ values: EVENT_KINDS }),
+          task_id: viewText(VIEW_TEXT.id),
+          task_title: viewText(VIEW_TEXT.title),
+          zone_name: viewText(VIEW_TEXT.name),
+          mode,
+        },
+        ["task_title", "zone_name", "mode"],
+      ),
+      VIEW_ROWS.events,
+    ),
   },
-  ["message", "until", "last_ok_at", "counts", "in_progress", "in_review", "todo", "requests", "zones", "plans"],
+  ["message", "until", "last_ok_at", "counts", "in_progress", "in_review", "todo", "requests", "zones", "plans", "events"],
 );
 
 const pageText = (max: number) => str({ max });
@@ -612,7 +727,55 @@ const itemTask = object({
   title: viewText(VIEW_TEXT.title),
   state: pageText(PAGE_TEXT.name),
   current: bool(),
+  unbound: bool(),
 });
+
+const planLine = pageText(PLAN_PAGE_TEXT.line);
+const planTask = { task_id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), state: pageText(PAGE_TEXT.name) };
+const exitCriterion = object({ text: planLine, checked_by: pageText(PAGE_TEXT.person), checked_at: isoTime }, ["checked_by", "checked_at"]);
+const openProposal = object(
+  {
+    n: count,
+    kind: str({ values: PROPOSAL_KINDS }),
+    task_id: viewText(VIEW_TEXT.id),
+    item_ref: viewText(VIEW_TEXT.id),
+    text: planLine,
+    author: pageText(PAGE_TEXT.person),
+  },
+  ["task_id", "item_ref", "author"],
+);
+const decidedProposal = object(
+  {
+    n: count,
+    state: str({ values: ["accepted", "rejected"] }),
+    decided_by: pageText(PAGE_TEXT.person),
+    reason: planLine,
+    rev: count,
+  },
+  ["decided_by", "reason", "rev"],
+);
+const planRevision = object(
+  {
+    rev: count,
+    author: pageText(PAGE_TEXT.person),
+    at: isoTime,
+    note: planLine,
+    impact: rows(
+      object(
+        {
+          task_id: viewText(VIEW_TEXT.id),
+          consequence: str({ values: PLAN_CONSEQUENCES }),
+          why: str({ values: ["removed", "changed"] }),
+          move_to: viewText(VIEW_TEXT.id),
+          follow_up: viewText(VIEW_TEXT.id),
+        },
+        ["move_to", "follow_up"],
+      ),
+      PLAN_PAGE_ROWS.impact,
+    ),
+  },
+  ["author", "at", "note"],
+);
 
 const planPage = object(
   {
@@ -620,10 +783,14 @@ const planPage = object(
     title: pageText(PAGE_TEXT.title),
     state: str({ values: PLAN_STATES }),
     outcome: str({ values: ["achieved", "abandoned"] }),
+    rev: count,
+    stage_gate: str({ values: STAGE_GATES }),
     goal: pageText(PAGE_TEXT.long),
     owner: pageText(PAGE_TEXT.person),
     current_phase: pageText(PAGE_TEXT.title),
+    summary: pageText(PLAN_PAGE_TEXT.summary),
     counts: planCounts,
+    not_yet: rows(planLine, PLAN_PAGE_ROWS.not_yet),
     phases: rows(
       object(
         {
@@ -631,6 +798,8 @@ const planPage = object(
           heading: pageText(PAGE_TEXT.title),
           goal: pageText(PAGE_TEXT.line),
           complete: bool(),
+          exit: rows(exitCriterion, PLAN_PAGE_ROWS.exit),
+          not_yet: rows(planLine, PLAN_PAGE_ROWS.phase_not_yet),
           items: rows(
             object(
               {
@@ -651,8 +820,12 @@ const planPage = object(
       PAGE_ROWS.phases,
     ),
     unplanned: rows(object({ task_id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), state: pageText(PAGE_TEXT.name) }), PAGE_ROWS.unplanned),
+    holds: rows(object({ ...planTask, hold: planLine }), PLAN_PAGE_ROWS.holds),
+    proposals: rows(openProposal, PLAN_PAGE_ROWS.proposals),
+    decided: rows(decidedProposal, PLAN_PAGE_ROWS.decided),
+    revisions: rows(planRevision, PLAN_PAGE_ROWS.revisions),
   },
-  ["outcome", "goal", "owner", "current_phase"],
+  ["outcome", "rev", "goal", "owner", "current_phase", "summary"],
 );
 
 /** What one page holds: PROTOCOL.md, "A page". */
@@ -672,6 +845,70 @@ const pageView = object(
     plan: planPage,
   },
   ["message", "last_ok_at", "task", "requests", "zones", "plans", "plan"],
+);
+
+/**
+ * What the board's lists narrow to (CC-31): every field a filter, and every filter given
+ * narrows with the others. PROTOCOL.md, "The board's lists".
+ */
+const boardListFilters = object(
+  {
+    query: str({ max: FIND_QUERY_MAX }),
+    zone: viewText(VIEW_TEXT.id),
+    no_zone: bool(),
+    owner: viewText(VIEW_TEXT.person),
+    topic: viewText(VIEW_TEXT.id),
+    plan: viewText(VIEW_TEXT.id),
+    stuck: bool(),
+    state: str({ values: BOARD_LIST_STATES }),
+  },
+  ["query", "zone", "no_zone", "owner", "topic", "plan", "stuck", "state"],
+);
+
+/** One task in a column of the board's lists. */
+const boardListRow = object(
+  {
+    id: viewText(VIEW_TEXT.id),
+    title: viewText(VIEW_TEXT.title),
+    priority: str({ values: PRIORITIES }),
+    owner: viewText(VIEW_TEXT.person),
+    plan_id: viewText(VIEW_TEXT.id),
+    plan_item: viewText(VIEW_TEXT.id),
+    zones: rows(viewText(VIEW_TEXT.id), BOARD_LIST_ROWS.row_zones),
+    topics: rows(viewText(VIEW_TEXT.id), BOARD_LIST_ROWS.row_topics),
+    updated_at: isoTime,
+    stuck: object(
+      {
+        why: str({ values: STUCK_REASONS }),
+        zone: viewText(VIEW_TEXT.id),
+        missing: array(str({ values: SPEC_FIELDS }), SPEC_FIELDS.length),
+      },
+      ["zone", "missing"],
+    ),
+    grant: object({ state: str({ values: ["unread", "none", "granted"] }), expires: isoTime }, ["expires"]),
+  },
+  ["plan_id", "plan_item", "updated_at", "stuck", "grant"],
+);
+
+/** One board's lists: PROTOCOL.md, "The board's lists". */
+const boardList = object(
+  {
+    board: boardId,
+    status: str({ values: VIEW_STATUSES }),
+    last_ok_at: isoTime,
+    filters: boardListFilters,
+    total: count,
+    shown: count,
+    stats: counts(["open", "in_review", "in_progress", "todo", "triage"]),
+    columns: object(Object.fromEntries(STATE_COUNTS.map((key) => [key, rows(boardListRow, BOARD_LIST_ROWS.column)]))),
+    options: object({
+      zones: rows(object({ id: viewText(VIEW_TEXT.id), name: viewText(VIEW_TEXT.name) }, ["name"]), BOARD_LIST_ROWS.zones),
+      owners: rows(viewText(VIEW_TEXT.person), BOARD_LIST_ROWS.owners),
+      topics: rows(viewText(VIEW_TEXT.id), BOARD_LIST_ROWS.topics),
+      plans: rows(object({ id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title) }, ["title"]), BOARD_LIST_ROWS.plans),
+    }),
+  },
+  ["last_ok_at", "total", "shown", "stats", "columns", "options"],
 );
 
 /** A machine key, as the board writes it: `ccm_` and 32 hex digits. */
@@ -725,6 +962,15 @@ export const params = {
   "pair.cancel": object({ pairing: pairingId }),
   "pair.revoke": object({ base: baseUrl, key: machineKey }),
   find: object({ query: str({ max: FIND_QUERY_MAX }), limit: int({ min: 1, max: FIND_ROWS }) }, ["limit"]),
+  "board.list": object({ board: boardId, revision, filters: boardListFilters }, ["revision", "filters"]),
+  // One option for each action of WRITE_ACTIONS, with its fields: a later action adds its own.
+  "board.write": anyOf(
+    object({
+      board: boardId,
+      action: literal("access.decide"),
+      fields: object({ request: plainId, decision: str({ values: DECISIONS }) }),
+    }),
+  ),
 } satisfies Record<string, Schema>;
 
 export type Method = keyof typeof params;
@@ -807,6 +1053,29 @@ export const results = {
     unread: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
     stale: array(object({ board: boardId, status: str({ values: BOARD_STATUSES }) }), MAX_BOARDS),
   }),
+  "board.list": anyOf(
+    object({ board: boardId, revision, list: boardList }),
+    object({ board: boardId, revision, unchanged: literal(true) }),
+  ),
+  "board.write": anyOf(
+    object(
+      {
+        board: boardId,
+        action: str({ values: WRITE_ACTIONS }),
+        status: literal("done"),
+        recorded_by: pageText(PAGE_TEXT.person),
+      },
+      ["recorded_by"],
+    ),
+    object({
+      board: boardId,
+      action: str({ values: WRITE_ACTIONS }),
+      status: literal("refused"),
+      http: int({ min: 400, max: 499 }),
+      message: str({ max: WRITE_REFUSAL_MAX }),
+    }),
+    object({ board: boardId, action: str({ values: WRITE_ACTIONS }), status: literal("failed"), sent: bool(), message }),
+  ),
 } satisfies Record<Method, Schema>;
 
 /**

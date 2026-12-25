@@ -13,12 +13,18 @@ import CCStudioModel
 /// ``show()`` is every way in: Open CC, a reopen from Finder or the Dock, a launch with a
 /// board paired, and the end of the onboarding. ``find()`` opens the find panel over it:
 /// ⌘K in the window, Find… in the main menu and in CC's menu (CC-24).
+///
+/// A pending request's Approve or Deny opens the confirmation sheet over the window (CC-29):
+/// one at a time, sent by the core once Touch ID or the Mac's password passed, and never
+/// before.
 @MainActor
 final class AppStudio {
     let model: StudioModel
     private let link: StudioLink
     private let window: CCStudioWindow
     private let findPanel: CCFindPanel
+    private let desk: WriteDesk
+    private let sheet: CCWriteSheet
 
     /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`, whose
     /// This Mac card's Notifications… calls `showNotifications`, and whose appearance is the
@@ -35,6 +41,8 @@ final class AppStudio {
         self.link = link
         // Every place opens here: a console link in the browser, any other in this window.
         let inApp = InAppPlaces()
+        // Approve and Deny propose here: the desk, once it exists, which needs the model.
+        let decisions = Decisions()
         let actions = link.actions(
             open: { place in
                 if case .console(let console) = place {
@@ -46,6 +54,7 @@ final class AppStudio {
             showPairing: showPairing,
             setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) },
             showNotifications: showNotifications,
+            decide: { decisions.propose?($0) },
             pasteboard: SystemPasteboard())
         let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
@@ -65,6 +74,16 @@ final class AppStudio {
         let findPanel = CCFindPanel(model: find, over: { [weak window] in window?.window })
         holder.panel = findPanel
         self.findPanel = findPanel
+
+        // Decisions: one confirmation at a time, its sheet over the window, Touch ID before the
+        // core sends it. The sheet goes as the confirmation closes: Cancel, Escape or Close.
+        let desk = WriteLink.desk(core: core.supervisor, studio: model, authenticator: TouchIDAuthenticator())
+        let sheet = CCWriteSheet(over: { [weak window] in window?.window })
+        desk.onOpen = { [weak sheet] in sheet?.present($0) }
+        desk.onClose = { [weak sheet] _ in sheet?.dismiss() }
+        decisions.propose = { [weak desk] in _ = desk?.propose($0) }
+        self.desk = desk
+        self.sheet = sheet
 
         // The boards with a key in use: those the core is handed, and reads.
         model.paired(core.boardsInUse)
@@ -106,6 +125,12 @@ final class AppStudio {
 @MainActor
 private final class InAppPlaces {
     var show: ((Place) -> Void)?
+}
+
+/// Where the Studio's Approve and Deny send a decision: the desk, set once it exists.
+@MainActor
+private final class Decisions {
+    var propose: ((ProposedWrite) -> Void)?
 }
 
 /// The find panel, for its model's close: set once the panel exists, which needs the model.

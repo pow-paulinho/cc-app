@@ -1036,6 +1036,15 @@ describe("the view's size", () => {
       grants: new Map(tasks.map((task) => [task.id, grant])),
       // Every task with the most review signals the core gives one: merged, and attention (CC-35).
       reviews: new Map(tasks.map((task) => [task.id, { prs: 1, merged: true, attention: true, stale: true }])),
+      // What happened (CC-32): every row of the list, each naming a task with the longest title.
+      events: Array.from({ length: VIEW_ROWS.events }, () => ({
+        t: new Date(time).toISOString(),
+        kind: "sent_back" as const,
+        task: tasks[0]!.id,
+        zone: wide(VIEW_TEXT.name),
+        mode: "write" as const,
+      })),
+      eventsLeftOut: Number.MAX_SAFE_INTEGER,
     });
     const answer = { id: Number.MAX_SAFE_INTEGER, result: { board: view.board, revision: revisionOf(view), view } };
     expect(problems(MESSAGE_TYPES["board.view.result"]!, answer)).toEqual([]);
@@ -1103,7 +1112,7 @@ describe("the ids a list left out (CC-7)", () => {
 });
 
 /** The largest board.view answer, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_BYTES = 248_620;
+const LARGEST_VIEW_BYTES = 260_233;
 
 describe("text", () => {
   test("one line: whitespace and control characters one space, keys redacted, lone surrogates replaced, cut with an ellipsis", () => {

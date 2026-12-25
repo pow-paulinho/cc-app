@@ -19,6 +19,9 @@ import {
   PAGE_MAX_BYTES,
   PAGE_ROWS,
   PAGE_TEXT,
+  PLAN_COUNTS,
+  PLAN_PAGE_ROWS,
+  PLAN_PAGE_TEXT,
   SIGNALS,
   TASK_PAGE_ROWS,
   TASK_PAGE_TEXT,
@@ -471,9 +474,291 @@ describe("the board's pages", () => {
       text: "Every click opens inside",
       state: "in_progress",
       why: "CC-7 is In Progress",
-      tasks: { rows: [{ task_id: "CC-7", title: "Every click opens inside the app", state: "In Progress", current: true }], left_out: 0 },
+      tasks: { rows: [{ task_id: "CC-7", title: "Every click opens inside the app", state: "In Progress", current: true, unbound: false }], left_out: 0 },
     });
     expect(view.unplanned).toEqual({ rows: [{ task_id: "CC-9", title: "A fix", state: "Done" }], left_out: 0 });
+  });
+});
+
+/** GET plans/<id> as the board answered it: recorded with its own planView (see recorded/README.md). */
+const recorded = (name: "draft" | "active" | "closed") =>
+  JSON.parse(readFileSync(join(import.meta.dir, "recorded", `plan-${name}.json`), "utf8")) as { plan: Record<string, any>; revisions: unknown[] };
+
+describe("a plan's page, complete (CC-30)", () => {
+  test("a draft: its work not yet confirmed by a person, its exit criteria unchecked, and its revisions newest first", () => {
+    const page = planPageFrom(recorded("draft"), "P-7")!;
+    expect(page).toMatchObject({ id: "P-7", state: "draft", rev: 2, stage_gate: "advise", current_phase: "f1" });
+    expect(page.summary).toBeUndefined();
+    expect(page.not_yet).toEqual({ rows: ["Writing to a plan from the app", "Plans on more than one board at once"], left_out: 0 });
+    const [first, second] = page.phases.rows;
+    expect(first!.exit).toEqual({ rows: [{ text: "The owner read the plan page on the Mac" }, { text: "VoiceOver reads every row" }], left_out: 0 });
+    expect(first!.not_yet).toEqual({ rows: ["Exit criteria checked from the app"], left_out: 0 });
+    expect(second!.exit).toEqual({ rows: [], left_out: 0 });
+    // The import put the work on its items: nobody confirmed it there yet.
+    expect(first!.items.rows.map((item) => [item.state, item.tasks.rows.map((task) => [task.task_id, task.current, task.unbound])])).toEqual([
+      ["in_progress", [["CC-30", false, true]]],
+      ["stale", [["CC-21", false, true]]],
+    ]);
+    expect(first!.items.rows[1]!.why).toBe("CC-21 put on this item without a person's confirmation; confirm it, or file the difference once the plan is active.");
+    expect(page.holds).toEqual({ rows: [], left_out: 0 });
+    expect(page.proposals).toEqual({ rows: [], left_out: 0 });
+    expect(page.decided).toEqual({ rows: [], left_out: 0 });
+    expect(page.revisions.rows.map((revision) => [revision.rev, revision.author, revision.note, revision.impact.rows.length])).toEqual([
+      [2, "machine:mac-mini", "A closed plan's outcome is its own item.", 0],
+      [1, "machine:mac-mini", undefined, 0],
+    ]);
+  });
+
+  test("an active plan: who checked each exit criterion and when, the holds, the proposals open and decided, and what each revision did", () => {
+    const page = planPageFrom(recorded("active"), "P-1")!;
+    expect(page).toMatchObject({ id: "P-1", state: "active", rev: 3, stage_gate: "enforce", current_phase: "f2", owner: "owner@example.com" });
+    expect(page.counts).toMatchObject({ holds: 1, proposals: 2, items: 5 });
+    expect(page.not_yet.rows).toEqual(["Windows and Linux", "AI code review"]);
+    const [reader, studio] = page.phases.rows;
+    expect(reader).toMatchObject({ heading: "Phase 1 — The reader", complete: true });
+    expect(studio!.exit.rows).toEqual([
+      { text: "Every page is drawn light and dark, at both sizes", checked_by: "owner@example.com", checked_at: "2026-12-21T11:00:00.000Z" },
+      { text: "VoiceOver reads every row of every page" },
+      { text: "The owner opened each page from the menu" },
+    ]);
+    expect(studio!.not_yet.rows).toEqual(["Deciding from the app", "A queue of tasks to start"]);
+    // A canceled task stands for no item: the console lists none, and neither does the page.
+    const item = studio!.items.rows.find((row) => row.key === "5")!;
+    expect(item.tasks).toEqual({ rows: [{ task_id: "CC-30", title: "The plan page, complete", state: "In Review", current: true, unbound: false }], left_out: 0 });
+    expect(studio!.items.rows.find((row) => row.key === "4")!.tasks.rows).toEqual([
+      { task_id: "CC-21", title: "Every click opens inside the app", state: "Done", current: false, unbound: false },
+    ]);
+    expect(page.holds.rows).toEqual([
+      {
+        task_id: "CC-7",
+        title: "Notifications for a new request",
+        state: "Todo",
+        hold: 'P-1 r3 removed item 6 ("Notifications for a new request") — notifications wait for the decisions',
+      },
+    ]);
+    expect(page.proposals.rows).toEqual([
+      { n: 5, kind: "beyond", task_id: "CC-30", item_ref: "P-1#5", text: "- An item's tasks say which a person has not confirmed.", author: "owner@example.com" },
+      {
+        n: 4,
+        kind: "different",
+        task_id: "CC-30",
+        item_ref: "P-1#5",
+        text: "- Revisions show under the plan, not in a tab of their own.\n- Decided proposals list ten, as the console does.",
+        author: "owner@example.com",
+      },
+    ]);
+    expect(page.decided.rows).toEqual([
+      { n: 3, state: "accepted", decided_by: "owner@example.com", rev: 2 },
+      { n: 2, state: "rejected", decided_by: "owner@example.com", reason: "The zones have a page of their own." },
+      { n: 1, state: "accepted", decided_by: "owner@example.com", reason: "Kept as one: the window and its pages ship together." },
+    ]);
+    expect(page.revisions.rows).toEqual([
+      {
+        rev: 3,
+        author: "owner@example.com",
+        at: "2026-12-22T16:00:00.000Z",
+        note: "Notifications wait for the decisions.",
+        impact: { rows: [{ task_id: "CC-7", consequence: "defer", why: "removed" }], left_out: 0 },
+      },
+      {
+        rev: 2,
+        author: "owner@example.com",
+        at: "2026-12-20T12:00:00.000Z",
+        note: "From proposal #3 (CC-21): Back goes back to the page under it.",
+        impact: { rows: [{ task_id: "CC-21", consequence: "stale", why: "changed" }], left_out: 0 },
+      },
+      { rev: 1, author: "owner@example.com", at: "2026-12-01T09:00:00.000Z", impact: { rows: [], left_out: 0 } },
+    ]);
+  });
+
+  test("a closed plan: how it ended and its summary, its line breaks kept, and no phase where the work is", () => {
+    const page = planPageFrom(recorded("closed"), "P-2")!;
+    expect(page).toMatchObject({ id: "P-2", state: "closed", outcome: "achieved", rev: 1, stage_gate: "advise" });
+    expect(page.current_phase).toBeUndefined();
+    expect(page.summary).toBe("Shipped to the first two boards.\nThe grant's renewal moved to P-3.");
+    expect(page.phases.rows[0]!.exit.rows).toEqual([
+      { text: "A task without four answers cannot start", checked_by: "owner@example.com", checked_at: "2026-11-29T15:00:00.000Z" },
+    ]);
+    expect(page.phases.rows[0]!.items.rows.map((item) => [item.state, item.why])).toEqual([
+      ["proved", "CC-2 closed through the gate; #2 merged, verified by GitHub."],
+      ["declared", "CC-3's merge is claimed, not verified by GitHub"],
+    ]);
+    expect(page.not_yet).toEqual({ rows: [], left_out: 0 });
+    expect(page.revisions.rows.map((revision) => revision.rev)).toEqual([1]);
+  });
+
+  test("a summary is a closed plan's, and a check is a person and a time together", () => {
+    const answer = recorded("active");
+    answer.plan.summary = "Written before the close.";
+    answer.plan.phases[1].exit[1] = { text: "VoiceOver reads every row of every page", hash: "h", checked_by: null, checked_at: "2026-12-21T11:00:00.000Z" };
+    answer.plan.stage_gate = "something new";
+    const page = planPageFrom(answer, "P-1")!;
+    expect(page.summary).toBeUndefined();
+    expect(page.phases.rows[1]!.exit.rows[1]).toEqual({ text: "VoiceOver reads every row of every page" });
+    expect(page.stage_gate).toBe("advise");
+  });
+
+  test("each part is cut to the page's limits: the exit criteria and the not-yet of the whole plan in its phases' order, each phase saying what it left out", () => {
+    const answer = recorded("active");
+    const phase = (key: string, exits: number, notYet: number) => ({
+      key,
+      heading: `Phase ${key}`,
+      complete: false,
+      items: [],
+      exit: Array.from({ length: exits }, (_, i) => ({ text: `${key} exit ${i}`, hash: `${i}`, checked_by: null, checked_at: null })),
+      not_yet: Array.from({ length: notYet }, (_, i) => `${key} later ${i}`),
+    });
+    answer.plan.phases = [phase("a", PLAN_PAGE_ROWS.exit - 2, 5), phase("b", 5, PLAN_PAGE_ROWS.phase_not_yet), phase("c", 1, 1)];
+    answer.plan.not_yet = Array.from({ length: PLAN_PAGE_ROWS.not_yet + 4 }, (_, i) => `later ${i}`);
+    answer.plan.holds = Array.from({ length: PLAN_PAGE_ROWS.holds + 3 }, (_, i) => ({ task_id: `CC-${i}`, title: "Held", state: "Todo", hold: `why ${i}` }));
+    answer.plan.proposals = Array.from({ length: 30 }, (_, i) => ({
+      plan_id: "P-1",
+      n: i + 1,
+      task_id: null,
+      item_key: "404",
+      kind: "note",
+      text: "€".repeat(PLAN_PAGE_TEXT.line + 10),
+      author: "agent",
+      at: "2026-12-23T10:00:00.000Z",
+      state: i % 2 === 0 ? "open" : "rejected",
+      decided_by: i % 2 === 0 ? null : "owner@example.com",
+      decided_at: null,
+      reason: i % 2 === 0 ? null : "No.",
+      rev: null,
+    }));
+    answer.revisions = Array.from({ length: PLAN_PAGE_ROWS.revisions + 2 }, (_, i) => ({
+      rev: i + 1,
+      author: "owner@example.com",
+      at: "2026-12-01T09:00:00.000Z",
+      note: null,
+      impact: Array.from({ length: PLAN_PAGE_ROWS.impact + 1 }, (_, k) => ({ task_id: `CC-${10 - k}`, why: "changed", default: "rebind", chosen: k === 0 ? "nonsense" : undefined })),
+    }));
+    const page = planPageFrom(answer, "P-1")!;
+    expect(page.phases.rows.map((row) => [row.exit.rows.length, row.exit.left_out])).toEqual([
+      [PLAN_PAGE_ROWS.exit - 2, 0],
+      [2, 3],
+      [0, 1],
+    ]);
+    expect(page.phases.rows.map((row) => [row.not_yet.rows.length, row.not_yet.left_out])).toEqual([
+      [5, 0],
+      [PLAN_PAGE_ROWS.phase_not_yet - 5, 5],
+      [0, 1],
+    ]);
+    expect(page.not_yet).toMatchObject({ left_out: 4 });
+    expect(page.not_yet.rows).toHaveLength(PLAN_PAGE_ROWS.not_yet);
+    expect(page.holds.left_out).toBe(3);
+    // Fifteen open and fifteen decided, each list newest first; an item the plan has not is named by none.
+    expect(page.proposals.rows.map((row) => row.n)).toEqual([29, 27, 25, 23, 21, 19, 17, 15, 13, 11]);
+    expect(page.proposals.left_out).toBe(5);
+    expect(page.proposals.rows[0]!.item_ref).toBeUndefined();
+    expect(page.proposals.rows[0]!.text).toHaveLength(PLAN_PAGE_TEXT.line);
+    expect(page.decided.rows.map((row) => row.n)).toEqual([30, 28, 26, 24, 22, 20, 18, 16, 14, 12]);
+    expect(page.revisions.rows.map((row) => row.rev)).toEqual([10, 9, 8, 7, 6, 5, 4, 3]);
+    expect(page.revisions.left_out).toBe(2);
+    // A consequence this app does not know is left out; the rest are by task.
+    expect(page.revisions.rows[0]!.impact).toEqual({
+      rows: ["CC-7", "CC-8", "CC-9"].map((task_id) => ({ task_id, consequence: "rebind", why: "changed" })),
+      left_out: 0,
+    });
+  });
+
+  test("the page reads the recorded answer through the core, and shows it whole", async () => {
+    const t = setup();
+    const answer = recorded("active");
+    t.facts.plans.push(stubPlan({ id: "P-1", title: "CC for Mac" }));
+    t.facts.planViews.set("P-1", answer.plan);
+    t.facts.planRevisions.set("P-1", answer.revisions);
+    await t.pair();
+    const plan = await t.open({ kind: "plan", id: "P-1" });
+    await t.clock.advance(0);
+    const view = await t.page(plan);
+    expect(view.state).toBe("content");
+    expect(view.plan).toEqual(planPageFrom(answer, "P-1"));
+    expect(t.reads().map((r) => r.path.slice(PREFIX.length))).toContain("plans/P-1");
+  });
+
+  test("the largest plan page this core can build, every part full and every text at its length in three-byte characters, stays under 512 KiB", () => {
+    const wide = (max: number) => "€".repeat(max);
+    const at = "2026-12-11T18:00:00.123Z";
+    const many = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+    const counts = Object.fromEntries(PLAN_COUNTS.map((key) => [key, Number.MAX_SAFE_INTEGER]));
+    const card = () => ({ task_id: wide(50), title: wide(PAGE_TEXT.title + 5), state: wide(PAGE_TEXT.name + 5), current: false, unbound: true, hold: wide(PLAN_PAGE_TEXT.line + 5) });
+    const big = Number.MAX_SAFE_INTEGER;
+    const plan = {
+      id: "P-1",
+      title: wide(PAGE_TEXT.title + 5),
+      state: "closed",
+      outcome: "abandoned",
+      rev: big,
+      stage_gate: "enforce",
+      goal: wide(PAGE_TEXT.long + 5),
+      owner: wide(PAGE_TEXT.person + 5),
+      current_phase: wide(PAGE_TEXT.title + 5),
+      summary: wide(PLAN_PAGE_TEXT.summary + 5),
+      counts,
+      not_yet: many(PLAN_PAGE_ROWS.not_yet + 1, () => wide(PLAN_PAGE_TEXT.line + 5)),
+      phases: many(PAGE_ROWS.phases + 1, () => ({
+        key: wide(50),
+        heading: wide(PAGE_TEXT.title + 5),
+        goal: wide(PAGE_TEXT.long + 5),
+        complete: false,
+        items: many(PAGE_ROWS.items + 1, () => ({ key: wide(50), ref: wide(50), text: wide(PAGE_TEXT.title + 5), state: "in_review", why: wide(PAGE_TEXT.line + 5), tasks: many(PAGE_ROWS.item_tasks + 1, card) })),
+        exit: many(PLAN_PAGE_ROWS.exit + 1, () => ({ text: wide(PLAN_PAGE_TEXT.line + 5), hash: "h", checked_by: wide(PAGE_TEXT.person + 5), checked_at: at })),
+        not_yet: many(PLAN_PAGE_ROWS.phase_not_yet + 1, () => wide(PLAN_PAGE_TEXT.line + 5)),
+      })),
+      unplanned: many(PAGE_ROWS.unplanned + 1, card),
+      holds: many(PLAN_PAGE_ROWS.holds + 1, card),
+      proposals: many(PLAN_PAGE_ROWS.proposals + PLAN_PAGE_ROWS.decided + 2, (i) => ({
+        n: big - i,
+        task_id: wide(50),
+        item_key: "k",
+        kind: "different",
+        text: wide(PLAN_PAGE_TEXT.line + 5),
+        author: wide(PAGE_TEXT.person + 5),
+        state: i % 2 === 0 ? "open" : "rejected",
+        decided_by: wide(PAGE_TEXT.person + 5),
+        reason: wide(PLAN_PAGE_TEXT.line + 5),
+        rev: big,
+      })),
+    };
+    // Every item's key is the same: each proposal's item is one the plan has.
+    plan.phases[0]!.items[0]!.key = "k";
+    const revisions = many(PLAN_PAGE_ROWS.revisions + 1, (i) => ({
+      rev: big - i,
+      author: wide(PAGE_TEXT.person + 5),
+      at,
+      note: wide(PLAN_PAGE_TEXT.line + 5),
+      impact: many(PLAN_PAGE_ROWS.impact + 1, () => ({ task_id: wide(50), why: "removed", default: "follow_up", chosen: "follow_up", move_to: wide(50), follow_up: wide(50) })),
+    }));
+    const page = planPageFrom({ plan, revisions }, "P-1")!;
+    expect(page.proposals.rows.every((row) => row.item_ref !== undefined)).toBe(true);
+    for (const list of [page.not_yet, page.holds, page.proposals, page.decided, page.revisions, page.revisions.rows[0]!.impact]) {
+      expect(list.left_out).toBeGreaterThan(0);
+    }
+    const view = {
+      page: "page-999999999999999",
+      board: `${"a".repeat(63)}/${"b".repeat(63)}`,
+      place: { kind: "plan", id: "P-1" },
+      state: "unreachable",
+      updating: true,
+      message: wide(500),
+      last_ok_at: at,
+      plan: page,
+    };
+    const answer = { id: Number.MAX_SAFE_INTEGER, result: { page: view.page, revision: "0123456789abcdef", view } };
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
+    const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
+    expect(bytes).toBeLessThan(PAGE_MAX_BYTES);
+    // PROTOCOL.md states this figure; it moves only when the caps do.
+    expect(bytes).toBe(LARGEST_PLAN_PAGE_BYTES);
+  });
+
+  test("page.view's plan fixture is the page the core builds of the recorded active plan, and its revision is its view's", () => {
+    const fixture = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "protocol", "fixtures", "page.view", "plan.result.json"), "utf8"));
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, fixture)).toEqual([]);
+    expect(fixture.result.view.plan).toEqual(JSON.parse(JSON.stringify(planPageFrom(recorded("active"), "P-1"))));
+    const revision = createHash("sha256").update(JSON.stringify(fixture.result.view)).digest("hex").slice(0, 16);
+    expect(fixture.result.revision).toBe(revision);
   });
 });
 
@@ -1262,6 +1547,15 @@ describe("the room's 'Show 30 more'", () => {
       grants: new Map(tasks.map((task) => [task.id, grant])),
       // Every task with the most review signals the core gives one: merged, and attention (CC-35).
       reviews: new Map(tasks.map((task) => [task.id, { prs: 1, merged: true, attention: true, stale: true }])),
+      // What happened (CC-32): every row of the list, each naming a task with the longest title.
+      events: Array.from({ length: VIEW_ROWS.events }, () => ({
+        t: new Date(time).toISOString(),
+        kind: "sent_back" as const,
+        task: tasks[0]!.id,
+        zone: wide(VIEW_TEXT.name),
+        mode: "write" as const,
+      })),
+      eventsLeftOut: Number.MAX_SAFE_INTEGER,
     };
     const bytes = (rows?: number) => {
       const view = buildView({ ...input, rows: { inProgress: rows, inReview: rows } });
@@ -1277,7 +1571,7 @@ describe("the room's 'Show 30 more'", () => {
 });
 
 /** The largest board.view answer at its most rows, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_AT_MOST_BYTES = 510_580;
+const LARGEST_VIEW_AT_MOST_BYTES = 522_193;
 
 describe("size", () => {
   test("the largest task page this core can build, every text at its length in three-byte characters, stays under 512 KiB", () => {
@@ -1481,3 +1775,6 @@ describe("size", () => {
 
 /** The largest page.view answer of a task, in bytes, as PROTOCOL.md states it. */
 const LARGEST_TASK_PAGE_BYTES = 513_539;
+
+/** The largest page.view answer of a plan, every part full, in bytes, as PROTOCOL.md states it (CC-30). */
+const LARGEST_PLAN_PAGE_BYTES = 508_055;

@@ -1,11 +1,12 @@
 import AppKit
+import CCBoardView
 import CCDesign
 import CCStudioModel
 import CCTokens
 import SwiftUI
 
 /// A page of the Studio, in the room's place on the panel: a task, the board's access
-/// requests, its zones, its plans or a plan, read-only. The top bar holds Back, the page's
+/// requests, its zones, its plans or a plan. The top bar holds Back, the page's
 /// last read and, on a task in review, Decide in the console with the line that says it
 /// opens the browser; under it the page's eyebrow, its title, its chips, a task's Copy
 /// prompt and Copy branch (CC-35), its line about its state, and its parts.
@@ -26,6 +27,8 @@ struct StudioPage: View {
     @FocusState.Binding var focus: StudioFocus?
     /// Raised as a board of the sidebar takes focus: the page goes back to its top.
     var toTop = 0
+    /// Narrows the Board page to the filters its bar sets (CC-31): the model's.
+    var filter: @MainActor (BoardList.Filters) -> Void = { _ in }
     /// Where the title lies, to give it focus where SwiftUI does not (``StudioFocusAnchor``).
     @State private var titleAnchor = StudioFocusAnchor("the title")
     /// The copy button pressed last on this page, which says 'Copied' until the page changes
@@ -92,6 +95,10 @@ struct StudioPage: View {
                 }
                 if let empty = page.empty {
                     StudioPageEmpty(empty: empty, icon: empty.isNotFound ? .search01 : .inbox)
+                }
+                // The Board page's filters and stat chips, over its columns (CC-31).
+                if let bar = page.board {
+                    StudioBoardBar(bar: bar, filter: filter)
                 }
                 ForEach(page.sections) { section in
                     StudioPageSection(section: section, actions: actions)
@@ -398,7 +405,8 @@ struct StudioFacts: View {
 
 /// A row of a page's list: its mark, eyebrow, title, lines and paths, and its state. A row
 /// that opens a page is a button, with the arrow the room's rows carry; a pending request
-/// carries Decide in the console under it, with its line.
+/// carries Approve and Deny under it, which open the confirmation sheet, or, where the app
+/// cannot decide it, Decide in the console, with its line (CC-29).
 struct StudioPageRow: View {
     let row: PageRow
     let isFirst: Bool
@@ -422,6 +430,12 @@ struct StudioPageRow: View {
             }
             if let console = row.console {
                 StudioConsoleButton(link: console, actions: actions, size: .small)
+                    .padding(.horizontal, CCSpace.space4)
+                    .padding(.bottom, CCSpace.space3)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            if !row.decisions.isEmpty {
+                StudioDecisionButtons(decisions: row.decisions, actions: actions)
                     .padding(.horizontal, CCSpace.space4)
                     .padding(.bottom, CCSpace.space3)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -471,6 +485,29 @@ struct StudioPageRow: View {
         .padding(.horizontal, CCSpace.space4)
         .padding(.vertical, CCSpace.space3)
         .contentShape(Rectangle())
+    }
+}
+
+/// A pending request's Approve and Deny (CC-29). Each opens the confirmation sheet, through
+/// the Studio's one action for it, ``StudioActions/decide``: nothing is sent from here, and
+/// nothing before Touch ID or the Mac's password passed in the sheet.
+struct StudioDecisionButtons: View {
+    let decisions: [DecisionButton]
+    let actions: StudioActions
+
+    var body: some View {
+        HStack(spacing: CCSpace.space2) {
+            ForEach(decisions) { decision in
+                Button {
+                    actions.decide(decision.write)
+                } label: {
+                    Text(decision.text)
+                }
+                .buttonStyle(.cc(decision.write.decision == BoardWrite.Decision.approved ? .primary : .outline, size: .small))
+                .fixedSize()
+                .accessibilityLabel(decision.voiceOver)
+            }
+        }
     }
 }
 

@@ -11,6 +11,8 @@
 import { createHash } from "node:crypto";
 import {
   ACCESS_MODES,
+  type EVENT_KINDS,
+  PAGE_ROWS,
   PLAN_COUNTS,
   PLAN_STATES,
   POLICIES,
@@ -18,6 +20,7 @@ import {
   PAGE_TEXT,
   RISKS,
   SIGNALS,
+  SPEC_FIELDS,
   type STATE_COUNTS,
   VIEW_LEFT_OUT_IDS,
   VIEW_ROWS as ROWS,
@@ -42,6 +45,8 @@ type Mode = (typeof ACCESS_MODES)[number];
 type Risk = (typeof RISKS)[number];
 type Policy = (typeof POLICIES)[number];
 type PlanState = (typeof PLAN_STATES)[number];
+export type SpecField = (typeof SPEC_FIELDS)[number];
+export type EventKind = (typeof EVENT_KINDS)[number];
 
 /**
  * At most so many rows, and how many were left out. The lists notifications read (the tasks
@@ -79,6 +84,8 @@ export type PlanRow = {
   current_phase?: string;
 };
 export type StateCounts = Record<(typeof STATE_COUNTS)[number], number>;
+/** What happened on the board, from one of its own events (CC-32). */
+export type EventRow = { t: string; kind: EventKind; task_id: string; task_title?: string; zone_name?: string; mode?: Mode };
 
 /** One board's view, as board.view answers it. A list is absent until it has been read once. */
 export type BoardView = {
@@ -94,6 +101,7 @@ export type BoardView = {
   requests?: Rows<RequestRow>;
   zones?: Rows<ZoneRow>;
   plans?: Rows<PlanRow>;
+  events?: Rows<EventRow>;
 };
 
 // --- Facts: the board's answers, cut down as they arrive -------------------------------
@@ -112,6 +120,20 @@ export type TaskFacts = {
   updatedRaw: string;
   planId?: string;
   planItem?: string;
+  // What the board's lists filter by and count as stuck (CC-31): each taken from the task as
+  // it arrives, so the reader holds no more of a task than the lists can use.
+  /** The zones it declares, at most PAGE_ROWS.task_zones of them, and whether each is declared for writing. */
+  zones?: { id: string; write: boolean }[];
+  /**
+   * Who has it, as the console names a person on the board: the part of its owner's address
+   * before the @, else of whoever asked for it; `unassigned` when the board names neither
+   * (pow/commitcycle apps/dashboard/src/lib/use-board.ts, `person`).
+   */
+  owner?: string;
+  /** Its declared topics, at most PAGE_ROWS.topics of them. */
+  topics?: string[];
+  /** The spec's answers the gate would ask for, in the gate's order (pow/commitcycle apps/api/src/rules.ts, validateSpec). */
+  missing?: SpecField[];
 };
 export type RequestFacts = {
   id: string;
@@ -127,6 +149,13 @@ export type RequestFacts = {
 };
 export type ZoneFacts = { id: string; name: string; risk: Risk; owner: string; policy: Policy; paths: number };
 export type PlanFacts = { id: string; title: string; state: PlanState; counts: PlanRow["counts"]; phase?: string };
+/**
+ * One of the board's own events the reader read in its feed that says what happened (CC-32):
+ * its time as the board wrote it, in the board's own form, what happened, the task it names,
+ * and for a decision the zone's name and the mode, as the event's reason words them. Nothing
+ * else of the event is kept: not its reason, not who did it.
+ */
+export type EventFacts = { t: string; kind: EventKind; task: string; zone?: string; mode?: Mode };
 export type GrantFacts = {
   expires?: number;
   /** The zones the view can show, soonest to expire first. */
@@ -209,9 +238,38 @@ export function tasksFrom(body: unknown): TaskFacts[] | null {
       updatedRaw: typeof item.updated_at === "string" ? item.updated_at : "",
       planId: line(item.plan_id, TEXT.id) || undefined,
       planItem: line(item.plan_item, TEXT.id) || undefined,
+      ...listFacts(item),
     });
   }
   return tasks;
+}
+
+/** Text the gate counts as an answer: a string with more than spaces in it. */
+const answered = (value: unknown) => typeof value === "string" && value.trim() !== "";
+
+/**
+ * What the board's lists read of a task besides what a view does (CC-31): its zones, who has
+ * it, its topics, and the spec's answers the gate would ask for, as validateSpec asks them.
+ */
+function listFacts(item: Record<string, unknown>): Pick<TaskFacts, "zones" | "owner" | "topics" | "missing"> {
+  const declared = Array.isArray(item.affected_zones) ? item.affected_zones : null;
+  const zones = (declared ?? [])
+    .filter((zone): zone is Record<string, unknown> => isObject(zone) && typeof zone.id === "string")
+    .slice(0, PAGE_ROWS.task_zones)
+    .map((zone) => ({ id: line(zone.id, TEXT.id) ?? "", write: zone.mode === "write" }));
+  // The console's `person(t.owner ?? t.requested_by)`: an empty name reads as unassigned too.
+  const who = typeof item.owner === "string" ? item.owner : typeof item.requested_by === "string" ? item.requested_by : "";
+  const owner = line(who.split("@")[0], TEXT.person) || "unassigned";
+  const topics = (Array.isArray(item.topics) ? item.topics : [])
+    .map((topic) => line(topic, TEXT.id) ?? "")
+    .filter((topic) => topic !== "")
+    .slice(0, PAGE_ROWS.topics);
+  const missing: SpecField[] = [];
+  if (!answered(item.goal)) missing.push("goal");
+  if (!answered(item.non_goals)) missing.push("non_goals");
+  if (!Array.isArray(item.acceptance_criteria) || item.acceptance_criteria.length === 0) missing.push("acceptance_criteria");
+  if (!declared) missing.push("affected_zones");
+  return { zones, owner, topics, missing };
 }
 
 /**
@@ -402,6 +460,13 @@ export type ViewInput = {
   /** What GET task-facts said of each task it named, by its id (CC-35): undefined until it was read. */
   reviews?: ReadonlyMap<string, ReviewFacts>;
   /**
+   * What happened, from the board's own events the reader read in its feed, newest first and
+   * at most VIEW_ROWS.events, and how many older ones it read and no longer holds (CC-32).
+   * Undefined until the reader has followed the feed once.
+   */
+  events?: readonly EventFacts[];
+  eventsLeftOut?: number;
+  /**
    * How many rows the list of tasks In Progress, and the list of tasks In Review, hold at
    * most: the view's 30 each, or up to VIEW_ROWS_MOST when the room asked for more of one.
    */
@@ -512,6 +577,21 @@ export function buildView(input: ViewInput): BoardView {
       counts: plan.counts,
       current_phase: plan.phase,
     }));
+  }
+
+  if (input.events) {
+    const tasks = new Map((input.tasks ?? []).map((task) => [task.id, task]));
+    view.events = {
+      rows: input.events.slice(0, ROWS.events).map((event) => ({
+        t: event.t,
+        kind: event.kind,
+        task_id: event.task,
+        task_title: tasks.get(event.task)?.title,
+        zone_name: event.zone,
+        mode: event.mode,
+      })),
+      left_out: (input.eventsLeftOut ?? 0) + Math.max(input.events.length - ROWS.events, 0),
+    };
   }
   return withoutUndefined(view);
 }

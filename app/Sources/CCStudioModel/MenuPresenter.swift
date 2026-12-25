@@ -51,6 +51,9 @@ public struct MenuSection: Equatable, Sendable, Identifiable {
     /// The pending access requests, as one row; the tasks In Review, then In Progress, at
     /// most ``MenuPresenter/tasksPerBoard``; and 'N more in the Studio'.
     public let rows: [MenuRow]
+    /// 'Board · 12 tasks': the board's Board page in the Studio (CC-31). Nil once the
+    /// board's key stopped working.
+    public var boardPage: MenuRow? = nil
 
     public var id: BoardName { board }
 }
@@ -157,10 +160,11 @@ public enum MenuPresenter {
                 parts: nil, status: "\(StudioPresenter.notPairedWords) · pair it again to read it", rows: [])
         }
         let status = Self.status(board, held: held, core: core, unheld: unheld, context: context)
+        let boardPage = BoardPagePresenter.menuRow(board, view: view, context: context)
         guard let view, let tally = tally(view) else {
             return MenuSection(
                 board: board, header: MenuRow(text: name, voiceOver: "\(name), not read yet", action: boardLink),
-                parts: nil, status: status, rows: [])
+                parts: nil, status: status, rows: [], boardPage: boardPage)
         }
         let (waiting, working) = (tally.waiting, tally.working)
         let requests = view.requests?.total ?? 0
@@ -171,7 +175,7 @@ public enum MenuPresenter {
             board: board,
             header: MenuRow(text: shown, voiceOver: status.map { "\(spoken), \($0)" } ?? spoken, action: boardLink),
             parts: parts(requests: requests, review: review, working: working, context: context), status: status,
-            rows: rows(view, board: board, context: context))
+            rows: rows(view, board: board, context: context), boardPage: boardPage)
     }
 
     /// A board's 'N waiting · M working', as the menu counts it: N its pending access requests

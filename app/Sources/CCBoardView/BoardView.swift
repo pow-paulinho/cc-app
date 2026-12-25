@@ -45,12 +45,15 @@ public enum BoardView: Sendable {
         public var requests: Rows<AccessRequest>?
         public var zones: Rows<Zone>?
         public var plans: Rows<Plan>?
+        /// What happened on the board, from its own events the core read in the feed it
+        /// follows (CC-32): newest first. Absent until the core has followed the feed once.
+        public var events: Rows<Event>?
 
         public init(
             board: String, status: Status, message: String? = nil, until: String? = nil, lastOkAt: String? = nil,
             counts: Counts? = nil, inProgress: Rows<InProgressTask>? = nil, inReview: Rows<ReviewTask>? = nil,
             todo: Rows<TodoTask>? = nil, requests: Rows<AccessRequest>? = nil, zones: Rows<Zone>? = nil,
-            plans: Rows<Plan>? = nil
+            plans: Rows<Plan>? = nil, events: Rows<Event>? = nil
         ) {
             self.board = board
             self.status = status
@@ -64,10 +67,11 @@ public enum BoardView: Sendable {
             self.requests = requests
             self.zones = zones
             self.plans = plans
+            self.events = events
         }
 
         enum CodingKeys: String, CodingKey {
-            case board, status, message, until, counts, todo, requests, zones, plans
+            case board, status, message, until, counts, todo, requests, zones, plans, events
             case lastOkAt = "last_ok_at"
             case inProgress = "in_progress"
             case inReview = "in_review"
@@ -377,6 +381,50 @@ public enum BoardView: Sendable {
             case id, title, state, counts
             case currentPhase = "current_phase"
         }
+    }
+
+    /// What happened on the board, from one of its own events (CC-32): when the board wrote it,
+    /// what happened, the task it names, and for a decision the zone's name and the mode.
+    public struct Event: Codable, Sendable, Equatable {
+        /// When the board wrote the event, as it wrote it. ISO 8601, in UTC.
+        public var t: String
+        public var kind: EventKind
+        public var taskId: String
+        public var taskTitle: String?
+        public var zoneName: String?
+        public var mode: Mode?
+
+        public init(t: String, kind: EventKind, taskId: String, taskTitle: String? = nil, zoneName: String? = nil, mode: Mode? = nil) {
+            self.t = t
+            self.kind = kind
+            self.taskId = taskId
+            self.taskTitle = taskTitle
+            self.zoneName = zoneName
+            self.mode = mode
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case t, kind, mode
+            case taskId = "task_id"
+            case taskTitle = "task_title"
+            case zoneName = "zone_name"
+        }
+    }
+
+    /// What one of the board's own events says happened (CC-32).
+    public enum EventKind: String, Codable, Sendable, CaseIterable {
+        /// An access request was approved.
+        case approved
+        /// An access request was denied.
+        case denied
+        /// A task in review was closed: In Review → Done.
+        case closed
+        /// A task in review was sent back: In Review → In Progress.
+        case sentBack = "sent_back"
+        /// A task in progress was paused: In Progress → Todo.
+        case paused
+        /// A task was canceled.
+        case canceled
     }
 
     /// A plan's counts, as the board gives them.

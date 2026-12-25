@@ -423,6 +423,13 @@ extension BoardView.Snapshot {
         #expect(view.inReview?.leftOutIds == nil)
         #expect(view.zones?.rows.first?.defaultPolicy == .deny)
         #expect(view.plans?.rows.first?.counts.items == 14)
+        // What happened (CC-32).
+        #expect(view.events?.rows.map(\.kind) == [.sentBack, .approved, .canceled])
+        #expect(view.events?.rows[1] == BoardView.Event(
+            t: "2026-12-11T18:36:12.000Z", kind: .approved, taskId: "CC-12", taskTitle: "The Studio window",
+            zoneName: "Release and signing", mode: .write))
+        #expect(view.events?.rows[2].taskTitle == nil)
+        #expect(view.events?.leftOut == 1)
         // CC-35: the signals of the board's task facts on a task In Review.
         #expect(view.inReview?.rows.first?.signals == [.merged])
     }

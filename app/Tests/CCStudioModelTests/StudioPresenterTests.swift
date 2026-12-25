@@ -426,7 +426,7 @@ private let nb = "\u{00A0}"
         #expect(StudioPresenter.thisMac(.stopped).coreTone == .warning)
         #expect(StudioPresenter.thisMac(.starting).coreTone == nil)
         let card = StudioPresenter.thisMac(.stopped)
-        #expect(card.note == "This Mac's keys only read. You decide in the console.")
+        #expect(card.note == "This Mac's keys read, and send a decision only once you confirm it with Touch ID.")
         #expect(card.pair == "Pair a board…")
     }
 }
@@ -492,12 +492,13 @@ private let nb = "\u{00A0}"
     }
 }
 
-/// The appearance store, and the actions value's six members.
+/// The appearance store, and the actions value's seven members.
 @Suite @MainActor struct StudioActionsTests {
-    @Test func theActionsValueHasExactlySixMembers() {
+    @Test func theActionsValueHasExactlySevenMembers() {
         let labels = Mirror(reflecting: StudioActions.none).children.compactMap(\.label)
-        // The fifth, CC-7's: the Notifications window; the sixth, CC-35's: the pasteboard.
-        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance", "showNotifications", "copy"])
+        // The fifth, CC-7's: the Notifications window. The sixth, CC-29's: a decision, which
+        // opens the confirmation sheet and sends nothing itself. The seventh, CC-35's: the pasteboard.
+        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide", "copy"])
     }
 
     @Test func theAppearanceIsKeptUnderOneKeyAndOnlyThere() throws {

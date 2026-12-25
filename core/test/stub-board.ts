@@ -18,10 +18,25 @@
 // its own clock, and loses the answer that hands the key over with `dropCollect`. A
 // key the stub hands over reads its board, as a paired Mac's does, until it is revoked.
 //
+// And the one write the core sends (CC-29): POST access-requests/<id>/resolve, from a
+// machine key, as routes/access.ts:53-171 and escalation.ts:197-284 answer it on a board with
+// accounts. On a board with one member it decides a pending request in the name of whoever
+// paired the key, and writes the event, "via <channel>"; on a board a test gives more
+// members (`members`) it refuses with the board's own 403 sentence, as it does when nobody
+// it knows paired the key (`pairer: null`) or the zone's owner is somebody else. Every other
+// write is refused with 405: the core sends none.
+//
 // `handle` answers a request in this process, without the network, for tests that
 // move a clock of their own and must know when every answer is in.
 
-export type Recorded = { method: string; path: string; authorized: boolean; protocol: string | null };
+export type Recorded = {
+  method: string;
+  path: string;
+  authorized: boolean;
+  protocol: string | null;
+  /** The body of a request that is not a GET, as it was sent. */
+  body?: string;
+};
 
 export type Queued = {
   status?: number;
@@ -255,6 +270,15 @@ export type BoardFacts = {
   planContexts: Map<string, Record<string, unknown>>;
   /** What GET related finds, by the task it is asked for (its `task`): none, and search off, for any other. */
   related: Map<string, StubRelated[]>;
+  /** A plan's revisions as GET plans/<id> gives them beside its view (routes/plans.ts:322), by plan id. */
+  planRevisions: Map<string, unknown[]>;
+  /**
+   * The board's humans, as `humanCount` counts its organization's members (solo.ts:46): one
+   * is a board a paired machine may decide on; more is a team board, which refuses it.
+   */
+  members: number;
+  /** The email of whoever paired the board's keys (`caller.paired_by`); null: nobody the board knows. */
+  pairer: string | null;
 };
 
 /** A pairing as the board's store holds it: apps/api/src/pairing.ts:82-91. */
@@ -414,6 +438,9 @@ const emptyFacts = (): BoardFacts => ({
   proofs: new Map(),
   planContexts: new Map(),
   related: new Map(),
+  planRevisions: new Map(),
+  members: 1,
+  pairer: "owner@example.com",
 });
 
 export function stubZone(fields: Partial<StubZone> & { zone_id: string; name: string }): StubZone {
@@ -442,6 +469,21 @@ export function stubPlan(fields: Partial<StubPlan> & { id: string; title: string
     updated_at: AT,
     ...fields,
   };
+}
+
+/**
+ * The board's refusal of a paired machine's answer to an access request on a board with more
+ * than one member: routes/access.ts:98-108, with solo.ts:58-68 `notSoloMessage` for a count.
+ */
+export function notSolo(members: number): string {
+  return (
+    `This board has ${members} members, so answering an access request from a paired machine is not the way through here — there is somebody to ask, ` +
+    "and cross-person approval is exactly what a board with more than one human is for (D-44). " +
+    'The ordinary path still works: `cycle pause <task> --reason "..."` hands the grant back and ' +
+    "`cycle start <task>` re-earns it at the gate. " +
+    "Answer it in the console, signed in as the zone’s owner: a machine token is one the " +
+    "agent holds too, so on a board with somebody to ask it cannot be the one that says yes."
+  );
 }
 
 /** The board's 32 characters for a code: apps/api/src/pairing.ts:29. */
@@ -662,14 +704,16 @@ export function startStubBoard(
     // plans.ts:42, a 404 for a plan the board has not.
     if (first === "plans" && second && rest.length === 2) {
       const plan = facts.planViews.get(second);
-      return plan ? { body: { plan, revisions: [] } } : { status: 404, body: { error: `no plan ${second} on this board` } };
+      return plan
+        ? { body: { plan, revisions: facts.planRevisions.get(second) ?? [] } }
+        : { status: 404, body: { error: `no plan ${second} on this board` } };
     }
     // Any other path: routes.ts:629, `bad('not found', 404)`.
     return { status: 404, body: { error: "not found" } };
   };
 
   /** Pairing's three routes: apps/api/src/routes/identity.ts:204-248, after routes.ts's door. */
-  const pairingAnswer = async (request: Request, url: URL, key: string | null): Promise<Queued> => {
+  const pairingAnswer = async (request: Request, url: URL, key: string | null, text: string | undefined): Promise<Queued> => {
     // routes.ts:174-182: a client that says it speaks an older protocol.
     const claimed = request.headers.get("cc-protocol");
     if (claimed && Number(claimed) < 1) {
@@ -696,7 +740,7 @@ export function startStubBoard(
     // identity.ts:204-211 and pairing.ts:65-91: a code, a poll token, and 10 minutes.
     if (seg.length === 1 && request.method === "POST") {
       let body: Record<string, unknown> = {};
-      const raw = await request.text();
+      const raw = text ?? "";
       if (raw.trim()) {
         try {
           body = JSON.parse(raw) as Record<string, unknown>;
@@ -774,12 +818,18 @@ export function startStubBoard(
     const authorization = request.headers.get("authorization") ?? "";
     // The board takes the scheme in any case (auth.ts:398).
     const key = /^bearer\s+/i.test(authorization) ? authorization.replace(/^bearer\s+/i, "") : null;
-    requests.push({
+    // A write's body, read once here: the pairing routes and the resolve read it from this.
+    const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();
+    const recorded: Recorded = {
       method: request.method,
       path: url.pathname + url.search,
       authorized: key !== null,
       protocol: request.headers.get("cc-protocol"),
-    });
+    };
+    if (body !== undefined && body !== "" && /^\/v1\/[^/]+\/[^/]+\/./.test(url.pathname) && !url.pathname.startsWith("/v1/pair/")) {
+      recorded.body = body;
+    }
+    requests.push(recorded);
     const queued = queue.findIndex(
       (entry) =>
         (url.pathname + url.search).startsWith(entry.path) &&
@@ -804,7 +854,7 @@ export function startStubBoard(
       });
     }
     if (url.pathname === "/v1/pair" || url.pathname.startsWith("/v1/pair/")) {
-      return reply(await pairingAnswer(request, url, key));
+      return reply(await pairingAnswer(request, url, key, body));
     }
     const match = /^\/v1\/([^/]+)\/([^/]+)\/(.+)$/.exec(url.pathname);
     if (!match) return reply({ text: "<!doctype html><title>CC</title>", noProtocolHeader: true });
@@ -819,9 +869,108 @@ export function startStubBoard(
       return reply({ status: 401, body: { error: "That session is not valid any more. Sign in again." } });
     }
     if (opens !== board) return reply({ status: 404, body: { error: "No such board." } });
-    // The board answers other methods on these paths; the core sends none.
-    if (request.method !== "GET") return reply({ status: 405, body: { error: "method not allowed" } });
+    if (request.method !== "GET") {
+      const rest = (match[3] ?? "").split("/");
+      // The one write the core sends. The board answers other writes on these paths; the core sends none.
+      if (request.method === "POST" && rest.length === 3 && rest[0] === "access-requests" && rest[2] === "resolve") {
+        return reply(resolve(board, rest[1] ?? "", body));
+      }
+      return reply({ status: 405, body: { error: "method not allowed" } });
+    }
     return reply(answerFor(board, (match[3] ?? "").split("/"), url.searchParams));
+  };
+
+  /**
+   * POST access-requests/<id>/resolve from a paired machine, on a board with accounts:
+   * routes/access.ts:53-171, with resolveAccess (escalation.ts:197-284) for a decision the
+   * route lets through. It does not widen a grant or amend a declaration: the core reads
+   * neither from its answer.
+   */
+  const resolve = (board: string, id: string, text: string | undefined): Queued => {
+    let body: Record<string, unknown> = {};
+    // routes.ts:346-361: an empty body is empty, a malformed one refused.
+    if (text !== undefined && text.trim() !== "") {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        body = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+      } catch {
+        return { status: 400, body: { error: "body must be JSON" } };
+      }
+    }
+    const facts = held.get(board) ?? emptyFacts();
+    const fail = (status: number, field: string, message: string): Queued => ({
+      status,
+      body: { ok: false, failures: [{ field, message }] },
+    });
+    const state = body.state === "approved" || body.state === "denied" ? body.state : null;
+    if (!state) {
+      return fail(
+        422,
+        "state",
+        '"state" must be exactly "approved" or "denied". An answer the board cannot read ' +
+          "is not a yes: it used to be, and a mistyped denial widened the live grant and " +
+          "amended the declaration. Send the decision again.",
+      );
+    }
+    if (facts.members !== 1) return fail(403, "caller", notSolo(facts.members));
+    if (facts.pairer === null) {
+      return fail(
+        403,
+        "caller",
+        "Nobody this board knows paired this machine, so there is nobody to record as deciding. Pair it again, or answer in the console.",
+      );
+    }
+    const decidedBy = facts.pairer;
+    const asked = facts.requests.find((request) => request.id === id);
+    const owner = asked ? facts.zones.find((zone) => zone.zone_id === asked.zone_id)?.owner : undefined;
+    const placeholder = typeof owner === "string" && owner.trim().toLowerCase().startsWith("todo@");
+    if (owner && !placeholder && owner.toLowerCase() !== decidedBy.toLowerCase()) {
+      return fail(
+        403,
+        "decided_by",
+        `${asked!.zone_id} is owned by ${owner}, and this answer would come from ${decidedBy}. ` +
+          "An approval attributed to somebody who did not give it is worth less than no approval.",
+      );
+    }
+    // A placeholder owner answers to an owner of the organization: Solo's one person is that owner.
+    const ttl = typeof body.ttl_hours === "number" ? body.ttl_hours : null;
+    if (!asked) return fail(422, "id", `No access request ${id}.`);
+    if (asked.state !== "pending") {
+      return fail(422, "state", `${asked.id} was already ${asked.state} by ${asked.decided_by ?? "someone"}.`);
+    }
+    if (ttl !== null && !(Number.isFinite(ttl) && ttl > 0 && ttl <= 168)) {
+      return fail(
+        422,
+        "ttl_hours",
+        '"ttl_hours" must be a positive number of hours, at most 168, or null for ' +
+          '"until the task closes". An absurd value overflowed the expiry date and threw — after the ' +
+          "request had already been marked approved, so the board recorded an approval the caller only saw as an error.",
+      );
+    }
+    const at = new Date(now()).toISOString();
+    asked.state = state;
+    asked.decided_by = decidedBy;
+    asked.decided_at = at;
+    asked.ttl_hours = ttl;
+    const zone = facts.zones.find((candidate) => candidate.zone_id === asked.zone_id);
+    const channel = typeof body.channel === "string" ? body.channel : undefined;
+    facts.events.push(
+      stubEvent({
+        task_id: asked.task_id,
+        t: at,
+        type: state === "approved" ? "access_approved" : "access_denied",
+        actor: decidedBy,
+        reason: [
+          `${asked.mode} on ${zone?.name ?? asked.zone_id}`,
+          state,
+          ttl ? `for ${ttl}h` : null,
+          channel && channel !== "console" ? `via ${channel}` : null,
+        ]
+          .filter(Boolean)
+          .join(" — "),
+      }),
+    );
+    return { body: { ok: true, request: { ...asked }, grant: null } };
   };
 
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handle });

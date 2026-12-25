@@ -89,7 +89,8 @@ import Testing
         #"{"id":1,"result":{"page":"page-1","revision":"0123456789abcdef","view":{"page":"page-1","board":"pow/cc-app","place":{"kind":"requests"},"state":"content","updating":false,"last_ok_at":"2026-12-11T18:00:00.000Z","requests":{"rows":[{"id":"REQ-2","task_id":"CC-2","task_title":"The core","zone_id":"core","zone_name":"The core","mode":"write","reason":"It reads the board.","alternative":"","requested_by":"agent","state":"pending","created_at":"2026-12-11T17:00:00.000Z"},{"id":"REQ-1","task_id":"CC-9","zone_id":"brand","mode":"read","reason":"Old.","alternative":"Read less.","requested_by":"agent","state":"denied","decided_by":"owner@example.com","decided_at":"2026-12-11T16:00:00.000Z"}],"left_out":0}}}}"#,
         #"{"id":2,"result":{"page":"page-2","revision":"0123456789abcdef","view":{"page":"page-2","board":"pow/cc-app","place":{"kind":"zones"},"state":"refused","updating":true,"message":"pow/cc-app answered in a shape this app cannot read.","last_ok_at":"2026-12-11T18:00:00.000Z","zones":{"rows":[{"id":"core","name":"The core","risk":"high","owner":"owner@example.com","default_policy":"read-only","paths":{"rows":["core/**"],"left_out":3}}],"left_out":0}}}}"#,
         #"{"id":3,"result":{"page":"page-3","revision":"0123456789abcdef","view":{"page":"page-3","board":"pow/cc-app","place":{"kind":"plans"},"state":"content","updating":false,"plans":{"rows":[{"id":"P-1","title":"CC for Mac","state":"closed","outcome":"achieved","counts":{"unfiled":0,"open":1,"in_progress":2,"in_review":0,"stale":0,"declared":0,"proved":3,"items":6,"unplanned":1,"holds":0,"proposals":0},"current_phase":"Phase 2","updated_at":"2026-12-11T18:00:00.000Z"}],"left_out":0}}}}"#,
-        #"{"id":4,"result":{"page":"page-4","revision":"0123456789abcdef","view":{"page":"page-4","board":"pow/cc-app","place":{"kind":"plan","id":"P-1"},"state":"content","updating":false,"plan":{"id":"P-1","title":"CC for Mac","state":"active","goal":"All of CC.","owner":"owner@example.com","current_phase":"two","counts":{"unfiled":0,"open":1,"in_progress":2,"in_review":0,"stale":0,"declared":0,"proved":3,"items":6,"unplanned":1,"holds":0,"proposals":0},"phases":{"rows":[{"key":"two","heading":"Phase 2 · The window","goal":"Show it.","complete":false,"items":{"rows":[{"key":"window","ref":"2.1","text":"The window","state":"in_review","why":"CC-4 is In Review","tasks":{"rows":[{"task_id":"CC-4","title":"The window","state":"In Review","current":true}],"left_out":0}}],"left_out":2}}],"left_out":0},"unplanned":{"rows":[{"task_id":"CC-9","title":"A fix","state":"Done"}],"left_out":0}}}}}"#,
+        #"{"id":4,"result":{"page":"page-4","revision":"0123456789abcdef","view":{"page":"page-4","board":"pow/cc-app","place":{"kind":"plan","id":"P-1"},"state":"content","updating":false,"plan":{"id":"P-1","title":"CC for Mac","state":"active","goal":"All of CC.","owner":"owner@example.com","current_phase":"two","counts":{"unfiled":0,"open":1,"in_progress":2,"in_review":0,"stale":0,"declared":0,"proved":3,"items":6,"unplanned":1,"holds":0,"proposals":0},"rev":3,"stage_gate":"enforce","not_yet":{"rows":["Windows"],"left_out":0},"phases":{"rows":[{"key":"two","heading":"Phase 2 · The window","goal":"Show it.","complete":false,"exit":{"rows":[{"text":"It opens","checked_by":"owner@example.com","checked_at":"2026-12-11T17:00:00.000Z"},{"text":"It reads"}],"left_out":1},"not_yet":{"rows":["Deciding"],"left_out":0},"items":{"rows":[{"key":"window","ref":"P-1#2","text":"The window","state":"in_review","why":"CC-4 is In Review","tasks":{"rows":[{"task_id":"CC-4","title":"The window","state":"In Review","current":true,"unbound":false}],"left_out":0}}],"left_out":2}}],"left_out":0},"unplanned":{"rows":[{"task_id":"CC-9","title":"A fix","state":"Done"}],"left_out":0},"holds":{"rows":[{"task_id":"CC-7","title":"Notify","state":"Todo","hold":"P-1 r3 removed item 6"}],"left_out":0},"proposals":{"rows":[{"n":2,"kind":"beyond","task_id":"CC-4","item_ref":"P-1#2","text":"- More.\n- And more.","author":"agent"}],"left_out":0},"decided":{"rows":[{"n":1,"state":"rejected","decided_by":"owner@example.com","reason":"No."}],"left_out":0},"revisions":{"rows":[{"rev":3,"author":"owner@example.com","at":"2026-12-11T16:00:00.000Z","note":"Why.","impact":{"rows":[{"task_id":"CC-7","consequence":"defer","why":"removed"},{"task_id":"CC-8","consequence":"move","why":"removed","move_to":"P-1#4"},{"task_id":"CC-9","consequence":"follow_up","why":"changed","follow_up":"CC-12"}],"left_out":1}},{"rev":1,"impact":{"rows":[],"left_out":0}}],"left_out":0}}}}}"#,
+        #"{"id":8,"result":{"page":"page-8","revision":"0123456789abcdef","view":{"page":"page-8","board":"pow/cc-app","place":{"kind":"plan","id":"P-2"},"state":"content","updating":false,"plan":{"id":"P-2","title":"The first release","state":"closed","outcome":"achieved","rev":1,"stage_gate":"advise","summary":"Shipped.\nTo two boards.","counts":{"unfiled":0,"open":0,"in_progress":0,"in_review":0,"stale":0,"declared":0,"proved":0,"items":0,"unplanned":0,"holds":0,"proposals":0},"not_yet":{"rows":[],"left_out":0},"phases":{"rows":[],"left_out":0},"unplanned":{"rows":[],"left_out":0},"holds":{"rows":[],"left_out":0},"proposals":{"rows":[],"left_out":0},"decided":{"rows":[],"left_out":0},"revisions":{"rows":[],"left_out":0}}}}}"#,
         #"{"id":5,"result":{"page":"page-5","revision":"0123456789abcdef","view":{"page":"page-5","board":"pow/cc-app","place":{"kind":"task","id":"CC-404"},"state":"not_found","updating":false}}}"#,
         #"{"id":6,"result":{"page":"page-6","revision":"0123456789abcdef","unchanged":true}}"#,
     ])
@@ -97,6 +98,26 @@ import Testing
         let decode = try #require(CoreMessages.types["page.view.result"])
         let again = try decode(Data(line.utf8))
         #expect(try ProtocolFiles.canonical(again) == ProtocolFiles.canonical(Data(line.utf8)))
+    }
+
+    /// The plan fixture: the page the core builds of an answer the board's own planView gave,
+    /// every part of a plan in it (CC-30).
+    @Test func thePlanFixtureDecodesWithEveryPartOfAPlan() throws {
+        let fixture = try ProtocolFiles.fixture("page.view/plan.result")
+        let decode = try #require(CoreMessages.types["page.view.result"])
+        #expect(try ProtocolFiles.canonical(try decode(fixture)) == ProtocolFiles.canonical(fixture))
+        let answer = try CoreMessages.result(of: PageView.self, from: fixture)
+        let plan = try #require(answer.view?.plan)
+        #expect(plan.state == .active && plan.stageGate == .enforce && plan.rev == 3 && plan.summary == nil)
+        #expect(plan.notYet.rows == ["Windows and Linux", "AI code review"])
+        #expect(plan.phases.rows.flatMap(\.exit.rows).contains { $0.checkedBy != nil && $0.checkedAt != nil })
+        #expect(plan.phases.rows.flatMap(\.exit.rows).contains { $0.checkedBy == nil })
+        #expect(plan.holds.rows.map(\.taskId) == ["CC-7"])
+        #expect(plan.proposals.rows.map(\.n) == [5, 4] && plan.proposals.rows.allSatisfy { $0.itemRef == "P-1#5" })
+        #expect(plan.decided.rows.map(\.state) == [.accepted, .rejected, .accepted])
+        #expect(plan.revisions.rows.map(\.rev) == [3, 2, 1])
+        #expect(plan.revisions.rows.first?.impact.rows.map(\.consequence) == [.deferred])
+        #expect(plan.phases.rows.flatMap(\.items.rows).flatMap(\.tasks.rows).allSatisfy { $0.state != "Canceled" })
     }
 
     @Test func aPageTheCoreNoLongerHoldsIsUnknownPage() throws {
@@ -154,6 +175,11 @@ import Testing
         let plan = try await supervisor.openPage(.plan("P-1"), on: stub.board)
         let planView = try await waitForPage(supervisor, plan) { $0.state == .content }
         #expect(planView.plan?.phases.rows.map(\.heading) == ["Phase 1 · The reader", "Phase 2 · The window"])
+        // Every part of a plan's page comes through the real core (CC-30).
+        #expect(planView.plan?.phases.rows.last?.exit.rows.map(\.checkedBy) == ["owner@example.com"])
+        #expect(planView.plan?.phases.rows.last?.notYet.rows == ["Deciding from the app"])
+        #expect(planView.plan?.revisions.rows.map(\.rev) == [2, 1])
+        #expect(planView.plan?.revisions.rows.first?.impact.rows.map(\.consequence) == [.rebind])
         let requests = try await supervisor.openPage(.requests, on: stub.board)
         #expect(try await waitForPage(supervisor, requests) { $0.state == .content }.requests?.rows.first?.taskTitle == "The reader")
         let missing = try await supervisor.openPage(.task("CC-404"), on: stub.board)

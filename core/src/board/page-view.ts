@@ -10,15 +10,20 @@ import {
   NOTE_PARTS,
   PAGE_ROWS as ROWS,
   PAGE_TEXT as TEXT,
+  PLAN_CONSEQUENCES,
   PLAN_COUNTS,
+  PLAN_PAGE_ROWS as PLAN_ROWS,
+  PLAN_PAGE_TEXT as PLAN_TEXT,
   VIEW_TEXT,
   PLAN_STATES,
   POLICIES,
   PR_STATES,
   PRIORITIES,
+  PROPOSAL_KINDS,
   RELATED_VIA,
   REQUEST_STATES,
   RISKS,
+  STAGE_GATES,
   TASK_MODES,
   TASK_PAGE_ROWS,
   TASK_PAGE_TEXT,
@@ -111,25 +116,53 @@ export type PlanPageRow = {
   updated_at?: string;
 };
 
-type ItemTask = { task_id: string; title: string; state: string; current: boolean };
+/** A task on an item: `current` when bound to the item's text as it reads now, `unbound` when no person confirmed it there. */
+type ItemTask = { task_id: string; title: string; state: string; current: boolean; unbound: boolean };
+
+/** An exit criterion of a phase, and the person who checked it, when. */
+export type ExitCriterion = { text: string; checked_by?: string; checked_at?: string };
+/** A proposal a hand-in (or a note) opened, waiting for a person: its task, and the item that task is on. */
+export type OpenProposal = { n: number; kind: (typeof PROPOSAL_KINDS)[number]; task_id?: string; item_ref?: string; text: string; author?: string };
+/** A proposal a person decided, why, and the revision it became. */
+export type DecidedProposal = { n: number; state: "accepted" | "rejected"; decided_by?: string; reason?: string; rev?: number };
+/** A revision of the plan, and what it did to each task it touched. */
+export type PlanRevision = {
+  rev: number;
+  author?: string;
+  at?: string;
+  note?: string;
+  impact: Rows<{ task_id: string; consequence: (typeof PLAN_CONSEQUENCES)[number]; why: "removed" | "changed"; move_to?: string; follow_up?: string }>;
+};
 
 export type PlanPage = {
   id: string;
   title: string;
   state: (typeof PLAN_STATES)[number];
   outcome?: "achieved" | "abandoned";
+  rev?: number;
+  stage_gate: (typeof STAGE_GATES)[number];
   goal?: string;
   owner?: string;
   current_phase?: string;
+  /** What the person wrote as they closed the plan. */
+  summary?: string;
   counts: PlanCounts;
+  /** What the whole plan leaves for later. */
+  not_yet: Rows<string>;
   phases: Rows<{
     key: string;
     heading: string;
     goal?: string;
     complete: boolean;
+    exit: Rows<ExitCriterion>;
+    not_yet: Rows<string>;
     items: Rows<{ key: string; ref?: string; text: string; state: (typeof ITEM_STATES)[number]; why?: string; tasks: Rows<ItemTask> }>;
   }>;
   unplanned: Rows<{ task_id: string; title: string; state: string }>;
+  holds: Rows<{ task_id: string; title: string; state: string; hold: string }>;
+  proposals: Rows<OpenProposal>;
+  decided: Rows<DecidedProposal>;
+  revisions: Rows<PlanRevision>;
 };
 
 /** One page's facts, by what it is of. */
@@ -690,7 +723,34 @@ export function plansPageFrom(body: unknown): Rows<PlanPageRow> | null {
   return capped(plans, ROWS.plans);
 }
 
-/** GET plans/<id>: the plan's computed view, its phases in order, each item with its tasks. */
+/** A whole number the board counts with, or undefined. */
+const whole = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined);
+/** Each of a list's lines that holds text, cut to a line. */
+const lines = (value: unknown, max: number) => listOf(value).map((text) => line(text, max)).filter((text): text is string => !!text);
+/** Newest first by a number, as the console lists proposals and revisions. */
+const byNewest = <T extends { n: number }>(a: T, b: T) => b.n - a.n;
+
+/**
+ * Takes from a list of the whole plan, phase by phase in the plan's order, as long as the
+ * room lasts: each phase keeps what it took, and says how many of its own it left out.
+ */
+function room(max: number) {
+  let left = max;
+  return <T>(all: T[]): Rows<T> => {
+    const taken = all.slice(0, Math.max(left, 0));
+    left -= taken.length;
+    return { rows: taken, left_out: all.length - taken.length };
+  };
+}
+
+/**
+ * GET plans/<id>: the plan's computed view and its revisions (pow/commitcycle apps/api/src/
+ * plans.ts, planView, and routes/plans.ts:322-323), as the console's Plans page shows them:
+ * its phases in order, each item with its tasks, each phase's exit criteria with who checked
+ * them and what it leaves for later; what the plan leaves for later; the tasks on hold; the
+ * open proposals and the decided ones; the revisions, newest first, and what each did to the
+ * work; the stage gate; and a closed plan's summary.
+ */
 export function planPageFrom(body: unknown, id: string): PlanPage | null {
   if (!isObject(body) || !isObject(body.plan) || body.plan.id !== id) return null;
   const plan = body.plan;
@@ -700,50 +760,128 @@ export function planPageFrom(body: unknown, id: string): PlanPage | null {
     title: line(task.title, VIEW_TEXT.title) ?? "",
     state: line(task.state, TEXT.name) ?? "",
   });
-  // The items of the whole plan are capped, in its phases' order.
-  let room: number = ROWS.items;
-  const phases = listOf(plan.phases)
-    .filter(isObject)
-    .map((phase) => {
-      const all = listOf(phase.items).filter(isObject);
-      const taken = all.slice(0, Math.max(room, 0));
-      room -= taken.length;
-      const items = taken
+  const tasksIn = (value: unknown) => listOf(value).filter((task): task is Record<string, unknown> => isObject(task) && typeof task.task_id === "string");
+  const allPhases = listOf(plan.phases).filter(isObject);
+  // Each item's reference, by its key, from every phase: a proposal names its item by key.
+  const refs = new Map<string, string>();
+  for (const phase of allPhases) {
+    for (const item of listOf(phase.items).filter(isObject)) {
+      const ref = some(item.ref, VIEW_TEXT.id);
+      if (typeof item.key === "string" && ref) refs.set(item.key, ref);
+    }
+  }
+  // The items, the exit criteria and the not-yet of the whole plan are capped, in its phases' order.
+  const items = room(ROWS.items);
+  const exits = room(PLAN_ROWS.exit);
+  const notYets = room(PLAN_ROWS.phase_not_yet);
+  const phases = allPhases.map((phase) => ({
+    key: line(phase.key, VIEW_TEXT.id) ?? "",
+    heading: line(phase.heading, TEXT.title) || line(phase.title, TEXT.title) || "",
+    goal: somePara(phase.goal, TEXT.line),
+    complete: phase.complete === true,
+    exit: exits(
+      listOf(phase.exit)
+        .filter((exit): exit is Record<string, unknown> => isObject(exit) && !!line(exit.text, PLAN_TEXT.line))
+        .map((exit) => {
+          // Checked is a person and a time together, as the board writes a check.
+          const by = some(exit.checked_by, TEXT.person);
+          return { text: line(exit.text, PLAN_TEXT.line) ?? "", checked_by: by, checked_at: by ? iso(exit.checked_at) : undefined };
+        }),
+    ),
+    not_yet: notYets(lines(phase.not_yet, PLAN_TEXT.line)),
+    items: items(
+      listOf(phase.items)
+        .filter(isObject)
         .map((item) => ({
           key: line(item.key, 40) ?? "",
           ref: some(item.ref, 40),
           text: line(item.text, TEXT.title) ?? "",
-          state: oneOf(ITEM_STATES, item.state) ? item.state : "open",
+          state: oneOf(ITEM_STATES, item.state) ? item.state : ("open" as const),
           why: some(item.why, TEXT.line),
           tasks: capped(
-            listOf(item.tasks)
-              .filter((task): task is Record<string, unknown> => isObject(task) && typeof task.task_id === "string")
-              .map((task) => ({ ...card(task), current: task.current === true })),
+            // A canceled task stands for no item, and the console lists none of them.
+            tasksIn(item.tasks)
+              .filter((task) => task.state !== "Canceled")
+              .map((task) => ({ ...card(task), current: task.current === true, unbound: task.unbound === true })),
             ROWS.item_tasks,
           ),
-        }));
-      return {
-        key: line(phase.key, VIEW_TEXT.id) ?? "",
-        heading: line(phase.heading, TEXT.title) || line(phase.title, TEXT.title) || "",
-        goal: somePara(phase.goal, TEXT.line),
-        complete: phase.complete === true,
-        items: { rows: items, left_out: all.length - items.length },
-      };
-    });
-  const unplanned = listOf(plan.unplanned)
-    .filter((task): task is Record<string, unknown> => isObject(task) && typeof task.task_id === "string")
-    .map(card);
+        })),
+    ),
+  }));
+  const unplanned = tasksIn(plan.unplanned).map(card);
+  const holds = tasksIn(plan.holds)
+    .map((task) => ({ ...card(task), hold: line(task.hold, PLAN_TEXT.line) ?? "" }))
+    .filter((task) => task.hold !== "");
+
+  const proposals: OpenProposal[] = [];
+  const decided: DecidedProposal[] = [];
+  for (const item of listOf(plan.proposals)) {
+    const n = isObject(item) ? whole(item.n) : undefined;
+    if (!isObject(item) || n === undefined) continue;
+    if (item.state === "open" && oneOf(PROPOSAL_KINDS, item.kind)) {
+      const text = paragraph(item.text, PLAN_TEXT.line);
+      if (!text) continue;
+      const taskId = some(item.task_id, VIEW_TEXT.id);
+      proposals.push({
+        n,
+        kind: item.kind,
+        task_id: taskId,
+        item_ref: typeof item.item_key === "string" ? refs.get(item.item_key) : undefined,
+        text,
+        author: some(item.author, TEXT.person),
+      });
+    } else if (item.state === "accepted" || item.state === "rejected") {
+      decided.push({ n, state: item.state, decided_by: some(item.decided_by, TEXT.person), reason: some(item.reason, PLAN_TEXT.line), rev: whole(item.rev) });
+    }
+  }
+
+  const revisions = listOf(body.revisions)
+    .filter(isObject)
+    .flatMap((revision) => {
+      const rev = whole(revision.rev);
+      if (rev === undefined) return [];
+      const impact = listOf(revision.impact)
+        .filter((entry): entry is Record<string, unknown> => isObject(entry) && typeof entry.task_id === "string")
+        .flatMap((entry) => {
+          // What the person chose, or the default the change took.
+          const consequence = entry.chosen ?? entry.default;
+          if (!oneOf(PLAN_CONSEQUENCES, consequence)) return [];
+          return [
+            {
+              task_id: line(entry.task_id, VIEW_TEXT.id) ?? "",
+              consequence,
+              why: entry.why === "removed" ? ("removed" as const) : ("changed" as const),
+              move_to: some(entry.move_to, VIEW_TEXT.id),
+              follow_up: some(entry.follow_up, VIEW_TEXT.id),
+            },
+          ];
+        })
+        .sort((a, b) => naturalCompare(a.task_id, b.task_id));
+      return [{ n: rev, rev, author: some(revision.author, TEXT.person), at: iso(revision.at), note: some(revision.note, PLAN_TEXT.line), impact: capped(impact, PLAN_ROWS.impact) }];
+    })
+    .sort(byNewest)
+    .map(({ n: _n, ...revision }) => revision);
+
   return {
     id,
     title: line(plan.title, TEXT.title) ?? "",
     state: plan.state,
     outcome: outcomeOf(plan.outcome),
+    rev: whole(plan.rev),
+    // As the board reads a stage gate it does not know: advice (plans.ts, normalizeBody).
+    stage_gate: plan.stage_gate === "enforce" ? "enforce" : "advise",
     goal: somePara(plan.goal, TEXT.long),
     owner: some(plan.owner, TEXT.person),
     current_phase: some(plan.current_phase, TEXT.title),
+    summary: plan.state === "closed" ? somePara(plan.summary, PLAN_TEXT.summary) : undefined,
     counts: planCounts(plan.counts),
+    not_yet: capped(lines(plan.not_yet, PLAN_TEXT.line), PLAN_ROWS.not_yet),
     phases: capped(phases, ROWS.phases),
     unplanned: capped(unplanned, ROWS.unplanned),
+    holds: capped(holds, PLAN_ROWS.holds),
+    proposals: capped(proposals.sort(byNewest), PLAN_ROWS.proposals),
+    decided: capped(decided.sort(byNewest), PLAN_ROWS.decided),
+    revisions: capped(revisions, PLAN_ROWS.revisions),
   };
 }
 
