@@ -41,7 +41,7 @@ extension PageFixtures {
     public static func historyStateNames(_ kind: Kind) -> [String] {
         switch kind {
         case .audit: ["filtered", "no-match"]
-        case .file: ["refused"]
+        case .file: ["path-not-sent"]
         case .taskHistory: ["reading"]
         default: []
         }
@@ -68,7 +68,7 @@ extension PageFixtures {
             return opened(.audit(lists, AuditQuery(search: "nothing like this", kind: .accessDenied))) { page in
                 page.audit = PageView.AuditPage(totals: audit().totals, count: 0, rows: .init(rows: []))
             }
-        case (.file, "refused"):
+        case (.file, "path-not-sent"):
             // What the window shows of a page the core would not open: not found, in no
             // words of the board's.
             var state = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: lists)

@@ -69,7 +69,11 @@ import Testing
     @Test func eachPageOfCC33IsDrawnInTheEightStatesAndItsOwnAfterThem() {
         #expect(PageFixtures.names(.audit) == PageFixtures.stateNames + ["filtered", "no-match"])
         #expect(PageFixtures.names(.files) == PageFixtures.stateNames)
-        #expect(PageFixtures.names(.file) == PageFixtures.stateNames + ["refused"])
+        #expect(PageFixtures.names(.file) == PageFixtures.stateNames + ["path-not-sent"])
+        // No page's own state takes the name of one of the eight.
+        for kind in PageFixtures.Kind.allCases {
+            #expect(Set(PageFixtures.names(kind)).count == PageFixtures.names(kind).count, "\(kind)")
+        }
         #expect(PageFixtures.names(.taskHistory) == PageFixtures.stateNames + ["reading"])
         #expect(PageFixtures.names(.plan) == PageFixtures.stateNames + PageFixtures.planStateNames)
         #expect(PageFixtures.taskPartsStateNames == ["earlier", "reading", "full"])
@@ -312,7 +316,7 @@ import Testing
     }
 
     @Test func aPathOrASearchTheCoreWouldNotSendSaysSoNotThatTheBoardIsGone() throws {
-        let refused = try page(PageFixtures.state(.file, "refused"))
+        let refused = try page(PageFixtures.state(.file, "path-not-sent"))
         #expect(refused.empty?.title == "CC cannot ask about this path" && refused.empty?.isNotFound == true)
         #expect(refused.sections.isEmpty)
         var state = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: lists)

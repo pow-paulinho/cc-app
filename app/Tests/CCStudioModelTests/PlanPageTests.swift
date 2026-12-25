@@ -48,8 +48,10 @@ import Testing
     @Test func aPlansPageIsDrawnInEveryStateAndADraftAndAClosedPlanToo() {
         #expect(PageFixtures.names(.plan) == PageFixtures.stateNames + ["draft", "closed"])
         #expect(PageFixtures.named(.plan).map(\.name) == PageFixtures.names(.plan))
+        // The pages of CC-33 have their own states after the eight, which HistoryPagesTests
+        // checks.
         for kind in PageFixtures.Kind.allCases where kind != .plan {
-            #expect(PageFixtures.names(kind) == PageFixtures.stateNames, "\(kind)")
+            #expect(PageFixtures.names(kind) == PageFixtures.stateNames + PageFixtures.historyStateNames(kind), "\(kind)")
         }
     }
 
