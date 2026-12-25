@@ -203,7 +203,7 @@ extension PagePresenter {
         var blocks: [PageBlock] = [
             .text(
                 changesText(board, admin: admin, what: "the board's copy of the zone map")
-                    + " A change here is the board's copy, not the repository's .zones/zones.yml."
+                    + " A change here is to the board's copy: the next cycle sync puts the repository's .zones/zones.yml back over it."
             )
         ]
         if let last = lastChange(admin, board: board, on: .zones) { blocks.append(.rows([last])) }

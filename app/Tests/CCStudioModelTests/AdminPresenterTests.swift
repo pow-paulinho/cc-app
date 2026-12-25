@@ -172,7 +172,7 @@ import Testing
     @Test func theZoneMapChangesOneZoneOfTheBoardsCopy() throws {
         let page = try page(named: "zones-signed-in")
         let change = try section(page, "change-a-zone")
-        #expect(texts(change).first?.hasSuffix("A change here is the board's copy, not the repository's .zones/zones.yml.") == true)
+        #expect(texts(change).first?.hasSuffix("A change here is to the board's copy: the next cycle sync puts the repository's .zones/zones.yml back over it.") == true)
         let form = try #require(forms(page).first)
         #expect(form.fields.map(\.id) == ["zone", "risk", "policy", "owner", "add", "remove"])
         #expect(form.proposal([:]) == .incomplete)
