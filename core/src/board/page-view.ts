@@ -23,9 +23,14 @@ import {
   PR_STATES,
   PRIORITIES,
   PROPOSAL_KINDS,
+  RELATED_VIA,
   REQUEST_STATES,
   RISKS,
   STAGE_GATES,
+  TASK_MODES,
+  TASK_PAGE_ROWS,
+  TASK_PAGE_TEXT,
+  VERDICTS,
 } from "../protocol/messages.ts";
 import { redact } from "../runtime/index.ts";
 import {
@@ -35,7 +40,10 @@ import {
   line,
   naturalCompare,
   paragraph,
+  reviewOf,
   type Rows,
+  type Signal,
+  signalsOf,
   type TaskFacts,
   timeOf,
   type ZoneFacts,
@@ -43,7 +51,7 @@ import {
 
 type Mode = (typeof ACCESS_MODES)[number];
 
-export type TaskPage = {
+export type TaskPage = TaskSpec & TaskReview & {
   id: string;
   title: string;
   state: string;
@@ -59,7 +67,7 @@ export type TaskPage = {
   plan_item?: string;
   created_at?: string;
   updated_at?: string;
-  criteria: Rows<{ text: string; checked_by?: string; checked_at?: string; evidence?: string }>;
+  criteria: Rows<{ text: string; checked_by?: string; checked_at?: string; evidence?: string; proof?: CriterionProof }>;
   zones: Rows<{ id: string; mode: Mode }>;
   grant: GrantView;
   files: Rows<{ path: string; status: string }>;
@@ -70,7 +78,7 @@ export type TaskPage = {
     parts: { part: (typeof NOTE_PARTS)[number]; items: Rows<string> }[];
     text?: string;
   };
-  prs: Rows<{ number: number; title: string; state: (typeof PR_STATES)[number] }>;
+  prs: Rows<{ number: number; title: string; state: (typeof PR_STATES)[number]; verified?: boolean }>;
   history: { rows: HistoryLine[]; more: boolean; full?: true; reading?: true };
   /** A task Done: the records its close wrote, newest first, once page.more read them (CC-33). */
   audits?: Rows<AuditRecord>;
@@ -277,7 +285,7 @@ function historyLine(event: Record<string, unknown>): HistoryLine {
  * two answers, to show again with a read of its parts alone (taskPageWith). Each criterion
  * keeps its place among the task's, which the dossier's checks and hand-in name.
  */
-export type TaskBase = Omit<TaskPage, "criteria" | "grant" | "note" | "prs" | "history"> & {
+export type TaskBase = Omit<TaskPage, "criteria" | "grant" | "note" | "prs" | "history" | keyof TaskReview> & {
   criteria: Rows<{ index: number; text: string }>;
 };
 
@@ -323,6 +331,7 @@ export function taskBaseFrom(id: string, answers: { task: unknown; files: unknow
     criteria: capped(criteria, ROWS.criteria),
     zones: capped(zones, ROWS.task_zones),
     files: capped(files, ROWS.files),
+    ...taskSpecFrom(body),
   };
 }
 
@@ -354,6 +363,7 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
   }
   const handIn = isObject(dossier.hand_in) ? dossier.hand_in : null;
   const evidence = isObject(handIn?.criteria) ? handIn.criteria : {};
+  const proof = isObject(dossier.proof) ? dossier.proof : null;
   const criteria = {
     rows: base.criteria.rows.map(({ index, text }) => {
       const check = checks.get(index);
@@ -362,6 +372,7 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
         checked_by: check ? some(check.checked_by, TEXT.person) : undefined,
         checked_at: check ? iso(check.checked_at) : undefined,
         evidence: some(evidence[String(index)], TEXT.line),
+        proof: criterionProof(proof, index),
       };
     }),
     left_out: base.criteria.left_out,
@@ -371,7 +382,13 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
     .filter((pr): pr is Record<string, unknown> => isObject(pr) && typeof pr.number === "number" && Number.isSafeInteger(pr.number))
     .map((pr) => {
       const state = typeof pr.state === "string" ? pr.state.toLowerCase() : "";
-      return { number: pr.number as number, title: line(pr.title, TEXT.title) ?? "", state: oneOf(PR_STATES, state) ? state : "open" };
+      return {
+        number: pr.number as number,
+        title: line(pr.title, TEXT.title) ?? "",
+        state: oneOf(PR_STATES, state) ? state : "open",
+        // Only GitHub's word: a client's row is never verified (CC-35).
+        verified: pr.verified === true,
+      };
     })
     .sort((a, b) => b.number - a.number);
 
@@ -408,7 +425,216 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
     note: noteFrom(dossier, state),
     prs: capped(prs, ROWS.prs),
     history: { rows: history, more },
+    ...specOf(base),
+    ...taskReviewFrom(base, dossier, state === "In Progress" ? grant : undefined),
   };
+}
+
+// --- A task's page, complete (CC-35) -----------------------------------------------------
+
+type Verdict = (typeof VERDICTS)[number];
+type CriterionProof = { verdict: Verdict; note?: string; captures: number };
+
+/**
+ * What a task's page adds from GET tasks/<id>: the task's kind and its time box, the files
+ * it expected to touch, auto-triage's suggestion while it is in Triage, and the plan it
+ * serves with its hold (the answer's plan_context; pow/commitcycle agents-block.ts).
+ */
+export type TaskSpec = {
+  mode: (typeof TASK_MODES)[number];
+  time_box?: string;
+  expected_files: Rows<string>;
+  triage_draft: boolean;
+  suggestion?: { goal?: string; non_goals?: string; criteria: Rows<string> };
+  plan?: {
+    id: string;
+    title?: string;
+    state?: string;
+    rev?: number;
+    phase?: string;
+    item?: { ref: string; text: string };
+    changed: boolean;
+    hold?: string;
+  };
+};
+
+export type RelatedRow = { task_id: string; title: string; state: string; why?: string; shared: string[]; via: (typeof RELATED_VIA)[number][] };
+
+/** The tasks GET related found for a task's page, asked once when it opens (pages.ts). */
+export type Related = { state: "unread" } | { state: "read"; rows: Rows<RelatedRow> } | { state: "failed"; message: string };
+
+/**
+ * What a task's page adds from its dossier, its grant and GET related: the verifier's
+ * proof, why the closing gate refused a merge, the review signals, the grant's branch,
+ * holder and issuer, and the related tasks.
+ */
+export type TaskReview = {
+  proof?: { verdict: Verdict; verifier?: string; by?: string; at?: string; summary?: string; captures: number };
+  attention?: string;
+  signals: Signal[];
+  grant_details?: { branch?: string; holder?: { path: string; branch?: string }; issued_by?: string; issued_at?: string };
+  related: Related;
+};
+
+/** The spec's part of a task's answer, cut down as the page is. */
+function taskSpecFrom(body: Record<string, unknown>): TaskSpec {
+  const task = isObject(body.task) ? body.task : {};
+  const expected = listOf(task.expected_files)
+    .map((path) => some(path, TEXT.glob))
+    .filter((path): path is string => path !== undefined);
+  const draft = typeof task.triage_draft === "string" && task.triage_draft.trim() !== "" ? task.triage_draft : undefined;
+  return {
+    mode: oneOf(TASK_MODES, task.mode) ? task.mode : "standard",
+    time_box: iso(task.time_box) ?? some(task.time_box, TASK_PAGE_TEXT.time_box),
+    expected_files: capped(expected, TASK_PAGE_ROWS.expected_files),
+    triage_draft: draft !== undefined,
+    // The console offers the draft only while the task is in Triage (TaskDetail.vue).
+    suggestion: draft !== undefined && task.state === "Triage" ? suggestionFrom(draft) : undefined,
+    plan: planContextFrom(task, body.plan_context),
+  };
+}
+
+/** A base's spec, as the page shows it again with every read of its parts. */
+function specOf(base: TaskBase): TaskSpec {
+  const { mode, time_box, expected_files, triage_draft, suggestion, plan } = base;
+  return { mode, time_box, expected_files, triage_draft, suggestion, plan };
+}
+
+/** Auto-triage's draft (pow/commitcycle triage.ts, TriageDraft), stored as JSON text: its goal, non-goals and criteria. */
+function suggestionFrom(draft: string): TaskSpec["suggestion"] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(draft);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(parsed)) return undefined;
+  const criteria = listOf(parsed.acceptance_criteria)
+    .map((text) => some(text, TASK_PAGE_TEXT.suggestion))
+    .filter((text): text is string => text !== undefined);
+  const goal = somePara(parsed.goal, TASK_PAGE_TEXT.suggestion);
+  const nonGoals = somePara(parsed.non_goals, TASK_PAGE_TEXT.suggestion);
+  if (!goal && !nonGoals && criteria.length === 0) return undefined;
+  return { goal, non_goals: nonGoals, criteria: capped(criteria, TASK_PAGE_ROWS.suggestion_criteria) };
+}
+
+/**
+ * The plan a task serves: GET tasks/<id>'s plan_context, which the board sends for a task
+ * in a plan, else what the task itself says of its plan and its hold.
+ */
+function planContextFrom(task: Record<string, unknown>, context: unknown): TaskSpec["plan"] {
+  const id = some(task.plan_id, VIEW_TEXT.id);
+  if (!id) return undefined;
+  const ctx = isObject(context) ? context : {};
+  const plan = isObject(ctx.plan) ? ctx.plan : {};
+  const phase = isObject(ctx.phase) ? ctx.phase : null;
+  const item = isObject(ctx.item) ? ctx.item : null;
+  const ref = item ? some(item.ref, VIEW_TEXT.id) : undefined;
+  const rev = typeof plan.rev === "number" && Number.isSafeInteger(plan.rev) && plan.rev >= 0 ? plan.rev : undefined;
+  return {
+    id,
+    title: some(plan.title, TASK_PAGE_TEXT.plan),
+    state: some(plan.state, TEXT.name),
+    rev,
+    phase: phase ? some(phase.heading, TASK_PAGE_TEXT.plan) ?? some(phase.title, TASK_PAGE_TEXT.plan) : undefined,
+    item: item && ref ? { ref, text: some(item.text, TASK_PAGE_TEXT.item) ?? "" } : undefined,
+    changed: ctx.bound_text_changed === true,
+    hold: some(ctx.hold, TASK_PAGE_TEXT.item) ?? some(task.plan_hold, TASK_PAGE_TEXT.item),
+  };
+}
+
+/** The verifier's verdict on one criterion, by its place among the task's (the proof's `n` counts from 1). */
+function criterionProof(proof: Record<string, unknown> | null, index: number): CriterionProof | undefined {
+  const verdict = listOf(proof?.criteria).find((entry) => isObject(entry) && entry.n === index + 1);
+  if (!isObject(verdict) || !oneOf(VERDICTS, verdict.verdict)) return undefined;
+  return { verdict: verdict.verdict, note: some(verdict.note, TASK_PAGE_TEXT.proof_note), captures: listOf(verdict.evidence).length };
+}
+
+/** The dossier's proof, meta and the grant's details, with the related tasks not asked yet. */
+function taskReviewFrom(base: TaskBase, dossier: Record<string, unknown>, grant: GrantFacts | null | undefined): TaskReview {
+  const proof = isObject(dossier.proof) && oneOf(VERDICTS, dossier.proof.verdict) ? dossier.proof : null;
+  const meta = isObject(dossier.meta) ? dossier.meta : null;
+  return {
+    proof: proof
+      ? {
+          verdict: proof.verdict as Verdict,
+          verifier: some(proof.verifier, TEXT.person),
+          by: some(proof.by, TEXT.person),
+          at: iso(proof.at),
+          summary: some(proof.summary, TASK_PAGE_TEXT.summary),
+          captures: listOf(proof.evidence).length,
+        }
+      : undefined,
+    attention: meta ? some(meta.attention, TASK_PAGE_TEXT.summary) : undefined,
+    // The console's signals are a task In Review's (use-board.ts, flagsFor).
+    signals: base.state === "In Review" ? signalsOf(reviewOf(listOf(dossier.prs), meta ? [meta] : [])) : [],
+    grant_details: grantDetails(grant),
+    related: { state: "unread" },
+  };
+}
+
+/** What a task's page shows of its grant besides its time and its zones; undefined when the board said none of it. */
+export function grantDetails(grant: GrantFacts | null | undefined): TaskReview["grant_details"] {
+  const details = grant?.details;
+  if (!details) return undefined;
+  const shown = {
+    branch: details.branch || undefined,
+    holder: details.holder ? { path: details.holder.path, branch: details.holder.branch || undefined } : undefined,
+    issued_by: details.issuedBy || undefined,
+    issued_at: details.issued === undefined ? undefined : new Date(details.issued).toISOString(),
+  };
+  return Object.values(shown).some((value) => value !== undefined) ? shown : undefined;
+}
+
+/**
+ * GET related's path for a task's page: the task's title and the files it expected to touch,
+ * the task itself left out, five at most. Undefined when the task has neither, which the
+ * board would refuse.
+ */
+export function relatedPath(base: TaskBase): string | undefined {
+  const paths = base.expected_files.rows.slice(0, 10);
+  if (!base.title && paths.length === 0) return undefined;
+  const query = [`task=${encodeQuery(base.id)}`, `limit=${TASK_PAGE_ROWS.related}`];
+  if (base.title) query.unshift(`q=${encodeQuery(base.title)}`);
+  if (paths.length > 0) query.push(`paths=${encodeQuery(paths.join(","))}`);
+  return `related?${query.join("&")}`;
+}
+
+/** Every character but a letter, a digit, '.', '_' and '-' as its UTF-8 bytes, each %XX: what a board path's query may hold (client.ts). */
+function encodeQuery(text: string): string {
+  let out = "";
+  for (const byte of new TextEncoder().encode(text)) {
+    const char = String.fromCharCode(byte);
+    out += /[A-Za-z0-9._-]/.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return out;
+}
+
+/**
+ * GET related's answer (pow/commitcycle apps/api/src/routes/board-reads.ts, search.ts):
+ * `{related: [...], meaning}`, best first. The task itself is left out, as the board was
+ * asked to. Null when the answer is not that.
+ */
+export function relatedFrom(body: unknown, id: string): Related | null {
+  if (!isObject(body) || !Array.isArray(body.related)) return null;
+  const rows: RelatedRow[] = [];
+  for (const entry of body.related) {
+    if (!isObject(entry)) continue;
+    const taskId = some(entry.task_id, VIEW_TEXT.id);
+    if (!taskId || taskId === id || rows.some((row) => row.task_id === taskId)) continue;
+    rows.push({
+      task_id: taskId,
+      title: line(entry.title, TASK_PAGE_TEXT.related) ?? "",
+      state: line(entry.state, TASK_PAGE_TEXT.state) ?? "",
+      why: some(entry.why, TASK_PAGE_TEXT.related),
+      shared: listOf(entry.shared)
+        .map((path) => some(path, TASK_PAGE_TEXT.related))
+        .filter((path): path is string => path !== undefined)
+        .slice(0, TASK_PAGE_ROWS.related_shared),
+      via: RELATED_VIA.filter((via) => listOf(entry.via).includes(via)),
+    });
+  }
+  return { state: "read", rows: capped(rows, TASK_PAGE_ROWS.related) };
 }
 
 // --- The board's lists -------------------------------------------------------------------

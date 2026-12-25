@@ -21,9 +21,11 @@ import Testing
         #expect(PageFixtures.stateNames == [
             "loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired",
         ])
+        // CC-35: the task page's own states, after those every page has.
+        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage"])
         for kind in PageFixtures.Kind.allCases {
             let entry = try #require(CCCatalog.entries.first { $0.screen.id == "studio-\(kind.rawValue)" })
-            // A plan's page is drawn as a draft and closed besides (CC-30).
+            // A plan's page is drawn as a draft and closed besides (CC-30), a task's with its own (CC-35).
             #expect(entry.states.map(\.name) == PageFixtures.names(kind), "\(kind)")
             #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.isResizable, "\(kind)")
             #expect(entry.showsFocus, "\(kind)")

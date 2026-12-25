@@ -274,7 +274,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its seven actions, a board's room asked for,
+/// What one press in the Studio did: one of its eight actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -292,6 +292,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.showNotifications): "open the Notifications window"
         case .action(.decide(let write)): "confirm \(write.decision.rawValue) \(write.request.id) on \(write.board)"
         case .action(.showMore(let place, let part)): "read more of \(place): \(part.rawValue)"
+        case .action(.copy(let text)): "copy \(text)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -299,7 +300,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The seven actions, each recording its call and doing nothing else.
+/// The eight actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -312,7 +313,8 @@ final class RecordedActions {
             setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) },
             showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) },
             decide: { [weak self] in self?.presses.append(.action(.decide($0))) },
-            showMore: { [weak self] place, part in self?.presses.append(.action(.showMore(place, part))) })
+            showMore: { [weak self] place, part in self?.presses.append(.action(.showMore(place, part))) },
+            copy: { [weak self] in self?.presses.append(.action(.copy($0))) })
     }
 }
 

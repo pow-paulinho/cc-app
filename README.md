@@ -574,8 +574,8 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   of each page's parts in cards.
 - Only three things open the console, each for something that writes, until the board
   has a way for this app to do it (`ConsoleLink`, a closed list the link test pins):
-  **Decide in the console** on a task In Review or In Progress (close, send back or
-  renew), at `<base>/board?board=<t>/<r>#<id>`; **New task in the console**, at
+  **Decide in the console** on a task In Review (close or send back; the console offers no
+  renew, CC-35), at `<base>/board?board=<t>/<r>#<id>`; **New task in the console**, at
   `<base>/board?board=<t>/<r>#new`; and the pairing view's **Open Connect a machine**, at
   `<base>/settings?board=<t>/<r>#connect`, which its flow hands the app as a console link
   too. No access request is decided in the console: where the app cannot decide one (its

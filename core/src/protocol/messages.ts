@@ -160,6 +160,53 @@ export const PAGE_TEXT = {
 /** The most bytes one page may encode to: half of the app's 1 MiB line. */
 export const PAGE_MAX_BYTES = 512 * 1024;
 
+// --- A task's page, complete (CC-35) ---------------------------------------------------
+
+/**
+ * The review signals the console's board takes from GET task-facts, in its order
+ * (pow/commitcycle apps/dashboard/src/lib/use-board.ts, flagsFor): every pull request merged
+ * as GitHub said it, a merge the closing gate refused, and no pull request 14 days into review.
+ */
+export const SIGNALS = ["merged", "attention", "no_pr"] as const;
+/** A task's kind: ordinary work, or a spike with its time box (pow/commitcycle store.ts, Task). */
+export const TASK_MODES = ["standard", "spike"] as const;
+/** A proof's verdict, as a whole and per criterion (pow/commitcycle store.ts, TaskProof). */
+export const VERDICTS = ["pass", "fail", "unclear"] as const;
+/** How the board's search found a related task (pow/commitcycle apps/api/src/search.ts). */
+export const RELATED_VIA = ["meaning", "files", "words"] as const;
+
+/** The most rows each of the lists a task's page adds holds (CC-35). */
+export const TASK_PAGE_ROWS = {
+  /** The files the task expected to touch, named at intake. */
+  expected_files: 12,
+  /** The criteria auto-triage suggested. */
+  suggestion_criteria: 6,
+  /** The tasks GET related found, best first. */
+  related: 5,
+  /** The paths one related task shares with this one. */
+  related_shared: 2,
+} as const;
+
+/** The most UTF-16 code units each text a task's page adds holds, its ellipsis included (CC-35). */
+export const TASK_PAGE_TEXT = {
+  /** A time box the board wrote as text rather than a time. */
+  time_box: 40,
+  /** Each answer auto-triage suggested: the goal, the non-goals, a criterion. */
+  suggestion: 200,
+  /** The plan's title and its phase's heading, as a view's titles. */
+  plan: 120,
+  /** The plan item's text, and a hold. */
+  item: 300,
+  /** A proof's summary, and why the closing gate refused a merge. */
+  summary: 300,
+  /** A verifier's note on one criterion. */
+  proof_note: 80,
+  /** A related task's title, why it was opened, and a path it shares. */
+  related: 120,
+  /** A related task's state. */
+  state: 40,
+} as const;
+
 // --- The audit trail and the files' history (CC-33) ---------------------------------------
 
 /**
@@ -430,7 +477,16 @@ const boardView = object(
       VIEW_ROWS_MOST,
     ),
     in_review: rowsWithIds(
-      object({ id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), updated_at: isoTime }, ["updated_at"]),
+      object(
+        {
+          id: viewText(VIEW_TEXT.id),
+          title: viewText(VIEW_TEXT.title),
+          updated_at: isoTime,
+          // The review signals of GET task-facts (CC-35), when it has any.
+          signals: array(str({ values: SIGNALS }), SIGNALS.length),
+        },
+        ["updated_at", "signals"],
+      ),
       VIEW_ROWS_MOST,
     ),
     todo: rows(
@@ -556,6 +612,80 @@ const grantView = anyOf(
 const planCounts = counts(PLAN_COUNTS);
 
 /** A task's page: PROTOCOL.md, "A page". */
+// --- A task's page, complete (CC-35) ---------------------------------------------------
+
+const verdict = str({ values: VERDICTS });
+/** The verifier's verdict on one criterion, its note, and how many captures it gave. */
+const criterionProof = object({ verdict, note: pageText(TASK_PAGE_TEXT.proof_note), captures: count }, ["note"]);
+/** A task the board's search found related, best first. */
+const relatedRow = object(
+  {
+    task_id: viewText(VIEW_TEXT.id),
+    title: pageText(TASK_PAGE_TEXT.related),
+    state: pageText(TASK_PAGE_TEXT.state),
+    why: pageText(TASK_PAGE_TEXT.related),
+    shared: array(pageText(TASK_PAGE_TEXT.related), TASK_PAGE_ROWS.related_shared),
+    via: array(str({ values: RELATED_VIA }), RELATED_VIA.length),
+  },
+  ["why"],
+);
+/** What a task's page adds to the console's drawer of CC-21: each part the board returns (CC-35). */
+const taskPageComplete = {
+  mode: str({ values: TASK_MODES }),
+  time_box: pageText(TASK_PAGE_TEXT.time_box),
+  expected_files: rows(pageText(PAGE_TEXT.glob), TASK_PAGE_ROWS.expected_files),
+  triage_draft: bool(),
+  suggestion: object(
+    {
+      goal: pageText(TASK_PAGE_TEXT.suggestion),
+      non_goals: pageText(TASK_PAGE_TEXT.suggestion),
+      criteria: rows(pageText(TASK_PAGE_TEXT.suggestion), TASK_PAGE_ROWS.suggestion_criteria),
+    },
+    ["goal", "non_goals"],
+  ),
+  plan: object(
+    {
+      id: viewText(VIEW_TEXT.id),
+      title: pageText(TASK_PAGE_TEXT.plan),
+      state: pageText(PAGE_TEXT.name),
+      rev: count,
+      phase: pageText(TASK_PAGE_TEXT.plan),
+      item: object({ ref: viewText(VIEW_TEXT.id), text: pageText(TASK_PAGE_TEXT.item) }),
+      changed: bool(),
+      hold: pageText(TASK_PAGE_TEXT.item),
+    },
+    ["title", "state", "rev", "phase", "item", "hold"],
+  ),
+  proof: object(
+    {
+      verdict,
+      verifier: pageText(PAGE_TEXT.person),
+      by: pageText(PAGE_TEXT.person),
+      at: isoTime,
+      summary: pageText(TASK_PAGE_TEXT.summary),
+      captures: count,
+    },
+    ["verifier", "by", "at", "summary"],
+  ),
+  attention: pageText(TASK_PAGE_TEXT.summary),
+  signals: array(str({ values: SIGNALS }), SIGNALS.length),
+  grant_details: object(
+    {
+      branch: pageText(PAGE_TEXT.path),
+      holder: object({ path: pageText(PAGE_TEXT.path), branch: pageText(PAGE_TEXT.path) }, ["branch"]),
+      issued_by: pageText(PAGE_TEXT.person),
+      issued_at: isoTime,
+    },
+    ["branch", "holder", "issued_by", "issued_at"],
+  ),
+  related: anyOf(
+    object({ state: literal("unread") }),
+    object({ state: literal("read"), rows: rows(relatedRow, TASK_PAGE_ROWS.related) }),
+    object({ state: literal("failed"), message }),
+  ),
+};
+const TASK_PAGE_OPTIONAL = ["time_box", "suggestion", "plan", "proof", "attention", "grant_details"];
+
 const taskPage = object(
   {
     id: plainId,
@@ -575,8 +705,14 @@ const taskPage = object(
     updated_at: isoTime,
     criteria: rows(
       object(
-        { text: pageText(PAGE_TEXT.line), checked_by: pageText(PAGE_TEXT.person), checked_at: isoTime, evidence: pageText(PAGE_TEXT.line) },
-        ["checked_by", "checked_at", "evidence"],
+        {
+          text: pageText(PAGE_TEXT.line),
+          checked_by: pageText(PAGE_TEXT.person),
+          checked_at: isoTime,
+          evidence: pageText(PAGE_TEXT.line),
+          proof: criterionProof,
+        },
+        ["checked_by", "checked_at", "evidence", "proof"],
       ),
       PAGE_ROWS.criteria,
     ),
@@ -597,7 +733,10 @@ const taskPage = object(
       ["at", "author", "text"],
     ),
     prs: rows(
-      object({ number: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), title: pageText(PAGE_TEXT.title), state: str({ values: PR_STATES }) }),
+      object(
+        { number: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), title: pageText(PAGE_TEXT.title), state: str({ values: PR_STATES }), verified: bool() },
+        ["verified"],
+      ),
       PAGE_ROWS.prs,
     ),
     history: object(
@@ -621,6 +760,7 @@ const taskPage = object(
     ),
     audits_reading: literal(true),
     cut: literal(true),
+    ...taskPageComplete,
   },
   [
     "goal",
@@ -637,6 +777,7 @@ const taskPage = object(
     "audits",
     "audits_reading",
     "cut",
+    ...TASK_PAGE_OPTIONAL,
   ],
 );
 

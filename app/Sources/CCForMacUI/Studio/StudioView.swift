@@ -995,6 +995,10 @@ struct StudioTaskButton: View {
                                 .padding(.horizontal, CCSpace.space2)
                                 .background(CCColor.primarySoft, in: Capsule())
                         }
+                        // CC-35: a task In Review's review signals, as the console flags its card.
+                        ForEach(row.flags) { flag in
+                            StudioChip(chip: flag)
+                        }
                     }
                     Text(row.title)
                         .ccTextStyle(.body, color: CCColor.textPrimary)

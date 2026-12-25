@@ -33,9 +33,28 @@ public struct PageScreen: Equatable, Sendable {
     public let console: LinkRow?
     /// The page's parts, in reading order.
     public let sections: [PageSection]
+    /// A task's Copy prompt for Claude Code and Copy branch, as the console's menu has them
+    /// (CC-35): they put text on the pasteboard, and nothing else.
+    public var copies: [PageCopy] = []
     /// The Board page's filter bar and stat chips, over its columns (CC-31): nil on every
     /// other page.
     public var board: BoardPageScreen? = nil
+}
+
+/// A button of a task's page that puts text on the pasteboard, in the console's words (CC-35).
+public struct PageCopy: Equatable, Sendable, Identifiable {
+    /// `prompt` or `branch`.
+    public let id: String
+    /// 'Copy prompt for Claude Code', 'Copy branch'.
+    public let label: String
+    /// What the button says once pressed, as the console's does: 'Copied'.
+    public let copied: String
+    /// What goes on the pasteboard.
+    public let text: String
+    public let voiceOver: String
+
+    /// What pressing it does.
+    public var action: StudioAction { .copy(text) }
 }
 
 /// Back: to the page under this one, or to the room.

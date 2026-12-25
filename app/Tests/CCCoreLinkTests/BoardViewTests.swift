@@ -430,6 +430,15 @@ extension BoardView.Snapshot {
             zoneName: "Release and signing", mode: .write))
         #expect(view.events?.rows[2].taskTitle == nil)
         #expect(view.events?.leftOut == 1)
+        // CC-35: the signals of the board's task facts on a task In Review.
+        #expect(view.inReview?.rows.first?.signals == [.merged])
+    }
+
+    @Test func aSignalThisAppDoesNotKnowFailsTheAnswer() {
+        let line = Data(
+            #"{"id":3,"result":{"board":"pow/cc-app","revision":"0123456789abcdef","view":{"board":"pow/cc-app","status":"ok","in_review":{"rows":[{"id":"CC-1","title":"One","signals":["stale"]}],"left_out":0}}}}"#
+                .utf8)
+        #expect(throws: (any Error).self) { try CoreMessages.result(of: BoardView.self, from: line) }
     }
 
     @Test func aGrantInAStateThisAppDoesNotKnowFailsTheAnswer() {

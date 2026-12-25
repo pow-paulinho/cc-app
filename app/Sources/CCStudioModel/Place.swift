@@ -109,11 +109,11 @@ public enum Place: Hashable, Sendable {
 /// is decided in the app, never in the console: as the paired Mac on a board with one member
 /// (CC-29), or as the signed-in zone's owner on any board (CC-37).
 public enum ConsoleLink: Hashable, Sendable {
-    /// What a decision is about: a task in review or under way. An access request is decided
+    /// What a decision is about: a task in review. An access request is decided
     /// in the app, as the paired Mac or the signed-in zone's owner (CC-29, CC-37): no link to
     /// the console decides one.
     public enum Decision: Hashable, Sendable {
-        /// Close, send back or renew a task.
+        /// Close or send back a task in review: no task offers to renew in the console (CC-35).
         case task(String)
     }
 
@@ -124,7 +124,7 @@ public enum ConsoleLink: Hashable, Sendable {
         case newTask
     }
 
-    /// Deciding on the board: close, send back or renew a task.
+    /// Deciding on the board: close or send back a task in review.
     case decide(BoardName, Decision)
     /// Pairing's Connect a machine, for a board, or for the one the console last showed.
     case connectMachine(BoardName?)

@@ -219,6 +219,17 @@ pages, 41234 bytes, 12 ms`).
 - **Zones and plans**: `GET zones` and `GET plans` ride with a full read every 5
   minutes, and with a full read that `board.refresh` asked for, before it or while it
   read the lists, once they are older than 60 seconds.
+- **Task facts** (CC-35): `GET task-facts`, every pull request and every record of the
+  board, for the review signals of the tasks In Review (below, "A board's view"), rides
+  the same slower schedule, with a full read that reads neither zones nor plans: every 5
+  minutes, or once older than 60 seconds on `board.refresh`. So no full read sends more
+  than four requests, and the first, which reads zones and plans, leaves the task facts to
+  the next. It is read while following too, as the menu shows the signals. Its answer is
+  kept as four facts a task, and nothing else of it: how many pull requests, whether
+  GitHub said each merged, whether the closing gate refused a merge, and whether the task
+  has been in review with no pull request. A read of it that fails fails nothing else: the
+  board's status stays what the full read found, the signals of the last good answer stay,
+  and it is asked again when next due.
 - **Grants**: `GET tasks/<id>/grant` for each task In Progress, the ones the view lists
   first: after the first read, then again when the task's `updated_at` changes, when
   its grant expires, or 10 minutes after the last read of it, whichever comes first.
@@ -227,8 +238,8 @@ pages, 41234 bytes, 12 ms`).
   again or moved within that minute included, and only while the board's last full
   read worked. A task whose id is not a plain path segment, or is shaped like a key, has
   its grant shown as `unread`: it is never read.
-- **Under 20 requests a minute.** Those reads need at most 18 requests to one board in
-  any minute: three full reads, zones, plans and ten grants. The reader sends a board
+- **Under 20 requests a minute.** Those reads need at most 19 requests to one board in
+  any minute: three full reads, zones, plans, the task facts and ten grants. The reader sends a board
   nothing more once the board has had 19 from this Mac in the last minute, retries,
   `board.check`, the app's pages and an earlier key's requests included: the read waits,
   and a retry that would pass 19 is not sent. A page's reads stop at 19 too, and leave
@@ -240,10 +251,10 @@ pages, 41234 bytes, 12 ms`).
   a clock that only moves forward. The times a view shows follow the Mac's clock.
 - **No other reads.** The reader never reads `export`, `files`, `audit`, `related`, a
   task's events or its dossier. The board's events feed is read only while following,
-  below. A page the app opens reads a task's dossier, files and newest events, a plan,
-  and every access request (see "Pages"), and the audit trail, the recently changed
-  files, a file's history, a task's older events and its audit records (see "The audit
-  trail and the files' history"); nothing else does.
+  below. A page the app opens reads a task's dossier, files and newest events, its
+  related tasks once, a plan, and every access request (see "Pages"), and the audit
+  trail, the recently changed files, a file's history, a task's older events and its
+  audit records (see "The audit trail and the files' history"); nothing else does.
 - **When a read fails**, the full read stops there, the board's status is what the
   client found, as for `board.check`, and the view keeps the lists of the last good
   read. A board `not_paired` is not read again until `boards.set` brings another key:
@@ -350,7 +361,7 @@ board's feed is.
   is: the safety net reads every task in time.
 - **The budget.** A refresh reads at most 5 pages, 4 of the head and 1 of the trail.
   Three refreshes can share a minute when the first one's reads are retried, and with a
-  full read that is 17: the reader waits for the limit of 19 above, which every read here
+  full read and its task facts that is 18: the reader waits for the limit of 19 above, which every read here
   counts against, only when what the board's events name, or retries, take the room.
   While nothing that counts changes, a board costs 4 requests a minute and a full read
   every 15 minutes; a feed that takes a thousand mirrored rows a minute costs 2 pages of
@@ -414,7 +425,7 @@ past those, a list says only how many it left out.
 | --- | --- | --- | --- |
 | Counts, `counts` | | The number of tasks in each state: `triage`, `todo`, `in_progress`, `in_review`, `done`, `canceled`. | |
 | In Progress, `in_progress` | 30 | `id`, `title`, `plan_id?`, `plan_item?`, `grant` | Most recently updated first. |
-| In Review, `in_review` | 30 | `id`, `title`, `updated_at?` | Most recently updated first. |
+| In Review, `in_review` | 30 | `id`, `title`, `updated_at?`, `signals?` | Most recently updated first. |
 | Todo, `todo` | 30 | `id`, `title`, `priority`, `created_at?` | `urgent` to `none`, then oldest first. |
 | Access requests, `requests` | 20 | Each pending access request: `id`, `task_id`, `task_title?`, `task_non_goals?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `created_at?` | Newest first. |
 | Zones, `zones` | 30 | `id`, `name`, `risk`, `owner`, `default_policy`, `path_count` | By id. |
@@ -427,6 +438,13 @@ what the refreshes of this run of the core kept, newest first: `left_out` counts
 events it holds no more, so the app tells how many it missed. `task_title` is the task's
 title as the core last read it, whatever its state, and is left out when it holds none. A row says what
 happened and nothing of why or of who: no reason, no actor.
+
+A task In Review's `signals` (CC-35) are what the console's board flags on its card from
+`GET task-facts` (pow/commitcycle apps/dashboard/src/lib/use-board.ts, `flagsFor`), in its
+order: `merged`, every pull request of the task merged, as GitHub said it, not a client;
+`attention`, the closing gate refused a merge the board saw; `no_pr`, in review with no
+pull request for 14 days. A row with none leaves the field out, and so does every row
+until the task facts have been read once.
 
 A grant is `{"state": "unread"}` until it has been read, `{"state": "none"}` when the
 task holds none, or `{"state": "granted", "expires"?, "zones"}`, whose `zones` list
@@ -447,8 +465,8 @@ the board's is not a time. A priority, risk or policy the core does not know rea
 
 So no character takes more than 3 bytes of JSON, and the largest `board.view` answer,
 every list full, its 300 left-out ids among them, and every text at its length in
-three-byte characters, is 259,243 bytes: under 256 KiB, a quarter of the app's 1 MiB line.
-Asked for 150 rows, it is 517,243 bytes: under 512 KiB, half the line. Tests build both.
+three-byte characters, is 260,233 bytes: under 256 KiB, a quarter of the app's 1 MiB line.
+Asked for 150 rows, it is 522,193 bytes: under 512 KiB, half the line. Tests build both.
 
 `board.refresh` answers `{board, outcome}`:
 
@@ -470,7 +488,8 @@ the board with the board's key, through the same client and the same budget as t
 reader, with `GET` only, and keeps what it read in memory while it is open, and only
 there: nothing goes to disk, and per page read stderr gets one line with the board, the
 kind of page, how it went, the requests and the milliseconds (`page pow/cc-app task: ok, 4
-of 4 reads, 41 ms`), never what it brought.
+of 4 reads, 41 ms`), and per related query one line with the board and how it went
+(`page pow/cc-app task (related): ok, 12 ms`), never what it asked or brought.
 
 - **`page.open`** `{board, place}` answers `{page}`, the core's name for it, `page-` and a
   number. `place` is `{"kind": "task", "id"}`, `{"kind": "plan", "id"}`, or
@@ -490,7 +509,7 @@ What a page reads:
 
 | Page | Reads |
 | --- | --- |
-| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. |
+| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. Then, once, its related tasks: `GET related?q=<title>&task=<id>&limit=5&paths=<expected files>` (CC-35). |
 | Access requests | `GET access-requests`: every request the board keeps, decided ones too. |
 | Zones | `GET zones` |
 | Plans | `GET plans` |
@@ -520,23 +539,35 @@ the page on screen, so a page under it, or one no window shows, is never read th
 requests a minute at most, under the budget below like any page read. No page has a timer
 of its own: with no window, nothing reads it.
 
+A task's related tasks (CC-35) are asked once a page opens, after its first read that
+worked, and never again while it stays open: not with its parts, not when the task
+changes, not with a new key. `GET related` sends the board the task's own title, as the
+page shows it, and the files the task expected to touch, the first 10, with the task itself
+left out (pow/commitcycle apps/api/src/routes/board-reads.ts and search.ts): the board's
+own words about its own task, back to the same board. What it meets is the related tasks'
+alone: the page keeps its state, a related query that failed says so, with the board's
+words, and is asked again only when the page opens again. One the board's pause, a refused
+key or the budget stopped is asked once the board takes requests again. It never takes the
+pages' five: it goes only in the room beyond them, below, so a page opened after it shows
+first, and with no `updating`: the page shows meanwhile with its related tasks `unread`.
+
 **The budget.** A page's request goes only while the board has had fewer than 19
 requests from this Mac in the last minute, everything included, and is sent with that as
 its limit, so the board never has 20. The reader's schedule, a full read a minute with
-zones and plans and ten grants, needs 14 of the 19 at most, and the pages have the other
+zones and plans, or with the task facts, and ten grants, needs 14 of the 19 at most, and the pages have the other
 five a minute to themselves: a page opened as the window opens, while the reader reads
 its first ten grants, shows at once. Beyond those five, a page's request goes only while
 the board has had fewer than 15, less the grants the reader has still to read within the
 minute (those coming due, at most what its ten a minute leave after the grants it read in
 the last minute, and none while its last full read failed), and is sent with that as its
-limit: the four above 15 are a full read's (the two lists, zones and plans). A page
+limit: the four above 15 are a full read's (the two lists, and zones and plans or the task facts). A page
 waiting for room looks again every second. So the reads the reader's schedule plans go
 when they would with no page open. A read it could not plan for can wait behind page
 reads until the minute's oldest requests age, which is less than a minute: a full read
 that `board.refresh` or a window coming forward asks for, a retry, or a grant that a
 task's moved `updated_at` calls for. Page reads wait their turn, one at a time per board,
 the page opened last first; a page closed before its turn is never read. A task's page
-costs four requests, two for its parts, any other page one.
+costs four requests, and one for its related tasks once, two for its parts, any other page one.
 
 The view is `{page, board, place, state, updating, message?, last_ok_at?}` and what the
 page shows: one of `task`, `requests`, `zones`, `plans` or `plan`. `updating` is true while
@@ -556,11 +587,37 @@ What each holds, each list `{rows, left_out}` as in a view:
 
 | Page | Holds |
 | --- | --- |
-| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?}`: who checked it, and what the hand-in note said of it; `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. |
+| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?}`: who checked it, and what the hand-in note said of it; `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
 | `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
 | `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. |
 | `plans` (50) | `id`, `title`, `state`, `outcome?`, `counts`, `current_phase?`, `updated_at?`. Active, draft, closed; then by id. |
 | `plan` | `id`, `title`, `state`, `outcome?`, `rev?`, `stage_gate` (`advise` or `enforce`), `goal?`, `owner?`, `current_phase?`, `summary?`, what the person wrote as the plan closed, on a closed plan only; `counts`; `not_yet` (10), what the whole plan leaves for later; `phases` (12) `{key, heading, goal?, complete, exit, not_yet, items}`: 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current, unbound}`, its canceled ones left out as the console leaves them out (`unbound`: put on the item without a person's confirmation); 20 exit criteria in the whole plan `{text, checked_by?, checked_at?}`, who checked each and when; and 12 lines of what the phases leave for later, both in the phases' order, as the items are; `unplanned` (30) `{task_id, title, state}`; `holds` (12) `{task_id, title, state, hold}`, the tasks start and renew refuse until a person settles them, and why; `proposals` (10), the open ones, newest first, `{n, kind, task_id?, item_ref?, text, author?}`: `kind` is `different`, `beyond` or `note`, `item_ref` the reference of the item its task is on, and `text` keeps its line breaks; `decided` (10), the decided ones, newest first, `{n, state, decided_by?, reason?, rev?}`: `state` is `accepted` or `rejected`, and `rev` the revision it became; `revisions` (8), newest first, `{rev, author?, at?, note?, impact}`, each with 3 `impact` `{task_id, consequence, why, move_to?, follow_up?}`, by task: what the change did to each task it touched (`consequence`, what the person chose or else the default: `cancel`, `unplanned`, `move`, `rebind`, `stale`, `confirm`, `follow_up` or `defer`), and why (its item `removed` or `changed`). |
+
+A task's page also holds, from the same reads (CC-35):
+
+- `mode`, `standard` or `spike`; `time_box?`, a time, or the board's text cut to 40 when it
+  is not one; `expected_files` (12), the files named at intake, each cut to 120.
+- `triage_draft`, whether auto-triage drafted answers for it, and while the task is in
+  Triage, `suggestion?` `{goal?, non_goals?, criteria}` (6): what it drafted, each cut to
+  200. A draft the core cannot read is left out.
+- `plan?`, the plan the task serves, from `GET tasks/<id>`'s `plan_context`, else what the
+  task says of it: `{id, title?, state?, rev?, phase?, item?, changed, hold?}`, `item`
+  `{ref, text}`; `changed`, the plan changed the item after the task was bound to it;
+  `hold`, why it is on hold, which a person settles. Titles and the phase 120, the item and
+  the hold 300.
+- Per criterion, `proof?` `{verdict, note?, captures}`: the verifier's verdict on it
+  (`pass`, `fail`, `unclear`), its note cut to 80, and how many captures it gave, by the
+  proof's `n`, which counts the task's criteria from 1. And the proof's whole: `proof?`
+  `{verdict, verifier?, by?, at?, summary?, captures}`, the summary cut to 300.
+- `attention?`, why the closing gate refused a merge the board saw (the dossier's meta),
+  cut to 300; `signals`, as in a view's In Review rows, from the dossier, for a task In
+  Review only; each pull request's `verified`, whether GitHub confirmed it.
+- `grant_details?`, read only In Progress with the grant: `{branch?, holder?, issued_by?,
+  issued_at?}`, `holder` `{path, branch?}`, the worktree that holds the grant.
+- `related`: `{"state": "unread"}` until asked, `{"state": "read", "rows"}`, at most 5
+  `{task_id, title, state, why?, shared, via}`, best first, each text cut to 120 and the
+  state to 40, 2 `shared` paths and how the board found it (`meaning`, `files`, `words`),
+  or `{"state": "failed", "message"}`.
 
 Text is cut and cleaned as in a view: ids 40; titles, headings and items' text 300 (a
 plan's tasks' titles 120); goals and non-goals 3,000; criteria and their evidence, a
@@ -570,9 +627,11 @@ people 100; names, topics and states 100. A plan's exit criteria, its lines of n
 why a task is on hold, a proposal, why a proposal was decided and a revision's note 300; a
 closed plan's summary 2,000. Goals, non-goals, reasons, alternatives, a note shown whole, a
 proposal and a plan's summary keep their line breaks. The largest task page, every list
-full and every text at its length in three-byte characters, is 474,316 bytes, and the
-largest plan page, every part full, 508,055: both under 512 KiB, half the app's 1 MiB line.
-Tests build them, and the largest list of requests.
+full and every text at its length in three-byte characters, is 513,539 bytes with its
+newest 25 lines of history and none of its records (more of either is cut to fit, as "The
+audit trail and the files' history" says), and the largest plan page, every part full,
+508,055: both under 512 KiB, half the app's 1 MiB line. Tests build them, and the largest
+list of requests.
 
 A plan's page shows all of `GET plans/<id>` that the console's Plans page shows, from that
 one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/plans.ts,
@@ -651,6 +710,9 @@ history is then `full`, and `page.more` reads no more of it.
 for, in what the board reader already holds of each: the last good read of its tasks, its
 pending access requests, its zones and its plans. `find` sends no request to any board,
 writes nothing, and keeps neither the query nor what it found: it is one pass over memory.
+A related query does go to the board: a task's page asks the board for the tasks related
+to it, with the task's own title and expected files, once when it opens (CC-35, "Pages").
+Nothing the person types into ⌘K is ever sent.
 The first find after a read lowers that read's titles, and keeps them lowered for as long
 as the reader holds that read; over 2,000 tasks on each of 20 boards it answers in about
 20 ms then, and in a few milliseconds after that (`test/board/find.test.ts`). Its log line
@@ -754,7 +816,8 @@ filters change.
   `owners`, at most 60, and `topics`, at most 30, in order; `plans` `{id, title?}` by id, its
   title once plans are read, at most 50. Each is `{rows, left_out}`.
 - **What it does not hold**: the console's chip "in review with PR merged" and its card's
-  flags come from the board's task facts (`GET task-facts`), which the reader does not read.
+  flags come from the board's task facts (`GET task-facts`). The reader reads them for a
+  view's In Review rows (CC-35, `signals`), but `board.list` does not carry them yet.
 
 Text is cut and cleaned as in a view: ids, zones, topics and plans 40, titles 120, people
 100, a zone's name 60. So the largest `board.list` answer, every column, row and choice full,

@@ -204,11 +204,11 @@ describe("the budget", () => {
     }
 
     const reads = t.reads();
-    // Only GETs, and only the reader's five routes.
+    // Only GETs, and only the reader's six routes.
     for (const request of t.sent) expect(request.method).toBe("GET");
     for (const request of reads) {
       expect(request.path).toMatch(
-        /^\/v1\/pow\/cc-app\/(tasks|access-requests\?state=pending|zones|plans|tasks\/CC-\d+\/grant)$/,
+        /^\/v1\/pow\/cc-app\/(tasks|access-requests\?state=pending|zones|plans|task-facts|tasks\/CC-\d+\/grant)$/,
       );
     }
     // Under 20 in any 60 seconds.
@@ -229,6 +229,9 @@ describe("the budget", () => {
     expect(times("access-requests?state=pending")).toHaveLength(tasks.length);
     expect(Math.min(...gaps(times("zones")))).toBeGreaterThan(MINUTE);
     expect(Math.min(...gaps(times("plans")))).toBeGreaterThan(MINUTE);
+    // The task facts, as zones and plans (CC-35).
+    expect(times("task-facts").length).toBeGreaterThanOrEqual(2);
+    expect(Math.min(...gaps(times("task-facts")))).toBeGreaterThan(MINUTE);
 
     // A task's grant at most once in 10 minutes, unless its updated_at changed or the grant expired.
     const grants = new Map<string, number[]>();
@@ -1031,6 +1034,8 @@ describe("the view's size", () => {
       zones,
       plans,
       grants: new Map(tasks.map((task) => [task.id, grant])),
+      // Every task with the most review signals the core gives one: merged, and attention (CC-35).
+      reviews: new Map(tasks.map((task) => [task.id, { prs: 1, merged: true, attention: true, stale: true }])),
       // What happened (CC-32): every row of the list, each naming a task with the longest title.
       events: Array.from({ length: VIEW_ROWS.events }, () => ({
         t: new Date(time).toISOString(),
@@ -1107,7 +1112,7 @@ describe("the ids a list left out (CC-7)", () => {
 });
 
 /** The largest board.view answer, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_BYTES = 259_243;
+const LARGEST_VIEW_BYTES = 260_233;
 
 describe("text", () => {
   test("one line: whitespace and control characters one space, keys redacted, lone surrogates replaced, cut with an ellipsis", () => {
