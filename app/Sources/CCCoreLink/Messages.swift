@@ -380,6 +380,8 @@ public enum CoreMessages {
         PageOpen.self, PageView.self, PageClose.self,
         PairStart.self, PairWait.self, PairCancel.self, PairRevoke.self,
         Find.self,
+        BoardList.self,
+        BoardWrite.self,
         // Pairing with an invite ticket, and the board's export (CC-36).
         PairTicket.self, ExportStart.self, ExportPart.self, ExportClose.self,
     ]

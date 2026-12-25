@@ -217,8 +217,8 @@ struct OnboardingBoardsNote: View {
     }
 }
 
-/// Step 3: how decisions work, as text: the grant, the ask, the console, and what this app
-/// never does.
+/// Step 3: how decisions work, as text: the grant, the ask, the console, and the one decision
+/// this app makes, behind Touch ID (CC-29).
 struct OnboardingDecisions: View {
     let copy: OnboardingCopy
 

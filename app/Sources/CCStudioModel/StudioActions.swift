@@ -1,10 +1,12 @@
 import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
-/// open the pairing window, set the appearance, open the Notifications window, and save a
-/// board's export. The Studio's views get one of these from their model, and every control
-/// calls one of its members: the window decides nothing on the board, and every decision is
-/// the console's.
+/// open the pairing window, set the appearance, open the Notifications window, propose a
+/// decision, and save a board's export. The Studio's views get one of these from their model,
+/// and every control calls one of its seven members. The window sends nothing to a board
+/// itself: a decision it proposes opens the confirmation sheet, which sends it only once the
+/// person confirmed it behind Touch ID or the Mac's password (CC-29), and every other decision
+/// is the console's.
 public struct StudioActions: Sendable {
     /// Opens a place: a page inside the app, or, for what writes, the console in the default
     /// browser. The one route every row and button of the Studio, the menu and the pages
@@ -18,8 +20,11 @@ public struct StudioActions: Sendable {
     public var setAppearance: @MainActor @Sendable (Appearance) -> Void
     /// Opens the Notifications window, as This Mac's Notifications… does (CC-7).
     public var showNotifications: @MainActor @Sendable () -> Void
+    /// Proposes one decision, as a page's Approve and Deny do (CC-29): it opens the
+    /// confirmation sheet, and sends nothing itself.
+    public var decide: @MainActor @Sendable (ProposedWrite) -> Void
     /// Reads a board's export through the core and saves it to a file the person chooses, as
-    /// the room's Export does (CC-36). The only thing the app writes that a person asked for.
+    /// the room's Export does (CC-36). The one file the app writes from a board.
     public var exportBoard: @MainActor @Sendable (BoardName) -> Void
 
     public init(
@@ -28,6 +33,7 @@ public struct StudioActions: Sendable {
         showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
         showNotifications: @escaping @MainActor @Sendable () -> Void = {},
+        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
         exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in }
     ) {
         self.open = open
@@ -35,6 +41,7 @@ public struct StudioActions: Sendable {
         self.showPairing = showPairing
         self.setAppearance = setAppearance
         self.showNotifications = showNotifications
+        self.decide = decide
         self.exportBoard = exportBoard
     }
 
@@ -49,18 +56,20 @@ public struct StudioActions: Sendable {
         case .showPairing: showPairing()
         case .setAppearance(let appearance): setAppearance(appearance)
         case .showNotifications: showNotifications()
+        case .decide(let write): decide(write)
         case .exportBoard(let board): exportBoard(board)
         }
     }
 }
 
-/// What one control of the Studio does: one of the members of ``StudioActions``.
+/// What one control of the Studio does: one of the seven members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
     case showPairing
     case setAppearance(Appearance)
     case showNotifications
+    case decide(ProposedWrite)
     /// Export: the board's export, saved to a file the person chooses (CC-36).
     case exportBoard(BoardName)
 }

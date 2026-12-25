@@ -84,6 +84,13 @@ import Testing
             }
         }
 
+        // The board's access requests' page once a team board refused a decision from this
+        // Mac (CC-29): its pending requests carry Decide in the console again. Where the app can
+        // decide, they carry Approve and Deny, which open no place: the confirmation sheet.
+        found.walk(
+            StudioPresenter.screen(WriteFixtures.teamBoardRequests(), appearance: .system, context: context),
+            from: "page, requests, a team board refused a decision")
+
         // The menu: every state, every board paired.
         for (name, state) in StudioFixtures.named {
             found.walk(MenuPresenter.screen(state, keyed: state.boards, context: context), from: "menu, \(name)")
@@ -106,6 +113,18 @@ import Testing
             await Task.yield()
         }
 
+        // The Board page (CC-31): every state the catalog draws, and each with the core stopped.
+        for (name, state) in BoardPageFixtures.named {
+            var stopped = state
+            stopped.coreChanged(.stopped)
+            for (shown, label) in [(state, ""), (stopped, ", the core stopped")] {
+                let screen = StudioPresenter.screen(shown, appearance: .system, context: context)
+                #expect(screen.page?.place == .board(BoardPageFixtures.board), "board page \(name) shows no Board page")
+                found.walk(screen, from: "board page, \(name)\(label)")
+                await Task.yield()
+            }
+        }
+
         // Pairing: every phase the catalog draws.
         for state in PairingFixtures.all {
             let screen = PairingPresenter.screen(
@@ -116,7 +135,7 @@ import Testing
         }
 
         // Each presenter yielded places: a presenter the test did not reach would yield none.
-        for source in ["Studio", "page", "menu", "find", "island", "pairing"] {
+        for source in ["Studio", "page", "menu", "find", "island", "board page", "pairing"] {
             #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
         }
         // Find and the Island open pages in the app, and never the console: nothing in them
@@ -142,6 +161,7 @@ import Testing
             case .plan(_, let id):
                 kinds.insert("plan")
                 #expect(!id.isEmpty, "\(source): a plan with no id")
+            case .board: kinds.insert("board")
             case .console(let link):
                 kinds.insert("console \(link.kind)")
                 #expect(Self.consoleKinds.contains(link.kind), "\(source): \(link) is not a named console link")
@@ -165,8 +185,8 @@ import Testing
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
         for kind in [
-            "room", "task", "requests", "zones", "plans", "plan", "console decide", "console newTask", "console connectMachine", "github",
-            "github pullRequest", "github commit",
+            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console newTask", "console connectMachine",
+            "github", "github pullRequest", "github commit",
         ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
@@ -214,6 +234,35 @@ import Testing
         notifications += decision.post
         found.walk(decision.post, from: "notifications, a burst")
 
+        // What happened (CC-32): an event of each kind, new since the board's first read, a
+        // minute old; and a grant that expired a minute ago, after that read.
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let minuteAgo = iso.string(from: StudioFixtures.now - 60)
+        let firstRead = NotificationLedger.Board(requests: [:], inReview: [:], since: StudioFixtures.now - 3_600, events: [:])
+        for kind in BoardView.EventKind.allCases {
+            let event = BoardView.Event(
+                t: minuteAgo, kind: kind, taskId: "CC-7", taskTitle: "A task", zoneName: "The core", mode: .write)
+            let happened = BoardView.Snapshot(board: board.description, status: .ok, events: BoardView.Rows(rows: [event]))
+            let decision = NotificationPresenter.decide(
+                [board: happened], ledger: NotificationLedger(boards: [board.description: firstRead]),
+                settings: NotificationSettings(), launching: [], registered: [], now: StudioFixtures.now)
+            #expect(decision.post.count == 1, "\(kind)")
+            notifications += decision.post
+            found.walk(decision.post, from: "notifications, \(kind.rawValue)")
+        }
+        let lapsed = BoardView.Snapshot(
+            board: board.description, status: .ok,
+            inProgress: BoardView.Rows(rows: [
+                BoardView.InProgressTask(id: "CC-8", title: "A task", grant: .granted(expires: minuteAgo, zones: BoardView.Rows(rows: [])))
+            ]))
+        let expired = NotificationPresenter.decide(
+            [board: lapsed], ledger: NotificationLedger(boards: [board.description: firstRead]), settings: NotificationSettings(),
+            launching: [], registered: [], now: StudioFixtures.now)
+        #expect(expired.post.map(\.kind) == [.expired])
+        notifications += expired.post
+        found.walk(expired.post, from: "notifications, a grant expired")
+
         // The window, in every state the catalog draws: no place, and no address.
         for state in NotificationFixtures.all {
             found.walk(state.screen, from: "notifications window, \(state.name)")
@@ -230,7 +279,7 @@ import Testing
                 kinds.insert("task")
                 #expect(!id.isEmpty, "\(source): a task with no id")
             case .requests: kinds.insert("requests")
-            case .zones, .plans, .plan, .console:
+            case .zones, .plans, .plan, .board, .console:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             case .github, .githubLink:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
@@ -238,7 +287,7 @@ import Testing
             #expect(place.isInApp && place.console == nil, "\(source): \(place)")
         }
         // Every kind of notification is reached: requests, hand-ins, grants posted and
-        // scheduled, and the summary.
+        // scheduled, the summary, and what happened (CC-32).
         #expect(kinds == ["room", "task", "requests"], "\(kinds.sorted())")
         #expect(Set(notifications.compactMap(\.kind)) == Set(NotificationKind.allCases))
         #expect(notifications.contains { $0.kind == nil })

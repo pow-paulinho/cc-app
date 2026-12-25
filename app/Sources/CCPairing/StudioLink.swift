@@ -22,6 +22,8 @@ public final class StudioLink {
     private var shownPages: [PageAddress] = []
     /// The rows of each board last handed to the reader.
     private var askedRows: [BoardName: BoardView.ListRows] = [:]
+    /// The board's lists last handed to the reader (CC-31).
+    private var shownList: BoardList.Address?
     /// The last hand-over to the reader, which the next waits for: they arrive in order.
     private var handing: Task<Void, Never>?
 
@@ -48,18 +50,19 @@ public final class StudioLink {
             closed: { await reader?.windowClosed() })
     }
 
-    /// The Studio's actions: places, the pairing window, the appearance, the Notifications
-    /// window and saving an export as the app gives them, and reading a board again through
-    /// this link.
+    /// The Studio's seven actions: places, the pairing window, the appearance, the
+    /// Notifications window, the confirmation of a decision and saving an export as the app
+    /// gives them, and reading a board again through this link.
     public func actions(
         open: @escaping @MainActor @Sendable (Place) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
         showNotifications: @escaping @MainActor @Sendable () -> Void = {},
+        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
         exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in }
     ) -> StudioActions {
         StudioActions(
             open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
-            setAppearance: setAppearance, showNotifications: showNotifications, exportBoard: exportBoard)
+            setAppearance: setAppearance, showNotifications: showNotifications, decide: decide, exportBoard: exportBoard)
     }
 
     /// Hands the model every change the reader publishes, the boards the core holds as each
@@ -89,6 +92,7 @@ public final class StudioLink {
                 case .view(let view, _): model?.received(view)
                 case .page(let page, _): model?.received(page)
                 case .removed(let board): model?.removed(board)
+                case .list(let list, _): model?.received(list)
                 }
             }
         }
@@ -110,6 +114,16 @@ public final class StudioLink {
             handing = Task {
                 await previous?.value
                 await reader.show(pages: pages)
+            }
+        }
+        // The Board page's lists, with the filters chosen (CC-31).
+        let list = state.listShown
+        if list != shownList {
+            shownList = list
+            let previous = handing
+            handing = Task {
+                await previous?.value
+                await reader.show(list: list)
             }
         }
         for board in Set(state.rows.keys).union(askedRows.keys) where state.rows[board] != askedRows[board] {

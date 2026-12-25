@@ -3,8 +3,10 @@
 // Every call is a GET: to /v1/<tenant>/<repo>/<path> with the board's machine key,
 // or to /health without one. There is no other method in this file, and none of its
 // URLs can reach /v1/mcp, the board's MCP endpoint, which takes the same key and
-// offers writes. Pairing's POST and DELETE to /v1/pair belong to the pairing task and
-// will live in a module of their own.
+// offers writes. The core's other requests live in modules of their own, and this file
+// sends none of them: pairing's POST and DELETE to /v1/pair (pairing/pairing.ts), and the
+// writes a person confirms in the app, each one action of a closed list (writes.ts), which
+// count against the same budget as the reads (`spend`).
 //
 // Each answer is mapped to a typed result. The client also keeps each board's calls
 // far under the key's allowance (300 a minute, shared with the board's MCP
@@ -233,6 +235,20 @@ export class BoardClient {
   sentInLastMinute(board: string): number[] {
     const now = this.runtime.monotonic();
     return (this.boards.get(board)?.sent ?? []).filter((at) => now - at < 60_000);
+  }
+
+  /**
+   * Counts one request that the write module sends the board (writes.ts), against the same
+   * budget as every read of it: false, with nothing counted, when the board had the client's
+   * budget of requests in the last minute already. It sends nothing itself.
+   */
+  spend(board: BoardCredential): boolean {
+    const counted = this.state(`${board.tenant}/${board.repo}`);
+    const now = this.runtime.monotonic();
+    counted.sent = counted.sent.filter((at) => now - at < 60_000);
+    if (counted.sent.length >= this.budget) return false;
+    counted.sent.push(now);
+    return true;
   }
 
   /** Reads one path under a board. Rejects only with an AbortError, when `signal` aborts. */

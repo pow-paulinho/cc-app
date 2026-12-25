@@ -274,7 +274,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its actions, a board's room asked for,
+/// What one press in the Studio did: one of its seven actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -290,6 +290,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.showPairing): "open the pairing window"
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
         case .action(.showNotifications): "open the Notifications window"
+        case .action(.decide(let write)): "confirm \(write.decision.rawValue) \(write.request.id) on \(write.board)"
         case .action(.exportBoard(let board)): "export \(board)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
@@ -298,7 +299,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The actions, each recording its call and doing nothing else.
+/// The seven actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -310,6 +311,7 @@ final class RecordedActions {
             showPairing: { [weak self] in self?.presses.append(.action(.showPairing)) },
             setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) },
             showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) },
+            decide: { [weak self] in self?.presses.append(.action(.decide($0))) },
             exportBoard: { [weak self] in self?.presses.append(.action(.exportBoard($0))) })
     }
 }
@@ -376,6 +378,10 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
             if let more = waiting.more, more.canShowMore {
                 stops.append(.showMore(more.board, more.list))
             }
+        }
+        // The Board page (CC-31), first in the card of the board's pages.
+        if let board = room.boardPage {
+            stops.append(.action(.open(board.place)))
         }
         if let zones = room.zones {
             stops.append(.action(.open(zones.place)))

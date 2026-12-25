@@ -18,9 +18,18 @@ public enum PageFixtures {
     /// The states every page is drawn in, in order.
     public static let stateNames = ["loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired"]
 
+    /// The states a plan's page is drawn in besides, after the others (CC-30): a draft an
+    /// agent made, and a closed plan with its outcome.
+    public static let planStateNames = ["draft", "closed"]
+
+    /// The names of a kind of page's states, in the order the catalog draws them.
+    public static func names(_ kind: Kind) -> [String] {
+        kind == .plan ? stateNames + planStateNames : stateNames
+    }
+
     /// Every state of a kind of page, by name, in the order the catalog draws them.
     public static func named(_ kind: Kind) -> [(name: String, state: StudioState)] {
-        stateNames.map { ($0, state(kind, $0)) }
+        names(kind).map { ($0, state(kind, $0)) }
     }
 
     /// Every state of every page.
@@ -58,6 +67,10 @@ public enum PageFixtures {
             state.receive(snapshot(address, kind: kind, facts: .long))
         case "empty":
             state.receive(snapshot(address, kind: kind, facts: .empty))
+        case "draft":
+            state.receive(snapshot(address, kind: kind, facts: .draft))
+        case "closed":
+            state.receive(snapshot(address, kind: kind, facts: .closed))
         case "not-found":
             // The core says when the read that found nothing ended.
             let message = kind == .task || kind == .plan ? nil : "\(lists): No such board."
@@ -95,6 +108,8 @@ public enum PageFixtures {
 
     enum Facts {
         case content, long, empty
+        /// A plan's own (CC-30): a draft, and a closed plan.
+        case draft, closed
     }
 
     /// What the core would read of any page, as the content fixture of its kind: what the
@@ -126,7 +141,7 @@ public enum PageFixtures {
         case .plans:
             page.plans = facts == .content ? plans() : facts == .long ? longPlans() : .init(rows: [])
         case .plan:
-            page.plan = facts == .content ? plan() : facts == .long ? longPlan() : emptyPlan()
+            page.plan = plan(facts)
         case .github:
             page.github = facts == .content ? github() : facts == .long ? longGithub() : emptyGithub()
         }
@@ -341,57 +356,179 @@ public enum PageFixtures {
 
     // MARK: - A plan
 
-    /// P-1 in its second phase: each item with its state and its tasks.
-    static func plan() -> PageView.Plan {
-        PageView.Plan(
-            id: "P-1", title: "CC for Mac: all of CC in the menu bar", state: .active,
-            goal: "A Mac app that shows each paired board from the menu bar and the Studio, read-only, through one core.",
-            owner: "owner@example.com", currentPhase: "studio", counts: counts(items: 12, proved: 5),
-            phases: .init(rows: [
-                .init(
-                    key: "reader", heading: "Phase 1 · The reader", goal: "The core reads each board within its budget.", complete: true,
-                    items: .init(rows: [
-                        .init(key: "1", ref: "1", text: "The core reads a board's tasks and its requests", state: .proved, tasks: .init(rows: [.init(taskId: "CC-4", title: "The board reader", state: "Done")])),
-                        .init(key: "2", ref: "2", text: "Pairing with a code the person types in the console", state: .proved, tasks: .init(rows: [.init(taskId: "CC-5", title: "Pair this Mac with a board", state: "Done")])),
-                    ])),
-                .init(
-                    key: "studio", heading: "Phase 2 · The Studio", goal: "A window with a room for each board, and its pages.",
-                    items: .init(rows: [
-                        .init(
-                            key: "10", ref: "10", text: "The Studio window", state: .inProgress, why: "CC-14 is In Progress.",
-                            tasks: .init(rows: [.init(taskId: "CC-14", title: "The Studio window: a room for each paired board", state: "In Progress")])),
-                        .init(
-                            key: "11", ref: "11", text: "The onboarding", state: .inReview,
-                            tasks: .init(rows: [
-                                .init(taskId: "CC-15", title: "The onboarding: from the first launch to a paired board", state: "In Review"),
-                                .init(taskId: "CC-9", title: "A first onboarding, sent back", state: "Canceled", current: false),
-                            ])),
-                        .init(key: "12", ref: "12", text: "Every click opens inside the app", state: .open),
-                    ])),
-            ]),
-            unplanned: .init(rows: [.init(taskId: "CC-19", title: "Flaky tests in the window suite", state: "Todo")]))
+    /// The plan a named state of a plan's page shows: content, long, empty, draft or closed.
+    public static func plan(named name: String) -> PageView.Plan {
+        switch name {
+        case "long": plan(.long)
+        case "empty": plan(.empty)
+        case "draft": plan(.draft)
+        case "closed": plan(.closed)
+        default: plan(.content)
+        }
     }
 
+    /// P-1's page showing `plan`, read as the content state is: what a test makes of a plan
+    /// it changed.
+    public static func state(plan: PageView.Plan) -> StudioState {
+        let place = place(.plan)
+        var state = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: board)
+        state.open(place)
+        guard let address = place.page else { return state }
+        var read = snapshot(address, kind: .plan, facts: .content)
+        read.plan = plan
+        state.receive(read)
+        return state
+    }
+
+    /// The plan of each of its states.
+    static func plan(_ facts: Facts) -> PageView.Plan {
+        switch facts {
+        case .content: plan()
+        case .long: longPlan()
+        case .empty: emptyPlan()
+        case .draft: draftPlan()
+        case .closed: closedPlan()
+        }
+    }
+
+    /// P-1 at r3, active and its phases enforced, in its second phase: each item with its
+    /// state and its tasks, each phase's exit criteria with who checked them and what it
+    /// leaves for later, what the plan leaves for later, a task on hold, two proposals from a
+    /// hand-in, two decided ones, and its three revisions with what each did to the work.
+    static func plan() -> PageView.Plan {
+        PageView.Plan(
+            id: "P-1", title: "CC for Mac: all of CC in the menu bar", state: .active, rev: 3, stageGate: .enforce,
+            goal: "A Mac app that shows each paired board from the menu bar and the Studio, read-only, through one core.",
+            owner: "owner@example.com", currentPhase: "studio",
+            counts: planCounts(),
+            notYet: .init(rows: ["Windows and Linux", "AI code review"]),
+            phases: .init(rows: [readerPhase(), studioPhase()]),
+            unplanned: .init(rows: [.init(taskId: "CC-19", title: "Flaky tests in the window suite", state: "In Progress")]),
+            holds: .init(rows: [
+                .init(
+                    taskId: "CC-7", title: "Notifications for a new request", state: "Todo",
+                    hold: "P-1 r3 removed item 13 (\"Notifications for a new request\") — notifications wait for the decisions")
+            ]),
+            proposals: .init(rows: [
+                .init(n: 5, kind: .beyond, taskId: "CC-15", itemRef: "P-1#11", text: "- The onboarding also offers to pair a second board.", author: "owner@example.com"),
+                .init(
+                    n: 4, kind: .different, taskId: "CC-14", itemRef: "P-1#10",
+                    text: "- The sidebar lists the boards by name, not by when they were paired.\n- The room's counts link to the lists.",
+                    author: "owner@example.com"),
+            ]),
+            decided: .init(rows: [
+                .init(n: 3, state: .accepted, decidedBy: "owner@example.com", rev: 2),
+                .init(n: 2, state: .rejected, decidedBy: "owner@example.com", reason: "The zones have a page of their own."),
+            ]),
+            revisions: .init(rows: [
+                .init(
+                    rev: 3, author: "owner@example.com", at: iso(-2 * 86_400), note: "Notifications wait for the decisions.",
+                    impact: .init(rows: [.init(taskId: "CC-7", consequence: .deferred, why: .removed)])),
+                .init(
+                    rev: 2, author: "owner@example.com", at: iso(-5 * 86_400), note: "From proposal #3 (CC-9): the onboarding ends on the board's room.",
+                    impact: .init(rows: [.init(taskId: "CC-9", consequence: .stale, why: .changed)])),
+                .init(rev: 1, author: "owner@example.com", at: iso(-24 * 86_400)),
+            ]))
+    }
+
+    /// The counts of the content plan: 5 items, 2 proved, a task on hold, two proposals open.
+    static func planCounts() -> BoardView.PlanCounts {
+        BoardView.PlanCounts(
+            unfiled: 0, open: 1, inProgress: 1, inReview: 1, stale: 0, declared: 0, proved: 2, items: 5, unplanned: 1, holds: 1,
+            proposals: 2)
+    }
+
+    /// Phase 1, complete: its two items proved, its two exit criteria checked.
+    static func readerPhase() -> PageView.Phase {
+        PageView.Phase(
+            key: "reader", heading: "Phase 1 · The reader", goal: "The core reads each board within its budget.", complete: true,
+            exit: .init(rows: [
+                .init(text: "Ten minutes of the Studio stay under 20 requests a minute", checkedBy: "owner@example.com", checkedAt: iso(-14 * 86_400)),
+                .init(text: "The owner paired a board on a clean Mac", checkedBy: "owner@example.com", checkedAt: iso(-13 * 86_400)),
+            ]),
+            items: .init(rows: [
+                .init(
+                    key: "1", ref: "P-1#1", text: "The core reads a board's tasks and its requests", state: .proved,
+                    why: "CC-4 closed through the gate; #6 merged, verified by GitHub.",
+                    tasks: .init(rows: [.init(taskId: "CC-4", title: "The board reader", state: "Done")])),
+                .init(
+                    key: "2", ref: "P-1#2", text: "Pairing with a code the person types in the console", state: .proved,
+                    why: "CC-5 closed through the gate; #8 merged, verified by GitHub.",
+                    tasks: .init(rows: [.init(taskId: "CC-5", title: "Pair this Mac with a board", state: "Done")])),
+            ]))
+    }
+
+    /// Phase 2, the current one: one exit criterion of three checked, and two things it leaves for later.
+    static func studioPhase() -> PageView.Phase {
+        PageView.Phase(
+            key: "studio", heading: "Phase 2 · The Studio", goal: "A window with a room for each board, and its pages.",
+            exit: .init(rows: [
+                .init(text: "Every page is drawn light and dark, at both sizes", checkedBy: "owner@example.com", checkedAt: iso(-3 * 86_400)),
+                .init(text: "VoiceOver reads every row of every page"),
+                .init(text: "The owner opened each page from the menu"),
+            ]),
+            notYet: .init(rows: ["Deciding from the app", "A queue of tasks to start"]),
+            items: .init(rows: [
+                .init(
+                    key: "10", ref: "P-1#10", text: "The Studio window", state: .inProgress, why: "CC-14 in progress.",
+                    tasks: .init(rows: [.init(taskId: "CC-14", title: "The Studio window: a room for each paired board", state: "In Progress")])),
+                .init(
+                    key: "11", ref: "P-1#11", text: "The onboarding", state: .inReview, why: "CC-15 in review.",
+                    tasks: .init(rows: [
+                        .init(taskId: "CC-15", title: "The onboarding: from the first launch to a paired board", state: "In Review"),
+                        .init(taskId: "CC-9", title: "A first onboarding, done against the item's earlier text", state: "Done", current: false),
+                    ])),
+                .init(key: "12", ref: "P-1#12", text: "Every click opens inside the app", state: .open, why: "CC-21 not started."),
+            ]))
+    }
+
+    /// The content plan with every list at the core's caps and every text long: ten lines of
+    /// not yet, five phases with their exit criteria and not yet, twelve holds, ten proposals
+    /// open and ten decided, eight revisions of three tasks each, and thirty tasks on no item,
+    /// each list saying what it left out.
     static func longPlan() -> PageView.Plan {
         var plan = plan()
         plan.title = "Make every click that opens a console page open a read-only page inside the app instead, with every state drawn light and dark"
         plan.goal = String(repeating: "Every page the console shows a person reading the board is drawn inside the app, read-only, from the core's reads. ", count: 5)
+        plan.notYet = PageView.Rows(rows: (1...10).map(longLater), leftOut: 4)
         plan.phases = PageView.Rows(rows: (1...5).map(longPhase))
         let unplanned: [PageView.PlanTask] = (0..<30).map {
             PageView.PlanTask(taskId: "CC-\(15_000 + $0)", title: "A task on no item of the plan, with a long title", state: "Todo")
         }
         plan.unplanned = PageView.Rows(rows: unplanned, leftOut: 4)
+        plan.holds = PageView.Rows(rows: (0..<12).map(longHold), leftOut: 3)
+        plan.proposals = PageView.Rows(rows: (0..<10).map(longProposal), leftOut: 5)
+        plan.decided = PageView.Rows(rows: (0..<10).map(longDecided), leftOut: 5)
+        plan.revisions = PageView.Rows(rows: (0..<8).map(longRevision), leftOut: 2)
         plan.currentPhase = "phase-3"
         return plan
     }
 
-    /// A phase of six items whose texts run long, each with its tasks.
+    /// A line of what a long plan or phase leaves for later.
+    static func longLater(_ index: Int) -> String {
+        "Something left for a later plan, \(index): deciding from the app, with Touch ID before each decision is sent to the board"
+    }
+
+    /// A phase of six items whose texts run long, each with its tasks, four exit criteria and
+    /// two lines of not yet; the first leaves items out, and the last exit criteria.
     static func longPhase(_ phase: Int) -> PageView.Phase {
         let items: [PageView.Item] = (1...6).map { longItem($0, phase: phase) }
+        let exit: [PageView.ExitCriterion] = (1...4).map { longExit($0, phase: phase) }
+        let later: [String] = (1...2).map(longLater)
         return PageView.Phase(
             key: "phase-\(phase)", heading: "Phase \(phase) · Every page in the window, light and dark, at both sizes, with its seven states",
             goal: "The pages of this phase, each read through the reader's budget and drawn at both sizes.", complete: phase < 3,
+            exit: PageView.Rows(rows: phase == 5 ? [] : exit, leftOut: phase == 5 ? 6 : 0),
+            notYet: PageView.Rows(rows: later, leftOut: phase == 1 ? 3 : 0),
             items: PageView.Rows(rows: items, leftOut: phase == 1 ? 4 : 0))
+    }
+
+    /// An exit criterion of a long phase: those of the phases before the current one checked.
+    static func longExit(_ index: Int, phase: Int) -> PageView.ExitCriterion {
+        let checked = phase < 3 || index == 1
+        return PageView.ExitCriterion(
+            text: "Exit criterion \(index) of phase \(phase): every page of the phase drawn in each of its states, light and dark, at both sizes, and read by VoiceOver row by row",
+            checkedBy: checked ? "owner-with-a-long-address@example.com" : nil, checkedAt: checked ? iso(Double(-phase * 86_400)) : nil)
     }
 
     static func longItem(_ item: Int, phase: Int) -> PageView.Item {
@@ -399,18 +536,130 @@ public enum PageFixtures {
         let tasks: [PageView.ItemTask] = (0..<(item % 3 + 1)).map { task in
             PageView.ItemTask(
                 taskId: "CC-\(14_000 + phase * 100 + item * 10 + task)",
-                title: "A task filed on the item, with a title as long as the board allows it to be", state: "In Progress", current: task == 0)
+                title: "A task filed on the item, with a title as long as the board allows it to be", state: "In Progress", current: task == 0,
+                unbound: task == 2)
         }
         return PageView.Item(
-            key: "\(phase)-\(item)", ref: "\(phase * 10 + item)",
+            key: "\(phase)-\(item)", ref: "P-1#\(phase * 10 + item)",
             text: "An item whose text runs long: the page of a task, with its criteria, its grant, its files, its hand-in note and its history",
-            state: states[item - 1], why: item == 5 ? "The task's branch has not moved in 14 days." : nil,
+            state: states[item - 1], why: item == 5 ? "CC-14051 closed against an earlier text of this item; confirm it or file the difference." : nil,
             tasks: PageView.Rows(rows: tasks, leftOut: item == 1 ? 3 : 0))
+    }
+
+    /// A task on hold, its reason as long as the board writes one.
+    static func longHold(_ index: Int) -> PageView.Hold {
+        PageView.Hold(
+            taskId: "CC-\(16_000 + index)", title: "A task whose item a change removed, with a title as long as the board allows",
+            state: index % 2 == 0 ? "Todo" : "In Progress",
+            hold: "P-1 r\(20 + index) removed item \(40 + index) (\"An item whose text runs long: the page of a task, with its criteria, its…\") — the decisions come first, then the notifications that announce them")
+    }
+
+    /// An open proposal of three long lines.
+    static func longProposal(_ index: Int) -> PageView.Proposal {
+        let lines: [String] = (1...3).map { "- Line \($0) of what the hand-in did beyond the ask: the page also lists the decided proposals, ten of them." }
+        return PageView.Proposal(
+            n: 40 - index, kind: index % 3 == 0 ? .different : index % 3 == 1 ? .beyond : .note,
+            taskId: index % 3 == 2 ? nil : "CC-\(17_000 + index)", itemRef: index % 3 == 2 ? nil : "P-1#\(10 + index)",
+            text: lines.joined(separator: "\n"), author: "an-agent-with-a-long-name@example.com")
+    }
+
+    /// A decided proposal, every second one rejected with a long reason.
+    static func longDecided(_ index: Int) -> PageView.DecidedProposal {
+        let rejected = index % 2 == 1
+        return PageView.DecidedProposal(
+            n: 29 - index, state: rejected ? .rejected : .accepted, decidedBy: "owner-with-a-long-address@example.com",
+            reason: rejected ? "Not in this plan: the zones have a page of their own, and the room shows only what waits on a person." : nil,
+            rev: rejected ? nil : 20 - index)
+    }
+
+    /// A revision that touched three tasks and more, each in another way.
+    static func longRevision(_ index: Int) -> PageView.Revision {
+        let consequences: [PageView.Impact.Consequence] = PageView.Impact.Consequence.allCases
+        let impact: [PageView.Impact] = (0..<3).map { task in
+            let consequence = consequences[(index * 3 + task) % consequences.count]
+            return PageView.Impact(
+                taskId: "CC-\(18_000 + index * 10 + task)", consequence: consequence, why: task == 0 ? .removed : .changed,
+                moveTo: consequence == .move ? "P-1#\(30 + task)" : nil, followUp: consequence == .followUp ? "CC-\(19_000 + index)" : nil)
+        }
+        return PageView.Revision(
+            rev: 30 - index, author: "owner-with-a-long-address@example.com", at: iso(Double(-index * 86_400 - 3600)),
+            note: "Why the plan changed, as long as the board keeps it on the revision: the decisions come first, and the notifications that announce them wait for them.",
+            impact: PageView.Rows(rows: impact, leftOut: index == 0 ? 4 : 0))
     }
 
     /// A plan just made: its title, and no phases yet.
     static func emptyPlan() -> PageView.Plan {
-        PageView.Plan(id: "P-1", title: "CC for Mac: all of CC in the menu bar", state: .draft, counts: counts(items: 0, proved: 0), phases: .init(rows: []))
+        PageView.Plan(
+            id: "P-1", title: "CC for Mac: all of CC in the menu bar", state: .draft, rev: 1, counts: counts(items: 0, proved: 0),
+            phases: .init(rows: []), revisions: .init(rows: [.init(rev: 1, author: "machine:mac-mini", at: iso(-3600))]))
+    }
+
+    /// P-1 as a draft an agent made, at r2: the work the import put on its items, which no
+    /// person has confirmed, its exit criteria unchecked, and what it leaves for later.
+    static func draftPlan() -> PageView.Plan {
+        PageView.Plan(
+            id: "P-1", title: "The plan page, complete", state: .draft, rev: 2,
+            goal: "Read every part of a plan in the app, as the console shows it.", currentPhase: "page",
+            counts: BoardView.PlanCounts(
+                unfiled: 2, open: 0, inProgress: 1, inReview: 0, stale: 1, declared: 0, proved: 0, items: 4, unplanned: 0, holds: 0, proposals: 0),
+            notYet: .init(rows: ["Writing to a plan from the app", "Plans on more than one board at once"]),
+            phases: .init(rows: [
+                PageView.Phase(
+                    key: "page", heading: "Phase 1 — The plan page", goal: "The plan page shows what the board computed.",
+                    exit: .init(rows: [.init(text: "The owner read the plan page on the Mac"), .init(text: "VoiceOver reads every row")]),
+                    notYet: .init(rows: ["Exit criteria checked from the app"]),
+                    items: .init(rows: [
+                        .init(
+                            key: "1", ref: "P-7#1", text: "Exit criteria and who checked them", state: .inProgress, why: "CC-30 in progress.",
+                            tasks: .init(rows: [.init(taskId: "CC-30", title: "The plan page, complete", state: "In Progress", current: false, unbound: true)])),
+                        .init(
+                            key: "2", ref: "P-7#2", text: "Holds and proposals", state: .stale,
+                            why: "CC-21 put on this item without a person's confirmation; confirm it, or file the difference once the plan is active.",
+                            tasks: .init(rows: [.init(taskId: "CC-21", title: "Every click opens inside the app", state: "Done", current: false, unbound: true)])),
+                    ])),
+                PageView.Phase(
+                    key: "history", heading: "Phase 2 — The history",
+                    items: .init(rows: [
+                        .init(key: "3", ref: "P-7#3", text: "Revisions and what each did to the work", state: .unfiled, why: "No task is filed for it yet."),
+                        .init(key: "4", ref: "P-7#4", text: "A closed plan's outcome", state: .unfiled, why: "No task is filed for it yet."),
+                    ])),
+            ]),
+            revisions: .init(rows: [
+                .init(rev: 2, author: "machine:mac-mini", at: iso(-30 * 60), note: "A closed plan's outcome is its own item."),
+                .init(rev: 1, author: "machine:mac-mini", at: iso(-60 * 60)),
+            ]))
+    }
+
+    /// P-1 closed as achieved, with the summary the person wrote: its phase complete, one
+    /// item proved and one declared, and its proposals decided.
+    static func closedPlan() -> PageView.Plan {
+        PageView.Plan(
+            id: "P-1", title: "The board's first release", state: .closed, outcome: .achieved, rev: 2, goal: "The board's first release.",
+            owner: "owner@example.com",
+            summary: "Shipped to the first two boards.\nThe grant's renewal moved to P-3, with the decisions.",
+            counts: BoardView.PlanCounts(
+                unfiled: 0, open: 0, inProgress: 0, inReview: 0, stale: 0, declared: 1, proved: 1, items: 2, unplanned: 0, holds: 0, proposals: 0),
+            phases: .init(rows: [
+                PageView.Phase(
+                    key: "gate", heading: "Phase 1 — The gate", complete: false,
+                    exit: .init(rows: [.init(text: "A task without four answers cannot start", checkedBy: "owner@example.com", checkedAt: iso(-26 * 86_400))]),
+                    items: .init(rows: [
+                        .init(
+                            key: "1", ref: "P-1#1", text: "The gate refuses an incomplete spec", state: .proved,
+                            why: "CC-2 closed through the gate; #2 merged, verified by GitHub.",
+                            tasks: .init(rows: [.init(taskId: "CC-2", title: "The gate", state: "Done")])),
+                        .init(
+                            key: "2", ref: "P-1#2", text: "A grant for each task", state: .declared, why: "CC-3's merge is claimed, not verified by GitHub",
+                            tasks: .init(rows: [.init(taskId: "CC-3", title: "The grant", state: "Done")])),
+                    ])),
+            ]),
+            decided: .init(rows: [.init(n: 1, state: .accepted, decidedBy: "owner@example.com", reason: "Renewal goes to P-3.", rev: 2)]),
+            revisions: .init(rows: [
+                .init(
+                    rev: 2, author: "owner@example.com", at: iso(-27 * 86_400), note: "Renewal goes to P-3.",
+                    impact: .init(rows: [.init(taskId: "CC-6", consequence: .unplanned, why: .removed)])),
+                .init(rev: 1, author: "owner@example.com", at: iso(-55 * 86_400)),
+            ]))
     }
 
     static func iso(_ seconds: TimeInterval) -> String {
