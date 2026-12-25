@@ -23,7 +23,8 @@ import Testing
         ])
         for kind in PageFixtures.Kind.allCases {
             let entry = try #require(CCCatalog.entries.first { $0.screen.id == "studio-\(kind.rawValue)" })
-            #expect(entry.states.map(\.name) == PageFixtures.stateNames, "\(kind)")
+            // A plan's page is drawn as a draft and closed besides (CC-30).
+            #expect(entry.states.map(\.name) == PageFixtures.names(kind), "\(kind)")
             #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.isResizable, "\(kind)")
             #expect(entry.showsFocus, "\(kind)")
         }
