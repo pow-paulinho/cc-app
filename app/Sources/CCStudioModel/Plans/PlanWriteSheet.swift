@@ -3,8 +3,9 @@ import Foundation
 
 // The confirmation sheet of a plan's write (CC-39): what the write is, where it goes and who
 // the board records, then where the confirmation is. The same sheet as a decision's (CC-29),
-// with the plan's facts. A person's write without a person signed in on this Mac says so,
-// offers no confirm button, and sends nothing.
+// with the plan's facts. A person's write names the person signed in for the board (CC-37),
+// whose session it goes with; without one, it says so, offers no confirm button, and sends
+// nothing.
 
 extension WriteSheetPresenter {
     static func planSheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
@@ -12,16 +13,20 @@ extension WriteSheetPresenter {
         let words = PlanSheetWords(plan, board: write.board)
         var facts = [PageFact(label: "Board", value: write.board.description), PageFact(label: "Action", value: words.action)]
         facts += words.facts
+        // A person's step names the person signed in for the board (CC-37), whom the board records.
+        let email = plan.fields.isPerson ? write.decider.email : nil
         facts.append(
             PageFact(
                 label: "Recorded as",
-                value: plan.fields.isPerson
-                    ? "The person signed in on this Mac, never this Mac's key"
-                    : planRecorded(recorder, board: write.board)))
+                value: !plan.fields.isPerson
+                    ? planRecorded(recorder, board: write.board)
+                    : email.map { "\($0), signed in on this Mac: you, with your own session, never this Mac's key" }
+                        ?? "The person signed in on this Mac, never this Mac's key"))
         let lede =
-            plan.fields.isPerson
-            ? "A person's step: CC sends it to \(write.board) once, with the session of the person signed in on this Mac, after \(confirmation). Nothing is sent before."
-            : "CC sends this to \(write.board) once, after \(confirmation). Nothing is sent before."
+            !plan.fields.isPerson
+            ? "CC sends this to \(write.board) once, after \(confirmation). Nothing is sent before."
+            : email.map { "A person's step: CC sends it to \(write.board) once, as \($0), with your own session, after \(confirmation). Nothing is sent before." }
+                ?? "A person's step: CC sends it to \(write.board) once, with the session of the person signed in on this Mac, after \(confirmation). Nothing is sent before."
         let status = planStatus(write, words: words, state: state)
         let isOver = [.done, .refused, .failed].contains(state.kind)
         let waits = state == .signIn
@@ -45,7 +50,9 @@ extension WriteSheetPresenter {
         case .signIn:
             return WriteSheetStatus(
                 tone: .warning, text: "Sign in to \(words.signIn). Nothing was sent.",
-                detail: "CC sends a person's step with the session of the person signed in on this Mac, never with this Mac's key.")
+                detail:
+                    "CC sends a person's step with the session of a member of \(write.board.tenant) signed in on this Mac, never with this Mac's key. "
+                    + "To sign in: \(AccountPresenter.menuSignIn) in CC's menu.")
         case .authenticating:
             return WriteSheetStatus(tone: .busy, text: "Waiting for \(confirmation)…", detail: nil)
         case .sending:
@@ -56,7 +63,13 @@ extension WriteSheetPresenter {
                 detail.append("\(failure.taskId): \(failure.message)")
             }
             return WriteSheetStatus(tone: made?.failed.isEmpty == false ? .warning : .success, text: words.done(board: board, made: made), detail: detail.joined(separator: "\n"))
-        case .refused(_, let message):
+        case .refused(let http, let message):
+            // A person's session the board no longer takes (CC-37): this Mac is signed out.
+            if http == 401, let email = write.decider.email {
+                return WriteSheetStatus(
+                    tone: .danger, text: "\(board) no longer takes the session of \(email) on this Mac: sign in again to \(words.signIn).",
+                    detail: message)
+            }
             return WriteSheetStatus(tone: .danger, text: "\(board) refused it, in its words:", detail: message)
         case .failed(let message, let sent):
             return WriteSheetStatus(

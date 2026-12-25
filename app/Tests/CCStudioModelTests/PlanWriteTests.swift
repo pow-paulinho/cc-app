@@ -97,12 +97,24 @@ import Testing
     @Test func aPersonsStepsSayOnceThatThePersonSignsInFirst() throws {
         let active = try #require(try page(.plan, "content").plan)
         #expect(active.note?.hasPrefix("Sign in to activate or close a plan") == true)
+        #expect(active.note?.contains("\(AccountPresenter.menuSignIn) in CC's menu") == true)
         let read = PageFixtures.state(.plan, "content").read(PageFixtures.place(.plan))
-        let signedIn = try #require(PlanStepsPresenter.controls(PageFixtures.place(.plan), facts: read, signedIn: true, running: true))
+        // Signed in (CC-37) as a member of the board's organization: the steps, and no note.
+        let signedIn = try #require(PlanStepsPresenter.controls(PageFixtures.place(.plan), facts: read, signedIn: WriteFixtures.person, running: true))
         #expect(signedIn.note == nil)
         #expect(signedIn.steps == active.steps)
+        // The page's state hands it the person: StudioState.signedIn.
+        var state = PageFixtures.state(.plan, "content")
+        state.signedIn = WriteFixtures.person
+        #expect(try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page?.plan).note == nil)
+        // Signed in as somebody who is not a member of it: the page says who, and how to sign in again.
+        var outsider = WriteFixtures.person
+        outsider.memberships = [.init(organization: "acme", isOwner: true)]
+        let other = try #require(PlanStepsPresenter.controls(PageFixtures.place(.plan), facts: read, signedIn: outsider, running: true))
+        #expect(other.note?.hasPrefix("You are signed in as owner@example.com, who is not a member of pow as of that sign-in") == true)
+        #expect(other.note?.contains(AccountPresenter.menuSignedIn("owner@example.com")) == true)
         // Nothing goes while the core is not running: it sends every write.
-        #expect(PlanStepsPresenter.controls(PageFixtures.place(.plan), facts: read, signedIn: true, running: false) == nil)
+        #expect(PlanStepsPresenter.controls(PageFixtures.place(.plan), facts: read, signedIn: WriteFixtures.person, running: false) == nil)
     }
 
     @Test func eachRowStepSitsOnARowOfThePageAndEachRowThatNamesATaskStillOpensIt() throws {
@@ -146,8 +158,9 @@ import Testing
     @Test func aPersonsStepWithNobodySignedInSaysSoAndSendsNothing() async throws {
         let authenticator = Authenticator()
         let sender = Sender()
-        let write = try #require(PlanWriteFixtures.sheet(named: "plan-activate")?.write)
-        let confirmation = WriteConfirmation(write, recorder: nil, authenticator: authenticator, sender: sender, signedIn: false)
+        let write = try #require(PlanWriteFixtures.sheet(named: "plan-activate-sign-in")?.write)
+        #expect(write.decider == .pairedMac)
+        let confirmation = WriteConfirmation(write, recorder: nil, authenticator: authenticator, sender: sender)
         #expect(confirmation.state == .signIn)
         let sheet = confirmation.screen
         #expect(sheet.confirm == nil)
@@ -171,13 +184,15 @@ import Testing
         let authenticator = Authenticator()
         let sender = Sender(.refused(http: 409, message: PlanWriteFixtures.activationRefusal))
         let write = try #require(PlanWriteFixtures.sheet(named: "plan-activate")?.write)
-        let confirmation = WriteConfirmation(write, recorder: nil, authenticator: authenticator, sender: sender, signedIn: true)
+        #expect(write.decider == .person(email: "owner@example.com", ownsOrganization: true))
+        let confirmation = WriteConfirmation(write, recorder: "owner@example.com", authenticator: authenticator, sender: sender)
         #expect(confirmation.state == .ready(note: nil))
         #expect(confirmation.screen.confirm == "Activate")
         #expect(confirmation.screen.title == "Activate P-2?")
+        #expect(confirmation.screen.facts.first { $0.label == "Recorded as" }?.value == "owner@example.com, signed in on this Mac: you, with your own session, never this Mac's key")
         confirmation.confirm()
         try await until { authenticator.asked.count == 1 }
-        #expect(authenticator.asked == ["activate P-2 on pow/cc-app"])
+        #expect(authenticator.asked == ["activate P-2 on pow/cc-app as owner@example.com"])
         authenticator.answer(.passed)
         try await until { confirmation.state.isOver }
         #expect(sender.sent.count == 1)
@@ -189,6 +204,47 @@ import Testing
         // A second press sends nothing more.
         confirmation.confirm()
         #expect(sender.sent.count == 1)
+    }
+
+    @Test func theDeskGivesAPersonsStepToThePersonSignedInForTheBoardAndAMachineWriteToNobody() async throws {
+        let authenticator = Authenticator()
+        let sender = Sender(.refused(http: 401, message: "That session is not valid any more. Sign in again."))
+        let studio = StudioFixtures.model(PageFixtures.state(.plan, "content"))
+        let writes = WriteDesk(authenticator: authenticator, sender: sender, studio: studio)
+        var ended: [String] = []
+        studio.onSessionEnded = { ended.append($0) }
+        let activate = ProposedWrite(board: StudioFixtures.commitcycle, plan: PlanWrite(.activate(PlanActivate(plan: "P-1", baseRev: 3)), planTitle: "P"))
+        // Nobody signed in: the sheet says to sign in.
+        #expect(writes.signedIn(StudioFixtures.commitcycle) == false)
+        let alone = try #require(writes.propose(activate))
+        #expect(alone.state == .signIn && alone.write.decider == .pairedMac)
+        alone.cancel()
+        // The person signed in, a member of pow: the step is theirs, and the sheet names them.
+        studio.signedIn(WriteFixtures.person)
+        #expect(writes.signedIn(StudioFixtures.commitcycle))
+        let theirs = try #require(writes.propose(activate))
+        #expect(theirs.write.decider == .person(email: "owner@example.com", ownsOrganization: true))
+        #expect(theirs.recorder == "owner@example.com")
+        #expect(theirs.state == .ready(note: nil))
+        theirs.confirm()
+        try await until { authenticator.asked.count == 1 }
+        authenticator.answer(.passed)
+        try await until { theirs.state.isOver }
+        // The board no longer takes the session: the sheet says so, and the Studio is told.
+        #expect(theirs.screen.status?.text == "pow/commitcycle no longer takes the session of owner@example.com on this Mac: sign in again to activate P-1.")
+        #expect(ended == ["That session is not valid any more. Sign in again."])
+        theirs.cancel()
+        // A machine write stays the paired Mac's, signed in or not.
+        let propose = ProposedWrite(board: StudioFixtures.commitcycle, plan: PlanWrite(.propose(PlanPropose(plan: "P-1", text: "B")), planTitle: "P"))
+        let machine = try #require(writes.propose(propose))
+        #expect(machine.write.decider == .pairedMac && machine.state == .ready(note: nil))
+        machine.cancel()
+        // Signed in as somebody else's member: nobody for this board.
+        var outsider = WriteFixtures.person
+        outsider.memberships = [.init(organization: "acme", isOwner: false)]
+        studio.signedIn(outsider)
+        #expect(writes.signedIn(StudioFixtures.commitcycle) == false)
+        #expect(try #require(writes.propose(activate)).state == .signIn)
     }
 
     @Test func aPlansRefusalIsNotTheBoardsWordOnDecisions() {
@@ -215,6 +271,12 @@ import Testing
         #expect(done.status?.tone == .warning)
         #expect(done.status?.detail?.contains("CC-21: CC-21 is Done: a finished task is not canceled") == true)
         let change = PlanWriteFixtures.sheet(named: "plan-change-person")!.screen
+        #expect(change.facts.first { $0.label == "Recorded as" }?.value == "owner@example.com, signed in on this Mac: you, with your own session, never this Mac's key")
+        #expect(change.lede.contains("as owner@example.com, with your own session"))
+        // The board no longer takes the person's session (CC-37): the sheet says so, not "refused".
+        let ended = PlanWriteFixtures.sheet(named: "plan-activate-session-ended")!.screen
+        #expect(ended.status?.text == "pow/cc-app no longer takes the session of owner@example.com on this Mac: sign in again to activate P-2.")
+        #expect(ended.confirm == nil)
         #expect(change.facts.first { $0.label == "Your choices" }?.value == "CC-7: Decide later (start and renew wait)\nCC-21: Move it to another item, to #10")
     }
 

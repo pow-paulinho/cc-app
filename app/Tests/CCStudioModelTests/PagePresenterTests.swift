@@ -384,19 +384,23 @@ import Testing
     }
 
     /// On a board that refused a decision from this Mac, a team board, its words stand over
-    /// the pending requests, which carry Decide in the console again; and so they do while the
-    /// core is not running, which leaves nothing to send a decision.
-    @Test func whereTheAppCannotDecideEachPendingRequestCarriesDecideInTheConsole() throws {
+    /// the pending requests, and how to decide them: signed in as the zone's owner, from CC's
+    /// menu. No request carries a console link to decide it any more (CC-37), and none does
+    /// while the core is not running, which leaves nothing to send a decision.
+    @Test func whereThePairedMacCannotDecideThePageSaysToSignInAndLinksToNoConsole() throws {
         let refused = try #require(StudioPresenter.screen(WriteFixtures.teamBoardRequests(), appearance: .system, context: Self.context).page)
         let blocks = refused.sections[0].blocks
         #expect(blocks.first == .text("pow/commitcycle refused a decision sent from this Mac, in its words: \(WriteFixtures.teamBoardRefusal)"))
+        #expect(
+            blocks.dropFirst().first
+                == .text(
+                    "To decide these, sign in as the zone's owner: Sign in… in CC's menu. "
+                        + "CC then decides as you, with your own session, each decision behind Touch ID or your Mac's password."))
         guard case .rows(let pending) = blocks.last else {
             Issue.record("no rows")
             return
         }
-        #expect(pending.allSatisfy { $0.decisions.isEmpty })
-        #expect(pending[0].console?.place == .console(.decide(StudioFixtures.commitcycle, .request("REQ-88"))))
-        #expect(pending[0].console?.voiceOver == "Decide in the console, to approve or deny. Opens dash.commitcycle.com in your browser")
+        #expect(pending.allSatisfy { $0.decisions.isEmpty && $0.console == nil })
         // The decided ones say nothing of it.
         #expect(refused.sections[1].blocks.allSatisfy { if case .text = $0 { false } else { true } })
 
@@ -407,7 +411,41 @@ import Testing
             Issue.record("no rows")
             return
         }
-        #expect(rows.allSatisfy { $0.decisions.isEmpty && $0.console != nil })
+        #expect(rows.allSatisfy { $0.decisions.isEmpty && $0.console == nil })
+    }
+
+    /// Signed in as the zone's owner, the same page offers Approve and Deny again, each as
+    /// them, and says nothing of the refusal; signed in as somebody outside the board's
+    /// organization, it says so and offers neither (CC-37).
+    @Test func signedInAsAMemberOfTheBoardsOrganizationThePageDecidesAsThem() throws {
+        let page = try #require(StudioPresenter.screen(WriteFixtures.signedInRequests(), appearance: .system, context: Self.context).page)
+        let blocks = page.sections[0].blocks
+        #expect(blocks.count == 1)
+        guard case .rows(let pending) = blocks.first else {
+            Issue.record("no rows")
+            return
+        }
+        #expect(pending.allSatisfy { $0.console == nil && $0.decisions.count == 2 })
+        let approve = try #require(pending.first?.decisions.first)
+        #expect(approve.write.decider == .person(email: "owner@example.com", ownsOrganization: true))
+        #expect(approve.write.params.action == .accessDecidePerson)
+        #expect(approve.write.request?.zoneOwner == "owner@example.com")
+
+        var outsider = WriteFixtures.teamBoardRequests()
+        outsider.signedIn = SignedInPerson(
+            base: "https://dash.commitcycle.com", email: "pat@example.com",
+            memberships: [.init(organization: "acme", isOwner: true)], signedInAt: StudioFixtures.now)
+        let other = try #require(StudioPresenter.screen(outsider, appearance: .system, context: Self.context).page)
+        #expect(
+            other.sections[0].blocks.dropFirst().first
+                == .text(
+                    "You are signed in as pat@example.com, who is not a member of pow as of that sign-in, so CC cannot decide these as you. "
+                        + "Sign in again from Signed in as pat@example.com… in CC's menu if that changed."))
+        guard case .rows(let rows) = other.sections[0].blocks.last else {
+            Issue.record("no rows")
+            return
+        }
+        #expect(rows.allSatisfy { $0.decisions.isEmpty && $0.console == nil })
     }
 
     /// One part a zone since CC-34, with what is live on it and its owner: the rest is in

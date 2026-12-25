@@ -161,9 +161,27 @@ public final class StudioModel: StudioViewModel {
         state.receive(list)
     }
 
-    /// How a decision sent from this Mac ended (CC-29): its board's pages say it at once.
+    /// How a decision sent from this Mac ended (CC-29): its board's pages say it at once. One
+    /// the board did, or may have, is kept with the time it was sent, so that the notifications
+    /// do not announce it back (CC-37). A person's session the board no longer takes ends the
+    /// sign-in: ``onSessionEnded`` hears it.
     public func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
-        state.wrote(write, outcome)
+        state.wrote(write, outcome, at: clock())
+        if write.decider != .pairedMac, case .refused(401, let message, _) = outcome {
+            onSessionEnded?(message)
+        }
+    }
+
+    // MARK: Signing in (CC-37)
+
+    /// Called when a board refused a decision, or a plan's step (CC-39), made as the signed-in
+    /// person with 401: the
+    /// app's Account, which forgets the session and says so.
+    public var onSessionEnded: (@MainActor (String) -> Void)?
+
+    /// Who is signed in on this Mac, as the app's Account holds them: nil once nobody is.
+    public func signedIn(_ person: SignedInPerson?) {
+        state.signedIn = person
     }
 
     /// The core holds a board no more.

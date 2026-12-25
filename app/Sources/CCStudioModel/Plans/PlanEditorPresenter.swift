@@ -13,7 +13,9 @@ public enum PlanEditorPresenter {
         let blocked = editor.isPerson && !editor.signedIn
         let signIn = WriteSheetStatus(
             tone: .warning, text: "Sign in to change \(editor.plan). Nothing is sent from the editor until then.",
-            detail: "\(editor.plan) is active: changing it is a person's step, sent with the session of the person signed in on this Mac.")
+            detail:
+                "\(editor.plan) is active: changing it is a person's step, sent with the session of a member of \(editor.board.tenant) signed in on this Mac. "
+                + "To sign in: \(AccountPresenter.menuSignIn) in CC's menu.")
         switch editor.stage {
         case .reading:
             return PlanSheetScreen(

@@ -20,11 +20,12 @@ import Testing
         #expect(
             String(decoding: try encoder.encode(params), as: UTF8.self)
                 == #"{"action":"access.decide","board":"pow/cc-app","fields":{"decision":"denied","request":"REQ-7"}}"#)
-        // CC-38's follow CC-29's one, in the core's order; a plan's writes follow them (CC-39,
-        // PlanWriteTests).
+        // CC-38's follow CC-29's one, in the core's order, then CC-37's decision as a person; a
+        // plan's writes follow it (CC-39, PlanWriteTests).
         #expect(
-            BoardWrite.Action.allCases.prefix(7).map(\.rawValue) == [
+            BoardWrite.Action.allCases.prefix(8).map(\.rawValue) == [
                 "access.decide", "task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request",
+                "access.decide.person",
             ])
         #expect(BoardWrite.Decision.allCases.map(\.rawValue) == ["approved", "denied"])
     }

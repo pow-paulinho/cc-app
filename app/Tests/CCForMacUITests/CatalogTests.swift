@@ -98,7 +98,24 @@ import Testing
         #expect(forms.screen.minimumSize.width < CCStudioPage.screen.minimumSize.width)
         let writes = try #require(CCCatalog.entry(CCPlanSheetPage.writeScreen.id))
         #expect(writes.states.map(\.name) == PlanWriteFixtures.sheets.map(\.name))
-        #expect(["plan-activate-sign-in", "plan-activate-refused", "plan-change-person"].allSatisfy { writes.state(named: $0) != nil })
+        #expect(
+            ["plan-activate-sign-in", "plan-activate-refused", "plan-activate-session-ended", "plan-change-person"].allSatisfy {
+                writes.state(named: $0) != nil
+            })
+    }
+
+    // MARK: Signing in (CC-37)
+
+    @Test func theAccountWindowIsDrawnInEveryStateTheTaskNamesLastInTheCatalog() throws {
+        let entry = try #require(CCCatalog.entry(CCAccountPage.screen.id))
+        #expect(entry.states.map(\.name) == AccountFixtures.all.map(\.name))
+        #expect(["email", "code-sent", "wrong-code", "expired-code", "signed-in", "revoking", "revoked"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && entry.screen.isResizable)
+        #expect(entry.screen.title == "Account")
+        #expect(CCCatalog.entries.last?.id == CCAccountPage.screen.id)
+        // The team board's decision is the sheet's, as the signed-in zone's owner.
+        let sheet = try #require(CCCatalog.entry(CCWriteSheetPage.screen.id))
+        #expect(["team-ready", "team-owner-check", "team-placeholder", "team-session-ended"].allSatisfy { sheet.state(named: $0) != nil })
     }
 
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {

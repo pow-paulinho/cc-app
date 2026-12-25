@@ -25,6 +25,10 @@ public enum BoardWrite: Sendable {
         case taskInterview = "task.interview"
         /// An access request for a task.
         case accessRequest = "access.request"
+        /// The same as ``accessDecide``, as the person signed in on this Mac, with their session and
+        /// a time box (CC-37).
+        case accessDecidePerson = "access.decide.person"
+
         // CC-39: plans (PlanWrites.swift). With the machine key:
         /// A new plan from Markdown, a draft until a person activates it.
         case planCreate = "plan.create"
@@ -36,7 +40,7 @@ public enum BoardWrite: Sendable {
         case planLink = "plan.link"
         /// A task taken out of its plan.
         case planUnlink = "plan.unlink"
-        // And a person's, with the session of the person signed in on this Mac:
+        // And a person's, with the session of the person signed in at the board's service:
         /// A change to an active plan or a draft, with the person's choices for each task it touches.
         case planChangePerson = "plan.change.person"
         /// A draft made the plan.
@@ -53,6 +57,35 @@ public enum BoardWrite: Sendable {
         case planLinkPerson = "plan.link.person"
         /// A hold settled by taking the task out of the plan.
         case planUnlinkPerson = "plan.unlink.person"
+
+        /// The credential the core sends the action's request with, as its action table names it
+        /// (CC-37): CC-38's writes carry the machine key, as CC-29's decision does; CC-39's plan writes
+        /// carry it too, and a plan's person steps the person's session.
+        public var credential: Credential {
+            switch self {
+            case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest: .machine
+            case .accessDecidePerson: .person
+            // CC-39: a plan's writes with the machine key, then a person's steps.
+            case .planCreate, .planChange, .planPropose, .planLink, .planUnlink: .machine
+            case .planChangePerson, .planActivate, .planClose, .planExit, .planDecide, .planConfirm, .planLinkPerson, .planUnlinkPerson:
+                .person
+            }
+        }
+    }
+
+    /// The credential a write's request carries (CC-37): the board's machine key, or the session
+    /// of the person signed in on this Mac.
+    public enum Credential: String, Sendable, CaseIterable, Hashable {
+        case machine, person
+    }
+
+    /// How long an approval made as a person opens the zone for (CC-37): 1, 4 or 8 hours, or
+    /// until the task closes.
+    public enum TimeBox: String, Codable, Sendable, CaseIterable, Hashable {
+        case oneHour = "1h"
+        case fourHours = "4h"
+        case eightHours = "8h"
+        case untilClose = "close"
     }
 
     /// A decision on an access request, as the board spells it.
@@ -65,10 +98,38 @@ public enum BoardWrite: Sendable {
         /// The access request's id, as `REQ-7`.
         public var request: String
         public var decision: Decision
+        /// ``Action/accessDecidePerson`` only: how long an approval opens the zone for.
+        public var timeBox: TimeBox?
 
-        public init(request: String, decision: Decision) {
+        public init(request: String, decision: Decision, timeBox: TimeBox? = nil) {
             self.request = request
             self.decision = decision
+            self.timeBox = timeBox
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case request, decision
+            case timeBox = "time_box"
+        }
+    }
+
+    /// The fields of ``Action/accessDecidePerson`` (CC-37): which request, the decision, and how
+    /// long an approval opens the zone for.
+    public struct DecidePersonFields: Codable, Sendable, Hashable {
+        /// The access request's id, as `REQ-7`.
+        public var request: String
+        public var decision: Decision
+        public var timeBox: TimeBox
+
+        public init(request: String, decision: Decision, timeBox: TimeBox) {
+            self.request = request
+            self.decision = decision
+            self.timeBox = timeBox
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case request, decision
+            case timeBox = "time_box"
         }
     }
 
@@ -82,6 +143,8 @@ public enum BoardWrite: Sendable {
         case taskTodo(TaskTodo)
         case taskInterview(TaskInterview)
         case accessRequest(AccessRequest)
+        // CC-37.
+        case accessDecidePerson(DecidePersonFields)
         // CC-39.
         case plan(PlanFields)
 
@@ -95,6 +158,7 @@ public enum BoardWrite: Sendable {
             case .taskTodo: .taskTodo
             case .taskInterview: .taskInterview
             case .accessRequest: .accessRequest
+            case .accessDecidePerson: .accessDecidePerson
             case .plan(let fields): fields.action
             }
         }
@@ -118,6 +182,11 @@ public enum BoardWrite: Sendable {
             Params(board: board, fields: .accessDecide(DecideFields(request: request, decision: decision)))
         }
 
+        /// Approve or deny `request` on `board` as the signed-in person, an approval for `timeBox` (CC-37).
+        public static func decideAsPerson(board: String, request: String, decision: Decision, timeBox: TimeBox) -> Params {
+            Params(board: board, fields: .accessDecidePerson(DecidePersonFields(request: request, decision: decision, timeBox: timeBox)))
+        }
+
         enum CodingKeys: String, CodingKey {
             case board, action, fields
         }
@@ -133,6 +202,7 @@ public enum BoardWrite: Sendable {
             case .taskTodo: fields = .taskTodo(try container.decode(TaskTodo.self, forKey: .fields))
             case .taskInterview: fields = .taskInterview(try container.decode(TaskInterview.self, forKey: .fields))
             case .accessRequest: fields = .accessRequest(try container.decode(AccessRequest.self, forKey: .fields))
+            case .accessDecidePerson: fields = .accessDecidePerson(try container.decode(DecidePersonFields.self, forKey: .fields))
             case let action: fields = .plan(try PlanFields.decode(action, from: container.superDecoder(forKey: .fields)))
             }
         }
@@ -149,6 +219,7 @@ public enum BoardWrite: Sendable {
             case .taskTodo(let fields): try container.encode(fields, forKey: .fields)
             case .taskInterview(let fields): try container.encode(fields, forKey: .fields)
             case .accessRequest(let fields): try container.encode(fields, forKey: .fields)
+            case .accessDecidePerson(let fields): try container.encode(fields, forKey: .fields)
             case .plan(let fields): try fields.encode(to: container.superEncoder(forKey: .fields))
             }
         }

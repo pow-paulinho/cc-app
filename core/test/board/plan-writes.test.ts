@@ -71,8 +71,8 @@ async function readPlan(id: string) {
 }
 
 describe("the table's plan rows", () => {
-  test("follow CC-38's rows at the end of the protocol's list, in the table's order, and each names its credential", () => {
-    const after = WRITE_ACTIONS.indexOf("access.request") + 1;
+  test("follow CC-37's row at the end of the protocol's list, in the table's order, and each names its credential", () => {
+    const after = WRITE_ACTIONS.indexOf("access.decide.person") + 1;
     expect([...WRITE_ACTIONS].slice(after)).toEqual([
       "plan.create",
       "plan.change",
@@ -399,6 +399,114 @@ describe("a person's steps, without a person's session", () => {
   });
 });
 
+describe("a person's steps, with the session of a person signed in (CC-37)", () => {
+  /** A session of owner@example.com, an owner of pow, as the board's verify hands one over. */
+  const SESSION = "personsession0123456789abcdefABCDEF_-xyz012";
+  const person = (from: number) => writesSince(from).every((request) => request.authorized);
+  let id = "";
+  const view = async () => (await readPlan(id)).plan as Record<string, unknown> & { rev: number; phases: { key: string; exit: { text: string; hash: string; checked_by: string | null }[]; items: { key: string; text: string }[] }[] };
+
+  test("each carries the person's session, never the machine key, and the board records the person", async () => {
+    stub.sessions.push({ token: SESSION, email: "owner@example.com", label: "CC for Mac", created_at: "2026-12-25T09:00:00.000Z", expires_at: "2099-01-01T00:00:00.000Z", last_seen_at: null });
+    facts.pairer = "pairer@example.com";
+    meant += 1;
+    const made = await writes.send(board, "plan.create", { markdown: MARKDOWN, title: "A person's plan" }, signal());
+    if (made.status !== "done" || !made.plan) throw new Error("no draft");
+    id = made.plan;
+    facts.tasks.push(
+      stubTask(BOARD, { id: "CC-50", title: "On the first item", state: "In Progress" }),
+      stubTask(BOARD, { id: "CC-51", title: "Finished work", state: "Done" }),
+    );
+    meant += 1;
+    expect(await writes.send(board, "plan.link", { task: "CC-50", plan: id, item: "1" }, signal())).toEqual({ status: "done", task: "CC-50" });
+
+    // Activation names the revision the person read: an older one is refused in the board's words.
+    const from = stub.requests.length;
+    let seen = "";
+    meant += 2;
+    expect(await writes.send(board, "plan.activate", { plan: id, base_rev: 2 }, signal(), SESSION, (session) => (seen = session))).toEqual({
+      status: "refused",
+      http: 409,
+      message: `${id} moved to r1 since r2, the revision you read; nothing was activated. Read it again before you activate it.`,
+    });
+    expect(await writes.send(board, "plan.activate", { plan: id, base_rev: 1 }, signal(), SESSION)).toEqual({ status: "done", plan: id, rev: 1 });
+    expect((await view()).state).toBe("active");
+    expect(seen).toBe("");
+    expect(person(from)).toBe(true);
+  });
+
+  test("an exit criterion checked by its hash, and checked no more", async () => {
+    const exit = (await view()).phases[0]!.exit[0]!;
+    meant += 2;
+    expect(await writes.send(board, "plan.exit", { plan: id, phase: "f1", hash: exit.hash, checked: true }, signal(), SESSION)).toEqual({ status: "done", plan: id, rev: 1 });
+    expect((await view()).phases[0]!.exit[0]!.checked_by).toBe("owner@example.com");
+    expect(await writes.send(board, "plan.exit", { plan: id, phase: "f1", hash: exit.hash, checked: false }, signal(), SESSION)).toEqual({ status: "done", plan: id, rev: 1 });
+    expect((await view()).phases[0]!.exit[0]!.checked_by).toBeNull();
+  });
+
+  test("a proposal decided: rejected with why, in the person's name", async () => {
+    meant += 2;
+    expect(await writes.send(board, "plan.propose", { plan: id, text: "Split the first item." }, signal())).toMatchObject({ status: "done", proposal: 1 });
+    expect(await writes.send(board, "plan.decide", { plan: id, proposal: 1, decision: "reject", reason: "It is one step." }, signal(), SESSION)).toEqual({
+      status: "done",
+      proposal: 1,
+      recorded_by: "owner@example.com",
+    });
+    expect((await view()).proposals).toEqual([]);
+  });
+
+  test("an active plan's change: previewed with what it does to the work on its items, then sent with the person's choice", async () => {
+    const { plan } = await readPlan(id);
+    const current = planBodyOf({ plan }, id);
+    if (!current || current === "refused") throw new Error("no body");
+    const body = structuredClone(current.body);
+    body.phases[0]!.items = body.phases[0]!.items.filter((item) => item.key !== "1");
+    const fields = { plan: id, base_rev: 1, title: current.title, body };
+    let seen = "";
+    meant += 2;
+    expect(await writes.preview(board, "plan.change.person", fields, signal(), SESSION, (session) => (seen = session))).toMatchObject({
+      status: "preview",
+      rev: 1,
+      changes: { rows: [{ what: "item_removed", key: "1" }] },
+      impact: { rows: [{ task_id: "CC-50", why: "removed", options: ["unplanned", "cancel", "move", "defer"], default: "unplanned" }], left_out: 0 },
+    });
+    expect(
+      await writes.send(board, "plan.change.person", { ...fields, note: "The first item is done another way.", decisions: [{ task: "CC-50", do: "defer" }] }, signal(), SESSION),
+    ).toEqual({ status: "done", plan: id, rev: 2 });
+    expect(seen).toBe("");
+    expect(facts.planRevisions.get(id)?.at(-1)).toMatchObject({ rev: 2, author: "owner@example.com", impact: [{ task_id: "CC-50", consequence: "defer", why: "removed" }] });
+    expect((await view()).holds).toEqual([expect.objectContaining({ task_id: "CC-50" })]);
+  });
+
+  test("a hold settled, finished work placed and confirmed, and the plan closed", async () => {
+    meant += 4;
+    // Held: the machine key may not settle it; the person may.
+    expect(await writes.send(board, "plan.link", { task: "CC-50", plan: id, item: "2" }, signal())).toMatchObject({ status: "refused", http: 403 });
+    expect(await writes.send(board, "plan.link.person", { task: "CC-50", plan: id, item: "2" }, signal(), SESSION)).toEqual({ status: "done", task: "CC-50" });
+    expect((await view()).holds).toEqual([]);
+    expect(await writes.send(board, "plan.link.person", { task: "CC-51", plan: id, item: "2" }, signal(), SESSION)).toEqual({ status: "done", task: "CC-51" });
+    expect(await writes.send(board, "plan.confirm", { task: "CC-51" }, signal(), SESSION)).toEqual({ status: "done", task: "CC-51" });
+    meant += 1;
+    expect(await writes.send(board, "plan.close", { plan: id, outcome: "achieved", summary: "Done from the Mac." }, signal(), SESSION)).toEqual({ status: "done", plan: id, rev: 2 });
+    expect(await view()).toMatchObject({ state: "closed", outcome: "achieved", summary: "Done from the Mac." });
+    // Open work stays on the board, outside the plan; finished work stays with it.
+    expect(facts.tasks.find((task) => task.id === "CC-50")?.plan_id).toBeUndefined();
+    expect(facts.tasks.find((task) => task.id === "CC-51")?.plan_id).toBe(id);
+  });
+
+  test("a session the board no longer takes: its 401 in the board's words, and the core told to forget it", async () => {
+    let seen = "";
+    meant += 1;
+    expect(await writes.send(board, "plan.unlink.person", { task: "CC-51" }, signal(), "endedsession0123456789abcdefABCDEF_-", (session) => (seen = session))).toEqual({
+      status: "refused",
+      http: 401,
+      message: "That session is not valid any more. Sign in again.",
+    });
+    expect(seen).toBe("endedsession0123456789abcdefABCDEF_-");
+    facts.pairer = "owner@example.com";
+  });
+});
+
 describe("what the board answers", () => {
   test("a preview's impact: each task the change touches, the board's choices and its default, capped and counted", () => {
     const answer = {
@@ -533,7 +641,9 @@ describe("after every test above", () => {
     expect(sent).toHaveLength(meant);
     for (const request of sent) {
       expect(request.path.startsWith(PREFIX)).toBe(true);
-      expect(request.path.slice(PREFIX.length)).toMatch(/^(plans(\/P-[0-9]+(\/proposals)?)?|tasks\/CC-[0-9]+\/plan)$/);
+      expect(request.path.slice(PREFIX.length)).toMatch(
+        /^(plans(\/P-[0-9]+(\/proposals(\/[0-9]+)?|\/activate|\/close|\/exit\/f[0-9]+\/[0-9a-f]{32})?)?|tasks\/CC-[0-9]+\/plan)$/,
+      );
       expect(["POST", "PUT"]).toContain(request.method);
     }
   });

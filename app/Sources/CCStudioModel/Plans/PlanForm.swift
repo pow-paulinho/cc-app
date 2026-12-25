@@ -112,7 +112,9 @@ public enum PlanFormPresenter {
         if blocked {
             status = WriteSheetStatus(
                 tone: .warning, text: "Sign in to \(signInPhrase(form.kind)). Nothing is sent from this form until then.",
-                detail: "CC sends a person's step with the session of the person signed in on this Mac, never with this Mac's key.")
+                detail:
+                    "CC sends a person's step with the session of a member of \(form.kind.board.tenant) signed in on this Mac, never with this Mac's key. "
+                    + "To sign in: \(AccountPresenter.menuSignIn) in CC's menu.")
         } else if form.confirming {
             status = WriteSheetStatus(tone: .busy, text: "Waiting on the confirmation…", detail: nil)
         } else if let last = form.last {

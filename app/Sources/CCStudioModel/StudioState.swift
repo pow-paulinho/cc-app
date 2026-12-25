@@ -103,6 +103,17 @@ public struct StudioState: Equatable, Sendable {
     /// Kept in memory only, and never the export itself.
     public internal(set) var exports: [BoardName: BoardExportStatus] = [:]
 
+    // Signing in (CC-37).
+
+    /// The person signed in on this Mac, as the app's Account holds them: nil while nobody is.
+    /// A pending request on a board of their organizations is decided as them.
+    public var signedIn: SignedInPerson?
+    /// The decisions this Mac sent, newest last, at most ``sentAtMost``: the board's events they
+    /// produce are this Mac's own, which its notifications do not announce back to it.
+    public private(set) var sent: [SentWrite] = []
+    /// The most decisions ``sent`` keeps.
+    public static let sentAtMost = 50
+
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
 
@@ -410,16 +421,25 @@ public struct StudioState: Equatable, Sendable {
 
     /// How a decision sent from this Mac ended (CC-29). Done, the board's answer named who it
     /// recorded: the next sheet for the board says it. Refused with 403, the board does not
-    /// take this Mac's decisions, as on a board with more than one member: its pages send its
-    /// pending requests to the console again, with the board's words.
-    public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+    /// take this Mac's decisions, as on a board with more than one member: its pages say so
+    /// over its pending requests, in the board's words, and how to decide them signed in.
+    ///
+    /// A decision made as the signed-in person (CC-37) changes neither: the name is theirs, and
+    /// a refusal of theirs is the board's word on that request, which the sheet showed. `at`:
+    /// when it was sent, for a decision the board did or may have done, which ``sent`` keeps.
+    public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome, at: Date? = nil) {
         // CC-38: a task's write says nothing of decisions; it may name whoever paired the Mac.
         if case .task(let task) = write.kind {
             if let pairer = task.pairer(in: outcome) { decisions[write.board, default: BoardDecisions()].recordedBy = pairer }
             return
         }
+        if let at, outcome.mayHaveHappened, let sentWrite = SentWrite(write, at: at) {
+            sent.append(sentWrite)
+            if sent.count > Self.sentAtMost { sent.removeFirst(sent.count - Self.sentAtMost) }
+        }
         // What a board said of a plan's write is not what it says of decisions (CC-39).
         guard case .decide = write.kind else { return }
+        guard write.decider == .pairedMac else { return }
         var said = decisions[write.board] ?? BoardDecisions()
         switch outcome {
         case .done(let recordedBy, _):

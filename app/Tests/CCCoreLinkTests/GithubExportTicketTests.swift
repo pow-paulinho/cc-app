@@ -48,8 +48,10 @@ import Testing
 
     @Test func theNewMethodsAndTheirErrorAreTheCoresOwn() throws {
         let names = CoreMessages.methods.map { $0.name }
-        // CC-39's two follow them.
-        #expect(Array(names.suffix(6).prefix(4)) == ["pair.ticket", "export.start", "export.part", "export.close"])
+        // CC-36's four, then signing in's six (CC-37), in the order they landed; CC-39's two
+        // follow them.
+        let signIn = ["auth.code", "auth.verify", "session.set", "session.list", "session.revoke", "auth.logout"]
+        #expect(Array(names.suffix(12).prefix(10)) == ["pair.ticket", "export.start", "export.part", "export.close"] + signIn)
         #expect(names.suffix(2) == ["board.preview", "plan.body"])
         #expect(CoreError.Code(rawValue: "unknown_export") == .unknownExport)
         for name in ["pair.ticket.request", "pair.ticket.result", "export.start.result", "export.part.result", "export.close.result"] {

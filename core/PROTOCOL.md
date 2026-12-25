@@ -49,6 +49,11 @@ Protocol version: **1**. It changes when any message changes shape.
   answer that carries a key is the `pair.wait` answer that hands over a new one. No
   answer carries a poll token; the one request that does is `pair.ticket`, with the
   invite ticket the person pasted, which is one (see "Pairing with an invite ticket").
+- **A person's session is a secret like a key** (CC-37). It reaches the core in
+  `session.set`, as keys reach it in `boards.set`, and the one answer that carries one is
+  `auth.verify`'s, which hands the app the session the board made. The core holds it in
+  memory only, and no other message, no error and no stderr line carries it (see
+  "Signing in").
 
 ## Requests and answers
 
@@ -136,6 +141,18 @@ The message is plain English, fit to show a person.
 | `export.part.result` | core → app | no | The part's `text`, at most 131,072 UTF-16 code units. |
 | `export.close.request` | app → core | no | Let go of an export. |
 | `export.close.result` | core → app | no | `closed`: whether the core held the export. |
+| `auth.code.request` | app → core | no | Ask the service at `base` to mail a sign-in code to `email` (`POST /v1/auth/request-code`). See "Signing in". |
+| `auth.code.result` | core → app | no | `sent`, with the address the mail comes `from` when the board names it; `refused`, with the board's `http` status and its `message`; or `failed`, with the `message`. |
+| `auth.verify.request` | app → core | no | Trade the six-digit `code` mailed to `email` for a session at `base`, labelled `mac` (`POST /v1/auth/verify`). |
+| `auth.verify.result` | core → app | **yes** | `signed_in`, with the session's `token`, the `email` the board signed in and the `organizations` the person belongs to, each with their `role`; `refused` or `failed`, as above. |
+| `session.set.request` | app → core | **yes** | The person's sessions the app holds, one for a service at most: `base` and `token`. It replaces what the core held. |
+| `session.set.result` | core → app | no | The services the core now holds a session for, by `base`, without tokens. |
+| `session.list.request` | app → core | no | The signed-in person's sessions at `base` (`GET /v1/auth/sessions`). |
+| `session.list.result` | core → app | no | `listed`, with the `sessions`, this Mac's marked `current`; `signed_out`, when the core holds no session for the service or the board no longer takes it; `refused` or `failed`, as above. |
+| `session.revoke.request` | app → core | no | End another of the person's sessions at `base`, by its `session` id (`DELETE /v1/auth/sessions/<id>`). |
+| `session.revoke.result` | core → app | no | `revoked`; `signed_out`, `refused` or `failed`, as above. |
+| `auth.logout.request` | app → core | no | Sign this Mac out at `base`: the core forgets the session and asks the board to end it (`POST /v1/auth/logout`). |
+| `auth.logout.result` | core → app | no | `signed_out`; or `failed`, with the `message`, when the board may not have ended the session. The core forgot it either way. |
 | `board.preview.request` | app → core | no | What a change to a plan would do: the `board`, `plan.change` or `plan.change.person`, and the change's `fields`. The board writes nothing for it (see "Plans"). |
 | `board.preview.result` | core → app | no | `preview`, with the plan's `rev`, the `changes` it makes and the tasks it touches, `impact`, each with the board's choices; `unchanged`; `refused`, with the board's `http` and `message`; or `failed`, with the `message` and whether it was `sent`. |
 | `plan.body.request` | app → core | no | A plan's body whole, for a person to change: the `board` and the `plan`. |
@@ -171,6 +188,8 @@ The message is plain English, fit to show a person.
   one: only a person in the console does. The writes of the closed list in "Writes" are
   sent by a module of their own too, each once for one `board.write`, and the tests hold
   them to that list. The readers send only `GET`, and their tests hold them to it.
+  And signing in's five, under `/v1/auth/` and nowhere else, which a module of their own
+  sends with a person's session instead of a key (see "Signing in").
 - Every call sends `cc-protocol: 1` and follows no redirect.
 - A board gets at most 60 calls in any minute, retries included, against the key's
   allowance of 300 a minute that it shares with the board's MCP connector.
@@ -1074,6 +1093,30 @@ or a body: the core maps each action to its one request from one table
 | Action | Fields | The request | What the board does |
 | --- | --- | --- | --- |
 | Decide an access request, `access.decide` | `request`, an access request's id; `decision`, `approved` or `denied` | `POST /v1/<tenant>/<repo>/access-requests/<request>/resolve` with `{"state": <decision>, "ttl_hours": null, "channel": "mac"}` | Decides a pending access request, until the task closes, in the name of whoever paired the key, and writes the event "via mac". On a board with more than one member, it refuses: a paired machine's key is one the agent holds too (pow/commitcycle `apps/api/src/routes/access.ts:53-171`). |
+| Decide an access request as the signed-in person, `access.decide.person` | `request`; `decision`; `time_box`, `1h`, `4h`, `8h` or `close` | The same request, with `{"state": <decision>, "ttl_hours": 1 \| 4 \| 8 \| null, "channel": "mac"}`: the time box for an approval, null for a denial | Decides it on any board in the person's own name, for a zone they own, or for a zone whose owner is `cycle init`'s placeholder when they are an owner of the organization, and writes the event "via mac", with the time box (`access.ts:85-158`). |
+
+**The credential.** Each action names the credential its request carries, and a test pins
+it with the table:
+
+| Action | Credential |
+| --- | --- |
+| Decide an access request, `access.decide` | The board's machine key, from `boards.set`. |
+| A new task, `task.create` | The board's machine key (CC-38). |
+| File a task on a plan's item, `task.file` | The board's machine key (CC-38). |
+| Scope a task, `task.scope` | The board's machine key (CC-38). |
+| Triage to Todo, `task.todo` | The board's machine key (CC-38). |
+| Draft the four answers, `task.interview` | The board's machine key (CC-38). |
+| Ask for access, `access.request` | The board's machine key (CC-38). |
+| Decide as the signed-in person, `access.decide.person` | The session of the person signed in at the board's service, from `session.set` (CC-37). |
+| A plan's writes with the machine key, `plan.create`, `plan.change`, `plan.propose`, `plan.link`, `plan.unlink` | The board's machine key (CC-39, "Plans" below). |
+| A person's plan steps, `plan.change.person`, `plan.activate`, `plan.close`, `plan.exit`, `plan.decide`, `plan.confirm`, `plan.link.person`, `plan.unlink.person` | The session of the person signed in at the board's service (CC-39). |
+
+A write that names the person's session is not sent when the core holds none for the
+board's service (`failed`, `sent: false`), nor when it would come to the board while the
+board is paused; a key the board no longer takes does not stop it. The board's 401 to it
+means the session is no longer live: the core forgets it, and the answer is `refused`
+with `http: 401`, which the app takes as signed out. Every word of the board's that the
+answer carries has the session taken out of it.
 
 - **Sent once.** The write goes on a connection of its own that is not kept
   (`keepalive: false`), with `authorization: Bearer <key>` and `cc-protocol: 1`, follows
@@ -1156,7 +1199,7 @@ P-1#2, a scope the board refuses for a zone it does not hold, Triage to Todo, th
 draft, and an access request).
 ### Plans
 
-CC-39 adds the writes of plans to the same table, after CC-38's rows
+CC-39 adds the writes of plans to the same table, after CC-37's `access.decide.person`
 (`core/src/board/plan-writes.ts`, `PLAN_WRITES`, which `WRITES` spreads at its end), each
 sent once as every write is, and each naming the credential it carries. The board's routes
 are pow/commitcycle `apps/api/src/routes/plans.ts`. With the machine key:
@@ -1169,10 +1212,11 @@ are pow/commitcycle `apps/api/src/routes/plans.ts`. With the machine key:
 | Link a task, `plan.link` | `task`; `plan`; `item?`, the item's key; none: the plan's unplanned work | `PUT tasks/<task>/plan` with `{"plan": "P-n#item"}` or `{"plan": "P-n"}` | Puts the task on the item, or on the plan as unplanned work. Finished work on an item, and a held task, are a person's call (403, in the board's words). |
 | Take a task out, `plan.unlink` | `task` | `PUT tasks/<task>/plan` with `{"plan": null}` | Takes the task out of its plan, unless it is held (403). |
 
-And a person's, with the session of the person signed in on this Mac (CC-37), never the
-machine key. Until the core holds that session, each is answered `failed` with
-`sent: false`, "This Mac is not signed in at <host>, so nothing was sent.", and nothing
-leaves the Mac:
+And a person's, with the session of the person signed in at the board's service, which
+`session.set` hands the core (CC-37, "Signing in"), never the machine key. Without one, each
+is answered `failed` with `sent: false`, "This Mac is not signed in at <host>, so nothing was
+sent.", and nothing leaves the Mac; the board's 401 to one means the session is no longer
+live, and the core forgets it, as it does for `access.decide.person`:
 
 | Action | Fields | The request |
 | --- | --- | --- |
@@ -1226,3 +1270,55 @@ refuses fields past them with `invalid_params`, never cutting one.
 - **Fixtures.** `board.write/plan.requests.json` holds a request for each plan action,
   `board.write/plan.results.json` the answers a plan write has, and
   `board.preview/impact.result.json` a person's preview that touches two tasks.
+
+## Signing in
+
+The app can sign a person in at the board's service with a code the board mails them,
+and keep the session the board makes in its Keychain (CC-37), so that a decision on a
+board with more than one member can be made as that person: the zone's owner, with their
+own session, never with a key the agent holds too. Nothing else: no password, no other
+way in, and nothing of the board's sign-in changes.
+
+**The requests.** A module of its own (`core/src/auth/sessions.ts`) sends these, to the
+service's `/v1/auth/` routes and nowhere else, never to a board's routes or `/v1/mcp`:
+
+| Method | The request | What the board does |
+| --- | --- | --- |
+| Ask for a code, `auth.code` | `POST /v1/auth/request-code` with `{"email"}` | Mails a six-digit code to the address, good for 10 minutes and five attempts, and answers 202 whatever the address (pow/commitcycle `apps/api/src/auth.ts:97-205`). |
+| Sign in, `auth.verify` | `POST /v1/auth/verify` with `{"email", "code", "label": "mac"}` | Takes the code once and makes a session for 30 days, labelled `mac`, which it hands over once (`auth.ts:272-335`). Every code it does not take, wrong, expired or spent, gets the same 401 and the same words. |
+| Sign out, `auth.logout` | `POST /v1/auth/logout` with the session | Ends the session. |
+| List the sessions, `session.list` | `GET /v1/auth/sessions` with the session | The person's sessions, by the twelve characters of each one's hash, with their label and times, and which is the one asking (`routes/identity.ts:296-317`). |
+| Revoke a session, `session.revoke` | `DELETE /v1/auth/sessions/<id>` with the session | Ends another of the person's sessions. It refuses to end the one asking: that is signing out (422). |
+
+- **Sent once.** Each goes on a connection of its own that is not kept, with
+  `cc-protocol: 1` and, after verify, `authorization: Bearer <session>`, follows no
+  redirect, and waits at most 10 seconds for its whole answer. None is sent again on its
+  own: a code is single use, and the first two share the board's door with pairing, ten
+  a minute from one address, whose 429 comes back `refused` in the board's words.
+- **The session.** The board hands it over once, in verify's answer, and the core hands
+  it on, once, in `auth.verify`'s answer, keeping nothing of it. The app keeps it in its
+  Keychain, an item of its own, and hands it back in `session.set`: after `boards.set` and
+  `hello` when a core starts, and whenever it changes. `session.set` replaces what the core
+  held, one session for a service at most. The core holds sessions in memory only and
+  sends one only to its service, on the requests above that take it and on the writes
+  whose credential is the person's session (see "Writes").
+- **Never anywhere else.** A session has no prefix the core's redaction recognises, so
+  every word of the board's that an answer carries has the session the request carried
+  taken out of it; the log says which service, which request and how it ended, never a
+  session, an address or a code; and an answer whose shape the app cannot read is never
+  quoted in the app's error.
+- **The answers.** `refused`, when the board answers a 4xx, with its `http` status and its
+  own words, cut to 500 characters: for `auth.verify`, "That code is not valid. Ask for a
+  new one." whatever was wrong with the code. `failed`, with the core's `message`, when no
+  answer the core can take came back: none within 10 seconds, a 5xx (in the board's words
+  when it gave some, as it does when it cannot send mail), a redirect, a web page, no
+  `cc-protocol` header, or a shape it cannot read. `signed_out`, from `session.list` and
+  `session.revoke`, when the core holds no session for the service, or when the board
+  answers 401: the session was revoked or expired, and the core forgets it.
+- **`auth.verify`'s answer** carries `email`, the address the board signed in, and
+  `organizations`, each `{id, role}` with `role` `owner` or `member`: which boards the
+  person decides on, and whether they answer for a zone whose owner is a placeholder. It
+  never passes on the code the board answers with on a deployment that sends no mail.
+- **`auth.logout`** forgets the session at once, whatever the board answers: this Mac is
+  signed out. `failed` says the board may not have ended it, so it stays live until it is
+  revoked from another of the person's sessions, or for its 30 days.

@@ -8,8 +8,9 @@ import Testing
 /// A plan's steps from the Mac (CC-39), end to end through the real core and the stub board:
 /// New plan from Markdown makes a draft, sent once with the machine key, and its page opens;
 /// the draft's change shows what it does, from the board, before it is sent, then goes once;
-/// and a person's step, with nobody signed in, sends nothing. The tests start processes, so
-/// they run on their own.
+/// a person's step, with nobody signed in, sends nothing; and signed in (CC-37), it goes once
+/// with the person's session, in their name. The tests start processes, so they run on their
+/// own.
 @MainActor @Suite(.serialized) struct PlanRealCoreTests {
     nonisolated static var canRun: Bool { Fixtures.realCore != nil && StubBoard.executable != nil }
     let board = BoardName(tenant: "pow", repo: "cc-app")!
@@ -148,13 +149,81 @@ import Testing
             boards: { [credential] })
         await supervisor.start()
         defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
-        // Until CC-37's sign-in reaches the core, the core holds no person's session: it says
-        // so of a person's write, and sends nothing, whatever the app believes.
+        // Without a person's session from CC-37's sign-in, the core says so of a person's write,
+        // and sends nothing with the machine key, whatever the app believes.
         let answer = try await supervisor.sendWrite(.plan(board: board.description, .activate(PlanActivate(plan: "P-1", baseRev: 1))))
         #expect(answer.status == .failed)
         #expect(answer.sent == false)
         #expect(answer.message?.contains("not signed in") == true)
         let sent = try JSONDecoder().decode(Writes.self, from: Data(try await stub.send(#"{"writes":true}"#).utf8)).writes
         #expect(sent.isEmpty)
+    }
+
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func signedInTheDraftsActivationGoesOnceWithThePersonsSessionInTheirName() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let credential = stub.credential
+        let store = SessionMemory()
+        let supervisor = CoreSupervisor(
+            executable: try #require(Fixtures.realCore), policy: CoreSupervisor.Policy(startTimeout: .seconds(20)),
+            boards: { [credential] }, sessions: { try SessionHandOver.credentials(from: store) })
+        await supervisor.start()
+        defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
+        // A draft, made with the machine key.
+        let made = try await supervisor.sendWrite(.plan(board: board.description, .create(PlanCreate(markdown: "# A draft\n\n## One\n- An item\n"))))
+        let draft = try #require(made.plan)
+
+        let holder = Desk()
+        let link = StudioLink(
+            reader: BoardViewPoller(core: supervisor, interval: .milliseconds(200), followInterval: .milliseconds(200)),
+            handOvers: supervisor.handOvers)
+        let studio = StudioModel(
+            links: StudioLinks(base: "https://dash.commitcycle.com")!, appearance: AppearanceStore(holding: .system),
+            actions: link.actions(open: { _ in }, showPairing: {}, setAppearance: { _ in }, plan: { holder.desk?.perform($0) }),
+            state: StudioState(paired: [board], core: .running(version: "0.1.0")))
+        link.feed(studio)
+        await link.events.opened()
+        let writes = WriteLink.desk(core: supervisor, studio: studio, authenticator: Authenticator())
+        holder.desk = PlanLink.desk(core: supervisor, writes: writes, studio: studio)
+
+        // Signed in as owner@example.com, an owner of pow: the page's note goes.
+        studio.open(.plan(board, draft))
+        try await until { studio.screen.page?.plan?.steps.first?.text == "Activate…" }
+        #expect(studio.screen.page?.plan?.note != nil)
+        let account = AccountFlow(core: supervisor, store: store, base: stub.base, studio: studio)
+        account.perform(.setEmail("owner@example.com"))
+        account.perform(.sendCode)
+        try await until { if case .codeSent = account.phase { true } else { false } }
+        struct Mail: Decodable { let code: String? }
+        let mailed = try #require(
+            try JSONDecoder().decode(Mail.self, from: Data(try await stub.send(#"{"code":{"email":"owner@example.com"}}"#).utf8)).code)
+        account.perform(.setCode(mailed))
+        account.perform(.verify)
+        try await until { if case .signedIn(_, .listed, _) = account.phase { true } else { false } }
+        try await until { studio.screen.page?.plan?.note == nil }
+
+        // Activate: the sheet names the person, Touch ID's stand-in passes, and the board takes it.
+        let step = try #require(studio.screen.page?.plan?.steps.first)
+        studio.actions.plan(step.step)
+        let activate = try #require(writes.current)
+        #expect(activate.write.decider == .person(email: "owner@example.com", ownsOrganization: true))
+        #expect(activate.screen.facts.first { $0.label == "Recorded as" }?.value == "owner@example.com, signed in on this Mac: you, with your own session, never this Mac's key")
+        activate.confirm()
+        try await until { activate.state.isOver }
+        guard case .done(_, let activated) = activate.state else {
+            Issue.record("not done: \(activate.state)")
+            return
+        }
+        #expect(activated?.plan == draft)
+        activate.cancel()
+        try await until { studio.state.read(.plan(board, draft))?.plan?.state == .active }
+
+        // On the wire: the draft, then one activation, against the revision the page read.
+        let sent = try JSONDecoder().decode(Writes.self, from: Data(try await stub.send(#"{"writes":true}"#).utf8)).writes
+        #expect(sent.filter { !$0.path.hasPrefix("/v1/auth/") }.map { "\($0.method) \($0.path)" } == [
+            "POST /v1/pow/cc-app/plans", "POST /v1/pow/cc-app/plans/\(draft)/activate",
+        ])
+        #expect(sent.first { $0.path.hasSuffix("/activate") }?.body == #"{"base_rev":1}"#)
     }
 }

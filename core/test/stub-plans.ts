@@ -5,9 +5,14 @@
 // write its computed view (planViews) and its summary (plans) are written again from it, as
 // the board's next GET would read them.
 //
-// The stub holds only machine keys, so every person's route answers as the board answers a
-// machine: 403, in its words. A draft has no work to protect, so a change's impact is always
-// empty here, as the board's is for a draft; an active plan's change is a person's.
+// A paired machine's key reaches a person's route as the board answers a machine: 403, in its
+// words. A person's session (CC-37's sign-in) reaches them all: an active plan's change, with
+// what it does to each task on an item it removes or rewords (plans.ts, impactOf and decide,
+// without the board's wording-only and bound-text refinements) and the person's choices laid
+// over the defaults; activating a draft against the revision the person read; closing a plan;
+// checking an exit criterion by its hash; deciding a proposal; confirming finished work; and
+// linking or taking out a held task, or finished work. A draft has no work to protect, so a
+// draft's change has no impact, as on the board.
 
 import { createHash } from "node:crypto";
 import type { BoardFacts, Queued, StubPlan, StubTask } from "./stub-board.ts";
@@ -30,7 +35,31 @@ type Proposal = {
   reason: string | null;
   rev: number | null;
 };
-type Held = { id: string; title: string; rev: number; state: "draft" | "active" | "closed"; body: Body; created_by: string; revisions: { rev: number; title: string; body: Body }[] };
+type Held = {
+  id: string;
+  title: string;
+  rev: number;
+  state: "draft" | "active" | "closed";
+  body: Body;
+  created_by: string;
+  revisions: { rev: number; title: string; body: Body }[];
+  // A person's steps (CC-39): how the plan closed, and who checked each exit criterion, by "phase/hash".
+  outcome?: "achieved" | "abandoned" | null;
+  summary?: string | null;
+  checks?: Record<string, { by: string; at: string }>;
+};
+type Consequence = "cancel" | "unplanned" | "move" | "defer" | "rebind" | "stale" | "confirm" | "follow_up";
+type Impact = {
+  task_id: string;
+  title: string;
+  state: string;
+  item: string;
+  why: "removed" | "changed";
+  before: string;
+  after: string | null;
+  options: Consequence[];
+  default: Consequence;
+};
 type Plans = { plans: Map<string, Held>; proposals: Proposal[] };
 
 /** routes/plans.ts:33, word for word. */
@@ -285,7 +314,10 @@ function viewOf(facts: BoardFacts, plan: Held, plans: Plans): Record<string, unk
         })),
       };
     }),
-    exit: phase.exit.map((text) => ({ text, hash: textHash(text), checked_by: null, checked_at: null })),
+    exit: phase.exit.map((text) => {
+      const check = plan.checks?.[`${phase.key}/${textHash(text)}`];
+      return { text, hash: textHash(text), checked_by: check?.by ?? null, checked_at: check?.at ?? null };
+    }),
     not_yet: phase.not_yet,
     complete: false,
     counts: {},
@@ -295,7 +327,8 @@ function viewOf(facts: BoardFacts, plan: Held, plans: Plans): Record<string, unk
     id: plan.id,
     title: plan.title,
     state: plan.state,
-    outcome: null,
+    outcome: plan.outcome ?? null,
+    summary: plan.summary ?? null,
     rev: plan.rev,
     goal: plan.body.goal,
     stage_gate: plan.body.stage_gate,
@@ -352,10 +385,53 @@ function rewrite(facts: BoardFacts, plan: Held, plans: Plans, at: string): void 
 }
 
 /**
- * A write to a board's plans from a paired machine, or null for a route that is not one of
- * them. `actor`: whoever paired the key, whom the board records.
+ * What a change to an active plan does to the tasks on its items (plans.ts, impactOf): each on
+ * an item it removes or rewords, with the consequences the board offers and its default. A
+ * hold is kept by default, as the board keeps it.
  */
-export function planWrite(facts: BoardFacts, method: string, rest: string[], text: string | undefined, at: string, actor: string): Queued | null {
+function impactOf(diff: ReturnType<typeof diffPlans>, tasks: StubTask[]): Impact[] {
+  const removed = new Map(diff.removed.map((entry) => [entry.key, entry]));
+  const changed = new Map(diff.changed.map((entry) => [entry.key, entry]));
+  const byDefault = (task: StubTask, options: Consequence[]): Consequence =>
+    task.plan_hold && options[0] !== "stale" && options.includes("defer") ? "defer" : options[0]!;
+  const out: Impact[] = [];
+  for (const task of tasks) {
+    if (task.state === "Canceled" || !task.plan_item) continue;
+    const gone = removed.get(task.plan_item);
+    const reworded = changed.get(task.plan_item);
+    if (gone) {
+      const options: Consequence[] =
+        task.state === "Triage" || task.state === "Todo"
+          ? ["cancel", "unplanned", "move", "defer"]
+          : task.state === "In Progress"
+            ? ["unplanned", "cancel", "move", "defer"]
+            : task.state === "In Review"
+              ? ["unplanned", "move", "defer"]
+              : ["unplanned", "move"];
+      out.push({ task_id: task.id, title: task.title, state: task.state, item: gone.key, why: "removed", before: gone.text, after: null, options, default: byDefault(task, options) });
+    } else if (reworded) {
+      const finished: Consequence[] = ["stale", "confirm", "follow_up"];
+      const options: Consequence[] = task.state === "Done" ? finished : task.state === "In Review" ? [...finished, "defer"] : ["rebind", "defer"];
+      out.push({ task_id: task.id, title: task.title, state: task.state, item: reworded.key, why: "changed", before: reworded.before, after: reworded.after, options, default: byDefault(task, options) });
+    }
+  }
+  return out.sort((a, b) => a.task_id.localeCompare(b.task_id, undefined, { numeric: true }));
+}
+
+/**
+ * A write to a board's plans, or null for a route that is not one of them. `actor`: whom the
+ * board records, whoever paired the key or the person signed in. `person`: whether the request
+ * carried a person's session (CC-37), which a person's route needs.
+ */
+export function planWrite(
+  facts: BoardFacts,
+  method: string,
+  rest: string[],
+  text: string | undefined,
+  at: string,
+  actor: string,
+  person = false,
+): Queued | null {
   const [first, second, third] = rest;
   const isPlans = first === "plans" && ((rest.length === 1 && method === "POST") || (!!second && rest.length >= 2));
   const isLink = first === "tasks" && !!second && third === "plan" && rest.length === 3 && method === "PUT";
@@ -399,7 +475,7 @@ export function planWrite(facts: BoardFacts, method: string, rest: string[], tex
     // PUT plans/<id>: routes/plans.ts:326-365.
     if (rest.length === 2 && method === "PUT") {
       if (plan.state === "closed") return bad(`${plan.id} is closed; a closed plan is history and does not change`, 409);
-      if (plan.state === "active") return { status: 403, body: { error: PERSON_ONLY } };
+      if (plan.state === "active" && !person) return { status: 403, body: { error: PERSON_ONLY } };
       const base = Number(body.base_rev);
       if (!Number.isInteger(base)) return bad('"base_rev" is required: the revision this change was made against');
       const current = { title: plan.title, body: plan.body };
@@ -420,29 +496,144 @@ export function planWrite(facts: BoardFacts, method: string, rest: string[], tex
       const diff = diffPlans(current, next);
       if (blank(diff)) return { body: { plan: facts.planViews.get(plan.id), unchanged: true } };
       // A draft has no work to protect yet: it is edited, not amended.
-      if (body.preview === true) return { body: { diff, impact: [], rev: plan.rev } };
+      const impact = plan.state === "draft" ? [] : impactOf(diff, facts.tasks.filter((task) => task.plan_id === plan.id));
+      if (body.preview === true) return { body: { diff, impact, rev: plan.rev } };
+      // plans.ts, decide: the person's choices over the defaults, the whole change refused for one that is not offered.
+      const decisions = typeof body.decisions === "object" && body.decisions !== null ? (body.decisions as Record<string, unknown>) : {};
+      const chosen: (Impact & { chosen: Consequence; move_to: string | null })[] = [];
+      for (const entry of impact) {
+        const raw = decisions[entry.task_id];
+        let what: Consequence = entry.default;
+        let moveTo: string | null = null;
+        if (raw !== undefined && raw !== null) {
+          const decision = typeof raw === "string" ? { do: raw } : (raw as Record<string, unknown>);
+          const named = String(decision.do ?? "");
+          if (!entry.options.includes(named as Consequence)) return bad(`${entry.task_id} can be: ${entry.options.join(", ")} — not "${named}"`, 422);
+          what = named as Consequence;
+          if (what === "move") {
+            const to = typeof decision.to === "string" ? decision.to.replace(new RegExp(`^${plan.id}#`), "") : "";
+            if (!to || !next.body.phases.some((phase) => phase.items.some((item) => item.key === to))) {
+              return bad(`${entry.task_id}: move needs "to", an item of the changed plan`, 422);
+            }
+            moveTo = to;
+          }
+        }
+        chosen.push({ ...entry, chosen: what, move_to: moveTo });
+      }
+      for (const id of Object.keys(decisions)) {
+        if (!impact.some((entry) => entry.task_id === id)) return bad(`${id} is not affected by this change — nothing to decide for it`, 422);
+      }
       plan.title = next.title;
       plan.body = next.body;
       plan.rev += 1;
       plan.revisions.push({ rev: plan.rev, title: plan.title, body: plan.body });
       const note = str(body.note).slice(0, PLAN_LIMITS.note) || null;
-      facts.planRevisions.set(plan.id, [...(facts.planRevisions.get(plan.id) ?? []), { rev: plan.rev, author: actor, at, note, impact: [] }]);
+      const recorded = chosen.map((entry) => ({
+        task_id: entry.task_id,
+        consequence: entry.chosen,
+        why: entry.why,
+        ...(entry.move_to ? { move_to: entry.move_to } : {}),
+      }));
+      facts.planRevisions.set(plan.id, [...(facts.planRevisions.get(plan.id) ?? []), { rev: plan.rev, author: actor, at, note, impact: recorded }]);
+      // What each choice does to its task (applyImpact), as far as the stub's tasks hold it.
+      for (const entry of chosen) {
+        const task = facts.tasks.find((candidate) => candidate.id === entry.task_id);
+        if (!task) continue;
+        const textOf = (key: string) => next.body.phases.flatMap((phase) => phase.items).find((item) => item.key === key)?.text;
+        if (entry.chosen === "unplanned") {
+          task.plan_item = null;
+          task.plan_item_hash = null;
+        } else if (entry.chosen === "cancel") {
+          task.state = "Canceled";
+        } else if (entry.chosen === "move" && entry.move_to) {
+          task.plan_item = entry.move_to;
+          task.plan_item_hash = textHash(textOf(entry.move_to) ?? "");
+          task.plan_hold = null;
+        } else if (entry.chosen === "defer") {
+          task.plan_hold = `${plan.id} r${plan.rev}: its item was ${entry.why}; a person decides where it belongs`;
+        } else if (entry.chosen === "rebind" || entry.chosen === "confirm") {
+          task.plan_item_hash = textHash(textOf(entry.item) ?? "");
+          task.plan_hold = null;
+        }
+      }
       // A task on an item the draft no longer has is unplanned work now (unplanRemoved).
       const keys = new Set(plan.body.phases.flatMap((phase) => phase.items.map((item) => item.key)));
       for (const task of facts.tasks) {
-        if (task.plan_id === plan.id && task.plan_item && !keys.has(task.plan_item)) {
+        if (plan.state === "draft" && task.plan_id === plan.id && task.plan_item && !keys.has(task.plan_item)) {
           task.plan_item = null;
           task.plan_item_hash = null;
         }
       }
       rewrite(facts, plan, plans, at);
-      return { body: { plan: facts.planViews.get(plan.id), diff, impact: [], applied: [] } };
+      return {
+        body: {
+          plan: facts.planViews.get(plan.id),
+          diff,
+          impact: chosen,
+          applied: chosen.map((entry) => ({ task_id: entry.task_id, consequence: entry.chosen })),
+        },
+      };
     }
-    // POST plans/<id>/activate|close: routes/plans.ts:371-375, a person's.
-    if (rest.length === 3 && method === "POST" && (third === "activate" || third === "close")) return { status: 403, body: { error: PERSON_ONLY } };
-    // PUT plans/<id>/exit/<phase>/<hash>: a person's (routes/plans.ts:438).
+    // POST plans/<id>/activate|close: routes/plans.ts:370-437, a person's.
+    if (rest.length === 3 && method === "POST" && (third === "activate" || third === "close")) {
+      if (!person) return { status: 403, body: { error: PERSON_ONLY } };
+      if (third === "activate") {
+        if (plan.state !== "draft") return bad(`${plan.id} is ${plan.state}; only a draft is activated`, 409);
+        const base = Number(body.base_rev);
+        if (!Number.isInteger(base)) return bad('"base_rev" is required: the revision of the draft you read');
+        if (base !== plan.rev) {
+          return {
+            status: 409,
+            body: { error: `${plan.id} moved to r${plan.rev} since r${base}, the revision you read; nothing was activated. Read it again before you activate it.`, rev: plan.rev },
+          };
+        }
+        plan.state = "active";
+        // The work on its items is bound to their text as the person accepted it.
+        const bound: string[] = [];
+        for (const task of facts.tasks) {
+          if (task.plan_id !== plan.id || !task.plan_item || task.state === "Canceled") continue;
+          const item = plan.body.phases.flatMap((phase) => phase.items).find((candidate) => candidate.key === task.plan_item);
+          if (!item || task.plan_item_hash === textHash(item.text)) continue;
+          task.plan_item_hash = textHash(item.text);
+          bound.push(task.id);
+        }
+        rewrite(facts, plan, plans, at);
+        return { body: { plan: facts.planViews.get(plan.id), bound } };
+      }
+      if (plan.state === "closed") return bad(`${plan.id} is already closed`, 409);
+      const outcome = body.outcome === "abandoned" ? "abandoned" : body.outcome === "achieved" ? "achieved" : null;
+      if (!outcome) return bad('"outcome" is achieved or abandoned');
+      plan.state = "closed";
+      plan.outcome = outcome;
+      plan.summary = typeof body.summary === "string" && body.summary.trim() ? body.summary.trim().slice(0, PLAN_LIMITS.note) : null;
+      // Open work stays on the board, outside any plan.
+      const released: string[] = [];
+      for (const task of facts.tasks) {
+        if (task.plan_id !== plan.id || task.state === "Done" || task.state === "Canceled") continue;
+        delete task.plan_id;
+        delete task.plan_item;
+        delete task.plan_item_hash;
+        delete task.plan_hold;
+        released.push(task.id);
+      }
+      rewrite(facts, plan, plans, at);
+      return { body: { plan: facts.planViews.get(plan.id), released } };
+    }
+    // PUT plans/<id>/exit/<phase>/<hash>: a person's (routes/plans.ts:438-455).
     if (rest.length === 5 && method === "PUT" && third === "exit") {
-      return { status: 403, body: { error: "Checking an exit criterion is a person’s act — sign in to do it." } };
+      if (!person) return { status: 403, body: { error: "Checking an exit criterion is a person’s act — sign in to do it." } };
+      if (plan.state === "closed") return bad(`${plan.id} is closed; a closed plan is history and its exit criteria do not change`, 409);
+      const phase = plan.body.phases.find((candidate) => candidate.key === rest[3]);
+      if (!phase) return bad(`no phase ${rest[3]} in ${plan.id}`, 404);
+      if (!phase.exit.some((exit) => textHash(exit) === rest[4])) {
+        return bad(`that exit criterion is not in "${phase.title}" as it reads now — it may have been reworded`, 404);
+      }
+      const checks = { ...(plan.checks ?? {}) };
+      if (body.checked === false) delete checks[`${phase.key}/${rest[4]}`];
+      else checks[`${phase.key}/${rest[4]}`] = { by: actor, at };
+      plan.checks = checks;
+      rewrite(facts, plan, plans, at);
+      return { body: { plan: facts.planViews.get(plan.id) } };
     }
     // POST plans/<id>/proposals: routes/plans.ts:470-484.
     if (rest.length === 3 && method === "POST" && third === "proposals") {
@@ -469,9 +660,23 @@ export function planWrite(facts: BoardFacts, method: string, rest: string[], tex
       rewrite(facts, plan, plans, at);
       return { status: 201, body: { proposal } };
     }
-    // PUT plans/<id>/proposals/<n>: routes/plans.ts:486, a person's.
+    // PUT plans/<id>/proposals/<n>: routes/plans.ts:486-499, a person's.
     if (rest.length === 4 && method === "PUT" && third === "proposals") {
-      return { status: 403, body: { error: "Deciding a proposal is a person’s act — sign in to do it. An agent can propose; it cannot decide." } };
+      if (!person) {
+        return { status: 403, body: { error: "Deciding a proposal is a person’s act — sign in to do it. An agent can propose; it cannot decide." } };
+      }
+      const decision = body.decision === "accept" ? "accepted" : body.decision === "reject" ? "rejected" : null;
+      if (!decision) return bad('"decision" is accept or reject');
+      const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, PLAN_LIMITS.note) : "";
+      if (decision === "rejected" && !reason) return bad("say why in a line — it is all the agent that proposed it will learn");
+      const proposal = plans.proposals.find((candidate) => candidate.plan_id === plan.id && candidate.n === Number(rest[3]) && candidate.state === "open");
+      if (!proposal) return bad(`no open proposal ${rest[3]} on ${plan.id}`, 404);
+      proposal.state = decision;
+      proposal.decided_by = actor;
+      proposal.decided_at = at;
+      proposal.reason = reason || null;
+      rewrite(facts, plan, plans, at);
+      return { body: { proposal } };
     }
     return null;
   }
@@ -487,7 +692,7 @@ export function planWrite(facts: BoardFacts, method: string, rest: string[], tex
     return { body: { task: { ...task } } };
   };
   if (body.plan === null) {
-    if (task.plan_hold) return bad(`${task.id} is held by ${task.plan_id}; a person settles a hold`, 403);
+    if (task.plan_hold && !person) return bad(`${task.id} is held by ${task.plan_id}; a person settles a hold`, 403);
     delete task.plan_id;
     delete task.plan_item;
     delete task.plan_item_hash;
@@ -495,15 +700,25 @@ export function planWrite(facts: BoardFacts, method: string, rest: string[], tex
     return done();
   }
   const match = typeof body.plan === "string" ? /^\s*(P-\d+)(?:#([A-Za-z0-9]+))?\s*$/.exec(body.plan) : null;
-  if (body.confirm === true) return bad("Confirming that finished work satisfies the plan is a person’s act — sign in to do it.", 403);
+  // Confirm (routes/plans.ts:261-268): a person says finished work satisfies its item as it reads now.
+  if (body.confirm === true) {
+    if (!person) return bad("Confirming that finished work satisfies the plan is a person’s act — sign in to do it.", 403);
+    const on = task.plan_id ? plans.plans.get(task.plan_id) : undefined;
+    const item = on?.body.phases.flatMap((phase) => phase.items).find((candidate) => candidate.key === task.plan_item);
+    if (!on || !task.plan_item) return bad(`${task.id} is not on an item of a plan`);
+    if (!item) return bad(`${task.id}'s item is no longer in ${on.id}`, 409);
+    task.plan_item_hash = textHash(item.text);
+    task.plan_hold = null;
+    return done();
+  }
   if (!match) return bad('"plan" is P-n or P-n#item, or null to unlink');
   const plan = plans.plans.get(match[1]!);
   if (!plan) return bad(`no plan ${match[1]} on this board`, 404);
   if (plan.state === "closed") return bad(`${plan.id} is closed`, 409);
   const item = match[2] ? plan.body.phases.flatMap((phase) => phase.items).find((candidate) => candidate.key === match[2]) : undefined;
   if (match[2] && !item) return bad(`no item ${match[2]} in ${plan.id}`, 404);
-  if (task.plan_hold) return bad(`${task.id} is held by ${task.plan_id}: ${task.plan_hold}. A person settles it.`, 403);
-  if ((task.state === "Done" || task.state === "In Review") && item) {
+  if (task.plan_hold && !person) return bad(`${task.id} is held by ${task.plan_id}: ${task.plan_hold}. A person settles it.`, 403);
+  if ((task.state === "Done" || task.state === "In Review") && item && !person) {
     const to = `${plan.id}#${item.key}`;
     const unplannedHere = task.plan_id === plan.id && !task.plan_item;
     const way = unplannedHere

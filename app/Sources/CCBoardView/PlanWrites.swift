@@ -70,7 +70,7 @@ public enum PlanFields: Sendable, Hashable {
         case .planConfirm: .confirm(try PlanTaskRef(from: decoder))
         case .planLinkPerson: .linkPerson(try PlanLink(from: decoder))
         case .planUnlinkPerson: .unlinkPerson(try PlanTaskRef(from: decoder))
-        case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest:
+        case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest, .accessDecidePerson:
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(action.rawValue) is not a plan's write"))
         }
     }

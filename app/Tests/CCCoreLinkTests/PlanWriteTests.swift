@@ -37,7 +37,8 @@ import Testing
 
     @Test func theActionsAreTheCoresListInItsOrder() {
         #expect(BoardWrite.Action.allCases.map(\.rawValue) == [
-            "access.decide", "task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request", "plan.create", "plan.change", "plan.propose", "plan.link", "plan.unlink", "plan.change.person",
+            "access.decide", "task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request", "access.decide.person",
+            "plan.create", "plan.change", "plan.propose", "plan.link", "plan.unlink", "plan.change.person",
             "plan.activate", "plan.close", "plan.exit", "plan.decide", "plan.confirm", "plan.link.person", "plan.unlink.person",
         ])
         #expect(BoardPreview.Action.allCases.map(\.rawValue) == ["plan.change", "plan.change.person"])
@@ -52,6 +53,10 @@ import Testing
             .link(PlanLink(task: "CC-1", plan: "P-1", item: "2")), .unlink(PlanTaskRef(task: "CC-1")),
             .change(PlanChange(plan: "P-1", baseRev: 1, title: "A", body: PlanBody(phases: [])))]
         #expect(machine.filter(\.isPerson).isEmpty)
+        // And the credential each action names in the core's table (CC-37) is the same split.
+        for fields in person + machine {
+            #expect(fields.action.credential == (fields.isPerson ? .person : .machine), "\(fields.action)")
+        }
     }
 
     /// A new plan's Markdown goes as the person wrote it: spaces, blank lines and all.

@@ -62,6 +62,8 @@ public actor CoreSupervisor {
 
     private let policy: Policy
     private let boards: @Sendable () async throws -> [BoardCredential]
+    /// The person's sessions the app holds (CC-37), handed over after hello as keys are before it.
+    private let sessions: @Sendable () async throws -> [SessionCredential]
     private let now: @Sendable () -> ContinuousClock.Instant
     private let makeCore: @Sendable () -> CoreProcess
     private let publish: AsyncStream<State>.Continuation
@@ -78,12 +80,16 @@ public actor CoreSupervisor {
     /// filtered by ``CoreEnvironment``. `boards` gives every paired board, with its key,
     /// each time a core starts: the keys stay where they live until then. It throws when it
     /// cannot list them: a core that starts then holds none, and ``boardsChanged(timeout:)``
-    /// hands over nothing.
+    /// hands over nothing. `sessions` gives the person's sessions the app holds (CC-37), each
+    /// time a core starts, handed over in session.set once hello is answered; one that cannot
+    /// be listed, or that the core refuses, leaves the core holding none, and it starts all
+    /// the same.
     public init(
         executable: URL, policy: Policy = Policy(),
-        boards: @escaping @Sendable () async throws -> [BoardCredential]
+        boards: @escaping @Sendable () async throws -> [BoardCredential],
+        sessions: @escaping @Sendable () async throws -> [SessionCredential] = { [] }
     ) {
-        self.init(policy: policy, boards: boards, now: { ContinuousClock.now }) {
+        self.init(policy: policy, boards: boards, sessions: sessions, now: { ContinuousClock.now }) {
             CoreProcess(executable: executable)
         }
     }
@@ -91,11 +97,13 @@ public actor CoreSupervisor {
     /// Tests choose the core to start and the clock that counts restarts.
     init(
         policy: Policy, boards: @escaping @Sendable () async throws -> [BoardCredential],
+        sessions: @escaping @Sendable () async throws -> [SessionCredential] = { [] },
         now: @escaping @Sendable () -> ContinuousClock.Instant,
         makeCore: @escaping @Sendable () -> CoreProcess
     ) {
         self.policy = policy
         self.boards = boards
+        self.sessions = sessions
         self.now = now
         self.makeCore = makeCore
         let (states, publish) = AsyncStream.makeStream(of: State.self)
@@ -145,6 +153,14 @@ public actor CoreSupervisor {
             publishHandOver.yield(nil)
             throw error
         }
+    }
+
+    /// Hands the core the person's sessions again (CC-37), after a sign-in or a sign-out. When
+    /// they cannot be listed, throws that error and sends nothing.
+    @discardableResult
+    public func sessionsChanged(timeout: Duration = .seconds(10)) async throws -> [String] {
+        let list = try await sessions()
+        return try await call(SessionSet.self, SessionSet.Params(sessions: list), timeout: timeout).sessions.map(\.base)
     }
 
     /// Stops the core for good, for the app's last moments: closes its input and blocks up
@@ -217,6 +233,11 @@ public actor CoreSupervisor {
                 return end(core, giving: "The core refused the boards: \(refusal.message)")
             }
             return startFailed(core)
+        }
+        // The person's sessions (CC-37), before anything else may ask for a write that takes one.
+        // A start does not fail for them: without, the core holds none, and says so when asked.
+        if let people = try? await sessions(), !people.isEmpty {
+            _ = try? await core.call(SessionSet.self, SessionSet.Params(sessions: people), timeout: policy.startTimeout)
         }
         // One that answered and then exited is not ready: its exit starts the next.
         guard self.core === core, !shutdown.isStopping, core.terminationStatus == nil else { return }

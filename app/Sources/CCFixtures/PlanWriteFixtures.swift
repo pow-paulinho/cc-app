@@ -34,8 +34,15 @@ public enum PlanWriteFixtures {
         - Revisions and what each did to the work
         """
 
-    static func write(_ fields: PlanFields, taskTitle: String? = nil, detail: String? = nil, preview: [String] = []) -> ProposedWrite {
-        ProposedWrite(board: board, plan: PlanWrite(fields, planTitle: planTitle, taskTitle: taskTitle, detail: detail, preview: preview))
+    /// A person's step is the fixtures' signed-in person's (CC-37), owner@example.com, unless
+    /// `signedIn` is false: nobody is signed in for the board.
+    static func write(
+        _ fields: PlanFields, taskTitle: String? = nil, detail: String? = nil, preview: [String] = [], signedIn: Bool = true
+    ) -> ProposedWrite {
+        let decider: ProposedWrite.Decider =
+            fields.isPerson && signedIn ? .person(email: WriteFixtures.person.email, ownsOrganization: true) : .pairedMac
+        return ProposedWrite(
+            board: board, plan: PlanWrite(fields, planTitle: planTitle, taskTitle: taskTitle, detail: detail, preview: preview), decider: decider)
     }
 
     static let draftChange = PlanChange(
@@ -62,12 +69,16 @@ public enum PlanWriteFixtures {
             name: "plan-link", write: write(.link(PlanLink(task: "CC-19", plan: "P-1", item: "12")), taskTitle: "Flaky tests in the window suite", detail: "Every click opens inside the app"),
             recorder: "owner@example.com", state: .ready(note: nil)),
         WriteFixtures.State(
-            name: "plan-activate-sign-in", write: write(.activate(PlanActivate(plan: "P-2", baseRev: 2))), recorder: nil, state: .signIn),
+            name: "plan-activate-sign-in", write: write(.activate(PlanActivate(plan: "P-2", baseRev: 2)), signedIn: false), recorder: nil, state: .signIn),
         WriteFixtures.State(
             name: "plan-activate", write: write(.activate(PlanActivate(plan: "P-2", baseRev: 2))), recorder: nil, state: .ready(note: nil)),
         WriteFixtures.State(
             name: "plan-activate-refused", write: write(.activate(PlanActivate(plan: "P-2", baseRev: 2))), recorder: nil,
             state: .refused(http: 409, message: activationRefusal)),
+        // The board no longer takes the person's session (CC-37): this Mac is signed out.
+        WriteFixtures.State(
+            name: "plan-activate-session-ended", write: write(.activate(PlanActivate(plan: "P-2", baseRev: 2))), recorder: nil,
+            state: .refused(http: 401, message: "That session is not valid any more. Sign in again.")),
         WriteFixtures.State(
             name: "plan-change-person",
             write: write(.changePerson(personChange), preview: ["Removed #13 Notifications for a new request", "Changed #12 Every click opens inside the app → Every click opens a page inside the app"]),

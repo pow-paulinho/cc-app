@@ -204,8 +204,8 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     public let voiceOver: String
     /// The page the row opens; nil for a row that only reads.
     public let place: Place?
-    /// The console's button on the row: a pending request's Decide in the console, where the
-    /// app cannot decide it.
+    /// The console's button on the row. None since CC-37: the app decides a pending request,
+    /// as the paired Mac or as the person signed in, or says how to sign in to decide it.
     public let console: LinkRow?
     /// The row's decisions: a pending request's Approve and Deny, where the app can decide it
     /// (CC-29). Each opens the confirmation sheet; none sends anything itself.

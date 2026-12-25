@@ -4,8 +4,9 @@ import Foundation
 // The steps the plans' page and a plan's page offer (CC-39), as the plan's state allows them:
 // the page's own, under its title, and each row's, beside it. Every step opens a form, the
 // plan's editor or straight the confirmation sheet; none sends anything itself, and none
-// starts a task. A person's step is offered whether or not a person is signed in on this Mac:
-// without one, what it opens says to sign in and sends nothing, and the page says so once.
+// starts a task. A person's step is offered whether or not a person is signed in on this Mac
+// for the board (CC-37): without one, what it opens says to sign in and sends nothing, and the
+// page says so once, with who is signed in when it is somebody outside the board's organization.
 
 /// A page's plan steps.
 public struct PlanControls: Equatable, Sendable {
@@ -55,8 +56,9 @@ public struct PlanStepButton: Equatable, Sendable, Identifiable {
 /// Which steps a page offers.
 public enum PlanStepsPresenter {
     /// The steps of the plans' page or a plan's page; nil on every other page, and while the
-    /// core is not running, which sends every write.
-    public static func controls(_ place: Place, facts: PageView.Snapshot?, signedIn: Bool, running: Bool) -> PlanControls? {
+    /// core is not running, which sends every write. `signedIn`: the person signed in on this
+    /// Mac (CC-37), whose session a person's step goes with on a board of their organizations.
+    public static func controls(_ place: Place, facts: PageView.Snapshot?, signedIn: SignedInPerson?, running: Bool) -> PlanControls? {
         guard running else { return nil }
         switch place {
         case .plans(let board):
@@ -75,11 +77,19 @@ public enum PlanStepsPresenter {
         }
     }
 
-    /// What a person's steps say while nobody is signed in on this Mac.
-    static let signInNote =
-        "Sign in to activate or close a plan, check exit criteria, decide proposals, confirm finished work and settle holds. Until then CC sends none of them."
+    /// What a person's steps say while nobody is signed in on this Mac for `board`: nobody at
+    /// all, or a person who is not a member of its organization as of their sign-in.
+    static func signInNote(_ board: BoardName, signedIn: SignedInPerson?) -> String {
+        if let person = signedIn {
+            return "You are signed in as \(person.email), who is not a member of \(board.tenant) as of that sign-in, "
+                + "so CC takes none of this plan's person steps as you. Sign in again from \(AccountPresenter.menuSignedIn(person.email)) in CC's menu if that changed."
+        }
+        return "Sign in to activate or close a plan, check exit criteria, decide proposals, confirm finished work and settle holds: "
+            + "\(AccountPresenter.menuSignIn) in CC's menu. Until then CC sends none of them."
+    }
 
-    static func controls(_ plan: PageView.Plan, board: BoardName, signedIn: Bool) -> PlanControls? {
+    static func controls(_ plan: PageView.Plan, board: BoardName, signedIn person: SignedInPerson?) -> PlanControls? {
+        let signedIn = person?.belongs(to: board) == true
         guard plan.state != .closed else { return nil }
         let items = itemChoices(plan)
         var steps: [PlanStepButton] = []
@@ -197,8 +207,8 @@ public enum PlanStepsPresenter {
                             plan: PlanWrite(.unlink(PlanTaskRef(task: task.taskId)), planTitle: plan.title, taskTitle: task.title, detail: plan.id)))))
             rows[PlanControls.key(section: "unplanned", row: "unplanned-\(task.taskId)")] = place
         }
-        let person = steps.contains(where: \.isPerson) || rows.values.contains { $0.contains(where: \.isPerson) }
-        return PlanControls(steps: steps, rows: rows, note: person && !signedIn ? signInNote : nil)
+        let offersPerson = steps.contains(where: \.isPerson) || rows.values.contains { $0.contains(where: \.isPerson) }
+        return PlanControls(steps: steps, rows: rows, note: offersPerson && !signedIn ? signInNote(board, signedIn: person) : nil)
     }
 
     /// The items a task can be put on, as the page read them.
