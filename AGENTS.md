@@ -117,6 +117,13 @@ otherwise.
 shellcheck tools/mac-check.sh tools/mac-check/*.sh && tools/mac-check.sh --dry-run && tools/mac-check/test.sh && bun test ./tools/mac-check/drift.test.ts
 ```
 
+A change to `tools/term-harness`, CC-4's terminal harness and a Swift package of its own,
+also passes its own Linux checks, the Swift ones in the same container:
+
+```bash
+swift test --package-path tools/term-harness && shellcheck tools/term-harness/*.sh && tools/term-harness/test.sh
+```
+
 The app itself builds only on macOS, and no CI builds it any more. After the merge
 the owner runs `tools/mac-check.sh --app-steps` from a clean clone on their Mac, in a
 Mac user of its own that is an Administrator, with bun 1.4.4 and Xcode 26 or 27, and leaves

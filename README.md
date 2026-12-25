@@ -52,6 +52,10 @@ plan P-1 "CC for Mac".
 - `CCForMacUI`, on macOS, opens the app's screens in windows, and keeps the catalog of
   screens that `RenderScreens` draws to PNGs in CI. See
   [Windows and pictures](#windows-and-pictures).
+- `tools/term-harness/` is CC-4's terminal harness, a Swift package of its own that no
+  part of the app links: it replays a Claude Code session recorded with `script -r` into
+  SwiftTerm's view and measures it, and runs a program in that view for CC-8.
+  `docs/proofs/terminal.md` states the thresholds, the method and how to run it.
 - `CCStudioModel` holds what the screens show: their states, and the words, notices and
   buttons of each, which a presenter makes from the state. `CCPairing` pairs this Mac
   with a board through the core and keeps the keys through a `KeyStore`: the Keychain
