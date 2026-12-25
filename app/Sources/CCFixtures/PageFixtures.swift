@@ -17,6 +17,8 @@ public enum PageFixtures {
         case audit, files, file
         case taskHistory = "task-history"
         case owners, settings
+        /// The board's GitHub page and its proof queue (CC-36).
+        case github
     }
 
     /// The states every page is drawn in, in order.
@@ -64,6 +66,7 @@ public enum PageFixtures {
         case .audit, .files, .file, .taskHistory: historyPlace(kind, notFound: notFound)
         case .owners: .owners(lists)
         case .settings: .settings(lists)
+        case .github: .github(lists)
         }
     }
 
@@ -148,6 +151,7 @@ public enum PageFixtures {
         case .file: kind = .file
         case .owners: kind = .owners
         case .settings: kind = .settings
+        case .github: kind = .github
         }
         return snapshot(address, kind: kind, facts: .content)
     }
@@ -176,6 +180,8 @@ public enum PageFixtures {
             page.tasksRead = true
         case .settings:
             page.settings = facts == .content ? settings() : facts == .long ? longSettings() : emptySettings()
+        case .github:
+            page.github = facts == .content ? github() : facts == .long ? longGithub() : emptyGithub()
         }
         return page
     }

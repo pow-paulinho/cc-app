@@ -7,7 +7,7 @@ import Foundation
 public protocol StudioViewModel: AnyObject {
     /// The window's content now.
     var screen: StudioScreen { get }
-    /// The eight things the window's controls do.
+    /// The nine things the window's controls do.
     var actions: StudioActions { get }
     /// Shows a board's room: the window's own way between its boards, which leaves it for
     /// nothing.
@@ -108,7 +108,7 @@ public final class StudioModel: StudioViewModel {
                 app.setAppearance(appearance)
                 self?.onChange?()
             }, showNotifications: app.showNotifications, decide: app.decide, showMore: app.showMore, copy: app.copy,
-            compose: app.compose)
+            exportBoard: app.exportBoard, compose: app.compose)
     }
 
     public func select(_ board: BoardName) {
@@ -200,5 +200,10 @@ public final class StudioModel: StudioViewModel {
     /// The core answered the ask without a read to show for it.
     public func answered(_ board: BoardName) {
         state.answered(board)
+    }
+
+    /// What a board's export came to (CC-36): under way, failed, saved, or nothing to say.
+    public func exportChanged(_ board: BoardName, _ status: BoardExportStatus?) {
+        state.exportChanged(board, status)
     }
 }

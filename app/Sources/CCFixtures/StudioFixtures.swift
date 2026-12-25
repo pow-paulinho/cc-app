@@ -82,6 +82,10 @@ public enum StudioFixtures {
         ),
         ("core-not-running", coreStopped()),
         ("stale-after-restart", coreStartedAgain()),
+        // Export (CC-36): under way, failed, and saved.
+        ("exporting", exported(.exporting)),
+        ("export-failed", exported(.failed("pow/commitcycle predates the export. Update it."))),
+        ("export-saved", exported(.saved("commitcycle-board.md"))),
     ]
 
     /// The app's model in a fixture state, at the fixtures' clock, locale and time zone,

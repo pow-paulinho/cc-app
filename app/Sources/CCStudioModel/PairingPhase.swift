@@ -47,10 +47,26 @@ public enum PairingPhase: Equatable, Sendable {
     case unpairFailed(BoardName, message: String)
     /// The board revoked every key, or held none of them open, and the Keychain holds none.
     case unpaired(BoardName)
+    /// A one-time link from the console's From the board was pasted in the field (CC-36):
+    /// the core collects the key it holds, once. `pairing`: the core's name for it, once the
+    /// core took the link. The board is the one the link was made for, unknown until the key
+    /// comes; it is then stored as a code's is, and the phases from ``storing(_:typed:)`` on
+    /// are the same.
+    case collecting(pairing: String?)
+    /// The link gave no key: the board's words, or the core's. `used`: the board no longer
+    /// knows it, used or expired.
+    case ticketRefused(message: String, used: Bool)
+    /// The board may have made a key for the link that never reached the Keychain: the
+    /// machine it made is to be removed in the console.
+    case ticketLost(KeyLoss)
 
     /// The most boards CC reads: the core takes at most 20 in boards.set
     /// (core/src/protocol/messages.ts, MAX_BOARDS).
     public static let maxBoards = 20
+
+    /// What the console calls a machine paired with a one-time link, which names none: the
+    /// board's own word (pow/commitcycle apps/api/src/pairing.ts).
+    public static let linkedMachine = "a machine"
 
     /// The board the phase is about, if it is about one.
     public var board: BoardName? {
@@ -62,6 +78,7 @@ public enum PairingPhase: Equatable, Sendable {
             .failed(let board, _), .confirmUnpair(let board), .unpairing(let board), .unpairFailed(let board, _),
             .unpaired(let board):
             board
+        case .collecting, .ticketRefused, .ticketLost: nil
         }
     }
 
@@ -70,6 +87,7 @@ public enum PairingPhase: Equatable, Sendable {
     public var isUnderWay: Bool {
         switch self {
         case .asking, .waiting, .canceling, .storing, .revokingOld, .unpairing: true
+        case .collecting: true
         default: false
         }
     }
@@ -119,6 +137,8 @@ public enum PairingOperation: Hashable, Sendable {
     /// Leaves Unpair without unpairing.
     case keepPaired
     case close
+    /// Pairs with the one-time link pasted in the field (CC-36).
+    case pairWithLink
 }
 
 /// What the pairing view draws and what its buttons do: the app's `PairingFlow` (in

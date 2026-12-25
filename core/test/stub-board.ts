@@ -14,11 +14,18 @@
 // And those of CC-33's: the audit trail, the recently changed files, one file's history, a
 // task's older events by cursor and the records its close wrote.
 //
+// And the reads of the GitHub page and the proof queue (CC-36): GET github, GET github/items
+// and GET proofs, from facts a test holds in the board's shapes; and GET export, the board's
+// Markdown, from the text a test holds.
+//
 // It also answers pairing's three routes: POST /v1/pair, GET /v1/pair/<poll token> and
 // DELETE /v1/pair, with the door's ten a minute for POST and DELETE. A test does what
 // the person does in the console with `approve`, makes a code expire with `expire` or
 // its own clock, and loses the answer that hands the key over with `dropCollect`. A
 // key the stub hands over reads its board, as a paired Mac's does, until it is revoked.
+// `invite` mints a ticket as the console's Connect a machine › From the board does
+// (POST /v1/pair/invite, a pairing approved as it is made), which GET /v1/pair/<ticket>
+// collects.
 //
 // And the one write the core sends (CC-29): POST access-requests/<id>/resolve, from a
 // machine key, as routes/access.ts:53-171 and escalation.ts:197-284 answer it on a board with
@@ -299,6 +306,14 @@ export type BoardFacts = {
   memberEmails: string[] | null;
   /** The board's settings as its config table holds them, each null when unset (CC-34). */
   config: StubConfig;
+  /** GET github's answer (github-board.ts, `describeBoardGithub`), as the board writes it. */
+  github: StubGithub;
+  /** The GitHub page's table (github-items.ts, `GithubItem`), every status, newest first. */
+  githubItems: StubGithubItem[];
+  /** The proof queue (proofs.ts, `ProofItem`), in the board's order (CC-36). */
+  proofQueue: StubQueuedProof[];
+  /** GET export's Markdown (export.ts, `renderExport`); null answers the 404 of a board that predates it. */
+  exportText: string | null;
   /**
    * CC-38: what POST interview meets: no model configured (501), the rules' draft that a
    * deployment without one answers with, or a model that does not answer (503).
@@ -318,6 +333,48 @@ export type StubConfig = {
   pr_credential: string | null;
   /** proofs.ts:9-14, `ProofConfig`, as PUT proof-config stored it. */
   proof_config: { urls: { label: string; url: string }[]; notes: string; ci_required: string[] } | null;
+};
+
+/** GET github: apps/api/src/github-board.ts:16-32, `BoardGithub`. */
+export type StubGithub = {
+  repo: string | null;
+  app: {
+    configured: boolean;
+    slug: string | null;
+    install_url: string | null;
+    installed: boolean | null;
+    installation_id: number | null;
+    account: string | null;
+    manage_url: string | null;
+  };
+  webhook: { last_received_at: string | null };
+  counts: Record<"needs_you" | "closed_on_merge" | "paused" | "waiting_pr" | "unverified", number>;
+};
+
+/** A row of the GitHub page's table: apps/api/src/github-items.ts:18-31, `GithubItem`. */
+export type StubGithubItem = {
+  status: "needs_you" | "closed_on_merge" | "paused" | "waiting_pr" | "unverified";
+  task_id: string;
+  title: string;
+  state: string;
+  at: string;
+  reason: string | null;
+  pr_number: number | null;
+  pr_url: string | null;
+  pr_verified: boolean | null;
+};
+
+/** A task of the proof queue: apps/api/src/proofs.ts, `ProofItem`. */
+export type StubQueuedProof = {
+  id: string;
+  title: string;
+  goal: string | null;
+  non_goals: string | null;
+  acceptance_criteria: string[];
+  quality_gate: string;
+  who: "verifier" | "person";
+  prs: { number: number; url: string; head_sha: string; merged_at: string | null }[];
+  last_proof: { verdict: "pass" | "fail" | "unclear"; at: string; by: string; verifier: string | null } | null;
 };
 
 /** A pairing as the board's store holds it: apps/api/src/pairing.ts:82-91. */
@@ -369,6 +426,12 @@ export type StubBoard = {
   expire(code: string): void;
   /** The answer that hands this code's key over is lost on the way, after the key is made. */
   dropCollect(code: string): void;
+  /**
+   * What the console's Connect a machine › From the board does (identity.ts:382-393): a
+   * pairing approved into `board` as it is made, whose ticket, its poll token, collects the
+   * key. The pairing is the last of `pairings`.
+   */
+  invite(board: string): string;
   /** The board a key opens: one the stub was started with, or handed over, until revoked. */
   opens(key: string): string | null;
   /** What the stub holds for a board it was started with, such as "pow/cc-app". */
@@ -504,8 +567,28 @@ const emptyFacts = (): BoardFacts => ({
   audits: [],
   memberEmails: ["owner@example.com"],
   config: { mode: null, failure_policy: null, pr_policy: null, pr_repo: null, pr_credential: null, proof_config: null },
+  github: {
+    repo: null,
+    app: { configured: false, slug: null, install_url: null, installed: null, installation_id: null, account: null, manage_url: null },
+    webhook: { last_received_at: null },
+    counts: { needs_you: 0, closed_on_merge: 0, paused: 0, waiting_pr: 0, unverified: 0 },
+  },
+  githubItems: [],
+  proofQueue: [],
+  exportText: null,
   interview: "not_configured",
 });
+
+/** The board's order of the GitHub page's statuses: github-items.ts, STATUSES. */
+const GITHUB_STATUSES = ["needs_you", "closed_on_merge", "paused", "waiting_pr", "unverified"] as const;
+
+export function stubGithubItem(fields: Partial<StubGithubItem> & { task_id: string; title: string }): StubGithubItem {
+  return { status: "needs_you", state: "In Review", at: AT, reason: null, pr_number: null, pr_url: null, pr_verified: null, ...fields };
+}
+
+export function stubQueuedProof(fields: Partial<StubQueuedProof> & { id: string; title: string }): StubQueuedProof {
+  return { goal: null, non_goals: null, acceptance_criteria: [], quality_gate: "manual", who: "person", prs: [], last_proof: null, ...fields };
+}
 
 export function stubZone(fields: Partial<StubZone> & { zone_id: string; name: string }): StubZone {
   return { risk: "medium", owner: "owner@example.com", paths: [], default_policy: "open", secrets: false, ...fields };
@@ -840,6 +923,41 @@ export function startStubBoard(
       return plan
         ? { body: { plan, revisions: facts.planRevisions.get(second) ?? [] } }
         : { status: 404, body: { error: `no plan ${second} on this board` } };
+    }
+    // GET github: routes/board-reads.ts:286-289, github-board.ts, `describeBoardGithub`.
+    if (first === "github" && rest.length === 1) return { body: facts.github };
+    // GET github/items: routes/board-reads.ts:293-302, one page of one status (or all),
+    // newest first, keyset-paged, with every status's count; github-items.ts:126-131,
+    // a limit of 1 to 100, 50 when left out.
+    if (first === "github" && second === "items" && rest.length === 2) {
+      const status = query.get("status");
+      if (status !== null && !(GITHUB_STATUSES as readonly string[]).includes(status)) return { status: 400, body: { error: `unknown status ${status}` } };
+      const n = Number(query.get("limit") ?? 50);
+      const limit = Math.min(Math.max(Number.isFinite(n) ? Math.floor(n) : 50, 1), 100);
+      const rows = facts.githubItems.filter((item) => status === null || item.status === status);
+      const items = rows.slice(0, limit);
+      const last = items[items.length - 1];
+      const next = rows.length > limit && last ? btoa(JSON.stringify({ at: last.at, task_id: last.task_id, status: last.status })) : null;
+      const counts = Object.fromEntries(GITHUB_STATUSES.map((s) => [s, Math.min(facts.githubItems.filter((item) => item.status === s).length, 1000)]));
+      return { body: { items, next, counts, limit } };
+    }
+    // GET proofs: routes/board-reads.ts:308-314, proofs.ts, `listProofs`: a limit of 1 to 50, 20 when left out.
+    if (first === "proofs" && rest.length === 1) {
+      const n = Number(query.get("limit") ?? 20);
+      const limit = Math.min(Math.max(Number.isFinite(n) ? Math.floor(n) : 20, 1), 50);
+      const items = facts.proofQueue.slice(0, limit);
+      const next = facts.proofQueue.length > limit ? items[items.length - 1]?.id ?? null : null;
+      return { body: { items, next, config: { urls: [], notes: "", ci_required: [] }, limit } };
+    }
+    // GET export: routes/board-reads.ts:138-165, Markdown with the protocol header.
+    if (first === "export" && rest.length === 1 && facts.exportText !== null) {
+      return {
+        text: facts.exportText,
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "content-disposition": `attachment; filename="${board.split("/")[1]}-board.md"`,
+        },
+      };
     }
     // Any other path: routes.ts:629, `bad('not found', 404)`.
     return { status: 404, body: { error: "not found" } };
@@ -1416,6 +1534,20 @@ export function startStubBoard(
     },
     dropCollect: (code) => {
       pairingOf(code).dropCollect = true;
+    },
+    invite: (board) => {
+      const [tenant, repo] = board.split("/");
+      const pairing: StubPairing = {
+        code: `INVITE-${pairings.length}`,
+        pollToken: `pair_${hex32()}`,
+        label: "a machine",
+        expiresAt: now() + PAIRING_TTL_MS,
+        approved: { tenant: tenant ?? "", repo: repo ?? "" },
+        collected: false,
+        dropCollect: false,
+      };
+      pairings.push(pairing);
+      return pairing.pollToken;
     },
     opens: holder,
     facts: (board = "pow/cc-app") => facts(board),

@@ -72,6 +72,7 @@ import {
   zoneMapFrom,
   zonesPageWith,
 } from "./page-view.ts";
+import { githubPageFrom, GITHUB_READS } from "./github-view.ts";
 import { READER, type Reader, type ReaderChange } from "./reader.ts";
 import type { Registry } from "./registry.ts";
 import { grantView, line, type Rows } from "./view.ts";
@@ -115,7 +116,8 @@ export type PlaceParam =
   | { kind: "files"; cursor?: string }
   | { kind: "file"; path: string }
   | { kind: "owners" }
-  | { kind: "settings" };
+  | { kind: "settings" }
+  | { kind: "github" };
 
 /** The audit trail as the app asks for it (CC-33): what the board's GET audit takes, each left out for its default. */
 export type AuditPlace = {
@@ -302,6 +304,7 @@ export class Pages {
     const page = this.pages.get(id);
     if (!page) return undefined;
     this.partsDue(page);
+    this.githubDue(page);
     let state = page.state;
     let message = page.message;
     // Not paired any more: the board refused the key, or the core holds none for it now.
@@ -336,6 +339,18 @@ export class Pages {
     if (page.place.kind !== "task" || page.state !== "content" || page.reading || page.due || page.parts) return;
     if (page.readAt === undefined || this.runtime.monotonic() - page.readAt < PAGES.partsEveryMs) return;
     page.parts = true;
+    this.serve(page.board);
+  }
+
+  /**
+   * The GitHub page the app reads (CC-36): once its last read is a minute old, it is owed a
+   * read. What it shows, a pull request merged or a proof left, moves no task the reader
+   * reads, so nothing else calls for one: it is read on demand, while it is on screen.
+   */
+  private githubDue(page: Page): void {
+    if (page.place.kind !== "github" || page.state !== "content" || page.reading || page.due) return;
+    if (page.readAt === undefined || this.runtime.monotonic() - page.readAt < PAGES.partsEveryMs) return;
+    page.due = true;
     this.serve(page.board);
   }
 
@@ -928,6 +943,10 @@ export class Pages {
         const file = filePageFrom(bodies[0], place.path);
         return file && { facts: { file } };
       }
+      case "github": {
+        const github = githubPageFrom({ github: bodies[0], items: bodies[1], proofs: bodies[2] });
+        return github && { facts: { github } };
+      }
     }
   }
 
@@ -1056,6 +1075,8 @@ const PAGE_READS: Partial<Record<PlaceParam["kind"], string[]>> = {
   zones: ["zones", "zone-owners"],
   owners: ["zones", "zone-owners"],
   settings: ["mode", "failure-policy", "pr-policy", "proof-config"],
+  // The GitHub page and its proof queue (CC-36): GET github, github/items and proofs.
+  github: [...GITHUB_READS],
 };
 
 /**

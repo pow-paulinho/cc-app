@@ -455,6 +455,12 @@ struct StudioPageRow: View {
                     .padding(.bottom, CCSpace.space3)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
+            // CC-36: its pull requests and commits on github.com.
+            if !row.links.isEmpty {
+                StudioRowLinks(links: row.links, actions: actions)
+                    .padding(.horizontal, CCSpace.space4)
+                    .padding(.bottom, CCSpace.space3)
+            }
             // An active plan's item's File a task… (CC-38).
             if !row.actions.isEmpty {
                 CCTaskActionButtons(buttons: row.actions, actions: actions, size: .small)

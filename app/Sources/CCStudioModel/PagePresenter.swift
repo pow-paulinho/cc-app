@@ -109,6 +109,10 @@ public enum PagePresenter {
             return (board.description, "Owners", "the owners")
         case .settings(let board):
             return (board.description, "Settings", "the board's settings")
+        case .github(let board):
+            return (board.description, "GitHub", "the GitHub page")
+        case .githubLink(let link):
+            return (link.board.description, link.label, link.label)
         }
     }
 
@@ -117,6 +121,7 @@ public enum PagePresenter {
         return read.task != nil || read.requests != nil || read.zones != nil || read.plans != nil || read.plan != nil
             || read.audit != nil || read.recentFiles != nil || read.file != nil
             || read.owners != nil || read.settings != nil
+            || read.github != nil
     }
 
     /// Back, named by what it shows: the room's board, or the page under this one.
@@ -135,6 +140,8 @@ public enum PagePresenter {
         case .file(_, let path): name = path
         case .owners: name = "Owners"
         case .settings: name = "Settings"
+        case .github: name = "GitHub"
+        case .githubLink(let link): name = link.label
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }
@@ -328,6 +335,7 @@ public enum PagePresenter {
         // The zones' owners and the board's settings (CC-34): PagePresenterOwners.swift.
         if let facts, let owners = facts.owners { return ownerSections(owners, read: facts, board: board, context: context) }
         if let settings = facts?.settings { return settingsSections(settings, board: board, context: context) }
+        if let github = facts?.github { return githubSections(github, board: board, context: context) }
         return []
     }
 

@@ -32,7 +32,8 @@ public enum StudioTone: String, Sendable {
     case info, warning, danger
 }
 
-/// A row or a button that opens a place: a page inside the app, or the console.
+/// A row or a button that opens a place: a page inside the app, the console, or a pull request
+/// or a commit on github.com (CC-36).
 public struct LinkRow: Equatable, Sendable {
     public let text: String
     public let voiceOver: String
@@ -111,6 +112,10 @@ public struct Room: Equatable, Sendable {
     /// 'Settings · Read-only': the board's settings (CC-34). Nil until the board's counts are
     /// read, and once its key stopped working.
     public var settings: LinkRow? = nil
+    /// The board's GitHub page and its proof queue (CC-36).
+    public let github: LinkRow?
+    /// Export: the board's export saved to a file the person chooses (CC-36).
+    public let export: RoomExport?
 }
 
 /// A room with nothing read yet: what it waits for, and whether a read is under way.

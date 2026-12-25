@@ -85,7 +85,7 @@ enum ProtocolFiles {
             if row.2.contains("yes") { secret.insert(String(row.1)) }
         }
         #expect(secret == CoreMessages.secretTypes)
-        #expect(secret == ["boards.set.request", "pair.wait.result", "pair.revoke.request"])
+        #expect(secret == ["boards.set.request", "pair.wait.result", "pair.revoke.request", "pair.ticket.request"])
     }
 
     @Test func aPairingsKeyNeverPrints() {

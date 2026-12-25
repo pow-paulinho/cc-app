@@ -803,6 +803,9 @@ struct StudioRoom: View {
                             }
                         }
                     }
+                    // CC-36: the board's GitHub page, and Export.
+                    StudioRoomGithubExport(
+                        room: room, actions: actions, focus: $focus, anchor: room.github.flatMap { anchor(for: $0.place) })
                 }
                 .padding(CCSpace.space6)
                 .frame(maxWidth: .infinity, alignment: .leading)
