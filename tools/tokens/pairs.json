@@ -96,6 +96,11 @@
     {"color": "danger", "on": ["canvas", "bg-elev-1", "bg-hover", "danger-soft"], "use": "body", "note": "The Studio's pages (CC-21): a chip in danger on a row under the pointer: a denied request."},
     {"color": "text-secondary", "on": ["canvas", "bg-elev-1", "bg-hover", "bg-elev-3"], "use": "body", "note": "The Studio's pages (CC-21): a neutral chip on a row under the pointer: a task's state on a plan's item."},
     {"color": "success", "on": ["canvas", "bg-elev-1"], "use": "icon", "note": "The Studio's pages (CC-21): the check beside a criterion a person checked."},
-    {"color": "primary", "on": ["canvas", "bg-elev-1"], "use": "icon", "note": "The Notifications window (CC-7): a switch that is on, its track tinted the brand's purple, on a board's card. A control's state, at 3:1 as an icon is."}
+    {"color": "primary", "on": ["canvas", "bg-elev-1"], "use": "icon", "note": "The Notifications window (CC-7): a switch that is on, its track tinted the brand's purple, on a board's card. A control's state, at 3:1 as an icon is."},
+    {"color": "primary-text", "on": ["bg-solid", "primary-soft"], "use": "body", "note": "The Island (CC-28), on bg-solid: '7 waiting' beside the mark, in the count chip."},
+    {"color": "text-primary", "on": ["bg-solid", "primary-soft"], "use": "body", "note": "The Island (CC-28), on bg-solid: the row chosen from the keyboard. A board's name, a request's id or a task's title."},
+    {"color": "text-secondary", "on": ["bg-solid", "primary-soft"], "use": "body", "note": "The Island (CC-28), on bg-solid: the row chosen from the keyboard. Its counts or its age."},
+    {"color": "text-primary", "on": ["bg-solid", "bg-hover"], "use": "body", "note": "The Island (CC-28), on bg-solid: a row under the pointer. A board's name, a request's id or a task's title."},
+    {"color": "text-secondary", "on": ["bg-solid", "bg-hover"], "use": "body", "note": "The Island (CC-28), on bg-solid: a row under the pointer. Its counts or its age, and a request's or a hand-in's icon."}
   ]
 }

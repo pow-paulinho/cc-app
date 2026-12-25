@@ -82,6 +82,11 @@ public final class StudioModel: StudioViewModel {
         MenuPresenter.screen(state, keyed: keyed, context: context, notificationsDenied: notificationsDenied)
     }
 
+    /// The Island (CC-28), from the same state as the window and the menu.
+    public func island() -> IslandScreen {
+        IslandPresenter.screen(state, context: context)
+    }
+
     /// Calls `observer` after every change of the state, from now on.
     public func observe(_ observer: @escaping @MainActor () -> Void) {
         observers.append(observer)

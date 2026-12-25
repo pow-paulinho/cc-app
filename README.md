@@ -636,11 +636,42 @@ from its last good read'. The order is in
 [Find](core/PROTOCOL.md#find); `FindPresenter` and `FindModel` (CCStudioModel) make every
 row and decide every key, and are tested on Linux.
 
+## The Island
+
+A small panel at the top of the screen that has the menu bar (CC-28). Where the Mac has a
+notch it hangs from it, centred and at least as wide; without one it hangs at the top
+centre, just under the menu bar. It sits under the menu bar, so it never covers a menu or
+an item of it, and the menus the menu bar opens draw over it; it moves with the menu bar
+when displays change.
+
+- Collapsed, it shows the CC mark and, while something waits, 'N waiting' across the
+  paired boards, counted as the menu counts: pending access requests and tasks In Review.
+  VoiceOver reads 'CC, 7 waiting', 'CC, nothing waiting', 'CC, not read yet' or 'CC, no
+  board is paired'.
+- Opened, each board the Studio lists: its name and 'N waiting · M working', the menu's
+  line when its counts may not be current, and its newest pending access request and its
+  newest task In Review, newest first, each with how long ago. A board's row opens its
+  room, a request the board's access requests, a hand-in its task's page, inside the app
+  through `StudioActions.open`, and the Island closes. It decides nothing.
+- The pointer resting on it opens it, and leaving it closes it; a click opens it with the
+  keyboard, and so do Control-Option-Command-I anywhere and **Open the Island** in CC's
+  menu, the first row chosen. Up and Down, Tab and Shift-Tab choose, Return opens, and
+  Escape or a click elsewhere closes it. VoiceOver reads each row. It grows and shrinks
+  with the motion tokens, at once under Reduce Motion or for a key.
+- **Show the Island**, in CC's menu, is on until turned off, kept in the app's defaults
+  under `showIsland`, written only while it is off; turned off, the panel goes at once and
+  the shortcut is let go.
+
+It reads nothing of its own: `IslandPresenter` (CCStudioModel) makes it from the Studio's
+state with `MenuPresenter`'s counts, `IslandModel` decides what each pointer move and key
+does, and `IslandPlacement` places it; all three are tested on Linux. `CCIslandPanel`
+(CCForMacUI) lays it out and hands it the events.
+
 ## The menu
 
 The menu bar item's menu shows the same state as the Studio, from the same reader
-(CC-6): **Open CC** first, **Find…** (see [Find](#find)), then a section for each board
-the Studio lists.
+(CC-6): **Open CC** first, **Find…** (see [Find](#find)), **Open the Island** while it
+shows (see [The Island](#the-island)), then a section for each board the Studio lists.
 
 - The board's row, '<tenant>/<repo> · N waiting · M working', opens the board at
   `<base>/board?board=<t>/<r>`: N is its pending access requests and its tasks In Review,
@@ -660,7 +691,8 @@ the Studio lists.
   under ten rows each, so the whole menu opens without scrolling on a 13-inch Mac.
 - **Pair a board…**, **Unpair**, the core's state, **Set up CC for Mac…**,
   **Notifications…** (with 'Notifications are off · Open System Settings…' under it while
-  System Settings has them off for CC), **Appearance** and **Quit CC** open no console
+  System Settings has them off for CC), **Show the Island**, **Appearance** and **Quit CC**
+  open no console
   page. The menu decides nothing on the board.
 
 Every row the menu opens goes through the Studio's own action, `StudioActions.open`,
