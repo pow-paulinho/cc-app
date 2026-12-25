@@ -27,15 +27,31 @@
 // Page reads wait in line behind the budget, the page opened last first: a page read
 // a moment ago and closed is dropped from the line, and its reads still to come are never
 // sent. Closing a page, the window (reader.visible false) or stdin stops its reads.
+//
+// The audit trail, the recently changed files and one file's history (CC-33) are one GET
+// each, read when the page opens and again only after a read that met no answer: the
+// board's own reads move none of them, and a page of them the app keeps on screen stays
+// the page it asked for. A task's page reads the records its close wrote once the task is
+// Done, which no read changes again, and an older page of its history when the app asks
+// for one with page.more: each a GET of its own, in the same line and under the same budget.
 
-import { abortError, type Runtime } from "../runtime/index.ts";
-import { PAGE_ROWS } from "../protocol/messages.ts";
+import { abortError, redact, type Runtime } from "../runtime/index.ts";
+import { HISTORY_ROWS, PAGE_MAX_BYTES, PAGE_ROWS } from "../protocol/messages.ts";
 import type { BoardClient, BoardCredential, GetResult } from "./client.ts";
 import {
+  type AuditRecord,
+  auditPageFrom,
+  auditRecordsFrom,
+  boardCursor,
+  filePageFrom,
+  historyNext,
+  historyPageFrom,
+  type HistoryLine,
   type PageFacts,
   plainId,
   planPageFrom,
   plansPageFrom,
+  recentFilesPageFrom,
   requestsPageFrom,
   type TaskBase,
   taskBaseFrom,
@@ -44,7 +60,7 @@ import {
 } from "./page-view.ts";
 import { READER, type Reader, type ReaderChange } from "./reader.ts";
 import type { Registry } from "./registry.ts";
-import { grantView, line } from "./view.ts";
+import { grantView, line, type Rows } from "./view.ts";
 import { createHash } from "node:crypto";
 
 export const PAGES = {
@@ -78,7 +94,33 @@ export type PlaceParam =
   | { kind: "plan"; id: string }
   | { kind: "requests" }
   | { kind: "zones" }
-  | { kind: "plans" };
+  | { kind: "plans" }
+  | AuditPlace
+  | { kind: "files"; cursor?: string }
+  | { kind: "file"; path: string };
+
+/** The audit trail as the app asks for it (CC-33): what the board's GET audit takes, each left out for its default. */
+export type AuditPlace = {
+  kind: "audit";
+  q?: string;
+  event_kind?: string;
+  notable?: boolean;
+  sort?: "notable" | "recent";
+  cursor?: string;
+};
+
+/**
+ * A task's history as its page holds it (CC-33): its newest page, and the older pages
+ * page.more read, newest first, with the cursor of the page after the oldest held.
+ */
+type HeldHistory = {
+  rows: HistoryLine[];
+  next?: string;
+  /** An older page was read: a read of the newest page is merged in, not put in its place. */
+  extended: boolean;
+  /** The page holds HISTORY_ROWS.history_most lines: no older page is read. */
+  full: boolean;
+};
 
 type PageState = "loading" | "content" | "not_found" | "unreachable" | "not_paired" | "refused";
 
@@ -116,6 +158,20 @@ type Page = {
   reading: AbortController | null;
   /** The key the read under way goes with. */
   readingWith?: BoardCredential;
+  /** A task's page is owed a read of the next older page of its history: page.more asked (CC-33). */
+  older: boolean;
+  /** That read is under way. */
+  olderReading: boolean;
+  /** A task Done is owed a read of the records its close wrote: page.more asked (CC-33). */
+  records: boolean;
+  /** That read is under way. */
+  recordsReading: boolean;
+  /** A task's history as the page holds it (CC-33). */
+  history?: HeldHistory;
+  /** A task Done: the records its close wrote, read once, as no read changes them again (CC-33). */
+  audits?: Rows<AuditRecord>;
+  /** The last view was cut to fit PAGE_MAX_BYTES: page.more reads no more (CC-33). */
+  cut: boolean;
   /**
    * The key the page was last read with, or found the board refusing: a page whose board
    * gets any other key is read again with it.
@@ -144,7 +200,7 @@ export class Pages {
   /** Opens a page, or holds one already open of the same place again. Undefined: no such board. */
   open(board: string, place: PlaceParam): string | undefined {
     if (!this.registry.credential(board)) return undefined;
-    const key = JSON.stringify([board, place.kind, "id" in place ? place.id : null]);
+    const key = pageKey(board, place);
     const order = ++this.opened;
     for (const page of this.pages.values()) {
       if (page.key !== key) continue;
@@ -157,7 +213,23 @@ export class Pages {
       if (oldest) this.drop(oldest);
     }
     const id = `page-${++this.next}`;
-    this.pages.set(id, { id, board, place, key, holds: 1, order, state: "loading", due: true, parts: false, reading: null });
+    this.pages.set(id, {
+      id,
+      board,
+      place,
+      key,
+      holds: 1,
+      order,
+      state: "loading",
+      due: true,
+      parts: false,
+      reading: null,
+      older: false,
+      olderReading: false,
+      records: false,
+      recordsReading: false,
+      cut: false,
+    });
     this.serve(board);
     return id;
   }
@@ -219,8 +291,10 @@ export class Pages {
     if (message !== undefined) view.message = line(message, 500);
     if (page.lastOkAt !== undefined) view.last_ok_at = new Date(page.lastOkAt).toISOString();
     // What the last good read found, but for a page the board no longer has.
-    if (page.facts && state !== "not_found" && state !== "not_paired") Object.assign(view, this.withGrant(page, page.facts));
-    const clean = JSON.parse(JSON.stringify(view)) as Record<string, unknown>;
+    if (page.facts && state !== "not_found" && state !== "not_paired") {
+      Object.assign(view, this.withGrant(page, this.withHistory(page, page.facts)));
+    }
+    const clean = this.fit(page, JSON.parse(JSON.stringify(view)) as Record<string, unknown>);
     const revision = createHash("sha256").update(JSON.stringify(clean)).digest("hex").slice(0, 16);
     return { view: clean, revision };
   }
@@ -241,6 +315,80 @@ export class Pages {
   private withGrant(page: Page, facts: PageFacts): PageFacts {
     if (!("task" in facts) || facts.task.state !== "In Progress") return facts;
     return { task: { ...facts.task, grant: grantView(this.reader.grantOf(page.board, facts.task.id)) } };
+  }
+
+  /**
+   * A task's page with its history as the page holds it, the newest page and the older ones
+   * page.more read, and the records its close wrote (CC-33).
+   */
+  private withHistory(page: Page, facts: PageFacts): PageFacts {
+    if (!("task" in facts)) return facts;
+    const held = page.history;
+    const history = held
+      ? {
+          rows: held.rows,
+          more: held.next !== undefined && !held.full,
+          full: held.full ? (true as const) : undefined,
+          reading: page.older || page.olderReading ? (true as const) : undefined,
+        }
+      : facts.task.history;
+    const reading = page.records || page.recordsReading ? (true as const) : undefined;
+    return { task: { ...facts.task, history, audits: page.audits, audits_reading: page.audits ? undefined : reading } };
+  }
+
+  /**
+   * A view cut to PAGE_MAX_BYTES, less a KiB for the answer round it (CC-33): a task's page
+   * drops the oldest of its history beyond its newest page, then its oldest records, and
+   * says it was cut. Every other page fits as it is: its lists are capped.
+   */
+  private fit(page: Page, view: Record<string, unknown>): Record<string, unknown> {
+    page.cut = false;
+    const task = view.task as { history: { rows: unknown[]; more: boolean; full?: true }; audits?: Rows<unknown>; cut?: true } | undefined;
+    if (!task) return view;
+    const most = PAGE_MAX_BYTES - 1_024;
+    const bytes = () => Buffer.byteLength(JSON.stringify(view), "utf8");
+    while (bytes() > most && task.history.rows.length > PAGE_ROWS.history) {
+      task.history.rows = task.history.rows.slice(0, Math.max(task.history.rows.length - PAGE_ROWS.history, PAGE_ROWS.history));
+      task.history.more = false;
+      task.history.full = true;
+      task.cut = true;
+    }
+    while (bytes() > most && task.audits && task.audits.rows.length > 0) {
+      task.audits = { rows: task.audits.rows.slice(0, -1), left_out: task.audits.left_out + 1 };
+      task.cut = true;
+    }
+    page.cut = task.cut === true;
+    return view;
+  }
+
+  /**
+   * page.more: a task's page is owed the next older page of its history, read in the
+   * board's line under the budget, its rows put after those it holds. `none`: the board
+   * holds no older events, or the page is no task's, or has none read yet; `full`: it holds
+   * as many as it can. With `audits`, a Done task's page is owed a read of the records its
+   * close wrote: `none`, the page is of no task Done; `full`, they were read.
+   */
+  more(id: string, part: "history" | "audits" = "history"): "reading" | "none" | "full" | undefined {
+    const page = this.pages.get(id);
+    if (!page) return undefined;
+    if (part === "audits") {
+      const task = page.facts && "task" in page.facts ? page.facts.task : undefined;
+      if (page.place.kind !== "task" || task?.state !== "Done") return "none";
+      if (page.audits !== undefined) return "full";
+      if (!page.records && !page.recordsReading) {
+        page.records = true;
+        this.serve(page.board);
+      }
+      return "reading";
+    }
+    const held = page.history;
+    if (page.place.kind !== "task" || !held) return "none";
+    if (held.full || page.cut) return "full";
+    if (page.older || page.olderReading) return "reading";
+    if (held.next === undefined) return "none";
+    page.older = true;
+    this.serve(page.board);
+    return "reading";
   }
 
   /** What the reader's reads found changed: the pages it concerns read again. */
@@ -275,6 +423,9 @@ export class Pages {
         return place.kind === "zones";
       case "plans":
         return place.kind === "plans" || place.kind === "plan";
+      default:
+        // The audit trail and the files' history are read once, as each page is asked for.
+        return false;
     }
   }
 
@@ -323,7 +474,7 @@ export class Pages {
     while (!signal.aborted) {
       const owed = () =>
         [...this.pages.values()]
-          .filter((candidate) => candidate.board === board && (candidate.due || candidate.parts))
+          .filter((candidate) => candidate.board === board && (candidate.due || candidate.parts || candidate.records || candidate.older))
           .sort((a, b) => b.order - a.order)[0];
       if (!owed()) return end();
       const credential = this.registry.credential(board);
@@ -332,9 +483,11 @@ export class Pages {
         // Nothing is read until boards.set brings a key the board takes: a page owed a read
         // now is read as soon as one comes (boardsChanged).
         for (const held of this.pages.values()) {
-          if (held.board !== board || !(held.due || held.parts)) continue;
+          if (held.board !== board || !(held.due || held.parts || held.records || held.older)) continue;
           held.due = false;
           held.parts = false;
+          held.records = false;
+          held.older = false;
           held.readWith = credential;
         }
         return end();
@@ -352,21 +505,34 @@ export class Pages {
       const page = owed();
       // A new key came while this waited: read with it, from the top.
       if (!page || this.registry.credential(board) !== credential) continue;
-      // Owed a full read, or only its parts.
-      const partsOnly = !page.due;
-      page.due = false;
-      page.parts = false;
+      // Owed a full read, or only its parts, or a Done task's records, or an older page of its
+      // history: in that order.
+      const kind = page.due ? "full" : page.parts ? "parts" : page.records ? "records" : "older";
+      if (kind === "records") {
+        page.records = false;
+        page.recordsReading = true;
+      } else if (kind === "older") {
+        page.older = false;
+        page.olderReading = true;
+      } else {
+        page.due = false;
+        page.parts = false;
+      }
       const controller = new AbortController();
       const abort = () => controller.abort();
       signal.addEventListener("abort", abort, { once: true });
       page.reading = controller;
       page.readingWith = credential;
       try {
-        await this.read(page, credential, controller.signal, partsOnly);
+        if (kind === "records") await this.readRecords(page, credential, controller.signal);
+        else if (kind === "older") await this.readOlder(page, credential, controller.signal);
+        else await this.read(page, credential, controller.signal, kind === "parts");
         page.readWith = credential;
       } catch (error) {
         if (!controller.signal.aborted) throw error;
       } finally {
+        if (kind === "older") page.olderReading = false;
+        if (kind === "records") page.recordsReading = false;
         signal.removeEventListener("abort", abort);
         if (page.reading === controller) {
           page.reading = null;
@@ -467,7 +633,9 @@ export class Pages {
           ? [`plans/${place.id}`]
           : place.kind === "requests"
             ? ["access-requests"]
-            : [place.kind];
+            : place.kind === "audit" || place.kind === "files" || place.kind === "file"
+              ? [historyPath(place)]
+              : [place.kind];
     const bodies: unknown[] = [];
     let outcome = "ok";
     try {
@@ -507,6 +675,7 @@ export class Pages {
       }
       page.facts = built.facts;
       if (built.base) page.held = built.base;
+      if ("task" in built.facts) this.keepHistory(page, built.facts.task.history.rows, historyNext(held ? bodies[1] : bodies[3]));
       page.lastOkAt = this.runtime.now();
       page.readAt = this.runtime.monotonic();
       this.settle(page, "content");
@@ -516,6 +685,110 @@ export class Pages {
         // The board, the kind of page and how it went: never what it holds.
         const kind = held ? `${place.kind} (its parts)` : place.kind;
         this.runtime.log(`page ${board} ${kind}: ${outcome}, ${bodies.length} of ${paths.length} reads, ${ms} ms`);
+      }
+    }
+  }
+
+  /**
+   * A task's history after a read of its newest page (CC-33). Until page.more read an older
+   * page, the newest page is the history. After, the newest page is put before what the
+   * page holds where the two meet; when they do not meet, more events came than one page
+   * holds since the last read, and the history starts again from the newest page.
+   */
+  private keepHistory(page: Page, newest: HistoryLine[], next: string | undefined): void {
+    const held = page.history;
+    if (held?.extended) {
+      const merged = mergeNewest(newest, held.rows);
+      if (merged) {
+        held.rows = merged.slice(0, HISTORY_ROWS.history_most);
+        if (merged.length >= HISTORY_ROWS.history_most) held.full = true;
+        return;
+      }
+    }
+    page.history = { rows: newest, next, extended: false, full: false };
+  }
+
+  /**
+   * Reads the records a Done task's close wrote, which page.more asked for (CC-33): one GET,
+   * in the line under the budget. A board that keeps none, or refuses to give them, shows the task
+   * without them; a read that met no answer says so as any read of the page does.
+   */
+  private async readRecords(page: Page, credential: BoardCredential, signal: AbortSignal): Promise<void> {
+    if (page.place.kind !== "task" || page.audits !== undefined) return;
+    const path = `tasks/${page.place.id}/audit`;
+    const started = this.runtime.monotonic();
+    let outcome = "ok";
+    let reads = 0;
+    try {
+      const result = await this.get(page.board, credential, path, signal);
+      if (result === null) {
+        page.records = true;
+        outcome = "new_key";
+        return;
+      }
+      if (result.kind === "not_found" || result.kind === "rejected") {
+        page.audits = { rows: [], left_out: 0 };
+        outcome = result.kind;
+        return;
+      }
+      if (result.kind !== "ok" || result.http < 200 || result.http >= 300) {
+        outcome = this.failed(page, result, path);
+        return;
+      }
+      reads = 1;
+      page.audits = auditRecordsFrom(result.body);
+    } finally {
+      if (!signal.aborted) {
+        const ms = Math.round(this.runtime.monotonic() - started);
+        this.runtime.log(`page ${page.board} task (its audit records): ${outcome}, ${reads} of 1 reads, ${ms} ms`);
+      }
+    }
+  }
+
+  /**
+   * Reads the next older page of a task's history, which page.more asked for, and puts its
+   * rows after those the page holds (CC-33). One GET, in the line, under the budget; one
+   * that fails says so as any read of the page does, and keeps what the page holds.
+   */
+  private async readOlder(page: Page, credential: BoardCredential, signal: AbortSignal): Promise<void> {
+    const held = page.history;
+    if (page.place.kind !== "task" || !held || held.next === undefined || held.full) return;
+    const path = `tasks/${page.place.id}/events?limit=${PAGE_ROWS.history}&order=newest&cursor=${strict(held.next)}`;
+    const started = this.runtime.monotonic();
+    let outcome = "ok";
+    let reads = 0;
+    try {
+      const result = await this.get(page.board, credential, path, signal);
+      if (result === null) {
+        outcome = "new_key";
+        return;
+      }
+      if (result.kind !== "ok" || result.http < 200 || result.http >= 300) {
+        outcome = this.failed(page, result, path);
+        return;
+      }
+      reads = 1;
+      const older = historyPageFrom(result.body);
+      if (!older) {
+        outcome = this.failed(page, { kind: "rejected", http: 200, message: `${page.board} answered in a shape this app cannot read.` }, path);
+        return;
+      }
+      // The history started again meanwhile: this page of it is not of what the page holds.
+      if (page.history !== held) {
+        outcome = "started_again";
+        return;
+      }
+      held.rows = [...held.rows, ...older.rows];
+      held.next = older.next;
+      held.extended = true;
+      if (held.rows.length >= HISTORY_ROWS.history_most) {
+        held.rows = held.rows.slice(0, HISTORY_ROWS.history_most);
+        held.full = true;
+      }
+    } finally {
+      if (!signal.aborted) {
+        const ms = Math.round(this.runtime.monotonic() - started);
+        this.runtime.log(`page ${page.board} task (its older events): ${outcome}, ${reads} of 1 reads, ${ms} ms`);
       }
     }
   }
@@ -550,6 +823,18 @@ export class Pages {
         const plan = planPageFrom(bodies[0], place.id);
         return plan && { facts: { plan } };
       }
+      case "audit": {
+        const audit = auditPageFrom(bodies[0]);
+        return audit && { facts: { audit } };
+      }
+      case "files": {
+        const recent = recentFilesPageFrom(bodies[0]);
+        return recent && { facts: { recent_files: recent } };
+      }
+      case "file": {
+        const file = filePageFrom(bodies[0], place.path);
+        return file && { facts: { file } };
+      }
     }
   }
 
@@ -559,6 +844,8 @@ export class Pages {
     if (state === "not_found") {
       page.facts = undefined;
       page.held = undefined;
+      page.history = undefined;
+      page.audits = undefined;
     }
   }
 
@@ -598,5 +885,113 @@ export class Pages {
 
 /** Whether a place names something the core can read: a plain id for a task or a plan. */
 export function validPlace(place: PlaceParam): boolean {
-  return !("id" in place) || plainId(place.id);
+  return placeProblem(place) === undefined;
+}
+
+// --- The audit trail and the files' history (CC-33) --------------------------------------
+
+/** What is wrong with a place, as page.open's refusal says it; undefined when the core can read it. */
+export function placeProblem(place: PlaceParam): string | undefined {
+  switch (place.kind) {
+    case "task":
+    case "plan":
+      return plainId(place.id) ? undefined : "$.params.place.id is not an id the core can read.";
+    case "audit":
+      if (place.q !== undefined && !sendable(place.q)) return "$.params.place.q is not a search the core can send.";
+      if (place.cursor !== undefined && boardCursor(place.cursor) === undefined) return "$.params.place.cursor is not a cursor the board issued.";
+      return undefined;
+    case "files":
+      if (place.cursor !== undefined && boardCursor(place.cursor) === undefined) return "$.params.place.cursor is not a cursor the board issued.";
+      return undefined;
+    case "file":
+      return place.path.trim() !== "" && sendable(place.path) ? undefined : "$.params.place.path is not a path the core can send.";
+    default:
+      return undefined;
+  }
+}
+
+const CONTROL = /[\u0000-\u001f\u007f]/;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** Text the core may put in a request: no control character, nothing half of a character, nothing shaped like a key. */
+function sendable(text: string): boolean {
+  return !CONTROL.test(text) && !LONE_SURROGATE.test(text) && redact(text) === text;
+}
+
+/** A page's key: the board and every field of its place, in one order, so that a page opened twice is one page. */
+function pageKey(board: string, place: PlaceParam): string {
+  const fields = place as Partial<Record<"id" | "q" | "event_kind" | "notable" | "sort" | "cursor" | "path", unknown>>;
+  return JSON.stringify([
+    board,
+    place.kind,
+    fields.id ?? null,
+    fields.q ?? null,
+    fields.event_kind ?? null,
+    fields.notable ?? null,
+    fields.sort ?? null,
+    fields.cursor ?? null,
+    fields.path ?? null,
+  ]);
+}
+
+/** A value as a query string carries it: every character but letters, digits and . _ - escaped, as the client's path check takes it. */
+function strict(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+/** A query string of the pairs that have a value. */
+function query(pairs: [string, string | undefined][]): string {
+  return pairs
+    .filter((pair): pair is [string, string] => pair[1] !== undefined && pair[1] !== "")
+    .map(([key, value]) => `${key}=${strict(value)}`)
+    .join("&");
+}
+
+/**
+ * The one GET of an audit trail's, the recent files' or a file's page: GET audit with its
+ * search, kind, notable, order, page and the console's 25; GET files/recent with its page
+ * and the console's 50; GET files?path=.
+ */
+function historyPath(place: AuditPlace | { kind: "files"; cursor?: string } | { kind: "file"; path: string }): string {
+  switch (place.kind) {
+    case "audit":
+      return `audit?${query([
+        ["sort", place.sort ?? "notable"],
+        ["limit", String(HISTORY_ROWS.audit)],
+        ["q", place.q?.trim()],
+        ["kind", place.event_kind],
+        ["notable", place.notable ? "1" : undefined],
+        ["cursor", place.cursor],
+      ])}`;
+    case "files":
+      return `files/recent?${query([
+        ["limit", String(HISTORY_ROWS.recent_files)],
+        ["cursor", place.cursor],
+      ])}`;
+    case "file":
+      return `files?${query([["path", place.path]])}`;
+  }
+}
+
+const same = (a: HistoryLine, b: HistoryLine) => a.at === b.at && a.head === b.head && a.note === b.note && a.by === b.by;
+
+/**
+ * The newest page of a task's history put before what the page holds, where the two meet:
+ * the first row of the newest page from which the rest of it is the head of what is held.
+ * Null when they do not meet.
+ */
+function mergeNewest(newest: HistoryLine[], held: HistoryLine[]): HistoryLine[] | null {
+  for (let start = 0; start < newest.length; start++) {
+    const tail = newest.length - start;
+    if (tail > held.length) continue;
+    let meets = true;
+    for (let i = 0; i < tail; i++) {
+      if (!same(newest[start + i] as HistoryLine, held[i] as HistoryLine)) {
+        meets = false;
+        break;
+      }
+    }
+    if (meets) return [...newest.slice(0, start), ...held];
+  }
+  return newest.length === 0 ? held : null;
 }
