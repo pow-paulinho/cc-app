@@ -139,9 +139,6 @@ struct StudioPage: View {
                     .fixedSize()
             }
             Spacer(minLength: CCSpace.space4)
-            if let console = page.console {
-                StudioConsoleButton(link: console, actions: actions)
-            }
         }
         .padding(.horizontal, CCSpace.space6)
         .frame(height: CCStudioPage.topBarHeight)
@@ -220,41 +217,6 @@ struct StudioCopyButton: View {
         .fixedSize()
         .help(copy.voiceOver)
         .accessibilityLabel(isCopied ? "\(copy.copied). \(copy.voiceOver)" : copy.voiceOver)
-    }
-}
-
-/// A console button, with the line before it that says it opens the browser: whole where
-/// it fits, shorter where it does not, and gone at the narrowest, where the button's own
-/// words still say it goes to the console.
-struct StudioConsoleButton: View {
-    let link: LinkRow
-    let actions: StudioActions
-    var size: CCButtonStyle.Size = .regular
-
-    var body: some View {
-        HStack(spacing: CCSpace.space3) {
-            if let hint = link.hint {
-                ViewThatFits(in: .horizontal) {
-                    Text(hint).fixedSize()
-                    Text(ConsoleLink.opensShort).fixedSize()
-                    EmptyView()
-                }
-                .ccTextStyle(.small, color: CCColor.textSecondary)
-                .lineLimit(1)
-                .accessibilityHidden(true)
-            }
-            Button {
-                actions.open(link.place)
-            } label: {
-                HStack(spacing: CCSpace.space2) {
-                    CCIconView(.link01).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
-                    Text(link.text)
-                }
-            }
-            .buttonStyle(.cc(.outline, size: size))
-            .fixedSize()
-            .accessibilityLabel(link.voiceOver)
-        }
     }
 }
 
@@ -377,6 +339,11 @@ struct StudioPageBlock: View {
             StudioPager(pager: pager, isFirst: isFirst, actions: actions)
         case .button(let button):
             StudioPageButton(button: button, isFirst: isFirst, actions: actions)
+        // CC-41: StudioAdminBlocks.swift.
+        case .writes(let buttons):
+            StudioWrites(buttons: buttons, isFirst: isFirst, actions: actions)
+        case .form(let form):
+            StudioPageFormView(form: form, isFirst: isFirst, actions: actions)
         }
     }
 }
@@ -449,12 +416,6 @@ struct StudioPageRow: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(row.voiceOver)
             }
-            if let console = row.console {
-                StudioConsoleButton(link: console, actions: actions, size: .small)
-                    .padding(.horizontal, CCSpace.space4)
-                    .padding(.bottom, CCSpace.space3)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
             if !row.decisions.isEmpty {
                 StudioDecisionButtons(decisions: row.decisions, actions: actions)
                     .padding(.horizontal, CCSpace.space4)
@@ -524,7 +485,8 @@ struct StudioPageRow: View {
     }
 }
 
-/// A pending request's Approve and Deny (CC-29), and a task's moves (CC-40). Each opens the
+/// A pending request's Approve and Deny (CC-29), a task's moves (CC-40), and a row's change of
+/// an owner's administration (CC-41): Choose, Make owner, Remove, Revoke. Each opens the
 /// confirmation sheet, through the Studio's one action for it, ``StudioActions/decide``:
 /// nothing is sent from here, and nothing before Touch ID or the Mac's password passed in the
 /// sheet.

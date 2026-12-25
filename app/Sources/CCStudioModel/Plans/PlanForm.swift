@@ -128,7 +128,8 @@ public enum PlanFormPresenter {
 
     static func lastStatus(_ outcome: WriteOutcome, board: BoardName) -> WriteSheetStatus? {
         switch outcome {
-        case .done: nil
+        // CC-41's two are an owner's administration's, never a plan's.
+        case .done, .changed, .made: nil
         case .refused(_, let message, _): WriteSheetStatus(tone: .danger, text: "\(board) refused it, in its words:", detail: message)
         case .failed(let message, let sent):
             WriteSheetStatus(tone: sent ? .warning : .danger, text: sent ? "No answer came back that CC can read." : "Nothing was sent.", detail: message)

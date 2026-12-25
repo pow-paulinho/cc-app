@@ -487,6 +487,9 @@ public final class TaskForm: TaskFormViewModel {
             notice = TaskFormNotice(
                 tone: sent ? .warning : .danger, text: sent ? "No answer came back that CC can read." : "Nothing was sent.",
                 detail: [message])
+        // CC-41: only a change of an owner's administration ends so, never a task's write.
+        case .changed, .made:
+            close(outcome)
         }
     }
 

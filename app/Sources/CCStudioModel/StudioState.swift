@@ -107,12 +107,22 @@ public struct StudioState: Equatable, Sendable {
 
     /// The person signed in on this Mac, as the app's Account holds them: nil while nobody is.
     /// A pending request on a board of their organizations is decided as them.
-    public var signedIn: SignedInPerson?
+    public var signedIn: SignedInPerson? {
+        // CC-41: what was read with another person's session goes (StudioStateAdmin.swift).
+        didSet { if signedIn != oldValue { signedInChanged() } }
+    }
     /// The decisions this Mac sent, newest last, at most ``sentAtMost``: the board's events they
     /// produce are this Mac's own, which its notifications do not announce back to it.
     public private(set) var sent: [SentWrite] = []
     /// The most decisions ``sent`` keeps.
     public static let sentAtMost = 50
+
+    // An owner's administration (CC-41): StudioStateAdmin.swift.
+
+    /// What the core last answered of each board's members and machines, read with the
+    /// session of the person signed in, and how the last change sent from this Mac ended: in
+    /// memory only, never written anywhere, and never a credential the board made.
+    public internal(set) var admin: [BoardName: BoardAdmin] = [:]
 
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
@@ -169,6 +179,7 @@ public struct StudioState: Equatable, Sendable {
         }
         rows[board] = nil
         boardFilters[board] = nil
+        admin[board] = nil
     }
 
     /// A board's view from the reader. A view with nothing read yet, a new core's after a
@@ -279,7 +290,7 @@ public struct StudioState: Equatable, Sendable {
     /// Opens a place inside the app: a room shows its board with no page over it; a page of
     /// the board shown, its Board page among them, goes on top of the stack, or, when the
     /// stack holds it already, the pages over it close; a page of another board shows that
-    /// board with the page alone over its room. The console is not a place in the window:
+    /// board with the page alone over its room. github.com is not a place in the window:
     /// nothing changes.
     public mutating func open(_ place: Place) {
         guard place.isInApp, let board = place.board else { return }
@@ -412,6 +423,8 @@ public struct StudioState: Equatable, Sendable {
     /// A person asked to read a board again: ⌘R or Retry.
     public mutating func ask(_ board: BoardName) {
         asked.insert(board)
+        // CC-41: the members and the machines are read again too, while a page shows them.
+        admin[board, default: BoardAdmin()].generation += 1
     }
 
     /// The ask is done: the read it started is over, or the core started none.
@@ -431,6 +444,12 @@ public struct StudioState: Equatable, Sendable {
         // CC-38: a task's write says nothing of decisions; it may name whoever paired the Mac.
         if case .task(let task) = write.kind {
             if let pairer = task.pairer(in: outcome) { decisions[write.board, default: BoardDecisions()].recordedBy = pairer }
+            return
+        }
+        // CC-41: a change of an owner's administration is said on its own pages, and says
+        // nothing of the decisions this Mac may send.
+        if let change = write.admin {
+            wroteAdmin(write.board, change, outcome)
             return
         }
         if let at, outcome.mayHaveHappened, let sentWrite = SentWrite(write, at: at) {
@@ -454,7 +473,7 @@ public struct StudioState: Equatable, Sendable {
             if let recordedBy { said.recordedBy = recordedBy }
         case .refused(let http, let message, _):
             if http == 403 { said.refusal = message }
-        case .failed:
+        case .failed, .changed, .made:
             return
         }
         decisions[write.board] = said

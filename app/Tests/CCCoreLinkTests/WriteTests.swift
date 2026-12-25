@@ -28,6 +28,12 @@ import Testing
                 "access.decide.person", "task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back",
                 "task.check", "task.close",
             ])
+        // CC-41's last, each with a person's session.
+        #expect(
+            BoardWrite.Action.allCases.suffix(12).map(\.rawValue) == [
+                "settings.mode", "settings.failure_policy", "settings.pr_policy", "settings.proof", "zones.edit",
+                "member.add", "member.role", "member.remove", "machine.revoke", "pair.approve", "pair.invite", "pair.connector",
+            ])
         #expect(BoardWrite.Decision.allCases.map(\.rawValue) == ["approved", "denied"])
     }
 

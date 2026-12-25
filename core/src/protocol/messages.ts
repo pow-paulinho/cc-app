@@ -437,7 +437,7 @@ export const PLAN_LIMITS = {
 } as const;
 /**
  * The writes of plans, a machine key's first, then a person's session's (board/plan-writes.ts):
- * at the end of WRITE_ACTIONS.
+ * in WRITE_ACTIONS after CC-40's moves, and before CC-41's administration.
  */
 export const PLAN_WRITE_ACTIONS = [
   "plan.create",
@@ -585,9 +585,10 @@ export const SCOPE_FIELDS = ["goal", "non_goals", "acceptance_criteria", "affect
 // --- Moving a task (CC-40) ----------------------------------------------------------------
 
 /**
- * The moves of a task the core can send (CC-40), at the end of WRITE_ACTIONS: with the board's
- * machine key, start, pause, cancel, hand in, renew the grant, and send back; and a reviewer's,
- * with the session of the person signed in on this Mac, check a criterion and close.
+ * The moves of a task the core can send (CC-40), after access.decide.person in WRITE_ACTIONS
+ * and before CC-41's: with the board's machine key, start, pause, cancel, hand in, renew the
+ * grant, and send back; and a reviewer's, with the session of the person signed in on this
+ * Mac, check a criterion and close.
  */
 export const MOVE_ACTIONS = [
   "task.start",
@@ -619,14 +620,76 @@ export const CLOSE_EVIDENCE_MAX = 20;
 /** The most criteria a task's page shows, and so the highest one a check names (PAGE_ROWS.criteria). */
 export const CRITERIA_MAX = PAGE_ROWS.criteria;
 
+// --- The board's settings, members, machines and the pairing code (CC-41) -------------------
+
+/**
+ * The writes of an owner's administration, each with a person's session, never the Mac's key
+ * (CC-41): the board's settings and its copy of the zone map, its organization's members, the
+ * machines paired to it, and a pairing code confirmed. board.write sends them.
+ */
+export const ADMIN_ACTIONS = [
+  "settings.mode",
+  "settings.failure_policy",
+  "settings.pr_policy",
+  "settings.proof",
+  "zones.edit",
+  "member.add",
+  "member.role",
+  "member.remove",
+  "machine.revoke",
+  "pair.approve",
+] as const;
+/**
+ * The writes that make a credential, with a person's session (CC-41): an invite ticket, a
+ * pairing approved as it is made, and a connector. board.mint sends them, and its answer is
+ * secret: it carries what they made.
+ */
+export const MINT_ACTIONS = ["pair.invite", "pair.connector"] as const;
+/** A member's role in an organization, as the board spells it (routes/identity.ts:520). */
+export const MEMBER_ROLES = ["owner", "member"] as const;
+/** What a zone's risk and its default policy say, as the zone map holds them (board-config.ts:105-108). */
+export const ZONE_RISKS = ["high", "medium", "low"] as const;
+/** The lists admin.read reads with a person's session (CC-41): the organization's members, the board's machines. */
+export const ADMIN_LISTS = ["members", "machines"] as const;
+/** How admin.read ended: read, no person signed in, refused in the board's words, or no usable answer. */
+export const ADMIN_READ_STATUSES = ["read", "signed_out", "refused", "failed"] as const;
+/** The most rows each list admin.read answers holds; each says how many it left out. */
+export const ADMIN_ROWS = { members: 200, machines: 200 } as const;
+/** The most UTF-16 code units each text of admin.read's and the admin writes' fields holds. */
+export const ADMIN_TEXT = {
+  /** An email address: the board's own form takes any address a code can reach. */
+  email: 254,
+  /** A user's id, as the board writes it: a UUID. */
+  user: 64,
+  /** A machine's label: the board keeps 80 of a pairing's (identity.ts:208). */
+  label: 80,
+  /** A path of the zone map: a glob. */
+  glob: 120,
+  /** The proof settings' note: the board keeps 1,000 (proofs.ts:63). */
+  notes: 1_000,
+  /** A check a CI close requires: the board takes 100 (proofs.ts:65). */
+  check: 100,
+  /** A verifier's address: https, the board takes 300 (proofs.ts:57). */
+  url: 300,
+} as const;
+
 /**
  * The writes the core can send a board (CC-29): a closed list, each with its typed fields,
  * which board.write names by action. Never a method or a path: the core maps each action to
  * its one request itself (board/writes.ts, WRITES).
  */
-// CC-37's decision as the person signed in after CC-38's tasks, CC-40's moves after it, and
-// CC-39's plans after them (PLAN_WRITE_ACTIONS, under "Plans from the Mac").
-export const WRITE_ACTIONS = ["access.decide", ...TASK_WRITE_ACTIONS, "access.decide.person", ...MOVE_ACTIONS, ...PLAN_WRITE_ACTIONS] as const;
+// CC-37's decision as the person signed in after CC-38's tasks, CC-40's moves after it,
+// CC-39's plans after them (PLAN_WRITE_ACTIONS, under "Plans from the Mac"), and CC-41's
+// administration last.
+export const WRITE_ACTIONS = [
+  "access.decide",
+  ...TASK_WRITE_ACTIONS,
+  "access.decide.person",
+  ...MOVE_ACTIONS,
+  ...PLAN_WRITE_ACTIONS,
+  ...ADMIN_ACTIONS,
+  ...MINT_ACTIONS,
+] as const;
 /** What a decision on an access request says, as the board spells it (routes/access.ts:61). */
 export const DECISIONS = ["approved", "denied"] as const;
 /** How a write ended: the board did it, refused it in its own words, or no usable answer came. */
@@ -1678,6 +1741,72 @@ const authFailed = object({ status: literal("failed"), message });
 /** The board no longer takes the session the core held, or the core holds none: it holds none now. */
 const signedOut = object({ status: literal("signed_out"), message });
 
+// The fields of CC-41's writes, and what admin.read answers.
+/** A user's id, as the board writes it in its members list. */
+const userId = str({ max: ADMIN_TEXT.user, pattern: /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/ });
+/** A machine's id in the board's list: the first 12 hex digits of its key's SHA-256, never the key (identity.ts:433-436). */
+const machineId = str({ max: 12, pattern: /^[0-9a-f]{12}$/ });
+/** A pairing code as the board writes it, `XXXX-XXXX`, upper case (pairing.ts:29, 113). */
+const pairingCode = str({ max: 9, pattern: /^[A-Z2-9]{4}-[A-Z2-9]{4}$/ });
+/** An address an owner types for a member or a zone's owner: with a dot in its domain, as the board's members route takes it. */
+const memberEmail = str({ max: ADMIN_TEXT.email, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/ });
+/** A zone's id, as zones.yml holds it: kebab-case (gate.ts, ZONE_ID). */
+const zoneId = str({ max: 40, pattern: /^[a-z0-9][a-z0-9-]{0,39}$/ });
+const glob = str({ max: ADMIN_TEXT.glob, pattern: /^\S(.*\S)?$/ });
+const adminFields = {
+  "settings.mode": object({ mode: str({ values: REPO_MODES }) }),
+  "settings.failure_policy": object({ policy: str({ values: FAILURE_POLICIES }) }),
+  "settings.pr_policy": object(
+    {
+      pr_open: bool(),
+      github_repo: str({ max: 100, pattern: /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/ }),
+      credential: str({ max: 67, pattern: /^CC_[A-Z0-9_]{1,64}$/ }),
+    },
+    ["pr_open", "github_repo", "credential"],
+  ),
+  "settings.proof": object(
+    {
+      notes: str({ max: ADMIN_TEXT.notes }),
+      ci_required: array(str({ max: ADMIN_TEXT.check, pattern: /^\S(.*\S)?$/ }), PAGE_ROWS.ci_required),
+      add_url: object({ label: str({ max: 40, pattern: /^\S(.*\S)?$/ }), url: str({ max: ADMIN_TEXT.url, pattern: /^https:\/\/\S+$/ }) }),
+      remove_url: str({ max: 40 }),
+    },
+    ["notes", "ci_required", "add_url", "remove_url"],
+  ),
+  "zones.edit": object(
+    {
+      zone: zoneId,
+      risk: str({ values: ZONE_RISKS }),
+      default_policy: str({ values: POLICIES }),
+      owner: memberEmail,
+      add_paths: array(glob, PAGE_ROWS.zone_paths),
+      remove_paths: array(glob, PAGE_ROWS.zone_paths),
+    },
+    ["risk", "default_policy", "owner", "add_paths", "remove_paths"],
+  ),
+  "member.add": object({ email: memberEmail, role: str({ values: MEMBER_ROLES }) }),
+  "member.role": object({ member: userId, role: str({ values: MEMBER_ROLES }) }),
+  "member.remove": object({ member: userId }),
+  "machine.revoke": object({ machine: machineId }),
+  "pair.approve": object({ code: pairingCode, base: baseUrl }, ["base"]),
+} satisfies Record<(typeof ADMIN_ACTIONS)[number], Schema>;
+const mintFields = object({ label: str({ max: ADMIN_TEXT.label }) });
+const memberRow = object(
+  { user_id: userId, email: str({ max: ADMIN_TEXT.email }), role: str({ values: MEMBER_ROLES }), joined: isoTime },
+  ["joined"],
+);
+const machineRow = object(
+  {
+    id: machineId,
+    label: str({ max: ADMIN_TEXT.label }),
+    paired_by: userId,
+    paired_at: isoTime,
+    last_seen_at: isoTime,
+  },
+  ["paired_by", "paired_at", "last_seen_at"],
+);
+const adminList = str({ values: ADMIN_LISTS });
+
 /** A request's envelope around its method's params, which hello and boards.status may leave out. */
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
@@ -1742,6 +1871,8 @@ export const params = {
     ...moveWriteParams(),
     // CC-39: plans.
     ...planWrites,
+    // CC-41: the board's settings, members, machines and the pairing code.
+    ...ADMIN_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: adminFields[action] })),
   ),
   "page.more": object({ page: pageId, part: str({ values: MORE_PARTS }) }, ["part"]),
   // Pairing with an invite ticket, and the board's export (CC-36).
@@ -1762,6 +1893,9 @@ export const params = {
     ...PREVIEW_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: object(planChange) })),
   ),
   "plan.body": object({ board: boardId, plan: planId }),
+  // CC-41
+  "board.mint": anyOf(...MINT_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: mintFields }))),
+  "admin.read": object({ board: boardId, list: adminList }),
 } satisfies Record<string, Schema>;
 
 /**
@@ -1922,8 +2056,10 @@ export const results = {
         action: str({ values: WRITE_ACTIONS }),
         status: literal("done"),
         recorded_by: pageText(PAGE_TEXT.person),
+        // CC-41: what the board said beside it, such as that an address was a member already.
+        note: message,
       },
-      ["recorded_by"],
+      ["recorded_by", "note"],
     ),
     object({
       board: boardId,
@@ -2022,6 +2158,37 @@ export const results = {
     }),
     object({ board: boardId, plan: planId, status: str({ values: ["not_found", "unreachable", "not_paired", "refused"] }), message }),
   ),
+  // CC-41
+  "board.mint": anyOf(
+    object({
+      board: boardId,
+      action: literal("pair.invite"),
+      status: literal("done"),
+      ticket: str({ max: 200, pattern: /^pair_[A-Za-z0-9_-]{8,}$/ }),
+      expires_at: isoTime,
+    }),
+    object({
+      board: boardId,
+      action: literal("pair.connector"),
+      status: literal("done"),
+      url: str({ max: 400, pattern: /^https?:\/\/[^\s/?#]+\/v1\/mcp\/ccm_[A-Za-z0-9_-]{8,}$/ }),
+    }),
+    object({
+      board: boardId,
+      action: str({ values: MINT_ACTIONS }),
+      status: literal("refused"),
+      http: int({ min: 400, max: 499 }),
+      message: str({ max: WRITE_REFUSAL_MAX }),
+    }),
+    object({ board: boardId, action: str({ values: MINT_ACTIONS }), status: literal("failed"), sent: bool(), message }),
+  ),
+  "admin.read": anyOf(
+    object({ board: boardId, list: literal("members"), status: literal("read"), members: rows(memberRow, ADMIN_ROWS.members), seats: count }),
+    object({ board: boardId, list: literal("machines"), status: literal("read"), machines: rows(machineRow, ADMIN_ROWS.machines) }),
+    object({ board: boardId, list: adminList, status: literal("signed_out"), message }),
+    object({ board: boardId, list: adminList, status: literal("refused"), http: int({ min: 400, max: 499 }), message: str({ max: WRITE_REFUSAL_MAX }) }),
+    object({ board: boardId, list: adminList, status: literal("failed"), message }),
+  ),
 } satisfies Record<Method, Schema>;
 
 // --- Moving a task (CC-40) ----------------------------------------------------------------
@@ -2106,7 +2273,9 @@ function moveResults(): Schema[] {
 /**
  * Messages that carry a key, a person's session or a poll token, in the order of PROTOCOL.md's
  * table. Never logged, by either side. No answer carries a poll token; the one request that does
- * is pair.ticket, with the invite ticket the person pasted, which is one (CC-36).
+ * is pair.ticket, with the invite ticket the person pasted, which is one (CC-36). board.mint's
+ * answer carries an invite ticket the board made, a poll token made to be handed on, or a
+ * connector, a key in its address (CC-41).
  */
 export const SECRET_TYPES = new Set([
   "boards.set.request",
@@ -2116,6 +2285,8 @@ export const SECRET_TYPES = new Set([
   // A person's session (CC-37): handed to the app once, and back to the core.
   "auth.verify.result",
   "session.set.request",
+  // An invite ticket or a connector the board made (CC-41): shown once, and nowhere else.
+  "board.mint.result",
 ]);
 
 /**

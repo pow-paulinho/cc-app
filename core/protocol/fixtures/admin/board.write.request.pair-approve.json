@@ -1,0 +1,1 @@
+{"id":80,"method":"board.write","params":{"board":"pow/cc-app","action":"pair.approve","fields":{"code":"KX7P-M3QH","base":"https://dash.commitcycle.com"}},"timeout_ms":20000}

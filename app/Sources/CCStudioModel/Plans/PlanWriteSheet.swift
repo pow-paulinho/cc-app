@@ -75,7 +75,9 @@ extension WriteSheetPresenter {
             return WriteSheetStatus(
                 tone: sent ? .warning : .danger, text: sent ? "No answer came back that CC can read." : "Nothing was sent.",
                 detail: message)
-        case .cancelled:
+        // CC-41: a change of an owner's administration, and a credential made, are its own
+        // sheet's (AdminSheet.swift): never a plan's.
+        case .cancelled, .changed, .made:
             return nil
         }
     }

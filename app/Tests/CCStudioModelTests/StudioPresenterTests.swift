@@ -115,13 +115,10 @@ private let nb = "\u{00A0}"
         #expect(state.rows(of: board, .inReview) == 60)
     }
 
-    @Test func aConsoleLinksURLKeepsTheBoardsSlash() {
+    /// The service's address names its host, and makes no URL: the app opens no console page (CC-41).
+    @Test func theServicesAddressNamesItsHost() {
         let links = StudioLinks(base: Self.base)!
-        let other = BoardName(tenant: "pow-paulinho", repo: "cc.app_2")!
         #expect(links.host == "dash.commitcycle.com")
-        #expect(links.url(.connectMachine(other)).absoluteString == "https://dash.commitcycle.com/settings?board=pow-paulinho/cc.app_2#connect")
-        #expect(links.url(.connectMachine(other)).absoluteString == "https://dash.commitcycle.com/settings?board=pow-paulinho/cc.app_2#connect")
-        #expect(links.url(.connectMachine(nil)).absoluteString == "https://dash.commitcycle.com/settings#connect")
         #expect(StudioLinks(base: "dash.commitcycle.com") == nil)
         #expect(StudioLinks(base: "ftp://dash.commitcycle.com") == nil)
     }

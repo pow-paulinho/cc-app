@@ -95,6 +95,10 @@ extension BoardWrite {
             case .planCreate, .planChange, .planPropose, .planLink, .planUnlink, .planChangePerson, .planActivate, .planClose, .planExit,
                 .planDecide, .planConfirm, .planLinkPerson, .planUnlinkPerson:
                 throw missing
+            // CC-41: an owner's administration has fields of its own (BoardWrite.AdminFields).
+            case .settingsMode, .settingsFailurePolicy, .settingsPrPolicy, .settingsProof, .zonesEdit, .memberAdd, .memberRole,
+                .memberRemove, .machineRevoke, .pairApprove, .pairInvite, .pairConnector:
+                throw missing
             }
         }
 

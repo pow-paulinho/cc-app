@@ -98,10 +98,9 @@ import Testing
         // The menu's Pair a board… leaves it, as it leaves a code's lost key.
         flow.showPairing()
         #expect(flow.phase == .ticketLost(.answerLost("That pairing was already collected.")))
-        var opened: [ConsoleLink] = []
-        flow.openConsole = { opened.append($0) }
-        flow.perform(.openConsole)
-        #expect(opened == [.connectMachine(nil)])
+        // CC-41: no console link any more; the notice says where the machine is revoked, and
+        // Pair a board is the one button.
+        #expect(flow.screen.actions.map(\.operation) == [.pairAnother])
 
         // The core gone while it collected: the key may have gone with it.
         flow.perform(.pairAnother)

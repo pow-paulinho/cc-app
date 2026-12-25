@@ -46,8 +46,11 @@ import Testing
     @Test func theZoneMapSaysWhatIsLiveOnEachZoneAndWhoAnswersForIt() throws {
         let page = try screen(.zones, "content")
         // The riskiest first, then by name, as the console's table sorts them.
-        #expect(page.sections.map(\.title) == ["Who answers", "Database schema", "Shared contracts", "Enforcement layers", "Brand and design system"])
-        #expect(page.sections.map(\.chip?.text) == [nil, "High risk", "High risk", "Medium risk", "Low risk"])
+        // CC-41: an owner signed in changes a zone of the board's copy, after the zones.
+        #expect(page.sections.map(\.title) == [
+            "Who answers", "Database schema", "Shared contracts", "Enforcement layers", "Brand and design system", "Changing a zone",
+        ])
+        #expect(page.sections.map(\.chip?.text) == [nil, "High risk", "High risk", "Medium risk", "Low risk", nil])
         #expect(try section(page, "who-answers").blocks == [
             .text(
                 "1 zone routes approvals to somebody who cannot answer: Brand and design system. Nothing is blocked by it — the gate refuses and grants exactly as before — but a request filed against it waits on nobody. Add the address under Settings → Members in the console, or re-own the zone in .zones/zones.yml and run cycle sync. 1 zone still names cycle init's TODO@ placeholder as owner: Enforcement layers. A request filed against it is answered by an owner of this organization — the board takes the decision on it from nobody else. To send the next one to a person instead, name the owner in .zones/zones.yml and run cycle sync."
@@ -93,7 +96,8 @@ import Testing
         let first = try #require(page.sections.dropFirst().first)
         #expect(facts(first)["Owner"]?.value == "an-owner-with-a-long-address")
         #expect(facts(first)["Membership"]?.value == reason)
-        #expect(page.sections.last?.blocks == [.more("5 more zones not listed here")])
+        // The last zone's part, before an owner's change of a zone (CC-41).
+        #expect(page.sections.last { $0.id != "change-a-zone" }?.blocks == [.more("5 more zones not listed here")])
         #expect(texts(first).contains("37 more tasks declared it"))
     }
 
@@ -151,14 +155,14 @@ import Testing
 
     // MARK: - The settings
 
+    /// Signed out, it changes none of them (CC-41: AdminPresenterTests, signed in).
     @Test func theSettingsPageShowsWhatTheBoardHoldsInTheConsolesOrderAndChangesNone() throws {
         let page = try screen(.settings, "content")
         #expect(page.eyebrow == Self.board.description && page.title == "Settings")
         #expect(page.sections.map(\.title) == [
-            "Read-only here", "How this repository works", "When the hook cannot answer", "Agent pull requests", "Quality gates",
-            "Proof and required checks",
+            "Changing these settings", "How this repository works", "When the hook cannot answer", "Agent pull requests", "Quality gates",
+            "Proof and required checks", "Members and machines",
         ])
-        #expect(page.console == nil)
 
         let mode = try section(page, "mode")
         #expect(rows(mode).map(\.chip?.text) == [nil, "This board"])
@@ -208,7 +212,7 @@ import Testing
 
     /// Every row and fact of the three pages, in every state the catalog draws, has words for
     /// VoiceOver; a place is a page inside the app on the same board: a task, the zone map or
-    /// the owners; and the settings lead nowhere.
+    /// the owners; and the settings lead only to the members and the machines (CC-41).
     @Test func everyRowIsReadByVoiceOverAndOpensAPageOfItsBoardInTheApp() throws {
         for kind in [PageFixtures.Kind.zones, .owners, .settings] {
             for name in PageFixtures.stateNames {
@@ -218,9 +222,14 @@ import Testing
                         #expect(!row.voiceOver.isEmpty && row.voiceOver.contains(row.title), "\(kind) \(name): \(row.id)")
                         if let place = row.place {
                             #expect(place.isInApp && place.board == Self.board, "\(kind) \(name): \(place)")
-                            if case .task = place {} else if case .zones = place {} else { Issue.record("\(kind) \(name): \(place)") }
+                            switch place {
+                            case .task, .zones, .members, .machines: break
+                            default: Issue.record("\(kind) \(name): \(place)")
+                            }
                         }
-                        #expect(kind != .settings || row.place == nil, "\(name): \(row.id)")
+                        #expect(
+                            kind != .settings || row.place == nil || [.members(Self.board), .machines(Self.board)].contains(row.place),
+                            "\(name): \(row.id)")
                     }
                     for fact in facts(section).values {
                         #expect(!fact.voiceOver.isEmpty, "\(kind) \(name): \(fact.label)")
@@ -242,7 +251,9 @@ import Testing
     @Test func theRoomOpensTheOwnersAndTheSettings() {
         let read = StudioFixtures.commitcycleView()
         #expect(StudioPresenter.owners(read, context: Self.context) == LinkRow(text: "1 owner · Owners", voiceOver: "1 owner. Owners", place: .owners(Self.board)))
-        #expect(StudioPresenter.settings(read) == LinkRow(text: "Settings · Read-only", voiceOver: "Settings, read-only", place: .settings(Self.board)))
+        #expect(
+            StudioPresenter.settings(read)
+                == LinkRow(text: "Settings · Members · Machines", voiceOver: "Settings, members and machines", place: .settings(Self.board)))
         let empty = StudioFixtures.ccAppView()
         #expect(StudioPresenter.owners(empty, context: Self.context)?.text == "No owners yet")
         let unread = BoardView.Snapshot(board: Self.board.description, status: .unchecked)

@@ -74,16 +74,16 @@ import Testing
         #expect(refused.notices.first?.title == "The link gave no key." && refused.announcesAFailure)
     }
 
-    @Test func aKeyThatMayNotHaveReachedThisMacSendsThePersonToTheConsoleForTheMachine() {
+    @Test func aKeyThatMayNotHaveReachedThisMacSaysWhereToRevokeTheMachine() {
         let lost = screen(.ticketLost(.answerLost("That pairing was already collected.")), text: "")
         #expect(lost.notices.first?.title == "The key never reached this Mac." && lost.notices.first?.tone == .danger)
         #expect(lost.notices.first?.detail
             == "The board made a key for this Mac, and the answer carrying it was lost. The board says: “That pairing was already collected.” "
-            + "That key still opens the board. If the console lists “a machine” in Settings › Connect a machine for the board the link was for, "
-            + "revoke it there, then get a new link.")
-        #expect(lost.actions.map(\.operation) == [.openConsole, .pairAnother])
-        #expect(lost.actions.first?.place == .console(.connectMachine(nil)))
-        #expect(lost.actions.first?.hint == "Opens dash.commitcycle.com in your browser")
+            + "That key still opens the board. If the board the link was for lists “a machine” under Machines, in the Studio or in the "
+            + "console's Settings › Connect a machine, revoke it there, then get a new link.")
+        // CC-41: no console link any more: Pair a board is the one button.
+        #expect(lost.actions.map(\.operation) == [.pairAnother] && lost.actions.first?.role == .primary)
+        #expect(lost.actions.allSatisfy { $0.place == nil })
         #expect(screen(.ticketLost(.coreStopped), text: "").notices.first?.title == "The key never reached this Mac.")
         #expect(screen(.ticketLost(.notStored("x")), text: "").notices.first?.title == "This Mac did not keep the key.")
         #expect(screen(.ticketLost(.unconfirmed("x")), text: "").notices.first?.title == "The key may never have reached this Mac.")

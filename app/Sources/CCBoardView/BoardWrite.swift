@@ -4,6 +4,10 @@ import Foundation
 // a closed list, with its typed fields, never a method or a path. The data only, with no
 // core: CCCoreLink makes this the `board.write` method, and only the confirmation a person
 // passes behind Touch ID or the Mac's password reaches it (CCStudioModel's WriteConfirmation).
+//
+// CC-41 adds an owner's administration, under "An owner's administration": the board's
+// settings and its copy of the zone map, its members and machines, a pairing code confirmed,
+// and an invite ticket or a connector made, which `board.mint` sends and answers in secret.
 
 /// board.write: one write a person confirmed, and how it ended. CCCoreLink makes this the
 /// `board.write` method.
@@ -48,7 +52,6 @@ public enum BoardWrite: Sendable {
         /// In Review to Done, through the closing gate.
         case taskClose = "task.close"
 
-
         // CC-39: plans (PlanWrites.swift). With the machine key:
         /// A new plan from Markdown, a draft until a person activates it.
         case planCreate = "plan.create"
@@ -78,6 +81,39 @@ public enum BoardWrite: Sendable {
         /// A hold settled by taking the task out of the plan.
         case planUnlinkPerson = "plan.unlink.person"
 
+        // CC-41: an owner's administration, each with a person's session.
+        case settingsMode = "settings.mode"
+        case settingsFailurePolicy = "settings.failure_policy"
+        case settingsPrPolicy = "settings.pr_policy"
+        case settingsProof = "settings.proof"
+        case zonesEdit = "zones.edit"
+        case memberAdd = "member.add"
+        case memberRole = "member.role"
+        case memberRemove = "member.remove"
+        case machineRevoke = "machine.revoke"
+        case pairApprove = "pair.approve"
+        /// An invite ticket: board.mint, whose answer is secret.
+        case pairInvite = "pair.invite"
+        /// A connector: board.mint, whose answer is secret.
+        case pairConnector = "pair.connector"
+
+        /// Whether `board.mint` sends it, and its answer carries what the board made (CC-41).
+        public var isMint: Bool { self == .pairInvite || self == .pairConnector }
+
+        /// Whether it is one of an owner's administration, with a person's session (CC-41).
+        public var isAdmin: Bool {
+            switch self {
+            case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest, .accessDecidePerson: false
+            case .taskStart, .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack, .taskCheck, .taskClose: false
+            case .planCreate, .planChange, .planPropose, .planLink, .planUnlink, .planChangePerson, .planActivate, .planClose, .planExit,
+                .planDecide, .planConfirm, .planLinkPerson, .planUnlinkPerson:
+                false
+            case .settingsMode, .settingsFailurePolicy, .settingsPrPolicy, .settingsProof, .zonesEdit, .memberAdd, .memberRole,
+                .memberRemove, .machineRevoke, .pairApprove, .pairInvite, .pairConnector:
+                true
+            }
+        }
+
         /// The credential the core sends the action's request with, as its action table names it
         /// (CC-37): CC-38's writes carry the machine key, as CC-29's decision does; of CC-40's moves,
         /// a reviewer's check and close carry the person's session, the other six the machine key;
@@ -92,6 +128,10 @@ public enum BoardWrite: Sendable {
             // CC-39: a plan's writes with the machine key, then a person's steps.
             case .planCreate, .planChange, .planPropose, .planLink, .planUnlink: .machine
             case .planChangePerson, .planActivate, .planClose, .planExit, .planDecide, .planConfirm, .planLinkPerson, .planUnlinkPerson:
+                .person
+            // CC-41: an owner's administration goes with the person's session, never the key.
+            case .settingsMode, .settingsFailurePolicy, .settingsPrPolicy, .settingsProof, .zonesEdit, .memberAdd, .memberRole,
+                .memberRemove, .machineRevoke, .pairApprove, .pairInvite, .pairConnector:
                 .person
             }
         }
@@ -157,6 +197,77 @@ public enum BoardWrite: Sendable {
         }
     }
 
+    /// The fields of one of CC-41's actions, an owner's administration: only those its row
+    /// names are set.
+    public struct AdminFields: Codable, Sendable, Hashable {
+        /// settings.mode: `memory` or `governance`.
+        public var mode: String?
+        /// settings.failure_policy: `open`, `closed`, `reads` or `journal`.
+        public var policy: String?
+        /// settings.pr_policy: whether agents open pull requests.
+        public var prOpen: Bool?
+        /// settings.pr_policy: `owner/name`.
+        public var githubRepo: String?
+        /// settings.pr_policy: a `CC_*` binding's name, never a secret.
+        public var credential: String?
+        /// settings.proof: the note, whole.
+        public var notes: String?
+        /// settings.proof: the checks a CI close requires, whole.
+        public var ciRequired: [String]?
+        /// settings.proof: an address added, or put in place of the one with its label.
+        public var addUrl: ProofURL?
+        /// settings.proof: the label of an address removed.
+        public var removeUrl: String?
+        /// zones.edit: the zone's id.
+        public var zone: String?
+        public var risk: String?
+        public var defaultPolicy: String?
+        /// zones.edit: the owner's email.
+        public var owner: String?
+        public var addPaths: [String]?
+        public var removePaths: [String]?
+        /// member.add: the address.
+        public var email: String?
+        /// member.add and member.role: `owner` or `member`.
+        public var role: String?
+        /// member.role and member.remove: the member's user id.
+        public var member: String?
+        /// machine.revoke: the machine's 12 hex digits.
+        public var machine: String?
+        /// pair.approve: the code, `XXXX-XXXX`.
+        public var code: String?
+        /// pair.approve: the board's service, while this Mac pairs with a board the core holds no key for.
+        public var base: String?
+        /// pair.invite and pair.connector: what the machine is called.
+        public var label: String?
+
+        /// The fields of one of CC-41's actions: none set but those given.
+        public init() {}
+
+        enum CodingKeys: String, CodingKey {
+            case mode, policy, credential, notes, zone, risk, owner, email, role, member, machine, code, base, label
+            case prOpen = "pr_open"
+            case githubRepo = "github_repo"
+            case ciRequired = "ci_required"
+            case addUrl = "add_url"
+            case removeUrl = "remove_url"
+            case defaultPolicy = "default_policy"
+            case addPaths = "add_paths"
+            case removePaths = "remove_paths"
+        }
+    }
+
+    /// An address where a verifier looks, by its label (CC-41).
+    public struct ProofURL: Codable, Sendable, Hashable {
+        public var label: String
+        public var url: String
+
+        public init(label: String, url: String) {
+            self.label = label
+            self.url = url
+        }
+    }
+
     /// An action's typed fields, one case for each action: the action is the case's.
     public enum Fields: Sendable, Hashable {
         case accessDecide(DecideFields)
@@ -173,6 +284,8 @@ public enum BoardWrite: Sendable {
         case move(Move)
         // CC-39.
         case plan(PlanFields)
+        // CC-41: one of an owner's administration, which its action names.
+        case admin(Action, AdminFields)
 
         /// The action these fields are of.
         public var action: Action {
@@ -188,6 +301,7 @@ public enum BoardWrite: Sendable {
             // CC-40.
             case .move(let move): move.action
             case .plan(let fields): fields.action
+            case .admin(let action, _): action
             }
         }
     }
@@ -215,6 +329,17 @@ public enum BoardWrite: Sendable {
             Params(board: board, fields: .accessDecidePerson(DecidePersonFields(request: request, decision: decision, timeBox: timeBox)))
         }
 
+        /// One of an owner's administration (CC-41): `action`, one of CC-41's, with its fields.
+        public init(board: String, action: Action, fields: AdminFields) {
+            self.init(board: board, fields: .admin(action, fields))
+        }
+
+        /// The fields of one of an owner's administration; nil for any other write (CC-41).
+        public var admin: AdminFields? {
+            guard case .admin(_, let fields) = fields else { return nil }
+            return fields
+        }
+
         enum CodingKeys: String, CodingKey {
             case board, action, fields
         }
@@ -236,7 +361,12 @@ public enum BoardWrite: Sendable {
             case .taskStart, .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack, .taskCheck, .taskClose:
                 fields = .move(try Move(action, from: container.superDecoder(forKey: .fields)))
             // CC-39.
-            case let action: fields = .plan(try PlanFields.decode(action, from: container.superDecoder(forKey: .fields)))
+            case .planCreate, .planChange, .planPropose, .planLink, .planUnlink, .planChangePerson, .planActivate, .planClose, .planExit,
+                .planDecide, .planConfirm, .planLinkPerson, .planUnlinkPerson:
+                fields = .plan(try PlanFields.decode(action, from: container.superDecoder(forKey: .fields)))
+            // CC-41
+            case let action:
+                fields = .admin(action, try container.decode(AdminFields.self, forKey: .fields))
             }
         }
 
@@ -257,12 +387,17 @@ public enum BoardWrite: Sendable {
             case .move(let move): try move.encode(to: container.superEncoder(forKey: .fields))
             // CC-39.
             case .plan(let fields): try fields.encode(to: container.superEncoder(forKey: .fields))
+            case .admin(_, let fields): try container.encode(fields, forKey: .fields)
             }
         }
     }
 
-    /// How a write ended, as the core answers it.
-    public struct Answer: Codable, Sendable, Equatable {
+    /// How a write ended, as the core answers it. board.mint's answer carries what the board
+    /// made, which nothing prints: its description, its debug description and its mirror say
+    /// only that it is there (CC-41).
+    public struct Answer: Codable, Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible,
+        CustomReflectable
+    {
         public enum Status: String, Codable, Sendable, CaseIterable {
             /// The board did it.
             case done
@@ -311,12 +446,22 @@ public enum BoardWrite: Sendable {
         public var proposal: Int?
         /// Done: each task whose consequence of a change could not land, in the board's words.
         public var failed: [PlanFailure]?
+        // CC-41
+        /// Done: what the board said beside it, such as that an address was a member already.
+        public var note: String?
+        /// board.mint's pair.invite, done: the ticket, a poll token `cycle connect` takes once.
+        public var ticket: String?
+        /// board.mint's pair.invite, done: when the ticket expires.
+        public var expiresAt: String?
+        /// board.mint's pair.connector, done: the connector's URL, which carries a machine key.
+        public var url: String?
 
         public init(
             board: String, action: Action, status: Status, recordedBy: String? = nil, http: Int? = nil, message: String? = nil,
             sent: Bool? = nil, task: String? = nil, item: String? = nil, request: String? = nil, draft: Draft? = nil,
             failures: [Failure]? = nil, branch: String? = nil, expires: String? = nil, noteKept: Bool? = nil,
-            plan: String? = nil, rev: Int? = nil, proposal: Int? = nil, failed: [PlanFailure]? = nil
+            plan: String? = nil, rev: Int? = nil, proposal: Int? = nil, failed: [PlanFailure]? = nil, note: String? = nil,
+            ticket: String? = nil, expiresAt: String? = nil, url: String? = nil
         ) {
             self.board = board
             self.action = action
@@ -337,10 +482,14 @@ public enum BoardWrite: Sendable {
             self.rev = rev
             self.proposal = proposal
             self.failed = failed
+            self.note = note
+            self.ticket = ticket
+            self.expiresAt = expiresAt
+            self.url = url
         }
 
         enum CodingKeys: String, CodingKey {
-            case board, action, status, http, message, sent
+            case board, action, status, http, message, sent, note, ticket, url
             case recordedBy = "recorded_by"
             case task, item, request, draft, failures
             // CC-40.
@@ -348,6 +497,23 @@ public enum BoardWrite: Sendable {
             case noteKept = "note_kept"
             // CC-39.
             case plan, rev, proposal, failed
+            case expiresAt = "expires_at"
+        }
+
+        public var description: String {
+            let made = ticket != nil || url != nil ? ", what it made redacted" : ""
+            return "\(action.rawValue) on \(board) \(status.rawValue)\(http.map { " (\($0))" } ?? "")\(made)"
+        }
+
+        public var debugDescription: String { "BoardWrite.Answer(\(description))" }
+
+        public var customMirror: Mirror {
+            Mirror(
+                self,
+                children: [
+                    "board": board, "action": action.rawValue, "status": status.rawValue, "http": http ?? 0, "message": message ?? "",
+                    "task": task ?? "", "made": ticket != nil || url != nil ? "redacted" : "none",
+                ])
         }
     }
 

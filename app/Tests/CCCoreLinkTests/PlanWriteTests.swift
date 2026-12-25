@@ -41,6 +41,9 @@ import Testing
             "task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back", "task.check", "task.close",
             "plan.create", "plan.change", "plan.propose", "plan.link", "plan.unlink", "plan.change.person",
             "plan.activate", "plan.close", "plan.exit", "plan.decide", "plan.confirm", "plan.link.person", "plan.unlink.person",
+            // CC-41's after them.
+            "settings.mode", "settings.failure_policy", "settings.pr_policy", "settings.proof", "zones.edit",
+            "member.add", "member.role", "member.remove", "machine.revoke", "pair.approve", "pair.invite", "pair.connector",
         ])
         #expect(BoardPreview.Action.allCases.map(\.rawValue) == ["plan.change", "plan.change.person"])
         // Exactly the person's: the board refuses each from a machine key.

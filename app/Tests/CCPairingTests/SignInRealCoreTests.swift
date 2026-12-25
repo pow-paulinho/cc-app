@@ -73,7 +73,6 @@ extension WriteRealCoreTests {
         // On the team board, Approve as the zone's owner: the sheet, a time box, Touch ID.
         try await until { pending(studio).first?.decisions.first?.write.decider != .pairedMac }
         let row = try #require(pending(studio).first { $0.id == "REQ-1" })
-        #expect(row.console == nil)
         let approve = row.decisions[0].write
         #expect(approve.decider == .person(email: "owner@example.com", ownsOrganization: true))
         studio.actions.decide(approve)

@@ -1,0 +1,1 @@
+{"id":75,"method":"board.write","params":{"board":"pow/cc-app","action":"zones.edit","fields":{"zone":"core","risk":"high","default_policy":"read-only","owner":"owner@example.com","add_paths":["core/src/**"],"remove_paths":["core/**"]}},"timeout_ms":20000}

@@ -96,6 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A key a board refused is not still said to be once a pairing again stores another.
         pairing.flow.keyStored = { [weak self] board in self?.studio.model.keyStored(board) }
+        // CC-41: Confirm the code opens the Studio's confirmation sheet, and Open Machines the
+        // board's machines; who is signed in is the Account's to say (below).
+        pairing.flow.confirmCode = { [weak self] write in self?.studio.propose(write) }
+        pairing.flow.open = { [weak self] place in self?.studio.open(place) }
         pairing.flow.coreChanged(model.availability)
         model.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
         return pairing
@@ -124,7 +128,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         core: core, studio: studio, pairing: pairing, notifications: notifications, island: island, account: account)
     /// The Account window (CC-37): sign in with an emailed code, and the person's sessions. Made
     /// at launch, so that the Studio decides as the person kept in the Keychain from the start.
-    lazy var account: AppAccount = AppAccount(core: core, store: sessions, studio: studio.model, windows: windows)
+    lazy var account: AppAccount = {
+        let account = AppAccount(core: self.core, store: self.sessions, studio: self.studio.model, windows: self.windows)
+        // CC-41: the pairing view confirms a code as the person signed in, as the Studio's
+        // pages change a board's settings, members and machines as them.
+        let flow = account.flow
+        self.pairing.flow.signedIn = flow.person
+        flow.observe { [weak self, weak flow] in self?.pairing.flow.signedIn = flow?.person }
+        return account
+    }()
     /// The Island (CC-28), on the Studio's model, at the top of the screen with the menu bar.
     lazy var island: AppIsland = AppIsland(studio: studio, defaults: .standard)
     /// The onboarding's window: at launch while no board is paired, and from the menu's

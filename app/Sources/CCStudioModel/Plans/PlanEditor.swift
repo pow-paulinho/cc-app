@@ -359,7 +359,8 @@ public final class PlanEditor: PlanSheetViewModel {
 
     private func ended(_ outcome: WriteOutcome?, preview: BoardPreview.Answer) {
         switch outcome {
-        case .done:
+        // CC-41's two are an owner's administration's, never a plan's: done as far as this goes.
+        case .done, .changed, .made:
             close(outcome)
         case nil:
             // Cancelled: back to what the change does.

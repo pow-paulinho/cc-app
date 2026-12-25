@@ -71,7 +71,10 @@ public enum PlanFields: Sendable, Hashable {
         case .planLinkPerson: .linkPerson(try PlanLink(from: decoder))
         case .planUnlinkPerson: .unlinkPerson(try PlanTaskRef(from: decoder))
         case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest, .accessDecidePerson, .taskStart,
-            .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack, .taskCheck, .taskClose:
+            .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack, .taskCheck, .taskClose,
+            // CC-41: an owner's administration has fields of its own (BoardWrite.AdminFields).
+            .settingsMode, .settingsFailurePolicy, .settingsPrPolicy, .settingsProof, .zonesEdit, .memberAdd, .memberRole, .memberRemove,
+            .machineRevoke, .pairApprove, .pairInvite, .pairConnector:
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(action.rawValue) is not a plan's write"))
         }
     }

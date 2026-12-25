@@ -61,19 +61,24 @@
 // The board's 401 to it means the session is no longer live: the core forgets it, and the app,
 // told, deletes its own copy.
 //
-// CC-40 adds the moves of a task, after it, in WRITES (move-writes.ts): start,
-// pause, cancel, hand in, renew the grant and send back with the machine key, each sent as the
-// decision is; and a reviewer's check of a criterion and close, which carry the session of the
-// person signed in on this Mac, as CC-37's decision does, and are not sent while the core
-// holds none.
+// CC-40 adds the moves of a task, after it in WRITES (move-writes.ts): start, pause, cancel,
+// hand in, renew the grant and send back with the machine key, each sent as the decision is;
+// and a reviewer's check of a criterion and close, which carry the session of the person signed
+// in on this Mac, as CC-37's decision does, and are not sent while the core holds none.
 //
-// CC-39 adds the writes of plans after CC-40's, at the end of WRITES (plan-writes.ts): a new plan
-// from Markdown, a change, a proposal, a task linked or taken out, with the machine key; and a
+// CC-39 adds the writes of plans after CC-40's, in WRITES (plan-writes.ts): a new plan from
+// Markdown, a change, a proposal, a task linked or taken out, with the machine key; and a
 // person's steps, with the session of the person signed in at the board's service, which are
 // not sent without one, and whose 401 forgets it as a decision's does. A change is previewed
 // first, with `preview`: the same request with `"preview": true`, which the board answers and
 // writes nothing for. A preview goes as a write does, once, within the budget, with the same
 // credential, and is logged the same way.
+//
+// CC-41's follow CC-39's, in admin-writes.ts: the board's settings and its copy of the zone
+// map, its members, its machines, a pairing code confirmed, and an invite ticket or a
+// connector made (board.mint). Each row names the person's session, never the key, and some
+// go to one of the board's identity routes under /v1, each naming this board: admin-writes.ts
+// says which. A 401 to one of them forgets the session, as for CC-37's decision.
 
 import { clear } from "../auth/sessions.ts";
 import {
@@ -103,6 +108,17 @@ import { couldNotReach } from "../network/unreachable.ts";
 import { abortError, redact, type Runtime } from "../runtime/index.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, boardUrl, outsidePerimeter } from "./client.ts";
 import { draftFrom, plainId, type SpecDraft } from "./page-view.ts";
+import {
+  ADMIN_WRITES,
+  type AdminAction,
+  adminDone,
+  adminFields,
+  identityUrl,
+  nothingToSend,
+  READ_FIRST,
+  readFirst,
+  signInFirst,
+} from "./admin-writes.ts";
 
 export type WriteAction = (typeof WRITE_ACTIONS)[number];
 
@@ -121,9 +137,16 @@ export type Credential = "machine" | "person";
 
 /**
  * One write as the board takes it: the method, the path under the board, the body, and the
- * credential it carries.
+ * credential it carries. CC-41's rows also say where the path is, under the board or one of
+ * its identity routes, and a DELETE of theirs carries no body (admin-writes.ts).
  */
-export type WriteRequest = { method: "POST" | "PUT"; path: string; body: Record<string, unknown>; credential: Credential };
+export type WriteRequest = {
+  method: "POST" | "PUT" | "DELETE";
+  path: string;
+  body?: Record<string, unknown>;
+  credential: Credential;
+  scope?: "board" | "identity";
+};
 
 type DecideFields = { request: string; decision: "approved" | "denied" };
 type CreateFields = { title: string; requested_by?: string };
@@ -227,6 +250,8 @@ export const WRITES = {
   ...MOVE_WRITES,
   // CC-39: plans.
   ...PLAN_WRITES,
+  // CC-41: the board's settings, members, machines and the pairing code, with a person's session.
+  ...ADMIN_WRITES,
 } as const satisfies Record<WriteAction, (fields: never) => WriteRequest>;
 
 /** How one write ended. */
@@ -238,7 +263,8 @@ export type WriteOutcome =
    * and `expires`, when it ends; `note_kept`, whether the board kept a hand-in's note. CC-39:
    * `plan`, the plan it made or changed, and `rev`, its revision now; `proposal`, the proposal
    * it made or decided; `failed`, the tasks whose consequence of a change could not land, in
-   * the board's words.
+   * the board's words. CC-41: `note`, what the board said beside it; `minted`, the ticket or
+   * connector it made, which only board.mint's secret answer carries.
    */
   | {
       status: "done";
@@ -254,6 +280,8 @@ export type WriteOutcome =
       rev?: number;
       proposal?: number;
       failed?: { task_id: string; message: string }[];
+      note?: string;
+      minted?: { ticket: string; expires_at: string } | { url: string };
     }
   /**
    * The board answered with a refusal (a 4xx; the interview's 5xx too), in its own words, whole.
@@ -297,8 +325,14 @@ export function request(action: WriteAction, fields: unknown): WriteRequest | nu
       if (typeof box !== "string" || !(TIME_BOXES as readonly string[]).includes(box)) return null;
       return WRITES["access.decide.person"]({ request, decision, time_box: box as TimeBox });
     }
+    default:
+      // CC-41's rows take their fields once send() checked them, and read what they need first.
+      return null;
   }
 }
+
+/** An action of CC-41's: admin-writes.ts. */
+const isAdmin = (action: WriteAction): action is AdminAction => Object.hasOwn(ADMIN_WRITES, action);
 
 export class Writes {
   constructor(
@@ -321,6 +355,8 @@ export class Writes {
     person?: string,
     signedOut?: (session: string) => void,
   ): Promise<WriteOutcome> {
+    // CC-41's rows: admin-writes.ts, with the same session.
+    if (isAdmin(action)) return this.sendAdmin(board, action, fields, signal, person, signedOut);
     const id = `${board.tenant}/${board.repo}`;
     const write = request(action, fields);
     if (!write) throw new Error("not a write the core can send");
@@ -357,6 +393,74 @@ export class Writes {
     if (asPerson && outcome.status === "refused" && outcome.http === 401) signedOut?.(bearer);
     // CC-40: a move concerns the task it names, when its answer does not say it (a check's).
     if (outcome.status === "done" && isMoveWrite(action) && outcome.task === undefined) outcome.task = (fields as { task: string }).task;
+    const ms = Math.round(this.runtime.monotonic() - started);
+    const how = outcome.status === "refused" ? `refused (${outcome.http})` : outcome.status;
+    this.runtime.log(`write ${id}: ${action}, ${how}, ${ms} ms`);
+    return outcome;
+  }
+
+  /**
+   * Sends one of CC-41's writes, once, with the person's session (admin-writes.ts): nothing
+   * with none. A row that reads first reads the board's copy with the key, then sends the
+   * whole with the one change. Throws as send() does.
+   */
+  private async sendAdmin(
+    board: BoardCredential,
+    action: AdminAction,
+    given: unknown,
+    signal: AbortSignal,
+    session: string | undefined,
+    signedOut: ((session: string) => void) | undefined,
+  ): Promise<WriteOutcome> {
+    const id = `${board.tenant}/${board.repo}`;
+    let fields = adminFields(action, given, board);
+    if (!fields) throw new Error("not a write the core can send");
+    // The URL is checked before anything is read or sent: a write is checked twice.
+    // A row that reads first is probed with an empty copy: its path names no field of the copy.
+    const empty = { current: { urls: [], notes: "", ci_required: [] }, map: [] };
+    const probe = ADMIN_WRITES[action]({ ...empty, ...fields } as never) as WriteRequest;
+    const url = (write: WriteRequest) => (write.scope === "identity" ? identityUrl(board, write.path) : boardUrl(board, write.path));
+    const first = new URL(url(probe));
+    if (first.pathname === "/v1/mcp" || first.pathname.startsWith("/v1/mcp/")) throw new Error("not a write the core sends");
+    const host = first.host;
+    if (!session) return { status: "failed", sent: false, message: signInFirst(action, board) };
+    const blocked = this.client.blocked(id);
+    if (blocked?.kind === "paused") {
+      return {
+        status: "failed",
+        sent: false,
+        message: `${id} asked this Mac to wait until ${new Date(blocked.until).toISOString()}, so nothing was sent.`,
+      };
+    }
+    const started = this.runtime.monotonic();
+    const path = READ_FIRST[action];
+    if (path !== undefined) {
+      const read = await this.client.get(board, path, signal, { timeoutMs: WRITE.requestTimeoutMs });
+      if (read.kind === "over_budget") return { status: "over_budget", message: `${read.message} Nothing was sent.` };
+      if (read.kind !== "ok" || read.http < 200 || read.http >= 300) {
+        const why = read.kind === "ok" ? `${host} answered ${read.http}.` : read.message;
+        return { status: "failed", sent: false, message: `CC could not read ${id}'s copy first: ${why} Nothing was sent.` };
+      }
+      fields = readFirst(action, read.body, fields);
+      if (!fields) return { status: "failed", sent: false, message: `${host} answered ${path} in a shape this app cannot read, so nothing was sent.` };
+      const nothing = nothingToSend(action, fields, id);
+      if (nothing) return { status: "failed", sent: false, message: nothing };
+    }
+    const write = ADMIN_WRITES[action](fields as never) as WriteRequest;
+    if (!this.client.spend(board)) {
+      return { status: "over_budget", message: `This Mac already sent ${id} its most requests in the last minute, so nothing was sent.` };
+    }
+    const sent = fields;
+    const outcome = await this.once(url(write), host, board, write, signal, session, action, (answer) => {
+      const said = adminDone(action, answer, sent);
+      if (said.kind === "unreadable") return null;
+      const outcome: Extract<WriteOutcome, { status: "done" }> = { status: "done" };
+      if (said.note !== undefined) outcome.note = said.note;
+      if (said.minted !== undefined) outcome.minted = said.minted;
+      return outcome;
+    });
+    // The board no longer takes the session: the core forgets it, as for CC-37's decision.
+    if (outcome.status === "refused" && outcome.http === 401) signedOut?.(session);
     const ms = Math.round(this.runtime.monotonic() - started);
     const how = outcome.status === "refused" ? `refused (${outcome.http})` : outcome.status;
     this.runtime.log(`write ${id}: ${action}, ${how}, ${ms} ms`);
@@ -462,9 +566,10 @@ export class Writes {
             authorization: `Bearer ${bearer}`,
             "cc-protocol": String(BOARD_PROTOCOL),
             accept: "application/json",
-            "content-type": "application/json",
+            ...(write.body === undefined ? {} : { "content-type": "application/json" }),
           },
-          body: JSON.stringify(write.body),
+          // CC-41: a DELETE goes without a body.
+          ...(write.body === undefined ? {} : { body: JSON.stringify(write.body) }),
           redirect: "manual",
           signal: controller.signal,
           keepalive: false,
@@ -503,8 +608,9 @@ export class Writes {
       }
       if (response.status >= 400 && response.status < 500) {
         const words = boardWords(answer, bearer) ?? `${board.tenant}/${board.repo} refused it (${response.status}).`;
-        // CC-39: a plan's write, and its preview, is refused as a decision is: in words, whole.
-        return action === "access.decide" || action === "access.decide.person" || isPlanWrite(action)
+        // CC-39: a plan's write, and its preview, is refused as a decision is: in words, whole;
+        // and so is CC-41's change of an owner's administration.
+        return action === "access.decide" || action === "access.decide.person" || isPlanWrite(action) || isAdmin(action)
           ? { status: "refused", http: response.status, message: words }
           : refusal(response.status, words, answer, bearer);
       }
@@ -554,7 +660,7 @@ function done(answer: Record<string, unknown>): WriteOutcome {
  * cli protocol.ts boardSaid), else `{"error": "…"}`. Redacted, the credential the write
  * carried cleared, and cut only past WRITE.refusalMax characters.
  */
-function boardWords(answer: Record<string, unknown>, bearer: string): string | null {
+export function boardWords(answer: Record<string, unknown>, bearer: string): string | null {
   const { failures, error } = answer;
   if (Array.isArray(failures)) {
     const said = failures
@@ -578,7 +684,7 @@ const texts = (value: unknown, max: number, rows: number): value is string[] =>
 
 /** A task's write's fields, checked again here: the path is built from them, and the body is them. */
 function taskRequest(
-  action: Exclude<WriteAction, "access.decide" | "access.decide.person" | MoveAction | PlanWriteAction>,
+  action: Exclude<WriteAction, "access.decide" | "access.decide.person" | MoveAction | PlanWriteAction | AdminAction>,
   fields: Record<string, unknown>,
 ): WriteRequest | null {
   const id = (value: unknown): value is string => typeof value === "string" && plainId(value);

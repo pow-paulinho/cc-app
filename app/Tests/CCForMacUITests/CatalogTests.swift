@@ -125,10 +125,25 @@ import Testing
         #expect(["email", "code-sent", "wrong-code", "expired-code", "signed-in", "revoking", "revoked"].allSatisfy { entry.state(named: $0) != nil })
         #expect(entry.showsFocus && entry.screen.isResizable)
         #expect(entry.screen.title == "Account")
-        #expect(CCCatalog.entries.last?.id == CCAccountPage.screen.id)
+        // CC-41's two, an owner's administration, follow it.
+        #expect(
+            CCCatalog.entries.last { ![CCAdminPages.screen.id, CCAdminSheetPage.screen.id].contains($0.id) }?.id == CCAccountPage.screen.id)
         // The team board's decision is the sheet's, as the signed-in zone's owner.
         let sheet = try #require(CCCatalog.entry(CCWriteSheetPage.screen.id))
         #expect(["team-ready", "team-owner-check", "team-placeholder", "team-session-ended"].allSatisfy { sheet.state(named: $0) != nil })
+    }
+
+    @Test func anOwnersAdministrationIsDrawnPageByPageAndSheetBySheet() throws {
+        // CC-41: the Settings page and the zone map signed in, Members and Machines in each
+        // state, and the sheet of each change, a ticket made and a connector copied among them.
+        let pages = try #require(CCCatalog.entry(CCAdminPages.screen.id))
+        #expect(pages.states.map(\.name) == AdminFixtures.named.map(\.name))
+        #expect(pages.showsFocus && pages.screen.isResizable)
+        #expect(pages.screen.minimumSize == CCStudioPage.screen.minimumSize)
+        let sheets = try #require(CCCatalog.entry(CCAdminSheetPage.screen.id))
+        #expect(sheets.states.map(\.name) == AdminFixtures.sheets.map(\.name))
+        #expect(["admin-mode", "admin-mode-refused", "admin-ticket-made", "admin-connector-copied"].allSatisfy { sheets.state(named: $0) != nil })
+        #expect(sheets.showsFocus && !sheets.screen.isResizable && sheets.screen.minimumSize == CCWriteSheetPage.size)
     }
 
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
@@ -161,6 +176,8 @@ import Testing
                 "onboarding", "find", "island", "write-sheet", "task-form", "move-sheet",
                 // CC-39.
                 "plan-sheet", "plan-write-sheet",
+                // CC-41.
+                "admin-sheet",
             ])
         #expect(pictures.count == resizable * 2 * 2 + fixed * 2)
         for entry in CCCatalog.entries {

@@ -394,6 +394,8 @@ public enum CoreMessages {
         AuthCode.self, AuthVerify.self, SessionSet.self, SessionList.self, SessionRevoke.self, AuthLogout.self,
         // CC-39.
         BoardPreview.self, PlanBodyRead.self,
+        // CC-41
+        BoardMint.self, AdminRead.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

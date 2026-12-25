@@ -53,6 +53,8 @@ extension WriteOutcome {
         case .done: true
         case .refused: false
         case .failed(_, let sent): sent
+        // CC-41: an owner's change the board made, or a credential it made.
+        case .changed, .made: true
         }
     }
 }

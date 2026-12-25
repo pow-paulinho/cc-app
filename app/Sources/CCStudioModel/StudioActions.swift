@@ -116,6 +116,15 @@ public enum StudioAction: Hashable, Sendable {
 public protocol Pasteboard: AnyObject, Sendable {
     /// Puts `text` on the pasteboard, in place of what it held.
     func copy(_ text: String)
+    /// Puts a secret on the pasteboard, as one that clipboard histories are asked not to keep:
+    /// a credential the board made (CC-41).
+    func copySecret(_ text: String)
+}
+
+extension Pasteboard {
+    public func copySecret(_ text: String) {
+        copy(text)
+    }
 }
 
 /// A pasteboard that keeps what was copied, in memory, and touches no other: tests'.
@@ -128,6 +137,14 @@ public final class HeldPasteboard: Pasteboard {
 
     public func copy(_ text: String) {
         copied.append(text)
+    }
+
+    /// How many of what was copied were secrets (CC-41).
+    public private(set) var secrets = 0
+
+    public func copySecret(_ text: String) {
+        copied.append(text)
+        secrets += 1
     }
 }
 

@@ -308,15 +308,50 @@ import Testing
         #expect(flow.screen.actions.first?.enabled == true)
     }
 
-    @Test func theConsoleLinkIsTheBoardsConnectAMachine() async throws {
+    /// CC-41: Confirm the code proposes the code's confirmation, with this Mac's service, to the
+    /// Studio's confirmation sheet; signed out, the view offers no such button, and nothing is
+    /// proposed.
+    @Test func confirmTheCodeProposesItsConfirmationOnlySignedIn() async throws {
         let flow = makeFlow(MemoryKeyStore())
-        var opened: [ConsoleLink] = []
-        flow.openConsole = { opened.append($0) }
+        var proposed: [ProposedWrite] = []
+        flow.confirmCode = { proposed.append($0) }
         try await askForCode(flow)
-        flow.perform(.openConsole)
-        // Through the app's one route to the console, as a console link.
-        #expect(opened == [.connectMachine(board)])
-        #expect(flow.consoleURL?.absoluteString == "https://dash.commitcycle.com/settings?board=pow/cc-app#connect")
+        guard case .waiting(_, let code, _, _, _) = flow.phase else {
+            Issue.record("no code: \(flow.phase)")
+            return
+        }
+        flow.perform(.confirmCode)
+        #expect(proposed.isEmpty)
+        #expect(!flow.screen.actions.contains { $0.operation == .confirmCode })
+        let person = SignedInPerson(
+            base: "https://dash.commitcycle.com", email: "owner@example.com", memberships: [.init(organization: "pow", isOwner: true)],
+            signedInAt: Date())
+        flow.signedIn = person
+        flow.perform(.confirmCode)
+        #expect(
+            proposed == [
+                ProposedWrite(
+                    board: board, admin: .approveCode(code, base: "https://dash.commitcycle.com"),
+                    decider: .person(email: "owner@example.com", ownsOrganization: true))
+            ])
+        #expect(proposed.first?.authenticationReason.hasSuffix(" as owner@example.com") == true)
+        #expect(proposed.first?.params.action == .pairApprove)
+        #expect(proposed.first?.params.admin?.code == code)
+        #expect(proposed.first?.params.admin?.base == "https://dash.commitcycle.com")
+        // The code stays shown: the key comes as the board hands it over.
+        #expect(flow.screen.code?.code == code)
+    }
+
+    /// CC-41: a lost key's Open Machines opens the board's machines in the Studio.
+    @Test func openMachinesOpensTheBoardsMachines() async throws {
+        let flow = makeFlow(MemoryKeyStore())
+        var opened: [Place] = []
+        flow.open = { opened.append($0) }
+        try await askForCode(flow)
+        core.endWait(.success(lost("That pairing was already collected.", unconfirmed: false)))
+        try await waitUntil(flow) { if case .lost = $0 { true } else { false } }
+        flow.perform(.openMachines)
+        #expect(opened == [.machines(board)])
     }
 
     // MARK: - Unpair
@@ -447,7 +482,7 @@ import Testing
         try await waitUntil(flow) { if case .lost = $0 { true } else { false } }
         #expect(flow.phase == .lost(board, .unconfirmed(message), label: Self.label))
         let detail = try #require(flow.screen.notices.first?.detail)
-        #expect(detail.hasSuffix("If the console lists “\(Self.label)” for pow/cc-app, revoke it there, then ask for a new code."))
+        #expect(detail.hasSuffix("If Machines lists “\(Self.label)” for pow/cc-app, revoke it there, then ask for a new code."))
     }
 
     // MARK: - One piece of work at a time

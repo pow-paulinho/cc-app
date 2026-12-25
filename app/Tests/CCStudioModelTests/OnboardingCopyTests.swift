@@ -51,21 +51,28 @@ import Testing
         let copy = try file()
         #expect(copy[.welcomeTitle] == "Your agents work. You hold the keys.")
         #expect(OnboardingText.cycle.map { copy[$0] } == ["Task", "Gate", "Grant", "Hand-in", "Close"])
-        #expect(
-            OnboardingText.notYet.map { copy[$0] } == [
-                "Agent sessions on this Mac", "Most decisions from the Mac", "Worlds other than Studio",
-            ])
+        // CC-41: deciding from the Mac is no longer a thing this version does not do.
+        #expect(OnboardingText.notYet.map { copy[$0] } == ["Agent sessions on this Mac", "Worlds other than Studio"])
         #expect(copy[.pairKeychain] == "The keys are kept in your Keychain. This app reads with them, and sends only what you confirm.")
         #expect(copy[.footerPairFirst] == "Pair a board to continue")
         #expect(copy[.footerOpen] == "Open CC")
         #expect(copy[.decisionsGrant].contains("up to 8 hours"))
         #expect(copy[.decisionsAsk].contains("a reason and an alternative"))
-        // CC-29: the app answers an access request on a board with one member, behind Touch ID.
-        #expect(copy[.welcomeLede] == "This version shows what each paired board holds. For most decisions, it opens the console.")
-        #expect(copy[.decisionsConsole] == "You make most decisions in the console.")
+        // CC-41: decisions are made in the app, behind Touch ID, and none opens the console: an
+        // access request as the paired Mac on a board with one member (CC-29), or as the person
+        // signed in on any other (CC-37).
+        #expect(
+            copy[.welcomeLede]
+                == "This version shows what each paired board holds. You make decisions in it, each after Touch ID or your Mac's password.")
+        #expect(
+            copy[.decisionsConfirm]
+                == "You make decisions in CC, one at a time, each after Touch ID or your Mac's password. Nothing is sent before.")
         #expect(
             copy[.decisionsNever]
-                == "Here you can answer an access request on a board with one member, after Touch ID or your Mac's password.")
+                == "This Mac's key answers an access request on a board with one member. On any other, you answer it as yourself, signed in to CC on this Mac.")
+        for key in [OnboardingText.welcomeLede, .decisionsConfirm, .decisionsNever] {
+            #expect(!copy[key].contains("console"), "\(key)")
+        }
         #expect(copy[.appearanceWorld] == "Studio is the only world in this version.")
         #expect(copy[.menuSetUp] == "Set up CC for Mac…")
         #expect(copy[.menuAppearance] == "Appearance")

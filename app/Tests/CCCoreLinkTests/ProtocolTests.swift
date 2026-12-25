@@ -88,7 +88,7 @@ enum ProtocolFiles {
         #expect(
             secret == [
                 "boards.set.request", "pair.wait.result", "pair.revoke.request", "pair.ticket.request", "auth.verify.result",
-                "session.set.request",
+                "session.set.request", "board.mint.result",
             ])
     }
 

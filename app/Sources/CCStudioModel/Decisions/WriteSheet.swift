@@ -32,6 +32,8 @@ public struct WriteSheet: Equatable, Sendable {
     public var timeBoxes: [WriteSheetChoice] = []
     /// A decision made as a person (CC-37): the owner and placeholder checks, before anything is sent.
     public var checks: [WriteSheetCheck] = []
+    /// A credential the board made, shown once with Copy (CC-41): nil on every other sheet.
+    public var made: WriteSheetMade? = nil
 }
 
 /// One time box of an approval made as a person (CC-37).
@@ -55,6 +57,21 @@ public struct WriteSheetCheck: Equatable, Sendable, Identifiable {
     public let text: String
 
     public var id: String { label }
+}
+
+/// A credential the board made, in the sheet that made it (CC-41): its value once, with Copy,
+/// and what to do with it. Nothing else shows it, and it goes as the sheet closes.
+public struct WriteSheetMade: Equatable, Sendable {
+    /// 'Invite ticket', 'Connector URL'.
+    public let label: String
+    /// The ticket, or the URL: what Copy puts on the pasteboard.
+    public let value: String
+    /// What to do with it, and that it is shown once.
+    public let note: String
+    /// 'Copy', then 'Copied' once pressed.
+    public let copy: String
+    /// What VoiceOver reads for the value: what it is, never the secret itself.
+    public let voiceOver: String
 }
 
 /// A line under the sheet's facts: what Touch ID did, that the write is on its way, or how it ended.
@@ -89,10 +106,12 @@ public enum WriteSheetPresenter {
     public static func sheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
         // CC-38: a task's write has its own facts and words (TaskWriteSheet.swift); CC-40: a move
         // of a task its own facts, fields and words (TaskMoveSheet.swift); CC-39: a plan's write
-        // its own (Plans/PlanWriteSheet.swift).
+        // its own (Plans/PlanWriteSheet.swift); and CC-41's change of an owner's administration
+        // its own (AdminSheet.swift).
         guard case .decide(let request, let decision) = write.kind else {
             if case .move = write.kind { return moveSheet(write, recorder: recorder, state: state) }
             if case .plan = write.kind { return planSheet(write, recorder: recorder, state: state) }
+            if case .admin = write.kind { return AdminSheetPresenter.sheet(write, state: state) }
             return taskSheet(write, recorder: recorder, state: state)
         }
         let approve = decision == .approved
@@ -130,7 +149,7 @@ public enum WriteSheetPresenter {
         let lede = "CC sends this to \(write.board) once, after \(confirmation). Nothing is sent before."
         let failed = write.failedCheck
         let status = status(write, state: state, failed: failed)
-        let isOver = [.done, .refused, .failed].contains(state.kind)
+        let isOver = state.isOver && state != .cancelled
         let ready = state.kind == .ready
         var sheet = WriteSheet(
             title: "\(verb) \(request.id)?", lede: lede, facts: facts, status: status,
@@ -193,7 +212,7 @@ public enum WriteSheetPresenter {
             return WriteSheetStatus(tone: .busy, text: "Waiting for \(confirmation)…", detail: nil)
         case .sending:
             return WriteSheetStatus(tone: .busy, text: "Sending to \(board)…", detail: nil)
-        case .done(let recordedBy, _):
+        case .done(let recordedBy, _), .changed(let recordedBy):
             let did = write.decision == .approved ? "approved" : "denied"
             let by = recordedBy.map { ", recorded as \($0)" } ?? ""
             return WriteSheetStatus(
@@ -210,7 +229,7 @@ public enum WriteSheetPresenter {
             return WriteSheetStatus(
                 tone: sent ? .warning : .danger, text: sent ? "No answer came back that CC can read." : "Nothing was sent.",
                 detail: message)
-        case .cancelled, .signIn:
+        case .cancelled, .signIn, .made:
             return nil
         }
     }
@@ -220,6 +239,8 @@ extension WriteConfirmationState {
     /// The state without what it carries.
     enum Kind: Equatable {
         case ready, authenticating, sending, done, refused, failed, cancelled, signIn
+        // CC-41
+        case changed, made
     }
 
     var kind: Kind {
@@ -232,6 +253,8 @@ extension WriteConfirmationState {
         case .failed: .failed
         case .cancelled: .cancelled
         case .signIn: .signIn
+        case .changed: .changed
+        case .made: .made
         }
     }
 }

@@ -178,7 +178,6 @@ import Testing
         #expect(shown[2].title == "The closing gate refused the merge: a criterion failed its proof.")
         #expect(shown[2].chip == Chip(text: "Needs attention", tone: .warning))
         // In review: no console button any more, as the app closes and sends back (CC-40).
-        #expect(page.console == nil)
         // Attention is said only while the task is in review.
         var done = PageFixtures.completeTask("failed-proofs")
         done.state = "Done"

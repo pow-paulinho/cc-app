@@ -52,7 +52,7 @@ const transition = (task: string, body: Record<string, unknown>): WriteRequest =
 
 /**
  * The moves, by action: writes.ts spreads them after CC-37's row in WRITES, before CC-39's
- * plans, and its test pins the table whole.
+ * plans and CC-41's rows, and its test pins the table whole.
  */
 export const MOVE_WRITES = {
   /** Todo to In Progress, through the gate: the branch named, or the gate's own. */

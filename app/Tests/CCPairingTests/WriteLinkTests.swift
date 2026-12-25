@@ -88,7 +88,6 @@ import Testing
         desk.desk = WriteLink.desk(core: supervisor, studio: studio, authenticator: Authenticator(answer: .passed))
         try await until { pending(studio).first?.id == "REQ-1" }
         let row = try #require(pending(studio).first)
-        #expect(row.console == nil)
         #expect(row.decisions.map(\.text) == ["Approve", "Deny"])
 
         // Cancel first: nothing reaches the board.
@@ -175,7 +174,6 @@ import Testing
         #expect(page.sections.first?.blocks.dropFirst().first == .text(PagePresenter.signInWords(board, signedIn: nil)))
         let row = try #require(pending(studio).first { $0.id == "REQ-1" })
         #expect(row.decisions.isEmpty)
-        #expect(row.console == nil)
 
         let writes = try JSONDecoder().decode(Writes.self, from: Data(try await stub.send(#"{"writes":true}"#).utf8)).writes
         #expect(writes.map(\.path) == ["/v1/pow/cc-app/access-requests/REQ-2/resolve", "/v1/pow/cc-app/access-requests/REQ-1/resolve"])

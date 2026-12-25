@@ -11,6 +11,8 @@ public enum PairingFixtures {
         public let phase: PairingPhase
         public let boardText: String
         public let core: CoreAvailability
+        /// Whether a person is signed in, who confirms the code in the app (CC-41).
+        public var signedIn = false
     }
 
     /// The time the fixtures are drawn at: the code's minutes are counted from it.
@@ -31,6 +33,10 @@ public enum PairingFixtures {
         state("no-code-offline", .noCode(board, message: offline)),
         state(
             "code",
+            .waiting(board, code: "KX7P-M3QH", expiresAt: now + 9 * 60 + 30, pairing: "0b7e4c1a-5d2f-4e8b-9a61-3f2c7d9e1b40", label: label)),
+        // CC-41: signed in, the code is confirmed in the app, behind Touch ID.
+        signedIn(
+            "code-signed-in",
             .waiting(board, code: "KX7P-M3QH", expiresAt: now + 9 * 60 + 30, pairing: "0b7e4c1a-5d2f-4e8b-9a61-3f2c7d9e1b40", label: label)),
         state(
             "canceling",
@@ -88,6 +94,13 @@ public enum PairingFixtures {
         State(name: name, phase: phase, boardText: boardText, core: core)
     }
 
-    /// The console the fixtures' Open Connect a machine names.
+    /// A state with a person signed in (CC-41).
+    private static func signedIn(_ name: String, _ phase: PairingPhase) -> State {
+        var state = state(name, phase)
+        state.signedIn = true
+        return state
+    }
+
+    /// The console the fixtures' words name, where the code is typed without signing in.
     public static let console = StudioLinks(base: "https://dash.commitcycle.com")
 }

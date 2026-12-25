@@ -129,7 +129,8 @@ public actor BoardViewPoller {
 
     private let publish: AsyncStream<Change>.Continuation
     private let publishHoldings: AsyncStream<[String]>.Continuation
-    private let core: any CoreCalling
+    /// The core: internal for the lists an owner's administration reads (CC-41, AdminRead.swift).
+    let core: any CoreCalling
     private let interval: Duration
     private let followInterval: Duration
     /// Whether a window that shows boards is open.

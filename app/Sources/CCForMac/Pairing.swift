@@ -38,10 +38,7 @@ final class AppPairing {
             core: core, store: keys, base: CCAddress.base,
             label: { MachineLabel.make(model: MacModel.current, date: Date()) })
         views = PairingViews(flow)
-        guard let links = StudioLinks(base: CCAddress.base) else {
-            preconditionFailure("CC's address is not a web address: \(CCAddress.base)")
-        }
-        flow.openConsole = { link in ConsolePage.open(link, on: links) }
+        // Confirm the code and Open Machines go to the Studio (CC-41): the app sets them.
         flow.close = { [weak windows] in windows?.close(CCPairingPage.screen) }
         flow.keysChanged = keysChanged
     }

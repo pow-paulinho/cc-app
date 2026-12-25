@@ -13,8 +13,9 @@ import Foundation
 
 /// A write a person proposed from a page, before anything is sent: approve or deny one
 /// access request on one board; or, since CC-38, one of a task's writes before the gate, or
-/// an access request (``TaskWrite``); since CC-40, one move of a task (``TaskMove``); or, since
-/// CC-39, one of a plan's writes (``PlanWrite``).
+/// an access request (``TaskWrite``); since CC-40, one move of a task (``TaskMove``); since
+/// CC-39, one of a plan's writes (``PlanWrite``); or one change of an owner's administration
+/// (CC-41).
 public struct ProposedWrite: Hashable, Sendable {
     /// The access request, as the page read it.
     public struct Request: Hashable, Sendable {
@@ -80,6 +81,8 @@ public struct ProposedWrite: Hashable, Sendable {
         case move(TaskMove)
         /// One of a plan's writes (CC-39).
         case plan(PlanWrite)
+        /// One change of an owner's administration, with the person's session (CC-41).
+        case admin(AdminChange)
     }
 
     public var board: BoardName
@@ -107,6 +110,15 @@ public struct ProposedWrite: Hashable, Sendable {
         self.board = board
         self.kind = .task(task)
         self.decider = .pairedMac
+        self.timeBox = ProposedWrite.defaultTimeBox
+    }
+
+    /// One change of an owner's administration on `board` (CC-41), made by `decider`: the person
+    /// signed in, whose session the core sends it with, whatever the decider says.
+    public init(board: BoardName, admin: AdminChange, decider: Decider) {
+        self.board = board
+        self.kind = .admin(admin)
+        self.decider = decider
         self.timeBox = ProposedWrite.defaultTimeBox
     }
 
@@ -140,6 +152,12 @@ public struct ProposedWrite: Hashable, Sendable {
         return decision
     }
 
+    /// The change of an owner's administration: nil for any other write (CC-41).
+    public var admin: AdminChange? {
+        guard case .admin(let admin) = kind else { return nil }
+        return admin
+    }
+
     /// The time box a person's approval starts with: the shortest.
     public static let defaultTimeBox = BoardWrite.TimeBox.oneHour
 
@@ -170,6 +188,8 @@ public struct ProposedWrite: Hashable, Sendable {
             return move.params(board: board)
         case .plan(let plan):
             return .plan(board: board.description, plan.fields)
+        case .admin(let admin):
+            return admin.params(board: board)
         }
     }
 
@@ -195,6 +215,11 @@ public struct ProposedWrite: Hashable, Sendable {
             let reason = plan.authenticationReason(board: board)
             guard plan.fields.isPerson, let email = decider.email else { return reason }
             return "\(reason) as \(email)"
+        case .admin(let admin):
+            // CC-41: as the person signed in, whose session it goes with.
+            let reason = admin.authenticationReason(board: board)
+            guard let email = decider.email else { return reason }
+            return "\(reason) as \(email)"
         }
     }
 
@@ -208,6 +233,8 @@ public struct ProposedWrite: Hashable, Sendable {
         case .move(let move): move.isComplete && (!move.step.isReviewers || decider != .pairedMac)
         // CC-39: a person's step goes only as the person signed in for the board.
         case .plan(let plan): !plan.fields.isPerson || decider != .pairedMac
+        // CC-41: a change goes only as the person signed in, whose session it goes with.
+        case .admin: decider != .pairedMac
         }
     }
 
@@ -327,6 +354,11 @@ public enum WriteOutcome: Sendable, Equatable {
     /// The board refused it, with its HTTP status and its own words, whole. `failures`: its
     /// words field by field, when it gave them so (CC-38): the closing gate's for a close (CC-40).
     case refused(http: Int, message: String, failures: [BoardWrite.Failure] = [])
+    /// The board made the change of an owner's administration (CC-41). `note`: what it said
+    /// beside it, such as that an address was a member already.
+    case changed(note: String?)
+    /// The board made the credential (CC-41): shown once, in the sheet, and nowhere else.
+    case made(MadeCredential)
     /// No usable answer, in the core's words or the app's. `sent`: whether it left the Mac,
     /// so that the board may have done it.
     case failed(message: String, sent: Bool)
@@ -359,12 +391,18 @@ public enum WriteConfirmationState: Sendable, Equatable {
     /// A person's write, and nobody is signed in on this Mac (CC-39): the sheet says to sign in,
     /// and sends nothing.
     case signIn
+    // CC-41
+    /// The board made the change of an owner's administration.
+    case changed(note: String?)
+    /// The board made the credential, which the sheet shows once. `copied`: the person
+    /// pressed Copy.
+    case made(MadeCredential, copied: Bool)
 
     /// Whether the sheet's work is over: closed, or a write ended.
     public var isOver: Bool {
         switch self {
         case .ready, .authenticating, .sending, .signIn: false
-        case .done, .refused, .failed, .cancelled: true
+        case .done, .refused, .failed, .cancelled, .changed, .made: true
         }
     }
 }
@@ -384,11 +422,18 @@ public protocol WriteConfirmationViewModel: AnyObject {
     var onChange: (@MainActor () -> Void)? { get set }
     /// What the person typed into one of the sheet's fields (CC-40).
     func edit(_ field: TaskMove.Field, _ text: String)
+    /// Copy, beside a credential the board made: onto the pasteboard, once more (CC-41).
+    func copyMade()
 }
 
 extension WriteConfirmationViewModel {
     /// A sheet held in one state, as a catalog fixture is, takes nothing typed.
     public func edit(_ field: TaskMove.Field, _ text: String) {}
+}
+
+extension WriteConfirmationViewModel {
+    /// A sheet that shows no credential has nothing to copy.
+    public func copyMade() {}
 }
 
 extension WriteConfirmationViewModel {
@@ -422,6 +467,8 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
 
     /// The name the board will record, when the app knows it.
     public let recorder: String?
+    /// Where Copy puts a credential the board made (CC-41): the Mac's pasteboard in the app.
+    public var pasteboard: (any Pasteboard)?
     private let authenticator: any WriteAuthenticating
     private let sender: any WriteSending
     private var outcome: WriteOutcome?
@@ -492,6 +539,8 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
                     state = .refused(http: http, message: message)
                 }
             case .failed(let message, let sent): state = .failed(message: message, sent: sent)
+            case .changed(let note): state = .changed(note: note)
+            case .made(let made): state = .made(made, copied: false)
             }
             onOutcome?(outcome)
         }
@@ -507,9 +556,21 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             close()
         case .sending:
             return
-        case .done, .refused, .failed, .cancelled:
+        case .done, .refused, .failed, .cancelled, .changed:
+            close()
+        case .made:
+            // What the board made goes with the sheet: nothing keeps it.
+            state = .cancelled
+            outcome = nil
             close()
         }
+    }
+
+    /// Copy, beside a credential the board made: onto the pasteboard, as a secret (CC-41).
+    public func copyMade() {
+        guard case .made(let made, _) = state, let pasteboard else { return }
+        pasteboard.copySecret(made.value)
+        state = .made(made, copied: true)
     }
 
     private func close() {
@@ -548,6 +609,8 @@ public final class WriteDesk {
     private let authenticator: any WriteAuthenticating
     private let sender: any WriteSending
     private weak var studio: StudioModel?
+    /// Where a sheet's Copy puts a credential the board made (CC-41): the Mac's pasteboard in the app.
+    public var pasteboard: (any Pasteboard)?
 
     public init(authenticator: any WriteAuthenticating, sender: any WriteSending, studio: StudioModel?) {
         self.authenticator = authenticator
@@ -568,6 +631,7 @@ public final class WriteDesk {
         // A person's decision is recorded in their name (CC-37); the paired Mac's in its pairer's.
         let recorder = proposed.decider.email ?? studio?.state.decisions[write.board]?.recordedBy
         let confirmation = WriteConfirmation(proposed, recorder: recorder, authenticator: authenticator, sender: sender)
+        confirmation.pasteboard = pasteboard  // CC-41: a credential the board made, copied once
         confirmation.onOutcome = { [weak self, weak confirmation, proposed] outcome in
             self?.studio?.wrote(confirmation?.write ?? proposed, outcome)
         }

@@ -35,9 +35,16 @@ public final class PairingFlow: PairingViewModel {
     }
     /// Called on the main actor after every change.
     public var onChange: (@MainActor () -> Void)?
-    /// Opens a console link in the browser, as every console button of the app does: the
-    /// app's ``ConsoleLink`` route. Connect a machine is the only one pairing has.
-    public var openConsole: (@MainActor (ConsoleLink) -> Void)?
+    /// The person signed in to CC on this Mac, who can confirm the code in the app (CC-41):
+    /// the app's Account sets it (CC-37). Signed out, the view says to sign in.
+    public var signedIn: SignedInPerson? = nil {
+        didSet { if signedIn != oldValue { changed() } }
+    }
+    /// Confirm the code: proposes the confirmation of the code for the board, which the
+    /// Studio's confirmation sheet sends behind Touch ID, once (CC-41).
+    public var confirmCode: (@MainActor (ProposedWrite) -> Void)?
+    /// Opens a place in the Studio: the board's Machines, where a lost key is revoked (CC-41).
+    public var open: (@MainActor (Place) -> Void)?
     /// Closes the view's window.
     public var close: (@MainActor () -> Void)?
     /// Called after every key the store gained or lost: the app's menu.
@@ -69,18 +76,16 @@ public final class PairingFlow: PairingViewModel {
 
     /// The screen to draw now.
     public var screen: PairingScreen {
-        PairingPresenter.screen(phase: phase, boardText: boardText, core: core, now: now(), console: StudioLinks(base: base))
+        PairingPresenter.screen(
+            phase: phase, boardText: boardText, core: core, now: now(), console: StudioLinks(base: base), signedIn: signedIn != nil)
     }
 
-    /// The console's Connect a machine, where the person types the code, or removes a
-    /// machine: for the board being paired, or the one typed.
-    public var consoleLink: ConsoleLink {
-        .connectMachine(phase.board ?? BoardName(boardText))
-    }
-
-    /// The URL of ``consoleLink`` on CC's address.
-    public var consoleURL: URL? {
-        PairingPresenter.consoleURL(base: base, board: phase.board ?? BoardName(boardText))
+    /// What Confirm the code proposes while the view shows a code: confirming it for the
+    /// board, with this Mac's service, which the core needs for a board it holds no key for
+    /// yet, as the person signed in, whose session it goes with (CC-41).
+    public var codeConfirmation: ProposedWrite? {
+        guard case .waiting(let board, let code, _, _, _) = phase else { return nil }
+        return ProposedWrite(board: board, admin: .approveCode(code, base: base), decider: .admin(board, signedIn: signedIn))
     }
 
     /// What the supervisor says of the core.
@@ -94,7 +99,8 @@ public final class PairingFlow: PairingViewModel {
         guard screen.actions.contains(where: { $0.operation == operation && $0.enabled && !$0.busy }) else { return }
         switch operation {
         case .askForCode: askForCode()
-        case .openConsole: openConsole?(consoleLink)
+        case .confirmCode: if let write = codeConfirmation { confirmCode?(write) }
+        case .openMachines: if let board = phase.board { open?(.machines(board)) }
         case .cancelPairing: cancelPairing()
         case .pairAnother:
             boardText = ""

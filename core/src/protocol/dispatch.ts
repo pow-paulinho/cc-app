@@ -16,6 +16,7 @@ import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
 import { type WriteAction, Writes } from "../board/writes.ts";
+import { AdminReads } from "../board/admin-reads.ts";
 import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
@@ -80,6 +81,8 @@ export class Core {
     private readonly writes: Writes = new Writes(runtime, client),
     private readonly exports: Exports = new Exports(runtime, client, registry),
     private readonly sessions: Sessions = new Sessions(runtime),
+    // CC-41
+    private readonly adminReads: AdminReads = new AdminReads(runtime, client),
   ) {
     this.handlers = {
       hello: (params) => this.hello(params),
@@ -116,6 +119,9 @@ export class Core {
       // CC-39.
       "board.preview": (params, signal) => this.preview(params, signal),
       "plan.body": (params, signal) => this.planBody(params, signal),
+      // CC-41
+      "board.mint": (params, signal) => this.write(params, signal),
+      "admin.read": (params, signal) => this.adminRead(params, signal),
     };
   }
 
@@ -378,7 +384,7 @@ export class Core {
   private async write(params: Record<string, unknown>, signal: AbortSignal) {
     const id = params.board as string;
     const action = params.action as WriteAction;
-    const credential = this.registry.credential(id);
+    const credential = this.registry.credential(id) ?? this.newBoard(id, action, params.fields);
     if (!credential) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     if (this.writing) {
       return { board: id, action, status: "failed", sent: false, message: "Another decision is on its way to a board, so nothing was sent." };
@@ -402,12 +408,16 @@ export class Core {
         case "over_budget":
           throw new Refusal("over_budget", outcome.message);
         case "done": {
+          // CC-41: what a board.mint made goes back in its secret answer, and nowhere else.
+          if (outcome.minted !== undefined) return { board: id, action, status: "done", ...outcome.minted };
           // CC-38: the interview writes nothing on the board, so nothing is read again for it.
-          if (action !== "task.interview") {
+          // CC-41: nor is a board this core holds no key for yet, a code confirmed into it.
+          if (action !== "task.interview" && this.registry.credential(id)) {
             this.reader.wrote(id);
             const plan = action === "task.file" ? (params.fields as { plan?: string }).plan : undefined;
-            // CC-39: a plan's write reads the board's plans' pages again too.
-            this.pages.wrote(id, outcome.task, plan, action.startsWith("plan."));
+            // CC-39: a plan's write reads the board's plans' pages again too; CC-41: a change to
+            // the settings or the zone map, that page (pages.ts).
+            this.pages.wrote(id, outcome.task, plan, action);
           }
           // A decision, as the paired Mac or as the signed-in person (CC-37), names only who the board recorded.
           if (action === "access.decide" || action === "access.decide.person") {
@@ -560,6 +570,34 @@ export class Core {
     })();
     this.runtime.log(`plan body ${id}: ${answer.status}, ${Math.round(this.runtime.monotonic() - started)} ms`);
     return answer.board === undefined ? { board: id, plan, ...answer } : answer;
+  }
+
+  // --- CC-41 ---------------------------------------------------------------------------------
+
+  /**
+   * The board a pairing code is confirmed into while this Mac pairs with it (CC-41): the
+   * core holds no key for it yet, so the write names the service it is on. Only pair.approve
+   * may, and the request goes with the person's session alone: no key is in it.
+   */
+  private newBoard(id: string, action: WriteAction, fields: unknown): BoardCredential | undefined {
+    if (action !== "pair.approve" || !isObject(fields) || typeof fields.base !== "string") return undefined;
+    if (!isBase(fields.base)) throw new Refusal("invalid_params", "$.params.fields.base must be https, or http on this machine.");
+    const [tenant, repo] = id.split("/");
+    if (tenant === undefined || repo === undefined) return undefined;
+    return { tenant, repo, base: fields.base, key: "" };
+  }
+
+  /** One of the lists a person's session reads: the organization's members, the board's machines. */
+  private async adminRead(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.board as string;
+    const credential = this.registry.credential(id);
+    if (!credential) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    // The person's session at the board's service (CC-37): the core forgets one the board no longer takes.
+    const outcome = await this.adminReads.read(credential, params.list as "members" | "machines", signal, this.sessions.token(credential.base), (session) =>
+      this.sessions.forget(credential.base, session),
+    );
+    if (outcome.status === "over_budget") throw new Refusal("over_budget", outcome.message);
+    return outcome;
   }
 
   private async startPairing(params: Record<string, unknown>, signal: AbortSignal) {

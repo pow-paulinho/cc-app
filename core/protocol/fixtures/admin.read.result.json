@@ -1,0 +1,1 @@
+{"id":62,"result":{"board":"pow/cc-app","list":"members","status":"read","members":{"rows":[{"user_id":"5f0c2a9e-7d1b-4c3a-9e8f-2b6d4a1c0e97","email":"owner@example.com","role":"owner","joined":"2026-12-01T09:00:00.000Z"},{"user_id":"b3e1d7c4-0a2f-4e6b-8d9c-1f5a7e3b2c60","email":"member@example.com","role":"member"}],"left_out":0},"seats":2}}

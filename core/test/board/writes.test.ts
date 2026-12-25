@@ -3,6 +3,7 @@
 // own words.
 
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { type AdminAction, ADMIN_WRITES } from "../../src/board/admin-writes.ts";
 import { BoardClient, type BoardCredential } from "../../src/board/client.ts";
 import { credentialOf, request, WRITE, WRITES, Writes } from "../../src/board/writes.ts";
 import { DECISIONS, MOVE_ACTIONS, PLAN_WRITE_ACTIONS, TIME_BOXES, WRITE_ACTIONS } from "../../src/protocol/messages.ts";
@@ -52,6 +53,9 @@ beforeEach(() => {
   );
 });
 
+/** The actions request() maps; CC-41's rows are sent through their own, admin-writes.test.ts. */
+type TableAction = Exclude<(typeof WRITE_ACTIONS)[number], AdminAction>;
+const TABLE_ACTIONS = WRITE_ACTIONS.filter((action): action is TableAction => !Object.hasOwn(ADMIN_WRITES, action));
 /** Fields that fit each of CC-39's plan actions. */
 const PLAN_BODY = { stage_gate: "advise", not_yet: [], phases: [{ key: "f1", title: "One", exit: [], not_yet: [], items: [{ key: "1", text: "An item" }] }] };
 const PLAN_FIELDS = {
@@ -71,7 +75,7 @@ const PLAN_FIELDS = {
 };
 
 /** Fields that fit each action, for the tests that go through every row. */
-const FIELDS: Record<(typeof WRITE_ACTIONS)[number], Record<string, unknown>> = {
+const FIELDS: Record<TableAction, Record<string, unknown>> = {
   "access.decide": { request: "REQ-1", decision: "approved" },
   "task.create": { title: "Add a banner" },
   "task.file": { plan: "P-1", item: "2" },
@@ -92,7 +96,7 @@ const FIELDS: Record<(typeof WRITE_ACTIONS)[number], Record<string, unknown>> = 
   // CC-39: plans (plan-writes.test.ts pins each request).
   ...PLAN_FIELDS,
 };
-const fieldsFor = (action: (typeof WRITE_ACTIONS)[number]) => FIELDS[action];
+const fieldsFor = (action: TableAction) => FIELDS[action];
 
 /** The writes the stub received since `from`. */
 const writesSince = (from: number) => stub.requests.slice(from).filter((request) => request.method !== "GET");
@@ -100,7 +104,7 @@ const writesSince = (from: number) => stub.requests.slice(from).filter((request)
 describe("the action table", () => {
   test("holds exactly the listed actions, each mapped to one request under the board", () => {
     // CC-40: and the moves of a task, after CC-37's, which move-writes.test.ts pins; CC-39's
-    // writes of plans after them, pinned in plan-writes.test.ts.
+    // writes of plans after them, pinned in plan-writes.test.ts; CC-41's rows last.
     expect([...WRITE_ACTIONS]).toEqual([
       "access.decide",
       "task.create",
@@ -112,6 +116,19 @@ describe("the action table", () => {
       "access.decide.person",
       ...MOVE_ACTIONS,
       ...PLAN_WRITE_ACTIONS,
+      // CC-41: admin-writes.test.ts pins each of these.
+      "settings.mode",
+      "settings.failure_policy",
+      "settings.pr_policy",
+      "settings.proof",
+      "zones.edit",
+      "member.add",
+      "member.role",
+      "member.remove",
+      "machine.revoke",
+      "pair.approve",
+      "pair.invite",
+      "pair.connector",
     ]);
     expect(Object.keys(WRITES)).toEqual([...WRITE_ACTIONS]);
     expect([...DECISIONS]).toEqual(["approved", "denied"]);
@@ -132,7 +149,7 @@ describe("the action table", () => {
 
   // CC-37: the person's decision, with their session and a time box.
   test("names the credential each action carries: the machine key, or the signed-in person's session", () => {
-    expect(Object.fromEntries(WRITE_ACTIONS.map((action) => [action, credentialOf(request(action, fieldsFor(action))!)]))).toEqual({
+    expect(Object.fromEntries(TABLE_ACTIONS.map((action) => [action, credentialOf(request(action, fieldsFor(action))!)]))).toEqual({
       "access.decide": "machine",
       "task.create": "machine",
       "task.file": "machine",
@@ -165,6 +182,8 @@ describe("the action table", () => {
       "plan.link.person": "person",
       "plan.unlink.person": "person",
     });
+    // CC-41's rows, after it, each with the person's session: admin-writes.test.ts pins each whole.
+    expect(WRITE_ACTIONS.slice(TABLE_ACTIONS.length)).toEqual(Object.keys(ADMIN_WRITES) as AdminAction[]);
     expect([...TIME_BOXES]).toEqual(["1h", "4h", "8h", "close"]);
     for (const [box, hours] of [
       ["1h", 1],

@@ -28,6 +28,8 @@ public enum PagePresenter {
         /// The person signed in on this Mac (CC-37): a pending request on a board of their
         /// organizations is decided as them, and a plan's person steps go with their session (CC-39).
         public var signedIn: SignedInPerson?
+        /// Who is signed in, and how the last change of an owner's administration ended (CC-41).
+        public var admin = PageAdmin()
 
         public init(
             under: Place, core: StudioCore, isNotPaired: Bool = false, isUnheld: Bool = false, asked: Bool = false,
@@ -73,13 +75,11 @@ public enum PagePresenter {
             empty: notFound
                 ? self.notFound(place, message: read?.message)
                 : hasFacts ? historyEmpty(place, facts: facts) ?? empty(facts, board: board) : nil,
-            // CC-40: no page links to the console: a task in review is closed or sent back here.
-            console: nil,
             sections: hasFacts
                 ? historySections(place, facts: facts, context: context)
                     ?? sections(
                         board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil,
-                        signedIn: around.signedIn) : [],
+                        signedIn: around.signedIn, admin: around.admin) : [],
             copies: hasFacts ? copies(place, facts: facts) : [])
         var screen = withTaskWrites(page, read: facts, around: around)  // CC-38
         // The plans' steps (CC-39), on what was read of them.
@@ -108,8 +108,6 @@ public enum PagePresenter {
             return (board.description, "Plans", "the plans")
         case .room(let board):
             return (board.description, board.description, board.description)
-        case .console(let link):
-            return (link.label, link.label, link.label)
         case .board(let board):
             return (board.description, BoardPagePresenter.title, "the board")
         case .audit, .files, .file:
@@ -122,6 +120,10 @@ public enum PagePresenter {
             return (board.description, "GitHub", "the GitHub page")
         case .githubLink(let link):
             return (link.board.description, link.label, link.label)
+        case .members(let board):
+            return (board.description, "Members", "the members")
+        case .machines(let board):
+            return (board.description, "Machines", "the machines")
         }
     }
 
@@ -142,7 +144,6 @@ public enum PagePresenter {
         case .requests: name = "Access requests"
         case .zones: name = "Zone map"
         case .plans: name = "Plans"
-        case .console(let link): name = link.label
         case .board: name = BoardPagePresenter.title
         case .audit: name = "Audit trail"
         case .files: name = "File history"
@@ -151,6 +152,8 @@ public enum PagePresenter {
         case .settings: name = "Settings"
         case .github: name = "GitHub"
         case .githubLink(let link): name = link.label
+        case .members: name = "Members"
+        case .machines: name = "Machines"
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }
@@ -316,9 +319,10 @@ public enum PagePresenter {
 
     /// `decisions`: what the board said of this Mac's decisions, while the app can send one;
     /// nil while it cannot, the core not running. `signedIn`: the person signed in (CC-37).
+    /// `admin`: what an owner's changes of the zone map and the settings need (CC-41).
     static func sections(
         _ board: BoardName, facts: PageView.Snapshot?, context: StudioContext, decisions: BoardDecisions? = nil,
-        signedIn: SignedInPerson? = nil
+        signedIn: SignedInPerson? = nil, admin: PageAdmin = PageAdmin()
     ) -> [PageSection] {
         if let task = facts?.task {
             return taskSections(task, board: board, context: context, canMove: decisions != nil, signedIn: signedIn)
@@ -326,12 +330,14 @@ public enum PagePresenter {
         if let requests = facts?.requests {
             return requestSections(requests, board: board, context: context, decisions: decisions, signedIn: signedIn)
         }
-        if let facts, let zones = facts.zones { return zoneSections(zones, read: facts, board: board, context: context) }
+        if let facts, let zones = facts.zones {
+            return zoneSections(zones, read: facts, board: board, context: context) + zoneChanges(zones, board: board, admin: admin)
+        }
         if let plans = facts?.plans { return planListSections(plans, board: board, context: context) }
         if let plan = facts?.plan { return planSections(plan, board: board, context: context) }
         // The zones' owners and the board's settings (CC-34): PagePresenterOwners.swift.
         if let facts, let owners = facts.owners { return ownerSections(owners, read: facts, board: board, context: context) }
-        if let settings = facts?.settings { return settingsSections(settings, board: board, context: context) }
+        if let settings = facts?.settings { return settingsSections(settings, board: board, context: context, admin: admin) }
         if let github = facts?.github { return githubSections(github, board: board, context: context) }
         return []
     }
@@ -598,8 +604,8 @@ public enum PagePresenter {
     /// page opens. A pending one carries Approve and Deny, each opening the confirmation sheet,
     /// while the app can decide: `decisions` holds what the board said of this Mac's decisions,
     /// the core running, and either the person signed in belongs to the board's organization,
-    /// who decides as themself (CC-37), or the board has not refused the paired Mac's. No
-    /// console link decides a request: where the app cannot, the page says why.
+    /// who decides as themself (CC-37), or the board has not refused the paired Mac's. Where
+    /// the app cannot, the page says why: nothing opens the console for it (CC-41).
     static func request(
         _ request: PageView.Request, board: BoardName, context: StudioContext, decisions: BoardDecisions? = nil,
         signedIn: SignedInPerson? = nil
@@ -627,7 +633,6 @@ public enum PagePresenter {
             id: request.id, eyebrow: request.id, title: title, lines: lines, chip: state,
             voiceOver: "\(request.id), \(state.text): \(title). " + lines.joined(separator: ". ") + ". Opens \(request.taskId)",
             place: .task(board, request.taskId),
-            console: nil,
             decisions: here ? decisionButtons(request, board: board, decider: decider) : [])
     }
 

@@ -27,6 +27,8 @@ public enum CCCatalog {
         + [CCPlanSheetPage.entry, CCPlanSheetPage.writes]
         // Signing in (CC-37): the Account window.
         + [CCAccountPage.entry]
+        // CC-41: an owner's administration, its pages and the sheet of each change.
+        + [CCAdminPages.entry, CCAdminSheetPage.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.

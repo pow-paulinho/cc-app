@@ -308,7 +308,6 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     guard let page = screen.page else { return stops }
     stops.append(.back)
-    if let console = page.console { stops.append(.action(.open(console.place))) }
     stops.append(nil)
     // CC-35: a task's Copy prompt and Copy branch, after its chips.
     stops += page.copies.map { StudioPress.action($0.action) }
@@ -324,7 +323,6 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
             case .rows(let rows):
                 for row in rows {
                     if let place = row.place { stops.append(.action(.open(place))) }
-                    if let console = row.console { stops.append(.action(.open(console.place))) }
                     // A pending request's Approve and Deny (CC-29), which open the confirmation sheet.
                     stops += row.decisions.map { StudioPress.action(.decide($0.write)) }
                     // Its pull requests and commits on github.com (CC-36).

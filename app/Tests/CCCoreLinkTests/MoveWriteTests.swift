@@ -17,8 +17,11 @@ import Testing
 
     @Test func everyMoveOfTheTableHasItsFixtures() throws {
         let names = try Self.names()
-        // The moves come after CC-29's decision, CC-38's writes and CC-37's; CC-39's plans after them.
-        let actions = BoardWrite.Action.allCases.filter { !$0.rawValue.hasPrefix("plan.") }.suffix(8).map(\.rawValue)
+        // The moves come after CC-29's decision, CC-38's writes and CC-37's decision as a
+        // person, and before CC-39's plans and CC-41's administration.
+        let all = BoardWrite.Action.allCases
+        let after = try #require(all.firstIndex(of: .accessDecidePerson)) + 1
+        let actions = all[after..<after + 8].map(\.rawValue)
         #expect(actions == ["task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back", "task.check", "task.close"])
         #expect(names == (actions + ["illegal"]).flatMap { ["\($0).request", "\($0).result"] }.sorted())
     }

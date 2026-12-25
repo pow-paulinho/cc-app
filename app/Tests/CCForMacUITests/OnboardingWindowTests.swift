@@ -74,23 +74,25 @@ extension WindowTests {
         _ = await poll(within: .seconds(3)) { setUp.flow.screen.code != nil }
         #expect(setUp.core.started == 1, "Return in the field did not ask for a code: \(setUp.flow.phase)")
         #expect(model.step == .pair && !model.canContinue)
-        let console = [setUp.flow.consoleURL].compactMap { $0 }
+        // CC-41: signed in, the code is confirmed in the app, through the Studio's sheet.
+        let confirmation = [setUp.flow.codeConfirmation].compactMap { $0 }
         if everyControl {
-            // The code's first button opens the console's Connect a machine.
-            await walk.space(afterTabs: 1, fromNoFocus: true, in: "the pair step, the code shown", pressing: "Open Connect a machine") {
-                setUp.opened.urls == console
+            // The code's first button is Confirm the code.
+            await walk.space(afterTabs: 1, fromNoFocus: true, in: "the pair step, the code shown", pressing: "Confirm the code") {
+                setUp.proposed.writes == confirmation
             }
         }
-        // Return, while Continue waits for the key, is the pairing view's: it opens the
-        // console's Connect a machine.
-        let opened = setUp.opened.urls.count
+        // Return, while Continue waits for the key, is the pairing view's: it proposes the
+        // code's confirmation.
+        let proposed = setUp.proposed.writes.count
         await keys.press(.return)
-        _ = await poll(within: .seconds(2)) { setUp.opened.urls.count == opened + 1 }
-        #expect(setUp.opened.urls.count == opened + 1 && setUp.opened.urls.last == console.first, "\(setUp.opened.urls)")
+        _ = await poll(within: .seconds(2)) { setUp.proposed.writes.count == proposed + 1 }
+        #expect(
+            setUp.proposed.writes.count == proposed + 1 && setUp.proposed.writes.last == confirmation.first, "\(setUp.proposed.writes)")
         #expect(model.step == .pair)
 
-        // The code is typed in the console, and the board hands over the key: it is stored,
-        // the view says Paired, and Continue can be pressed.
+        // The code is confirmed, and the board hands over the key: it is stored, the view
+        // says Paired, and Continue can be pressed.
         setUp.core.typeTheCode()
         _ = await poll(within: .seconds(5)) { model.canContinue }
         let board = BoardName(tenant: "pow", repo: "cc-app")!
@@ -323,7 +325,7 @@ final class OnboardingUnderTest {
     let controller: CCWindowController
     let onboarding: CCOnboardingWindow
     let window: NSWindow
-    let opened: OpenedPages
+    let proposed: ProposedCodes
     let applied: AppliedAppearances
     let finished: FinishedRecord
     let defaults: UserDefaults
@@ -335,7 +337,7 @@ final class OnboardingUnderTest {
         let core = PairingCoreThatPairs()
         let store = MemoryKeys()
         let controller = CCWindowController()
-        let (opened, applied, finished) = (OpenedPages(), AppliedAppearances(), FinishedRecord())
+        let (proposed, applied, finished) = (ProposedCodes(), AppliedAppearances(), FinishedRecord())
         let flow = PairingFlow(core: core, store: store, base: "https://dash.commitcycle.com", label: { RecordingCore.label })
         let views = PairingViews(flow)
         let model = OnboardingModel(
@@ -351,9 +353,9 @@ final class OnboardingUnderTest {
                     appearance.apply(to: NSApplication.shared)
                 }),
             step: step)
-        flow.openConsole = { [base = flow.base] link in
-            if let url = StudioLinks(base: base)?.url(link) { opened.urls.append(url) }
-        }
+        // CC-41: a person signed in confirms the code in the app; the test records each proposal.
+        flow.signedIn = SignedInPerson(base: "https://dash.commitcycle.com", email: "owner@example.com", memberships: [.init(organization: "pow", isOwner: true)], signedInAt: Date())
+        flow.confirmCode = { proposed.writes.append($0) }
         views.listen { [weak model] in model?.pairingChanged(flow.phase) }
         flow.keysChanged = { [weak model] in model?.paired(PairedBoards.inUse(in: store)) }
         let onboarding = CCOnboardingWindow(model: model, windows: controller)
@@ -363,7 +365,7 @@ final class OnboardingUnderTest {
         self.core = core
         self.store = store
         self.controller = controller
-        self.opened = opened
+        self.proposed = proposed
         self.applied = applied
         self.finished = finished
         self.flow = flow

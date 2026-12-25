@@ -1,0 +1,1 @@
+{"id":61,"method":"board.mint","params":{"board":"pow/cc-app","action":"pair.invite","fields":{"label":"Build Mac"}},"timeout_ms":20000}

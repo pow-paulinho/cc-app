@@ -120,7 +120,7 @@ public final class StudioModel: StudioViewModel {
     }
 
     /// Shows a place inside the app: a room, or a page over the room of its board. The app's
-    /// ``StudioActions/open`` comes here for every place but the console.
+    /// ``StudioActions/open`` comes here for every place but github.com's.
     public func open(_ place: Place) {
         state.open(place)
     }
@@ -223,5 +223,14 @@ public final class StudioModel: StudioViewModel {
     /// What a board's export came to (CC-36): under way, failed, saved, or nothing to say.
     public func exportChanged(_ board: BoardName, _ status: BoardExportStatus?) {
         state.exportChanged(board, status)
+    }
+
+    // MARK: - An owner's administration (CC-41)
+
+    /// What the core answered of one of a board's lists, read with the person's session. A
+    /// session the board no longer takes ends the sign-in, as a decision's 401 does (CC-37).
+    public func receivedAdmin(_ answer: AdminRead.Answer) {
+        state.receivedAdmin(answer)
+        if answer.status == .refused, answer.http == 401, state.signedIn != nil { onSessionEnded?(answer.message ?? "") }
     }
 }

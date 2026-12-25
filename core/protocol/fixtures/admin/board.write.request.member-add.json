@@ -1,0 +1,1 @@
+{"id":76,"method":"board.write","params":{"board":"pow/cc-app","action":"member.add","fields":{"email":"new@example.com","role":"member"}},"timeout_ms":20000}

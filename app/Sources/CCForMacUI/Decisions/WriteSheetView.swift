@@ -51,7 +51,8 @@ public struct CCWriteSheetView: View {
         let model = observer.model
         CCWriteSheetContent(
             screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() }, choose: { model.choose($0) },
-            edit: { model.edit($0, $1) })
+            edit: { model.edit($0, $1) },
+            copyMade: { model.copyMade() })
     }
 }
 
@@ -64,6 +65,8 @@ struct CCWriteSheetContent: View {
     var choose: @MainActor (BoardWrite.TimeBox) -> Void = { _ in }
     /// What the person types into a move's fields (CC-40).
     var edit: @MainActor (TaskMove.Field, String) -> Void = { _, _ in }
+    /// Copy, beside a credential the board made (CC-41).
+    var copyMade: @MainActor () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: CCSpace.space4) {
@@ -96,6 +99,10 @@ struct CCWriteSheetContent: View {
             }
             if let status = screen.status {
                 WriteSheetStatusView(status: status)
+            }
+            // CC-41: a credential the board made, once, with Copy.
+            if let made = screen.made {
+                WriteSheetMadeView(made: made, copy: copyMade)
             }
             buttons
         }
@@ -317,5 +324,66 @@ struct WriteSheetTimeBoxes: View {
             let selected = Self.selected(in: choices)
             if selected != chosen { chosen = selected }
         }
+    }
+}
+
+/// A credential the board made (CC-41): its value once, selectable, with Copy beside it and
+/// what to do with it under it. VoiceOver reads what it is, never the secret itself; Copy
+/// puts it on the pasteboard as a secret. It goes with the sheet.
+struct WriteSheetMadeView: View {
+    let made: WriteSheetMade
+    let copy: @MainActor () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
+        VStack(alignment: .leading, spacing: CCSpace.space2) {
+            Text(made.label)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .accessibilityHidden(true)
+            HStack(alignment: .firstTextBaseline, spacing: CCSpace.space3) {
+                Text(made.value)
+                    .font(CCTextStyle.mono.font)
+                    .foregroundStyle(CCColor.textPrimary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(made.voiceOver)
+                Button {
+                    copy()
+                } label: {
+                    HStack(spacing: CCSpace.space2) {
+                        CCIconView(.copy01).frame(width: CCSpace.space4, height: CCSpace.space4)
+                        Text(made.copy)
+                    }
+                }
+                .buttonStyle(.cc(.outline, size: .small))
+                .fixedSize()
+                .accessibilityLabel("\(made.copy) the \(made.label.lowercased())")
+            }
+            Text(made.note)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(CCSpace.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CCColor.bgElev1, in: shape)
+        .overlay { shape.strokeBorder(CCColor.border) }
+    }
+}
+
+// MARK: - CC-41
+
+/// The confirmation sheet of each change of an owner's administration, with fixture data
+/// (CC-41): a setting, a zone, a member added, refused and removed, a machine revoked, a code
+/// confirmed and signed out, an invite ticket made and a connector copied. The ticket and the
+/// connector are made up, and say so.
+public enum CCAdminSheetPage {
+    public static let screen = CCScreen(
+        id: "admin-sheet", title: "Confirm a change", minimumSize: CCWriteSheetPage.size, isResizable: false)
+
+    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true)
+
+    static let states: [CCCatalogState] = AdminFixtures.sheets.map { fixture in
+        CCCatalogState(fixture.name) { CCWriteSheetView(model: WriteFixtureModel(fixture)) }
     }
 }

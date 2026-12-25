@@ -69,7 +69,8 @@ async function send(action: (typeof TASK_WRITE_ACTIONS)[number], fields: Record<
 describe("the action table's rows for a task and for asking for access", () => {
   test("come after CC-29's decision, each mapped to one request under the board", () => {
     // CC-40: the moves of a task after them, which move-writes.test.ts pins; CC-39's writes of
-    // plans after those, pinned in plan-writes.test.ts.
+    // plans after those, pinned in plan-writes.test.ts; then CC-41's rows, which
+    // admin-writes.test.ts pins.
     expect([...WRITE_ACTIONS].slice(0, 8)).toEqual([
       "access.decide",
       "task.create",

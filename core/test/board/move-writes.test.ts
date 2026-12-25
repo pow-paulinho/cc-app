@@ -105,7 +105,8 @@ describe("the moves' rows", () => {
       "task.close",
     ]);
     expect(Object.keys(MOVE_WRITES)).toEqual([...MOVE_ACTIONS]);
-    // CC-39's writes of plans follow them, pinned in plan-writes.test.ts.
+    // CC-39's writes of plans follow them, pinned in plan-writes.test.ts; then CC-41's rows,
+    // which admin-writes.test.ts pins.
     const after = Object.keys(WRITES).indexOf("access.decide.person") + 1;
     expect(Object.keys(WRITES).slice(after, after + MOVE_ACTIONS.length)).toEqual([...MOVE_ACTIONS]);
     // Pinned whole: a request changed, or one added, fails here.

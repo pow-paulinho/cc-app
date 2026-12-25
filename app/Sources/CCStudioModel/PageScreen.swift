@@ -1,10 +1,10 @@
 import Foundation
 
 /// A page of the Studio at one moment: a task, a board's access requests, its zones, its
-/// plans or a plan, as ``PagePresenter`` words what the core read of it. Read-only: every
-/// row opens another page inside the app, and the one button that leaves it, where a
-/// page has one, opens the console for a decision and says so first. The view lays it out
-/// and decides nothing.
+/// plans or a plan, as ``PagePresenter`` words what the core read of it. Every row opens
+/// another page inside the app, or a pull request or a commit on github.com (CC-36); what the
+/// page writes opens the confirmation sheet or a form, and nothing opens the console (CC-41).
+/// The view lays it out and decides nothing.
 public struct PageScreen: Equatable, Sendable {
     /// The place the page is of.
     public let place: Place
@@ -28,9 +28,6 @@ public struct PageScreen: Equatable, Sendable {
     public let loading: RoomLoading?
     /// What the page says in place of its sections: nothing found, or nothing in it.
     public let empty: PageEmpty?
-    /// A console button on the page, its hint saying where it goes before it goes there: none
-    /// since CC-40, which closes and sends back a task in review in the app.
-    public let console: LinkRow?
     /// The page's parts, in reading order.
     public let sections: [PageSection]
     /// A task's Copy prompt for Claude Code and Copy branch, as the console's menu has them
@@ -164,6 +161,13 @@ public enum PageBlock: Equatable, Sendable {
     case pager(PagePager)
     /// A button that reads more of the page: Show earlier events, Show the audit record.
     case button(PageButton)
+    // CC-41: an owner's administration.
+    /// Changes side by side, each opening the confirmation sheet: Switch to governance, Make
+    /// an invite ticket.
+    case writes([DecisionButton])
+    /// A form whose button proposes the change its values make: Add a member, Confirm a
+    /// pairing code.
+    case form(PageForm)
 }
 
 /// One label and its value.
@@ -204,9 +208,6 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     public let voiceOver: String
     /// The page the row opens; nil for a row that only reads.
     public let place: Place?
-    /// The console's button on the row. None since CC-37: the app decides a pending request,
-    /// as the paired Mac or as the person signed in, or says how to sign in to decide it.
-    public let console: LinkRow?
     /// The row's decisions: a pending request's Approve and Deny, where the app can decide it
     /// (CC-29). Each opens the confirmation sheet; none sends anything itself.
     public let decisions: [DecisionButton]
@@ -219,7 +220,7 @@ public struct PageRow: Equatable, Sendable, Identifiable {
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
-        mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil,
+        mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil,
         decisions: [DecisionButton] = [],
         links: [LinkRow] = []
     ) {
@@ -233,7 +234,6 @@ public struct PageRow: Equatable, Sendable, Identifiable {
         self.isIndented = isIndented
         self.voiceOver = voiceOver
         self.place = place
-        self.console = console
         self.decisions = decisions
         self.links = links
     }
@@ -254,7 +254,12 @@ public struct DecisionButton: Equatable, Sendable, Identifiable {
         self.text = text
         self.voiceOver = voiceOver
         self.write = write
-        self.emphasis = emphasis ?? (write.decision == .approved ? .primary : .outline)
+        // CC-41: a change of an owner's administration that takes something away is a destructive one.
+        if emphasis == nil, case .admin(let change) = write.kind {
+            self.emphasis = change.takesAway ? .danger : .outline
+        } else {
+            self.emphasis = emphasis ?? (write.decision == .approved ? .primary : .outline)
+        }
     }
 }
 
