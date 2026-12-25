@@ -25,6 +25,12 @@
 // it knows paired the key (`pairer: null`) or the zone's owner is somebody else. Every other
 // write is refused with 405: the core sends none.
 //
+// And CC-38's: POST tasks, POST plans/<id>/items/<key>/tasks, PUT tasks/<id>, POST
+// tasks/<id>/transition to Todo, POST interview and POST access-requests, as routes/tasks.ts,
+// plans.ts, drafting.ts and access.ts answer them, each with the board's own refusals. The
+// interview answers as the deployment a test gives it (`interview`): no model (501), the
+// rules' draft (interview/deterministic.ts), or a model that does not answer (503).
+//
 // `handle` answers a request in this process, without the network, for tests that
 // move a clock of their own and must know when every answer is in.
 
@@ -231,6 +237,11 @@ export type BoardFacts = {
   members: number;
   /** The email of whoever paired the board's keys (`caller.paired_by`); null: nobody the board knows. */
   pairer: string | null;
+  /**
+   * CC-38: what POST interview meets: no model configured (501), the rules' draft that a
+   * deployment without one answers with, or a model that does not answer (503).
+   */
+  interview: "not_configured" | "rules" | "unavailable";
 };
 
 /** A pairing as the board's store holds it: apps/api/src/pairing.ts:82-91. */
@@ -389,6 +400,7 @@ const emptyFacts = (): BoardFacts => ({
   planRevisions: new Map(),
   members: 1,
   pairer: "owner@example.com",
+  interview: "not_configured",
 });
 
 export function stubZone(fields: Partial<StubZone> & { zone_id: string; name: string }): StubZone {
@@ -806,6 +818,9 @@ export function startStubBoard(
       if (request.method === "POST" && rest.length === 3 && rest[0] === "access-requests" && rest[2] === "resolve") {
         return reply(resolve(board, rest[1] ?? "", body));
       }
+      // CC-38: a task's writes before the gate, and asking for access.
+      const taskWrite = taskWriteAnswer(board, request.method, rest, body);
+      if (taskWrite) return reply(taskWrite);
       return reply({ status: 405, body: { error: "method not allowed" } });
     }
     return reply(answerFor(board, (match[3] ?? "").split("/"), url.searchParams));
@@ -902,6 +917,282 @@ export function startStubBoard(
       }),
     );
     return { body: { ok: true, request: { ...asked }, grant: null } };
+  };
+
+  // --- CC-38: a task's writes before the gate, and asking for access ----------------------
+
+  /**
+   * The writes CC-38 sends, as the board answers them from a paired machine on a board with
+   * accounts; null for any other. Who asks is the pairer, as `actorFor` gives it
+   * (routes.ts:604-613), except POST tasks, which records the body's claim or "unknown"
+   * (routes/tasks.ts:258).
+   */
+  const taskWriteAnswer = (board: string, method: string, rest: string[], text: string | undefined): Queued | null => {
+    const known =
+      (method === "POST" && rest.length === 1 && (rest[0] === "tasks" || rest[0] === "interview" || rest[0] === "access-requests")) ||
+      (method === "POST" && rest.length === 5 && rest[0] === "plans" && rest[2] === "items" && rest[4] === "tasks") ||
+      (method === "PUT" && rest.length === 2 && rest[0] === "tasks") ||
+      (method === "POST" && rest.length === 3 && rest[0] === "tasks" && rest[2] === "transition");
+    if (!known) return null;
+    let body: Record<string, unknown> = {};
+    // routes.ts:346-361: an empty body is empty, a malformed one refused.
+    if (text !== undefined && text.trim() !== "") {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        body = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+      } catch {
+        return { status: 400, body: { error: "body must be JSON" } };
+      }
+    }
+    const facts = held.get(board) ?? emptyFacts();
+    const at = new Date(now()).toISOString();
+    const actor = facts.pairer ?? "machine:CC for Mac";
+    const failures = (status: number, field: string, message: string): Queued => ({ status, body: { failures: [{ field, message }] } });
+    // gate.ts:1112-1140, `intake`: the board's next number, in Triage, unscoped.
+    const intake = (title: string, requestedBy: string): StubTask => {
+      const next = Math.max(0, ...facts.tasks.map((task) => Number(/^CC-(\d+)$/.exec(task.id)?.[1] ?? 0))) + 1;
+      const task = stubTask(board, {
+        id: `CC-${next}`,
+        title,
+        state: "Triage",
+        requested_by: requestedBy,
+        created_at: at,
+        updated_at: at,
+      });
+      facts.tasks.push(task);
+      return task;
+    };
+
+    // POST tasks: routes/tasks.ts:255-299.
+    if (rest[0] === "tasks" && rest.length === 1) {
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      if (!title) return { status: 400, body: { error: "a title is required — one line is enough" } };
+      const task = intake(title, typeof body.requested_by === "string" ? body.requested_by : "unknown");
+      return { status: 201, body: { task: { ...task } } };
+    }
+
+    // POST plans/<id>/items/<key>/tasks: routes/plans.ts:458-463 and fileOnPlan, plans.ts:190-222.
+    if (rest[0] === "plans") {
+      const plan = facts.planViews.get(rest[1] ?? "");
+      if (!plan) return { status: 404, body: { error: `no plan ${rest[1]} on this board` } };
+      if (plan.state !== "active") return { status: 409, body: { error: `${plan.id} is ${plan.state}; tasks are filed on an active plan` } };
+      const phases = Array.isArray(plan.phases) ? (plan.phases as Record<string, unknown>[]) : [];
+      const item = phases
+        .flatMap((phase) => (Array.isArray(phase.items) ? (phase.items as Record<string, unknown>[]) : []))
+        .find((candidate) => candidate.key === rest[3]);
+      if (!item) return { status: 404, body: { error: `no item ${rest[3]} in ${plan.id}` } };
+      const titled = typeof body.title === "string" ? body.title.trim().slice(0, 300) : "";
+      const task = intake(titled || String(item.text ?? "").slice(0, 300), actor);
+      task.plan_id = String(plan.id);
+      task.plan_item = String(item.key);
+      return { status: 201, body: { task: { ...task }, item: `${plan.id}#${item.key}` } };
+    }
+
+    // PUT tasks/<id>: routes/tasks.ts:318-373, with store.ts's criteriaRefusal, sanitizeTaskPatch
+    // and gateBoundChanges, and gate.ts's unknownZoneMessage.
+    if (rest[0] === "tasks" && method === "PUT") {
+      const criteria = body.acceptance_criteria;
+      if ("acceptance_criteria" in body && !(Array.isArray(criteria) && criteria.every((entry) => typeof entry === "string"))) {
+        return failures(422, "acceptance_criteria", '"acceptance_criteria" is a list of sentences — every entry a string.');
+      }
+      const patch: Record<string, unknown> = {};
+      for (const field of ["title", "goal", "non_goals", "affected_zones", "acceptance_criteria", "quality_gate", "mode", "branch", "owner", "topics", "priority", "expected_files"]) {
+        if (field in body) patch[field] = body[field];
+      }
+      if ("priority" in patch && !["urgent", "high", "medium", "low", "none"].includes(String(patch.priority))) delete patch.priority;
+      if (Array.isArray(patch.affected_zones)) {
+        const ids = (patch.affected_zones as Record<string, unknown>[]).map((zone) => String(zone?.id ?? ""));
+        const holds = facts.zones.map((zone) => zone.zone_id);
+        const unknown = [...new Set(ids.filter((id) => id && !holds.includes(id)))];
+        if (unknown.length) {
+          return failures(
+            422,
+            "affected_zones",
+            holds.length
+              ? `This board has no zone called ${unknown.map((z) => `"${z}"`).join(", ")}. It holds: ${holds.join(", ")}. Declaring one that does not exist gives the gate nothing to open and the closing check nothing to compare against.`
+              : `This board has no zone map yet, so "${unknown[0]}" cannot be declared. Run \`cycle sync\` from a machine that has the repository, or set it up through the connector, and the map arrives with it.`,
+          );
+        }
+      }
+      const task = facts.tasks.find((candidate) => candidate.id === rest[1]);
+      if (!task) return { status: 404, body: { error: "no such task" } };
+      if (task.state !== "Triage" && task.state !== "Todo") {
+        const key = (zones: unknown) => JSON.stringify(zones);
+        const frozen = ["affected_zones", "quality_gate", "mode"].filter((field) =>
+          field in patch && (field === "affected_zones" ? key(patch[field]) !== key(task.affected_zones) : patch[field] !== (task as Record<string, unknown>)[field]),
+        );
+        if (frozen.length) {
+          const these = frozen.length > 1;
+          return failures(
+            422,
+            frozen[0] ?? "",
+            `${frozen.join(", ")} ${these ? "are" : "is"} what the gate checked when ${task.id} started, and the close judges the work by ${these ? "them" : "it"} — so ${these ? "they do" : "it does"} not change while the task is ${task.state}. ` +
+              `A zone the work needs now: \`cycle request-access ${task.id} --zone <id> --mode <read|write>\`, which amends the declaration once approved. ` +
+              `Anything else goes back to Todo (\`cycle pause ${task.id} --reason "..."\` from In Progress), changes there, and starts again with \`cycle start ${task.id}\`, where the gate re-checks it.`,
+          );
+        }
+      }
+      Object.assign(task, patch, { updated_at: at });
+      return { body: { task: { ...task }, overlaps: [] } };
+    }
+
+    // POST tasks/<id>/transition: routes/tasks.ts:376-440 and gate.ts:526-542, Triage to Todo
+    // the one move this stub makes.
+    if (rest[0] === "tasks" && rest[2] === "transition") {
+      const to = body.to;
+      if (!to) return { status: 400, body: { error: '"to" is required' } };
+      const task = facts.tasks.find((candidate) => candidate.id === rest[1]);
+      if (!task) return { status: 422, body: { ok: false, failures: [{ field: "task", message: `No task ${rest[1]}.` }] } };
+      const legal: Record<string, string[]> = {
+        Triage: ["Todo", "Canceled"],
+        Todo: ["In Progress", "Canceled"],
+        "In Progress": ["In Review", "Todo"],
+        "In Review": ["Done", "In Progress"],
+      };
+      const moves = legal[task.state] ?? [];
+      if (moves.includes(String(to)) && to !== "Todo") return { status: 405, body: { error: "the stub moves a task to Todo only" } };
+      if (!moves.includes(String(to))) {
+        return {
+          status: 422,
+          body: {
+            ok: false,
+            failures: [
+              {
+                field: "state",
+                message: moves.length
+                  ? `A task in "${task.state}" can only move to ${moves.join(" or ")} — not ${String(to)}.`
+                  : `"${task.state}" is final. Nothing moves out of it.`,
+              },
+            ],
+          },
+        };
+      }
+      const from = task.state;
+      task.state = "Todo";
+      task.updated_at = at;
+      facts.events.push(stubEvent({ task_id: task.id, t: at, type: "transition", actor, reason: `${from} → Todo` }));
+      return { body: { ok: true, task: { ...task } } };
+    }
+
+    // POST interview: routes/drafting.ts:23-48.
+    if (rest[0] === "interview") {
+      const request = typeof body.request === "string" ? body.request.trim() : "";
+      if (!request) return { status: 400, body: { error: '"request" is required — one line describing what you need' } };
+      if (request.length > 2_000) return { status: 413, body: { error: '"request" is one line — at most 2000 characters' } };
+      if (facts.interview === "not_configured") {
+        return {
+          status: 501,
+          body: { ok: false, reason: "not_configured", message: "No model is configured for this deployment. Fill in the four fields directly." },
+        };
+      }
+      if (facts.interview === "unavailable") {
+        return { status: 503, body: { ok: false, reason: "unavailable", problems: [], attempts: 3, promptVersion: "v-stub", source: "model" } };
+      }
+      // interview/deterministic.ts:225-273, the rules' draft, judged and passed (index.ts:110-137).
+      const lower = request.toLowerCase();
+      const matched = facts.zones.filter((zone) => lower.includes(zone.zone_id.toLowerCase()));
+      return {
+        body: {
+          ok: true,
+          draft: {
+            refusal: null,
+            goal: /[.!?]$/.test(request) ? request : `${request}.`,
+            non_goals: null,
+            acceptance_criteria: [],
+            affected_zones: matched.map((zone) => ({
+              id: zone.zone_id,
+              mode: "read",
+              why: `matched the word "${zone.zone_id}" in the request; a rule did not read the code, so confirm this zone or remove it`,
+            })),
+            quality_gate: null,
+            topics: [],
+            priority: null,
+            unknowns: [
+              "goal — this is your own sentence, copied word for word. A rule cannot turn a request into a goal: say what the change should DO, in one or two sentences.",
+              'non_goals — what must this NOT do? Name the tempting adjacent change that is out of scope. "Does not change the price" is an answer; "no other changes" is refused by the gate.',
+              "acceptance_criteria — how would someone else know it worked? Two to five observable outcomes, not tasks.",
+              "quality_gate — pick one: none, visual review, API contract check, regression suite, QA sign-off.",
+            ],
+          },
+          quickConfirm: false,
+          attempts: 0,
+          promptVersion: "rules-2026-09-06.1",
+          source: "rules",
+          notice:
+            "No model is configured on this board, so nothing below was written by one. A rule copied your own sentence into the goal and matched zone names against the words you used. " +
+            'It did not read your code, and it cannot answer the questions in "unknowns" for you.',
+        },
+      };
+    }
+
+    // POST access-requests: routes/access.ts:21-51 and requestAccess, escalation.ts:53-149.
+    const mode = body.mode === "read" || body.mode === "write" ? body.mode : null;
+    if (!mode) {
+      return {
+        status: 422,
+        body: {
+          ok: false,
+          failures: [
+            {
+              field: "mode",
+              message:
+                '"mode" must be exactly "read" or "write". It was not guessed at: an unreadable mode used to become "write", which is the wider of the two, so the typo asked for more than the person typing it did.',
+            },
+          ],
+        },
+      };
+    }
+    const taskId = String(body.task_id ?? "");
+    const zoneId = String(body.zone_id ?? "");
+    const reason = String(body.reason ?? "");
+    const alternative = String(body.alternative ?? "");
+    if (!facts.tasks.some((task) => task.id === taskId)) {
+      return { status: 422, body: { ok: false, failures: [{ field: "task_id", message: `No task ${taskId}.` }] } };
+    }
+    const said: { field: string; message: string }[] = [];
+    const zone = facts.zones.find((candidate) => candidate.zone_id === zoneId);
+    if (!zone) {
+      said.push({ field: "zone_id", message: `"${zoneId}" is not a zone in this repository. Run \`cycle sync\` if the zone map changed.` });
+    }
+    const words = (value: string) => value.trim().split(/\s+/).filter(Boolean).length;
+    if (words(reason) < 4) {
+      said.push({
+        field: "reason",
+        message: "Say why the work genuinely needs this, in a sentence of at least 4 words. The owner is deciding, not rubber-stamping.",
+      });
+    }
+    if (words(alternative) < 4) {
+      said.push({
+        field: "alternative",
+        message:
+          "Say what you would do if the answer were no, in at least 4 words. Half the time writing this down shows the access was not needed — and it gives the owner something to weigh the yes against.",
+      });
+    }
+    if (said.length) return { status: 422, body: { ok: false, failures: said } };
+    const existing = facts.requests.find((r) => r.state === "pending" && r.task_id === taskId && r.zone_id === zoneId && r.mode === mode);
+    if (existing) return { status: 201, body: { ok: true, request: { ...existing } } };
+    const next = Math.max(0, ...facts.requests.map((r) => Number(/^REQ-(\d+)$/.exec(r.id)?.[1] ?? 0))) + 1;
+    const created = stubRequest({
+      id: `REQ-${next}`,
+      task_id: taskId,
+      zone_id: zoneId,
+      mode,
+      reason: reason.trim(),
+      alternative: alternative.trim(),
+      requested_by: actor,
+      created_at: at,
+    });
+    facts.requests.push(created);
+    facts.events.push(
+      stubEvent({
+        task_id: taskId,
+        t: at,
+        type: "access_requested",
+        actor,
+        reason: `${mode} on ${zone!.name} — ${created.reason} (otherwise: ${created.alternative})`,
+      }),
+    );
+    return { status: 201, body: { ok: true, request: { ...created } } };
   };
 
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handle });

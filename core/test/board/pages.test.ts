@@ -19,6 +19,10 @@ import {
   PAGE_MAX_BYTES,
   PAGE_ROWS,
   PAGE_TEXT,
+  // CC-38.
+  DRAFT_ROWS,
+  DRAFT_TEXT,
+  SCOPE_FIELDS,
   PLAN_COUNTS,
   PLAN_PAGE_ROWS,
   PLAN_PAGE_TEXT,
@@ -1605,6 +1609,23 @@ describe("size", () => {
       expires: at,
       zones: { rows: Array.from({ length: 4 }, () => ({ id: wide(40), mode: "write" as const, expires: at })), left_out: Number.MAX_SAFE_INTEGER },
     };
+    // CC-38: a task in Triage or Todo carries its scope, every part of its draft full; counted on the largest page.
+    page.scope = {
+      mode: "standard",
+      cut: [...SCOPE_FIELDS],
+      draft: {
+        refusal: wide(DRAFT_TEXT.line),
+        goal: wide(DRAFT_TEXT.long),
+        non_goals: wide(DRAFT_TEXT.long),
+        acceptance_criteria: many(DRAFT_ROWS.criteria, () => wide(DRAFT_TEXT.line)) as string[],
+        affected_zones: Array.from({ length: DRAFT_ROWS.zones }, (_, i) => ({ id: `z${"0".repeat(38)}${i % 10}`, mode: "write" as const, why: wide(DRAFT_TEXT.line) })),
+        quality_gate: wide(PAGE_TEXT.name),
+        topics: many(DRAFT_ROWS.topics, () => wide(PAGE_TEXT.name)) as string[],
+        priority: "urgent",
+        unknowns: many(DRAFT_ROWS.unknowns, () => wide(DRAFT_TEXT.line)) as string[],
+        notice: wide(DRAFT_TEXT.notice),
+      },
+    };
     const view = {
       page: "page-999999999999999",
       board: `${"a".repeat(63)}/${"b".repeat(63)}`,
@@ -1691,7 +1712,7 @@ describe("size", () => {
 });
 
 /** The largest page.view answer of a task, in bytes, as PROTOCOL.md states it. */
-const LARGEST_TASK_PAGE_BYTES = 474_316;
+const LARGEST_TASK_PAGE_BYTES = 510_220;
 
 /** The largest page.view answer of a plan, every part full, in bytes, as PROTOCOL.md states it (CC-30). */
 const LARGEST_PLAN_PAGE_BYTES = 508_055;

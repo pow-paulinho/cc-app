@@ -42,6 +42,10 @@
 //   {"writes": true}        → {"writes": [{"method", "path", "body"}, …]}: every request to the
 //                              board's routes that was not a GET, with the body it carried
 //
+// And CC-38's writes, as stub-board.ts answers them: POST tasks, POST plans/<id>/items/<key>/tasks,
+// PUT tasks/<id>, POST tasks/<id>/transition, POST interview (no model configured: its 501)
+// and POST access-requests, which `{"writes": true}` lists with the rest.
+//
 // And pairing's, which do what the person and the network do (stub-board.ts):
 //
 //   {"pairings": true}                     → {"pairings": [{"code", "label", "board", "collected"}, …]},
