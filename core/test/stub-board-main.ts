@@ -43,6 +43,10 @@
 //   {"writes": true}        → {"writes": [{"method", "path", "body"}, …]}: every request to the
 //                              board's routes that was not a GET, with the body it carried
 //
+// And the moves of a task the core sends (CC-40), POST tasks/<id>/transition and POST
+// tasks/<id>/grant/renew, as the gate answers them (stub-board-moves.ts): CC-5 in Todo has
+// no spec, so the gate refuses to start it in its own words; CC-2 is In Progress, with a grant.
+//
 // And pairing's, which do what the person and the network do (stub-board.ts):
 //
 //   {"pairings": true}                     → {"pairings": [{"code", "label", "board", "collected"}, …]},

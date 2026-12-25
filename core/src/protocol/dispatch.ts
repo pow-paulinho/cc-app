@@ -10,6 +10,7 @@
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { find } from "../board/find.ts";
 import type { ListFilters } from "../board/list.ts";
+import { isMoveWrite } from "../board/move-writes.ts";
 import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
@@ -371,6 +372,11 @@ export class Core {
         case "done": {
           this.reader.wrote(id);
           this.pages.wrote(id, outcome.task);
+          // CC-40: a move answers its task, and the branch and the end of the grant it holds.
+          if (isMoveWrite(action)) {
+            const { status: _, ...made } = outcome;
+            return { board: id, action, status: "done", ...made };
+          }
           return outcome.recorded_by === undefined
             ? { board: id, action, status: "done" }
             : { board: id, action, status: "done", recorded_by: outcome.recorded_by };

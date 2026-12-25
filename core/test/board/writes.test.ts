@@ -5,7 +5,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { BoardClient, type BoardCredential } from "../../src/board/client.ts";
 import { WRITE, WRITES, Writes } from "../../src/board/writes.ts";
-import { DECISIONS, WRITE_ACTIONS } from "../../src/protocol/messages.ts";
+import { DECISIONS, MOVE_ACTIONS, WRITE_ACTIONS } from "../../src/protocol/messages.ts";
 import { type Runtime, sleep } from "../../src/runtime/index.ts";
 import { notSolo, startStubBoard, stubRequest, stubZone } from "../stub-board.ts";
 
@@ -57,7 +57,8 @@ const writesSince = (from: number) => stub.requests.slice(from).filter((request)
 
 describe("the action table", () => {
   test("holds exactly the listed actions, each mapped to one request under the board", () => {
-    expect([...WRITE_ACTIONS]).toEqual(["access.decide"]);
+    // CC-40: the moves of a task, which move-writes.test.ts pins.
+    expect([...WRITE_ACTIONS]).toEqual(["access.decide", ...MOVE_ACTIONS]);
     expect(Object.keys(WRITES)).toEqual([...WRITE_ACTIONS]);
     expect([...DECISIONS]).toEqual(["approved", "denied"]);
     // Pinned whole: a request changed, or one added, fails here.

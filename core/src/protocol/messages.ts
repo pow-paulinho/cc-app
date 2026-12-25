@@ -370,12 +370,31 @@ export const BOARD_LIST_ROWS = {
 } as const;
 /** The most bytes one board's lists may encode to: half of the app's 1 MiB line. */
 export const BOARD_LIST_MAX_BYTES = 512 * 1024;
+// --- Moving a task (CC-40) ----------------------------------------------------------------
+
+/**
+ * The moves of a task the core can send with the board's machine key (CC-40), at the end of
+ * WRITE_ACTIONS: start, pause, cancel, hand in, renew the grant, and send back.
+ */
+export const MOVE_ACTIONS = ["task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back"] as const;
+/** The most UTF-16 code units of each text a move sends. */
+export const MOVE_TEXT = {
+  /** Why a task pauses, is canceled or is sent back: one line. */
+  reason: 500,
+  /** A hand-in's note: the most the board keeps (pow/commitcycle routes/tasks.ts, `NOTE_MAX`). */
+  note: 20_000,
+  /** The branch a start names. */
+  branch: 200,
+  /** The folder the session works in, which the grant names as its holder. */
+  checkout: 1_000,
+} as const;
+
 /**
  * The writes the core can send a board (CC-29): a closed list, each with its typed fields,
  * which board.write names by action. Never a method or a path: the core maps each action to
  * its one request itself (board/writes.ts, WRITES).
  */
-export const WRITE_ACTIONS = ["access.decide"] as const;
+export const WRITE_ACTIONS = ["access.decide", ...MOVE_ACTIONS] as const;
 /** What a decision on an access request says, as the board spells it (routes/access.ts:61). */
 export const DECISIONS = ["approved", "denied"] as const;
 /** How a write ended: the board did it, refused it in its own words, or no usable answer came. */
@@ -1118,6 +1137,8 @@ export const params = {
       action: literal("access.decide"),
       fields: object({ request: plainId, decision: str({ values: DECISIONS }) }),
     }),
+    // CC-40: moving a task.
+    ...moveWriteParams(),
   ),
   "page.more": object({ page: pageId, part: str({ values: MORE_PARTS }) }, ["part"]),
 } satisfies Record<string, Schema>;
@@ -1224,9 +1245,64 @@ export const results = {
       message: str({ max: WRITE_REFUSAL_MAX }),
     }),
     object({ board: boardId, action: str({ values: WRITE_ACTIONS }), status: literal("failed"), sent: bool(), message }),
+    // CC-40: a move the board did, with what its answer says.
+    moveDoneResult(),
   ),
   "page.more": object({ page: pageId, outcome: str({ values: MORE_OUTCOMES }) }),
 } satisfies Record<Method, Schema>;
+
+// --- Moving a task (CC-40) ----------------------------------------------------------------
+
+/**
+ * board.write's options for the moves of a task (CC-40), one per action of MOVE_ACTIONS, with
+ * its fields. A reason and a note say something: trimmed, they are not empty. A start's branch
+ * holds no space or control character, and its checkout is a path from the root: the board
+ * judges the rest, and its refusal is answered word for word.
+ */
+function moveWriteParams(): Schema[] {
+  const said = (max: number) => str({ max, pattern: /\S/ });
+  const write = (action: (typeof MOVE_ACTIONS)[number], fields: Schema) => object({ board: boardId, action: literal(action), fields });
+  const because = object({ task: plainId, reason: said(MOVE_TEXT.reason) });
+  return [
+    write(
+      "task.start",
+      object(
+        {
+          task: plainId,
+          branch: str({ max: MOVE_TEXT.branch, pattern: /^[^\s\x00-\x1f\x7f]+$/ }),
+          checkout: str({ max: MOVE_TEXT.checkout, pattern: /^\/[^\x00-\x1f\x7f]*$/ }),
+        },
+        ["branch", "checkout"],
+      ),
+    ),
+    write("task.pause", because),
+    write("task.cancel", because),
+    write("task.hand_in", object({ task: plainId, note: said(MOVE_TEXT.note) })),
+    write("task.renew", object({ task: plainId })),
+    write("task.send_back", because),
+  ];
+}
+
+/**
+ * board.write's answer to a move the board did (CC-40): the task it moved; for a start, a
+ * send-back and a renewal, the branch the grant binds and when the grant ends; who the board
+ * recorded as issuing a new grant; and for a hand-in with a note, whether the board kept it.
+ */
+function moveDoneResult(): Schema {
+  return object(
+    {
+      board: boardId,
+      action: str({ values: MOVE_ACTIONS }),
+      status: literal("done"),
+      recorded_by: pageText(PAGE_TEXT.person),
+      task: plainId,
+      branch: viewText(MOVE_TEXT.branch),
+      expires: isoTime,
+      note_kept: bool(),
+    },
+    ["recorded_by", "task", "branch", "expires", "note_kept"],
+  );
+}
 
 /**
  * Messages that carry a key or a poll token, in the order of PROTOCOL.md's table. Never

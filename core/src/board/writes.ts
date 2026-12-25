@@ -28,8 +28,12 @@
 //
 // The log says which board, which action, how it ended and how long it took: never a key,
 // and never the board's words.
+//
+// CC-40 adds the moves of a task, at the end of WRITES (move-writes.ts): start, pause,
+// cancel, hand in, renew the grant and send back, each sent as the decision is.
 
 import { WRITE_ACTIONS } from "../protocol/messages.ts";
+import { isMoveWrite, MOVE_WRITES, moveDone, moveRequest } from "./move-writes.ts";
 import { cut } from "../protocol/schema.ts";
 import { couldNotReach } from "../network/unreachable.ts";
 import { abortError, redact, type Runtime } from "../runtime/index.ts";
@@ -61,12 +65,18 @@ export const WRITES = {
     path: `access-requests/${fields.request}/resolve`,
     body: { state: fields.decision, ttl_hours: null, channel: "mac" },
   }),
+  // CC-40: moving a task.
+  ...MOVE_WRITES,
 } as const satisfies Record<WriteAction, (fields: never) => WriteRequest>;
 
 /** How one write ended. */
 export type WriteOutcome =
-  /** The board did it. `recorded_by`: the name it recorded, from its answer; `task`: the task it concerns. */
-  | { status: "done"; recorded_by?: string; task?: string }
+  /**
+   * The board did it. `recorded_by`: the name it recorded, from its answer; `task`: the task it
+   * concerns. CC-40: `branch`, the branch a move's grant binds, and `expires`, when it ends;
+   * `note_kept`, whether the board kept a hand-in's note.
+   */
+  | { status: "done"; recorded_by?: string; task?: string; branch?: string; expires?: string; note_kept?: boolean }
   /** The board answered with a refusal (a 4xx), in its own words, whole. */
   | { status: "refused"; http: number; message: string }
   /**
@@ -80,6 +90,8 @@ export type WriteOutcome =
 /** An action's fields, checked again here: the request's path is built from them. */
 function request(action: WriteAction, fields: unknown): WriteRequest | null {
   if (!WRITE_ACTIONS.includes(action) || typeof fields !== "object" || fields === null) return null;
+  // CC-40.
+  if (isMoveWrite(action)) return moveRequest(action, fields as Record<string, unknown>);
   switch (action) {
     case "access.decide": {
       const { request, decision } = fields as Record<string, unknown>;
@@ -128,7 +140,7 @@ export class Writes {
     }
 
     const started = this.runtime.monotonic();
-    const outcome = await this.once(url, host, board, write, signal);
+    const outcome = await this.once(url, host, board, write, signal, action);
     const ms = Math.round(this.runtime.monotonic() - started);
     const how = outcome.status === "refused" ? `refused (${outcome.http})` : outcome.status;
     this.runtime.log(`write ${id}: ${action}, ${how}, ${ms} ms`);
@@ -142,6 +154,7 @@ export class Writes {
     board: BoardCredential,
     write: WriteRequest,
     signal: AbortSignal,
+    action: WriteAction,
   ): Promise<WriteOutcome> {
     const controller = new AbortController();
     const timer = new AbortController();
@@ -201,6 +214,8 @@ export class Writes {
       const answer = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
       if (response.status >= 200 && response.status < 300) {
         if (answer.ok !== true) return unanswered(`${host} answered ${response.status} in a shape this app cannot read.`);
+        // CC-40: a move's answer names its task, and the grant it holds.
+        if (isMoveWrite(action)) return { status: "done", ...moveDone(action, answer) };
         return done(answer);
       }
       if (response.status >= 400 && response.status < 500) {

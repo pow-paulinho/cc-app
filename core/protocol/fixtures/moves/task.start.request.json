@@ -1,0 +1,1 @@
+{"id":60,"method":"board.write","params":{"board":"pow/cc-app","action":"task.start","fields":{"task":"CC-5","branch":"task/CC-5-the-menu","checkout":"/Users/owner/cc-app"}},"timeout_ms":20000}

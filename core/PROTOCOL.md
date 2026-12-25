@@ -120,7 +120,7 @@ The message is plain English, fit to show a person.
 | `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them. `revision`, when given, is the one the app holds. |
 | `board.list.result` | core → app | no | The lists' `revision` and the `list`, every column's rows and counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
 | `board.write.request` | app → core | no | Send a board one write a person confirmed in the app: the `board`, an `action` from the closed list and its typed `fields`, never a method or a path (see "Writes"). |
-| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one; `refused`, with the board's `http` status and its own `message`, whole; or `failed`, with the `message` and whether it was `sent`. |
+| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one; `refused`, with the board's `http` status and its own `message`, whole; or `failed`, with the `message` and whether it was `sent`. A move of a task's `done` says more (see "Moving a task"). |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -926,3 +926,42 @@ or a body: the core maps each action to its one request from one table
   to the next read, as `failed` with `sent: true` does.
 - **The log** says which board, which action, how it ended and how long it took: never
   the key, the fields or the board's words.
+
+### Moving a task (CC-40)
+
+The moves of a task are rows of their own at the end of `WRITES`
+(`core/src/board/move-writes.ts`, `MOVE_WRITES`), sent with the board's machine key as the
+decision is: once, within the budget, one at a time, never again. Each is a person's
+decision, confirmed in the app's sheet behind Touch ID or the Mac's password; the core
+sends no move on its own, and none of them starts a session.
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| Start, `task.start` | `task`; `branch`, when given, the branch the session will use, without a space or a control character; `checkout`, when given, the folder it works in, a path from the root | `POST /v1/<tenant>/<repo>/tasks/<task>/transition` with `{"to": "In Progress"}`, and `"branch"` and `"holder_path"` when given | Runs the gate: the spec, the owner's approvals, the plan. It binds the branch named, or the task's own, or the one it derives (`task/<id>-<slug of the title>`, `spike/` for a spike), and issues the grant, which names the checkout as its holder when one was given (`apps/api/src/gate.ts:585-748`). |
+| Pause, `task.pause` | `task`; `reason`, what it waits for | `… /transition` with `{"to": "Todo", "reason"}` | Moves work In Progress back to Todo and takes its grant back. |
+| Cancel, `task.cancel` | `task`; `reason`, why it is dropped | `… /transition` with `{"to": "Canceled", "reason"}` | Drops a task in Triage, Todo or In Progress; a running one's grant goes back. A task on a plan's item that the rest of the item would stand for without it is a person's to cancel: the board refuses a machine key with 403. |
+| Hand in, `task.hand_in` | `task`; `note`, the final report, up to 20,000 characters | `… /transition` with `{"to": "In Review", "note"}` | Moves work In Progress to In Review, takes the grant back, and keeps the note on the ticket. |
+| Renew the grant, `task.renew` | `task` | `POST /v1/<tenant>/<repo>/tasks/<task>/grant/renew` with `{}` | Gives the grant of work In Progress the gate's time again, re-asking the owner's approvals. Only on a board with one member: on any other it refuses (`apps/api/src/routes/tasks.ts:506-546`). |
+| Send back, `task.send_back` | `task`; `reason`, what has to change | `… /transition` with `{"to": "In Progress", "reason"}` | Moves work In Review back to In Progress through the gate again, on the task's branch, with a new grant. |
+
+- **The fields.** A reason and a note say something: the core sends them trimmed, and
+  refuses one that is empty, with `invalid_params`, before anything is sent. A move never
+  carries an `actor`, a state or a grant's hours: the board names who moved it from the
+  key (whoever paired it), and the gate decides the rest.
+- **The gate's rules are the board's.** Which moves a state allows, which need a reason,
+  and what a branch may be are not checked here: the board refuses, `refused` with 422
+  and its own words, every failure joined. An illegal move is answered so too, as
+  `A task in "Todo" can only move to In Progress or Canceled — not Todo.` or
+  `"Canceled" is final. Nothing moves out of it.`
+- **The answer.** `done` adds what the board's answer says: `task`, the task it moved;
+  for a start, a send-back and a renewal, `branch`, the branch the grant binds, and
+  `expires`, when the grant ends; for a start and a send-back, `recorded_by`, whom the
+  board recorded as issuing the grant; for a hand-in, `note_kept`, whether the board kept
+  the note (the move stands when it did not). The board's next full read comes soon, and
+  the task's page reads again.
+- **What waits for a person.** Checking a criterion, closing with evidence and a signed
+  override are a reviewer's acts that the board refuses to a machine key; they are not
+  in this list until the app holds a signed-in person's session (CC-37).
+
+`core/protocol/fixtures/moves/` holds a request and its answer for each move, in an
+order the stub board answers them in, and an illegal move with the board's refusal.

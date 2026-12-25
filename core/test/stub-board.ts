@@ -28,8 +28,13 @@
 // it knows paired the key (`pairer: null`) or the zone's owner is somebody else. Every other
 // write is refused with 405: the core sends none.
 //
+// And the moves of a task the core sends (CC-40), stub-board-moves.ts: POST
+// tasks/<id>/transition and POST tasks/<id>/grant/renew, as the gate answers them.
+//
 // `handle` answers a request in this process, without the network, for tests that
 // move a clock of their own and must know when every answer is in.
+
+import { stubMove } from "./stub-board-moves.ts";
 
 export type Recorded = {
   method: string;
@@ -923,6 +928,9 @@ export function startStubBoard(
       if (request.method === "POST" && rest.length === 3 && rest[0] === "access-requests" && rest[2] === "resolve") {
         return reply(resolve(board, rest[1] ?? "", body));
       }
+      // CC-40: the moves of a task.
+      const moved = request.method === "POST" ? stubMove(held.get(board) ?? emptyFacts(), rest, body, now()) : null;
+      if (moved) return reply(moved);
       return reply({ status: 405, body: { error: "method not allowed" } });
     }
     return reply(answerFor(board, (match[3] ?? "").split("/"), url.searchParams));
