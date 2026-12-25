@@ -1,9 +1,10 @@
 import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
-/// open the pairing window, set the appearance, and open the Notifications window. The
-/// Studio's views get one of these from their model, and every control calls one of its five
-/// members: the window decides nothing on the board, and every decision is the console's.
+/// open the pairing window, set the appearance, open the Notifications window, and copy a
+/// task's prompt or branch (CC-35). The Studio's views get one of these from their model, and
+/// every control calls one of its six members: the window decides nothing on the board, and
+/// every decision is the console's.
 public struct StudioActions: Sendable {
     /// Opens a place: a page inside the app, or, for what writes, the console in the default
     /// browser. The one route every row and button of the Studio, the menu and the pages
@@ -17,19 +18,24 @@ public struct StudioActions: Sendable {
     public var setAppearance: @MainActor @Sendable (Appearance) -> Void
     /// Opens the Notifications window, as This Mac's Notifications… does (CC-7).
     public var showNotifications: @MainActor @Sendable () -> Void
+    /// Puts text on the pasteboard, as a task's Copy prompt and Copy branch do (CC-35): the
+    /// app's ``Pasteboard``, the Mac's general one.
+    public var copy: @MainActor @Sendable (String) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
         readAgain: @escaping @MainActor @Sendable (BoardName) -> Void,
         showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
-        showNotifications: @escaping @MainActor @Sendable () -> Void = {}
+        showNotifications: @escaping @MainActor @Sendable () -> Void = {},
+        copy: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
         self.showPairing = showPairing
         self.setAppearance = setAppearance
         self.showNotifications = showNotifications
+        self.copy = copy
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -43,17 +49,42 @@ public struct StudioActions: Sendable {
         case .showPairing: showPairing()
         case .setAppearance(let appearance): setAppearance(appearance)
         case .showNotifications: showNotifications()
+        case .copy(let text): copy(text)
         }
     }
 }
 
-/// What one control of the Studio does: one of the five members of ``StudioActions``.
+/// What one control of the Studio does: one of the six members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
     case showPairing
     case setAppearance(Appearance)
     case showNotifications
+    /// Puts the text on the pasteboard (CC-35).
+    case copy(String)
+}
+
+/// Where a task's Copy prompt and Copy branch put their text (CC-35): the Mac's general
+/// pasteboard in the app, whose macOS layer alone touches it, and one that keeps what was
+/// copied in tests. The Studio's actions copy through one of these.
+@MainActor
+public protocol Pasteboard: AnyObject, Sendable {
+    /// Puts `text` on the pasteboard, in place of what it held.
+    func copy(_ text: String)
+}
+
+/// A pasteboard that keeps what was copied, in memory, and touches no other: tests'.
+@MainActor
+public final class HeldPasteboard: Pasteboard {
+    /// What was copied, oldest first.
+    public private(set) var copied: [String] = []
+
+    public init() {}
+
+    public func copy(_ text: String) {
+        copied.append(text)
+    }
 }
 
 /// How the app looks: as the Mac does, or always light, or always dark.

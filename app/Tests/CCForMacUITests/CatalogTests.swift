@@ -21,9 +21,11 @@ import Testing
         #expect(PageFixtures.stateNames == [
             "loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired",
         ])
+        // CC-35: the task page's own states, after those every page has.
+        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage"])
         for kind in PageFixtures.Kind.allCases {
             let entry = try #require(CCCatalog.entries.first { $0.screen.id == "studio-\(kind.rawValue)" })
-            #expect(entry.states.map(\.name) == PageFixtures.stateNames, "\(kind)")
+            #expect(entry.states.map(\.name) == PageFixtures.stateNames(kind), "\(kind)")
             #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.isResizable, "\(kind)")
             #expect(entry.showsFocus, "\(kind)")
         }
