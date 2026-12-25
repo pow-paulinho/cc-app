@@ -44,9 +44,22 @@ export function compareDumps(before: Dump, after: Dump): Comparison {
   return { matches: differences.length === 0, differences };
 }
 
-/** Whether a dump shows what herdr-core reads as the screen, text only. */
+const WIDE =
+  "[\\u1100-\\u115f\\u231a\\u231b\\u23e9-\\u23ec\\u23f0\\u23f3\\u25fd\\u25fe\\u2614\\u2615\\u2648-\\u2653\\u26a1\\u26aa\\u26ab\\u26bd\\u26be\\u26c4\\u26c5\\u26d4\\u26ea\\u26f2\\u26f3\\u26f5\\u26fa\\u26fd\\u2705\\u270a\\u270b\\u2728\\u274c\\u274e\\u2753-\\u2755\\u2757\\u2795-\\u2797\\u27b0\\u27bf\\u2b1b\\u2b1c\\u2b50\\u2b55\\u2e80-\\u303e\\u3041-\\u33ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\ua000-\\ua4cf\\uac00-\\ud7a3\\uf900-\\ufaff\\ufe30-\\ufe4f\\uff00-\\uff60\\uffe0-\\uffe6\\u{1f300}-\\u{1f64f}\\u{1f680}-\\u{1f6ff}\\u{1f900}-\\u{1f9ff}]";
+const WIDE_FILL = new RegExp(`(${WIDE})[ \\u0000]`, "gu");
+
+/**
+ * Whether a dump shows what herdr-core reads as the screen, text only. A view may write
+ * a filler for the second cell of a wide character where hc read writes nothing: when the
+ * text differs only by that, it matches, and says so.
+ */
 export function compareWithRead(dump: Dump, read: string): Comparison {
-  return compareDumps({ rows: dump.rows, cursor: null }, { rows: read.split("\n"), cursor: null });
+  const readRows = read.split("\n");
+  const plain = compareDumps({ rows: dump.rows, cursor: null }, { rows: readRows, cursor: null });
+  if (plain.matches) return plain;
+  const unfilled = dump.rows.map((row) => row.replace(WIDE_FILL, "$1"));
+  const filled = compareDumps({ rows: unfilled, cursor: null }, { rows: readRows, cursor: null });
+  return filled.matches ? { matches: true, differences: ["only the filler the view writes after each wide character"] } : plain;
 }
 
 export type Place = "screen" | "history" | "lost";

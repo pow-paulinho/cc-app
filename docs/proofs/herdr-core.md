@@ -44,7 +44,8 @@ These were written before any run.
   - The cursor position is compared too.
   - Each reattached dump is also compared with `hc read`, the core's own text of the screen.
     So a harness frame taken before the whole paint was parsed shows up as a difference, and
-    is not mistaken for the screen.
+    is not mistaken for the screen. A filler the view writes after a wide character is the
+    one difference allowed, and the report says when it was.
 - **Both renderers.** Each case runs once with a replay of Claude Code's fullscreen renderer
   and once with a replay of the classic one (`CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`).
   - The replays are drawn from scratch by `tools/herdr-proof/lib/replays.ts`, because no agent
@@ -130,6 +131,9 @@ macOS tarball>`. No Herdr app and no hc of the person's are needed, and none is 
    - Then `bun tools/herdr-proof/proof.ts resume <run dir>`.
 4. Send back `report.md` and its last line, and the screens when asked.
 
+The harness opens a window for every attach: about 48 in step 1, and 12 in each resume. They
+open and close by themselves. Nothing needs typing, and nothing should be typed into them.
+
 If anything goes wrong between a prepare and its resume,
 `bun tools/herdr-proof/proof.ts clean <run dir>` stops that case's scratch core and removes
 it. `bun tools/herdr-proof/proof.ts report <run dir>` writes the report again from
@@ -155,7 +159,8 @@ Every row below waits for the owner's run.
 What each case does:
 
 - **Harness window closed.** The proof starts the core and the session, then attaches. It
-  closes the window with SIGTERM, which ends `hc attach` with a hangup. Then it reattaches.
+  ends the harness with SIGTERM: the harness passes it to the program it runs, and its
+  window closes, with `hc attach` in it. Then it reattaches.
 - **App quit.** The harness runs `app-stand-in.sh` in place of the app: it starts the core,
   starts the session, waits for it to draw, and execs the attach. That models an app that
   starts the core, because the core's parentage is then the app's. The harness is ended with

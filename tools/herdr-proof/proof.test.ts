@@ -165,6 +165,9 @@ describe("screens", () => {
     expect(compareDumps(a, parseDump("one\nTwo\ncursor 1 1")).differences).toEqual(['row 2: before "two", after "Two"']);
     expect(compareDumps(a, parseDump("one\ntwo\ncursor 2 1")).differences).toEqual(["cursor: before 1,1, after 2,1"]);
     expect(compareWithRead(a, "one\ntwo").matches).toBe(true);
+    // A view that fills the second cell of a wide character still matches hc read.
+    expect(compareWithRead(parseDump("日 本  ✅ x\ncursor 0 0"), "日本 ✅x").matches).toBe(true);
+    expect(compareWithRead(parseDump("日本 ✅ y\ncursor 0 0"), "日本 ✅x").matches).toBe(false);
   });
 
   test("markers are on the screen, in history only, or lost", () => {
