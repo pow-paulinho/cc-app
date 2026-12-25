@@ -223,6 +223,51 @@ export const PLAN_COUNTS = [
   "holds",
   "proposals",
 ] as const;
+
+// --- A plan's page, complete (CC-30) ----------------------------------------------------
+
+/** Whether a plan's phases advise or enforce their order (pow/commitcycle apps/api/src/plans.ts, StageGate). */
+export const STAGE_GATES = ["advise", "enforce"] as const;
+/** Where a proposal came from: a hand-in's "Different from the ask" or "Beyond the ask", or a note (plans.ts, ProposalKind). */
+export const PROPOSAL_KINDS = ["different", "beyond", "note"] as const;
+/** What a change to a plan did to one task (plans.ts, Consequence). */
+export const PLAN_CONSEQUENCES = ["cancel", "unplanned", "move", "rebind", "stale", "confirm", "follow_up", "defer"] as const;
+
+/**
+ * The most rows each list of a plan's page holds beyond its phases and items (CC-30); each
+ * list says how many it left out. Sized so that the largest plan page, every list full and
+ * every text at its length, stays under PAGE_MAX_BYTES beside the 60 items.
+ */
+export const PLAN_PAGE_ROWS = {
+  /** What the whole plan leaves for later. */
+  not_yet: 10,
+  /** The exit criteria of the whole plan, in its phases' order; each phase says how many of its own it left out. */
+  exit: 20,
+  /** What the phases leave for later, in their order, as the exit criteria are. */
+  phase_not_yet: 12,
+  /** The tasks on hold. */
+  holds: 12,
+  /** The open proposals, newest first. */
+  proposals: 10,
+  /** The decided proposals, newest first: the ten the console lists. */
+  decided: 10,
+  /** The revisions, newest first. */
+  revisions: 8,
+  /** The tasks one revision touched. */
+  impact: 3,
+} as const;
+
+/** The most UTF-16 code units each of those texts holds, its ellipsis included. */
+export const PLAN_PAGE_TEXT = {
+  /**
+   * An exit criterion, a line of not yet, why a task is on hold, a proposal (its line
+   * breaks kept), why a proposal was decided, a revision's note.
+   */
+  line: 300,
+  /** A closed plan's summary, its line breaks kept: the board keeps 2,000. */
+  summary: 2_000,
+} as const;
+
 /** What board.refresh did. */
 export const REFRESH_OUTCOMES = ["reading", "too_soon", "paused", "not_paired", "hidden"] as const;
 
@@ -555,7 +600,55 @@ const itemTask = object({
   title: viewText(VIEW_TEXT.title),
   state: pageText(PAGE_TEXT.name),
   current: bool(),
+  unbound: bool(),
 });
+
+const planLine = pageText(PLAN_PAGE_TEXT.line);
+const planTask = { task_id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), state: pageText(PAGE_TEXT.name) };
+const exitCriterion = object({ text: planLine, checked_by: pageText(PAGE_TEXT.person), checked_at: isoTime }, ["checked_by", "checked_at"]);
+const openProposal = object(
+  {
+    n: count,
+    kind: str({ values: PROPOSAL_KINDS }),
+    task_id: viewText(VIEW_TEXT.id),
+    item_ref: viewText(VIEW_TEXT.id),
+    text: planLine,
+    author: pageText(PAGE_TEXT.person),
+  },
+  ["task_id", "item_ref", "author"],
+);
+const decidedProposal = object(
+  {
+    n: count,
+    state: str({ values: ["accepted", "rejected"] }),
+    decided_by: pageText(PAGE_TEXT.person),
+    reason: planLine,
+    rev: count,
+  },
+  ["decided_by", "reason", "rev"],
+);
+const planRevision = object(
+  {
+    rev: count,
+    author: pageText(PAGE_TEXT.person),
+    at: isoTime,
+    note: planLine,
+    impact: rows(
+      object(
+        {
+          task_id: viewText(VIEW_TEXT.id),
+          consequence: str({ values: PLAN_CONSEQUENCES }),
+          why: str({ values: ["removed", "changed"] }),
+          move_to: viewText(VIEW_TEXT.id),
+          follow_up: viewText(VIEW_TEXT.id),
+        },
+        ["move_to", "follow_up"],
+      ),
+      PLAN_PAGE_ROWS.impact,
+    ),
+  },
+  ["author", "at", "note"],
+);
 
 const planPage = object(
   {
@@ -563,10 +656,14 @@ const planPage = object(
     title: pageText(PAGE_TEXT.title),
     state: str({ values: PLAN_STATES }),
     outcome: str({ values: ["achieved", "abandoned"] }),
+    rev: count,
+    stage_gate: str({ values: STAGE_GATES }),
     goal: pageText(PAGE_TEXT.long),
     owner: pageText(PAGE_TEXT.person),
     current_phase: pageText(PAGE_TEXT.title),
+    summary: pageText(PLAN_PAGE_TEXT.summary),
     counts: planCounts,
+    not_yet: rows(planLine, PLAN_PAGE_ROWS.not_yet),
     phases: rows(
       object(
         {
@@ -574,6 +671,8 @@ const planPage = object(
           heading: pageText(PAGE_TEXT.title),
           goal: pageText(PAGE_TEXT.line),
           complete: bool(),
+          exit: rows(exitCriterion, PLAN_PAGE_ROWS.exit),
+          not_yet: rows(planLine, PLAN_PAGE_ROWS.phase_not_yet),
           items: rows(
             object(
               {
@@ -594,8 +693,12 @@ const planPage = object(
       PAGE_ROWS.phases,
     ),
     unplanned: rows(object({ task_id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title), state: pageText(PAGE_TEXT.name) }), PAGE_ROWS.unplanned),
+    holds: rows(object({ ...planTask, hold: planLine }), PLAN_PAGE_ROWS.holds),
+    proposals: rows(openProposal, PLAN_PAGE_ROWS.proposals),
+    decided: rows(decidedProposal, PLAN_PAGE_ROWS.decided),
+    revisions: rows(planRevision, PLAN_PAGE_ROWS.revisions),
   },
-  ["outcome", "goal", "owner", "current_phase"],
+  ["outcome", "rev", "goal", "owner", "current_phase", "summary"],
 );
 
 /** The audit trail's page of tasks with history (CC-33): PROTOCOL.md, "A page". */

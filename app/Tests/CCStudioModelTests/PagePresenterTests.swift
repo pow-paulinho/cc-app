@@ -157,7 +157,7 @@ import Testing
     @Test func everyPageIsDrawnInEveryStateAndEachStateSaysWhatItIs() async throws {
         for kind in PageFixtures.Kind.allCases {
             await Task.yield()
-            #expect(PageFixtures.named(kind).map(\.name) == PageFixtures.stateNames)
+            #expect(PageFixtures.named(kind).map(\.name) == PageFixtures.names(kind))
             let loading = try screen(kind, "loading")
             #expect(loading.loading?.isBusy == true && loading.sections.isEmpty && loading.lastRead == "Updating…", "\(kind)")
             let content = try screen(kind, "content")
@@ -392,20 +392,21 @@ import Testing
         #expect(rows.map(\.chip?.text) == ["Active", "Draft", "Closed · Achieved", "Closed · Abandoned"])
         #expect(rows[0].lines == ["Phase 2 · The drawer", "2 of 9 items proved · 2 In Progress · 1 In Review"])
 
+        // The plan's page, every part of it, is PlanPageTests' (CC-30).
         let plan = try screen(.plan, "content")
-        #expect(plan.eyebrow == "P-1 · Plan" && plan.chips.map(\.text) == ["Active"])
-        #expect(plan.sections.map(\.title) == ["Details", "Goal", "Phase 1 · The reader", "Phase 2 · The Studio", "Tasks on no item"])
-        #expect(plan.sections[2].chip?.text == "Complete" && plan.sections[3].chip?.text == "Current")
-        guard case .rows(let items) = plan.sections[3].blocks.last else {
+        #expect(plan.eyebrow == "P-1 · Plan" && plan.chips.map(\.text) == ["Active", "Phases enforced"])
+        let phase = try #require(plan.sections.first { $0.title == "Phase 2 · The Studio" })
+        #expect(phase.chip?.text == "Current")
+        guard case .rows(let items) = phase.blocks.first(where: { if case .rows = $0 { true } else { false } }) else {
             Issue.record("no items")
             return
         }
-        #expect(items.map(\.eyebrow) == ["#10", "CC-14", "#11", "CC-15", "CC-9", "#12"])
+        #expect(items.map(\.eyebrow) == ["P-1#10", "CC-14", "P-1#11", "CC-15", "CC-9", "P-1#12"])
         #expect(items.map(\.isIndented) == [false, true, false, true, true, false])
         #expect(items.filter { $0.place != nil }.map(\.place) == ["CC-14", "CC-15", "CC-9"].map { .task(StudioFixtures.ccApp, $0) })
-        #expect(items[4].lines == ["Earlier task"])
+        #expect(items[4].lines == ["Bound to an earlier text"])
         let empty = try screen(.plan, "empty")
-        #expect(empty.sections.map(\.title) == ["Details", "Phases"])
+        #expect(empty.sections.map(\.title) == ["Details", "Phases", "Unplanned work", "Changes"])
     }
 
     @Test func theCoreStoppedOrStartingSaysSoAndKeepsWhatWasRead() throws {

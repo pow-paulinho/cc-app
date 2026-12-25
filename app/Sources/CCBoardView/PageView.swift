@@ -501,41 +501,78 @@ public enum PageView: Sendable {
 
     // MARK: A plan
 
-    /// A plan: its phases in order, each item with its state and its tasks.
+    /// A plan: its phases in order, each item with its state and its tasks, each phase's exit
+    /// criteria and what it leaves for later; what the plan leaves for later; the tasks on
+    /// hold; the proposals, open and decided; the revisions and what each did to the work;
+    /// the stage gate; and a closed plan's summary (CC-30).
     public struct Plan: Codable, Sendable, Equatable {
         public var id: String
         public var title: String
         public var state: BoardView.PlanState
         public var outcome: Outcome?
+        /// The plan's revision: 'r3'.
+        public var rev: Int?
+        public var stageGate: StageGate
         public var goal: String?
         public var owner: String?
         /// The key of the phase the work is in.
         public var currentPhase: String?
+        /// What the person wrote as the plan closed: a closed plan's only.
+        public var summary: String?
         public var counts: BoardView.PlanCounts
+        /// What the whole plan leaves for later.
+        public var notYet: Rows<String>
         public var phases: Rows<Phase>
         public var unplanned: Rows<PlanTask>
+        /// The tasks start and renew refuse until a person settles them, and why.
+        public var holds: Rows<Hold>
+        /// The open proposals, newest first.
+        public var proposals: Rows<Proposal>
+        /// The decided proposals, newest first.
+        public var decided: Rows<DecidedProposal>
+        /// The revisions, newest first.
+        public var revisions: Rows<Revision>
 
         public init(
-            id: String, title: String, state: BoardView.PlanState, outcome: Outcome? = nil, goal: String? = nil,
-            owner: String? = nil, currentPhase: String? = nil, counts: BoardView.PlanCounts, phases: Rows<Phase>,
-            unplanned: Rows<PlanTask> = .init(rows: [])
+            id: String, title: String, state: BoardView.PlanState, outcome: Outcome? = nil, rev: Int? = nil,
+            stageGate: StageGate = .advise, goal: String? = nil, owner: String? = nil, currentPhase: String? = nil,
+            summary: String? = nil, counts: BoardView.PlanCounts, notYet: Rows<String> = .init(rows: []), phases: Rows<Phase>,
+            unplanned: Rows<PlanTask> = .init(rows: []), holds: Rows<Hold> = .init(rows: []),
+            proposals: Rows<Proposal> = .init(rows: []), decided: Rows<DecidedProposal> = .init(rows: []),
+            revisions: Rows<Revision> = .init(rows: [])
         ) {
             self.id = id
             self.title = title
             self.state = state
             self.outcome = outcome
+            self.rev = rev
+            self.stageGate = stageGate
             self.goal = goal
             self.owner = owner
             self.currentPhase = currentPhase
+            self.summary = summary
             self.counts = counts
+            self.notYet = notYet
             self.phases = phases
             self.unplanned = unplanned
+            self.holds = holds
+            self.proposals = proposals
+            self.decided = decided
+            self.revisions = revisions
         }
 
         enum CodingKeys: String, CodingKey {
-            case id, title, state, outcome, goal, owner, counts, phases, unplanned
+            case id, title, state, outcome, rev, goal, owner, summary, counts, phases, unplanned, holds, proposals, decided, revisions
+            case stageGate = "stage_gate"
             case currentPhase = "current_phase"
+            case notYet = "not_yet"
         }
+    }
+
+    /// Whether a plan's phases advise their order or enforce it: enforced, a task waits until
+    /// the phases before it are complete.
+    public enum StageGate: String, Codable, Sendable, CaseIterable {
+        case advise, enforce
     }
 
     public struct Phase: Codable, Sendable, Equatable {
@@ -543,14 +580,181 @@ public enum PageView: Sendable {
         public var heading: String
         public var goal: String?
         public var complete: Bool
+        /// What a person checks before the phase is complete.
+        public var exit: Rows<ExitCriterion>
+        /// What the phase leaves for later.
+        public var notYet: Rows<String>
         public var items: Rows<Item>
 
-        public init(key: String, heading: String, goal: String? = nil, complete: Bool = false, items: Rows<Item>) {
+        public init(
+            key: String, heading: String, goal: String? = nil, complete: Bool = false, exit: Rows<ExitCriterion> = .init(rows: []),
+            notYet: Rows<String> = .init(rows: []), items: Rows<Item>
+        ) {
             self.key = key
             self.heading = heading
             self.goal = goal
             self.complete = complete
+            self.exit = exit
+            self.notYet = notYet
             self.items = items
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case key, heading, goal, complete, exit, items
+            case notYet = "not_yet"
+        }
+    }
+
+    /// An exit criterion of a phase, and the person who checked it, when.
+    public struct ExitCriterion: Codable, Sendable, Equatable {
+        public var text: String
+        public var checkedBy: String?
+        public var checkedAt: String?
+
+        public init(text: String, checkedBy: String? = nil, checkedAt: String? = nil) {
+            self.text = text
+            self.checkedBy = checkedBy
+            self.checkedAt = checkedAt
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case text
+            case checkedBy = "checked_by"
+            case checkedAt = "checked_at"
+        }
+    }
+
+    /// A task on hold: a change to the plan left its decision for later.
+    public struct Hold: Codable, Sendable, Equatable {
+        public var taskId: String
+        public var title: String
+        public var state: String
+        /// Why, as the board wrote it.
+        public var hold: String
+
+        public init(taskId: String, title: String, state: String, hold: String) {
+            self.taskId = taskId
+            self.title = title
+            self.state = state
+            self.hold = hold
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case title, state, hold
+            case taskId = "task_id"
+        }
+    }
+
+    /// A proposal waiting for a person: what a task's hand-in said it did differently or
+    /// beyond the ask, or a note.
+    public struct Proposal: Codable, Sendable, Equatable {
+        public enum Kind: String, Codable, Sendable, CaseIterable {
+            case different, beyond, note
+        }
+
+        public var n: Int
+        public var kind: Kind
+        public var taskId: String?
+        /// The reference of the item its task is on: 'P-1#5'.
+        public var itemRef: String?
+        /// Its lines, as the hand-in wrote them.
+        public var text: String
+        public var author: String?
+
+        public init(n: Int, kind: Kind, taskId: String? = nil, itemRef: String? = nil, text: String, author: String? = nil) {
+            self.n = n
+            self.kind = kind
+            self.taskId = taskId
+            self.itemRef = itemRef
+            self.text = text
+            self.author = author
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case n, kind, text, author
+            case taskId = "task_id"
+            case itemRef = "item_ref"
+        }
+    }
+
+    /// A proposal a person decided, why, and the revision it became.
+    public struct DecidedProposal: Codable, Sendable, Equatable {
+        public enum State: String, Codable, Sendable, CaseIterable {
+            case accepted, rejected
+        }
+
+        public var n: Int
+        public var state: State
+        public var decidedBy: String?
+        public var reason: String?
+        public var rev: Int?
+
+        public init(n: Int, state: State, decidedBy: String? = nil, reason: String? = nil, rev: Int? = nil) {
+            self.n = n
+            self.state = state
+            self.decidedBy = decidedBy
+            self.reason = reason
+            self.rev = rev
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case n, state, reason, rev
+            case decidedBy = "decided_by"
+        }
+    }
+
+    /// A revision of a plan: who made it, when, why, and what it did to each task it touched.
+    public struct Revision: Codable, Sendable, Equatable {
+        public var rev: Int
+        public var author: String?
+        public var at: String?
+        public var note: String?
+        public var impact: Rows<Impact>
+
+        public init(rev: Int, author: String? = nil, at: String? = nil, note: String? = nil, impact: Rows<Impact> = .init(rows: [])) {
+            self.rev = rev
+            self.author = author
+            self.at = at
+            self.note = note
+            self.impact = impact
+        }
+    }
+
+    /// What a revision did to one task, and why: its item was removed, or changed.
+    public struct Impact: Codable, Sendable, Equatable {
+        /// What a change can do to a task (pow/commitcycle apps/api/src/plans.ts, Consequence).
+        public enum Consequence: String, Codable, Sendable, CaseIterable {
+            case cancel, unplanned, move, rebind, stale, confirm
+            case followUp = "follow_up"
+            /// Nothing was decided: start and renew of the task wait until it is.
+            case deferred = "defer"
+        }
+
+        public enum Why: String, Codable, Sendable, CaseIterable {
+            case removed, changed
+        }
+
+        public var taskId: String
+        public var consequence: Consequence
+        public var why: Why
+        /// The item a moved task went to.
+        public var moveTo: String?
+        /// The task filed for the difference.
+        public var followUp: String?
+
+        public init(taskId: String, consequence: Consequence, why: Why, moveTo: String? = nil, followUp: String? = nil) {
+            self.taskId = taskId
+            self.consequence = consequence
+            self.why = why
+            self.moveTo = moveTo
+            self.followUp = followUp
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case consequence, why
+            case taskId = "task_id"
+            case moveTo = "move_to"
+            case followUp = "follow_up"
         }
     }
 
@@ -581,22 +785,25 @@ public enum PageView: Sendable {
         }
     }
 
-    /// A task filed on an item; `current` when it is the item's task now.
+    /// A task filed on an item: `current` when it is bound to the item's text as it reads
+    /// now, `unbound` when it was put on the item without a person's confirmation.
     public struct ItemTask: Codable, Sendable, Equatable {
         public var taskId: String
         public var title: String
         public var state: String
         public var current: Bool
+        public var unbound: Bool
 
-        public init(taskId: String, title: String, state: String, current: Bool = true) {
+        public init(taskId: String, title: String, state: String, current: Bool = true, unbound: Bool = false) {
             self.taskId = taskId
             self.title = title
             self.state = state
             self.current = current
+            self.unbound = unbound
         }
 
         enum CodingKeys: String, CodingKey {
-            case title, state, current
+            case title, state, current, unbound
             case taskId = "task_id"
         }
     }
