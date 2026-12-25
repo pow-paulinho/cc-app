@@ -45,11 +45,11 @@
 // whoever paired the Mac: the board records "unknown" without it. The others record whoever
 // paired the key, from the key. The interview writes nothing on the board, so a 5xx with its
 // words is a refusal, and no answer never says the board may have done it.
-
+//
 // Each row names the credential its request carries (CC-37): the board's machine key, or the
 // session of the person signed in on this Mac at the board's service, which the app hands the
 // core in session.set (auth/sessions.ts). Every row names it: CC-29's decision and CC-38's
-// rows carry the machine key. CC-37's action, after them, decides as that person:
+// rows carry the machine key. CC-37's action, after CC-38's rows, decides as that person:
 //
 //   access.decide.person   POST access-requests/<request>/resolve, with the person's session
 //                          {"state": "approved" | "denied", "ttl_hours": 1 | 4 | 8 | null, "channel": "mac"}
@@ -61,11 +61,16 @@
 // The board's 401 to it means the session is no longer live: the core forgets it, and the app,
 // told, deletes its own copy.
 //
-// CC-41's follow, in admin-writes.ts: the board's settings and its copy of the zone map, its
-// members, its machines, a pairing code confirmed, and an invite ticket or a connector made
-// (board.mint). Each row names the person's session, never the key, and some go to one of the
-// board's identity routes under /v1, each naming this board: admin-writes.ts says which. A
-// 401 to one of them forgets the session, as for CC-37's decision.
+// CC-40 adds the moves of a task, after it in WRITES (move-writes.ts): start, pause, cancel,
+// hand in, renew the grant and send back with the machine key, each sent as the decision is;
+// and a reviewer's check of a criterion and close, which carry the session of the person signed
+// in on this Mac, as CC-37's decision does, and are not sent while the core holds none.
+//
+// CC-41's follow CC-40's, in admin-writes.ts: the board's settings and its copy of the zone
+// map, its members, its machines, a pairing code confirmed, and an invite ticket or a
+// connector made (board.mint). Each row names the person's session, never the key, and some
+// go to one of the board's identity routes under /v1, each naming this board: admin-writes.ts
+// says which. A 401 to one of them forgets the session, as for CC-37's decision.
 
 import { clear } from "../auth/sessions.ts";
 import {
@@ -78,6 +83,7 @@ import {
   WRITE_ACTIONS,
   WRITE_FAILURES_MAX,
 } from "../protocol/messages.ts";
+import { isMoveWrite, type MoveAction, MOVE_WRITES, moveDone, moveRequest } from "./move-writes.ts";
 import { cut } from "../protocol/schema.ts";
 import { couldNotReach } from "../network/unreachable.ts";
 import { abortError, redact, type Runtime } from "../runtime/index.ts";
@@ -221,6 +227,8 @@ export const WRITES = {
     },
     credential: "person",
   }),
+  // CC-40: moving a task.
+  ...MOVE_WRITES,
   // CC-41: the board's settings, members, machines and the pairing code, with a person's session.
   ...ADMIN_WRITES,
 } as const satisfies Record<WriteAction, (fields: never) => WriteRequest>;
@@ -230,8 +238,10 @@ export type WriteOutcome =
   /**
    * The board did it. `recorded_by`: the name it recorded, from its answer; `task`: the task it
    * concerns. CC-38: `item`, the plan item a task was filed on; `request`, the access request
-   * it made; `draft`, the interview's draft. CC-41: `note`, what the board said beside it;
-   * `minted`, the ticket or connector it made, which only board.mint's secret answer carries.
+   * it made; `draft`, the interview's draft. CC-40: `branch`, the branch a move's grant binds,
+   * and `expires`, when it ends; `note_kept`, whether the board kept a hand-in's note. CC-41:
+   * `note`, what the board said beside it; `minted`, the ticket or connector it made, which only
+   * board.mint's secret answer carries.
    */
   | {
       status: "done";
@@ -240,6 +250,9 @@ export type WriteOutcome =
       item?: string;
       request?: string;
       draft?: SpecDraft;
+      branch?: string;
+      expires?: string;
+      note_kept?: boolean;
       note?: string;
       minted?: { ticket: string; expires_at: string } | { url: string };
     }
@@ -259,6 +272,8 @@ export type WriteOutcome =
 /** An action's fields, checked again here: the request's path is built from them. */
 export function request(action: WriteAction, fields: unknown): WriteRequest | null {
   if (!WRITE_ACTIONS.includes(action) || typeof fields !== "object" || fields === null) return null;
+  // CC-40.
+  if (isMoveWrite(action)) return moveRequest(action, fields as Record<string, unknown>);
   switch (action) {
     case "access.decide": {
       const { request, decision } = fields as Record<string, unknown>;
@@ -347,6 +362,8 @@ export class Writes {
     const bearer = asPerson ? (person as string) : board.key;
     const outcome = await this.once(url, host, board, write, signal, bearer, action);
     if (asPerson && outcome.status === "refused" && outcome.http === 401) signedOut?.(bearer);
+    // CC-40: a move concerns the task it names, when its answer does not say it (a check's).
+    if (outcome.status === "done" && isMoveWrite(action) && outcome.task === undefined) outcome.task = (fields as { task: string }).task;
     const ms = Math.round(this.runtime.monotonic() - started);
     const how = outcome.status === "refused" ? `refused (${outcome.http})` : outcome.status;
     this.runtime.log(`write ${id}: ${action}, ${how}, ${ms} ms`);
@@ -502,6 +519,8 @@ export class Writes {
         const read = READ_DONE[action];
         if (read) return read(answer) ?? unanswered(`${host} answered ${response.status} in a shape this app cannot read.`);
         if (answer.ok !== true) return unanswered(`${host} answered ${response.status} in a shape this app cannot read.`);
+        // CC-40: a move's answer names its task, and the grant it holds.
+        if (isMoveWrite(action)) return { status: "done", ...moveDone(action, answer) };
         return done(answer);
       }
       // CC-38: the interview's 5xx with the board's words (no model, or none answering) is its refusal.
@@ -514,7 +533,7 @@ export class Writes {
         const words = boardWords(answer, bearer) ?? `${board.tenant}/${board.repo} refused it (${response.status}).`;
         return action === "access.decide" || action === "access.decide.person" || isAdmin(action)
           ? { status: "refused", http: response.status, message: words }
-          : refusal(response.status, words, answer);
+          : refusal(response.status, words, answer, bearer);
       }
       return unanswered(`${host} answered ${response.status}, which this app does not take as an answer.`);
     } finally {
@@ -566,7 +585,7 @@ const texts = (value: unknown, max: number, rows: number): value is string[] =>
 
 /** A task's write's fields, checked again here: the path is built from them, and the body is them. */
 function taskRequest(
-  action: Exclude<WriteAction, "access.decide" | "access.decide.person" | AdminAction>,
+  action: Exclude<WriteAction, "access.decide" | "access.decide.person" | MoveAction | AdminAction>,
   fields: Record<string, unknown>,
 ): WriteRequest | null {
   const id = (value: unknown): value is string => typeof value === "string" && plainId(value);
@@ -717,10 +736,14 @@ function fieldWords(value: unknown): { field: string; message: string }[] {
     .map((entry) => ({ field: typeof entry.field === "string" ? cut(entry.field, 40) : "", message: cut(redact(entry.message as string), WRITE.refusalMax) }));
 }
 
-/** A refusal of a task's write: the board's words whole, and field by field when it gave them so. */
-function refusal(http: number, message: string, answer: Record<string, unknown>): WriteOutcome {
+/**
+ * A refusal of a task's write: the board's words whole, and field by field when it gave them so.
+ * CC-40: each field's words without the credential the write carried, as the whole's are.
+ */
+function refusal(http: number, message: string, answer: Record<string, unknown>, bearer?: string): WriteOutcome {
   const failures = fieldWords(Array.isArray(answer.failures) ? answer.failures : answer.problems)
     .filter((failure) => failure.field !== "")
+    .map((failure) => (bearer === undefined ? failure : { ...failure, message: clear(failure.message, bearer) }))
     .slice(0, WRITE_FAILURES_MAX);
   return failures.length > 0 ? { status: "refused", http, message, failures } : { status: "refused", http, message };
 }

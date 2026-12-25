@@ -29,6 +29,8 @@ public enum AdminSheetPresenter {
             title: words.title, lede: lede, facts: facts, status: status, confirm: isOver ? nil : words.verb,
             cancel: isOver ? "Close" : "Cancel", isBusy: state == .authenticating || state == .sending, canCancel: state != .sending,
             voiceOver: status.map { [$0.text, $0.detail].compactMap { $0 }.joined(separator: " ") } ?? "")
+        // As CC-40's moves do: Touch ID is asked only as the person signed in, whose session it goes with.
+        sheet.canConfirm = write.canConfirm
         if case .made(let made, let copied) = state {
             sheet.made = self.made(made, copied: copied, board: board)
         }

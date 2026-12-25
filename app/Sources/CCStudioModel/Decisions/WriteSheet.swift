@@ -22,6 +22,12 @@ public struct WriteSheet: Equatable, Sendable {
     public let canCancel: Bool
     /// What VoiceOver reads as the sheet changes: the status, when there is one.
     public let voiceOver: String
+    /// What the person types before confirming: a move's reason, note, branch or evidence
+    /// (CC-40). Empty for a decision.
+    public var fields: [WriteSheetField] = []
+    /// Whether the confirm button asks for Touch ID now: off until the fields say what the
+    /// move needs (CC-40).
+    public var canConfirm = true
     /// An approval made as a person (CC-37): how long it opens the zone for, one chosen.
     public var timeBoxes: [WriteSheetChoice] = []
     /// A decision made as a person (CC-37): the owner and placeholder checks, before anything is sent.
@@ -98,14 +104,13 @@ public enum WriteSheetPresenter {
     /// The sheet for a write in a state. `recorder`: the name the board recorded for this
     /// board's last decision from this Mac, when the app has learned it.
     public static func sheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
-        // CC-38: a task's write has its own facts and words (TaskWriteSheet.swift), and CC-41's
-        // change of an owner's administration its own (AdminSheet.swift).
-        let request: ProposedWrite.Request
-        let decision: BoardWrite.Decision
-        switch write.kind {
-        case .decide(let proposed, let decided): (request, decision) = (proposed, decided)
-        case .task: return taskSheet(write, recorder: recorder, state: state)
-        case .admin: return AdminSheetPresenter.sheet(write, state: state)
+        // CC-38: a task's write has its own facts and words (TaskWriteSheet.swift); CC-40: a move
+        // of a task its own facts, fields and words (TaskMoveSheet.swift); and CC-41's change of
+        // an owner's administration its own (AdminSheet.swift).
+        guard case .decide(let request, let decision) = write.kind else {
+            if case .move = write.kind { return moveSheet(write, recorder: recorder, state: state) }
+            if case .admin = write.kind { return AdminSheetPresenter.sheet(write, state: state) }
+            return taskSheet(write, recorder: recorder, state: state)
         }
         let approve = decision == .approved
         let verb = approve ? "Approve" : "Deny"

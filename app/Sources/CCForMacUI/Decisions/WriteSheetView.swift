@@ -51,6 +51,7 @@ public struct CCWriteSheetView: View {
         let model = observer.model
         CCWriteSheetContent(
             screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() }, choose: { model.choose($0) },
+            edit: { model.edit($0, $1) },
             copyMade: { model.copyMade() })
     }
 }
@@ -62,6 +63,8 @@ struct CCWriteSheetContent: View {
     let cancel: @MainActor () -> Void
     /// The time box of an approval made as a person (CC-37).
     var choose: @MainActor (BoardWrite.TimeBox) -> Void = { _ in }
+    /// What the person types into a move's fields (CC-40).
+    var edit: @MainActor (TaskMove.Field, String) -> Void = { _, _ in }
     /// Copy, beside a credential the board made (CC-41).
     var copyMade: @MainActor () -> Void = {}
 
@@ -77,6 +80,11 @@ struct CCWriteSheetContent: View {
             }
             ScrollView {
                 WriteSheetFacts(facts: screen.facts)
+                // CC-40: what a move asks for, under its facts.
+                if !screen.fields.isEmpty {
+                    Rectangle().fill(CCColor.border).frame(height: 1)
+                    WriteSheetFieldsView(fields: screen.fields, edit: edit)
+                }
             }
             .frame(maxHeight: .infinity)
             .background(CCColor.bgElev1, in: RoundedRectangle(cornerRadius: CCRadius.radiusCard))
@@ -134,7 +142,8 @@ struct CCWriteSheetContent: View {
                     }
                 }
                 .buttonStyle(.cc(.primary))
-                .disabled(screen.isBusy)
+                // CC-40: and until a move's fields say what it needs.
+                .disabled(screen.isBusy || !screen.canConfirm)
                 .fixedSize()
             }
         }

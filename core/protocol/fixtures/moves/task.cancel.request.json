@@ -1,0 +1,1 @@
+{"id":65,"method":"board.write","params":{"board":"pow/cc-app","action":"task.cancel","fields":{"task":"CC-5","reason":"Marketing pulled the campaign."}},"timeout_ms":20000}

@@ -140,7 +140,7 @@ import Testing
         #expect(proof.filter { $0.id.hasPrefix("url-") }.map(\.decisions.first?.write.admin) == [
             .removeProofURL(label: "Preview"), .removeProofURL(label: "Staging"),
         ])
-        #expect(proof.first { $0.id == "url-Preview" }?.decisions.first?.prominence == .danger)
+        #expect(proof.first { $0.id == "url-Preview" }?.decisions.first?.emphasis == .danger)
         // The quality gates are chosen on a task, never here.
         #expect(rows(try section(page, "gates")).allSatisfy(\.decisions.isEmpty))
     }
@@ -200,7 +200,7 @@ import Testing
         #expect(list[1].decisions.map(\.text) == ["Make owner", "Remove"])
         #expect(list[0].decisions.map(\.text) == ["Make member", "Remove"])
         #expect(list[1].decisions[0].write.admin == .memberRole(AdminFixtures.members[1], role: .owner))
-        #expect(list[1].decisions[1].prominence == .danger && list[1].decisions[0].prominence == .outline)
+        #expect(list[1].decisions[1].emphasis == .danger && list[1].decisions[0].emphasis == .outline)
         #expect(list.allSatisfy { !$0.voiceOver.isEmpty && $0.voiceOver.contains($0.title) && $0.place == nil })
         let add = try #require(forms(page).first)
         #expect(add.target == .addMember && add.submit == "Add")

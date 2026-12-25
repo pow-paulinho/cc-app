@@ -115,13 +115,10 @@ private let nb = "\u{00A0}"
         #expect(state.rows(of: board, .inReview) == 60)
     }
 
-    @Test func aConsoleLinksURLKeepsTheBoardsSlashAndATasksIdIsTheFragment() {
+    /// The service's address names its host, and makes no URL: the app opens no console page (CC-41).
+    @Test func theServicesAddressNamesItsHost() {
         let links = StudioLinks(base: Self.base)!
-        let other = BoardName(tenant: "pow-paulinho", repo: "cc.app_2")!
         #expect(links.host == "dash.commitcycle.com")
-        #expect(
-            links.url(.decide(other, .task("P-1#10"))).absoluteString
-                == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2#P-1%2310")
         #expect(StudioLinks(base: "dash.commitcycle.com") == nil)
         #expect(StudioLinks(base: "ftp://dash.commitcycle.com") == nil)
     }

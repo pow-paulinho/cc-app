@@ -72,7 +72,7 @@ extension PagePresenter {
                         text: "Choose", voiceOver: "Choose \(row.title), on \(board)", write: admin.write(board, change))
                     return PageRow(
                         id: row.id, eyebrow: row.eyebrow, title: row.title, lines: row.lines, code: row.code, chip: row.chip,
-                        mark: row.mark, isIndented: row.isIndented, voiceOver: row.voiceOver, place: row.place, console: row.console,
+                        mark: row.mark, isIndented: row.isIndented, voiceOver: row.voiceOver, place: row.place,
                         decisions: row.decisions + [button])
                 })
         }

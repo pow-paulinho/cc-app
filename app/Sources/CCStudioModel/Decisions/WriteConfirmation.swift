@@ -13,7 +13,8 @@ import Foundation
 
 /// A write a person proposed from a page, before anything is sent: approve or deny one
 /// access request on one board; or, since CC-38, one of a task's writes before the gate, or
-/// an access request (``TaskWrite``); or one change of an owner's administration (CC-41).
+/// an access request (``TaskWrite``); since CC-40, one move of a task (``TaskMove``); or one
+/// change of an owner's administration (CC-41).
 public struct ProposedWrite: Hashable, Sendable {
     /// The access request, as the page read it.
     public struct Request: Hashable, Sendable {
@@ -75,6 +76,8 @@ public struct ProposedWrite: Hashable, Sendable {
         case decide(Request, BoardWrite.Decision)
         /// A task's write before the gate, or an access request (CC-38).
         case task(TaskWrite)
+        /// A move of a task (CC-40).
+        case move(TaskMove)
         /// One change of an owner's administration, with the person's session (CC-41).
         case admin(AdminChange)
     }
@@ -115,13 +118,22 @@ public struct ProposedWrite: Hashable, Sendable {
         self.timeBox = ProposedWrite.defaultTimeBox
     }
 
-    /// The access request a decision is of; nil for a task's write.
+    /// A move of a task (CC-40): the paired Mac's, with the board's machine key, but for a
+    /// reviewer's check and close, which go as `decider`, the person signed in, or wait for one.
+    public init(board: BoardName, move: TaskMove, decider: Decider = .pairedMac) {
+        self.board = board
+        self.kind = .move(move)
+        self.decider = move.step.isReviewers ? decider : .pairedMac
+        self.timeBox = ProposedWrite.defaultTimeBox
+    }
+
+    /// The access request a decision is of; nil for a task's write or a move.
     public var request: Request? {
         guard case .decide(let request, _) = kind else { return nil }
         return request
     }
 
-    /// The decision; nil for a task's write.
+    /// The decision; nil for a task's write or a move.
     public var decision: BoardWrite.Decision? {
         guard case .decide(_, let decision) = kind else { return nil }
         return decision
@@ -151,6 +163,8 @@ public struct ProposedWrite: Hashable, Sendable {
             }
         case .task(let task):
             return task.params(board: board)
+        case .move(let move):
+            return move.params(board: board)
         case .admin(let admin):
             return admin.params(board: board)
         }
@@ -170,11 +184,28 @@ public struct ProposedWrite: Hashable, Sendable {
             return "\(verb) access request \(request.id) on \(board) as \(email)"
         case .task(let task):
             return task.authenticationReason(board: board)
+        case .move(let move):
+            let reason = move.authenticationReason(board: board)
+            guard let email = decider.email else { return reason }
+            return "\(reason) as \(email)"
         case .admin(let admin):
             // CC-41: as the person signed in, whose session it goes with.
             let reason = admin.authenticationReason(board: board)
             guard let email = decider.email else { return reason }
             return "\(reason) as \(email)"
+        }
+    }
+
+    /// Whether the sheet can ask for Touch ID: none of a decision's checks failed (CC-37); a
+    /// move's fields say what it needs, and a reviewer's move goes only as the person signed in
+    /// on this Mac, never with the machine key (CC-40).
+    public var canConfirm: Bool {
+        switch kind {
+        case .decide: failedCheck == nil
+        case .task: true
+        case .move(let move): move.isComplete && (!move.step.isReviewers || decider != .pairedMac)
+        // CC-41: a change goes only as the person signed in, whose session it goes with.
+        case .admin: decider != .pairedMac
         }
     }
 
@@ -288,10 +319,10 @@ public struct ConfirmedWrite: Sendable, Equatable {
 /// How a write ended, as the app shows it.
 public enum WriteOutcome: Sendable, Equatable {
     /// The board did it. `recordedBy`: the name it recorded, when it said one. `made`: what a
-    /// task's write made (CC-38).
+    /// task's write made (CC-38), or what a move's answer says (CC-40).
     case done(recordedBy: String?, made: WriteMade? = nil)
     /// The board refused it, with its HTTP status and its own words, whole. `failures`: its
-    /// words field by field, when it gave them so (CC-38).
+    /// words field by field, when it gave them so (CC-38): the closing gate's for a close (CC-40).
     case refused(http: Int, message: String, failures: [BoardWrite.Failure] = [])
     /// The board made the change of an owner's administration (CC-41). `note`: what it said
     /// beside it, such as that an address was a member already.
@@ -318,7 +349,8 @@ public enum WriteConfirmationState: Sendable, Equatable {
     case authenticating
     /// The write is on its way: it cannot be called back.
     case sending
-    /// The board did it. `made`: what a task's write made (CC-38).
+    /// The board did it. `made`: what a task's write made (CC-38), or what a move's answer
+    /// says (CC-40).
     case done(recordedBy: String?, made: WriteMade? = nil)
     /// The board refused it, in its own words.
     case refused(http: Int, message: String)
@@ -355,8 +387,15 @@ public protocol WriteConfirmationViewModel: AnyObject {
     func choose(_ timeBox: BoardWrite.TimeBox)
     /// Called after every change of the screen: the view's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
+    /// What the person typed into one of the sheet's fields (CC-40).
+    func edit(_ field: TaskMove.Field, _ text: String)
     /// Copy, beside a credential the board made: onto the pasteboard, once more (CC-41).
     func copyMade()
+}
+
+extension WriteConfirmationViewModel {
+    /// A sheet held in one state, as a catalog fixture is, takes nothing typed.
+    public func edit(_ field: TaskMove.Field, _ text: String) {}
 }
 
 extension WriteConfirmationViewModel {
@@ -373,7 +412,8 @@ extension WriteConfirmationViewModel {
 /// password, and sent once; or cancelled, and nothing sent.
 @MainActor
 public final class WriteConfirmation: WriteConfirmationViewModel {
-    /// The write, with the time box the person chose (CC-37).
+    /// The write, with the time box the person chose (CC-37), and what the person typed into a
+    /// move's fields since (CC-40).
     public private(set) var write: ProposedWrite {
         didSet {
             guard write != oldValue else { return }
@@ -425,7 +465,7 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
     /// nothing unless the sheet waits for the person: a second press sends nothing more, and
     /// a decision made as a person whose owner or placeholder check failed sends nothing (CC-37).
     public func confirm() {
-        guard case .ready = state, write.failedCheck == nil else { return }
+        guard case .ready = state, write.canConfirm else { return }
         state = .authenticating
         let authenticator = authenticator
         let reason = write.authenticationReason
@@ -450,7 +490,20 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             self.outcome = outcome
             switch outcome {
             case .done(let recordedBy, let made): state = .done(recordedBy: recordedBy, made: made)
-            case .refused(let http, let message, _): state = .refused(http: http, message: message)
+            case .refused(let http, let message, let failures):
+                // CC-40: the closing gate refused a close because files avoided the hook, which is
+                // what an override is for: the sheet waits again, with the board's words and the
+                // override's field. Nothing goes unless the person confirms it, behind Touch ID again.
+                if case .move(var move) = write.kind, move.step == .close, !move.context.asksForOverride,
+                    failures.contains(where: { $0.field == "events" })
+                {
+                    move.context.asksForOverride = true
+                    move.context.refusal = message
+                    write.kind = .move(move)
+                    state = .ready(note: nil)
+                } else {
+                    state = .refused(http: http, message: message)
+                }
             case .failed(let message, let sent): state = .failed(message: message, sent: sent)
             case .changed(let note): state = .changed(note: note)
             case .made(let made): state = .made(made, copied: false)
@@ -490,6 +543,15 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
         guard !closed else { return }
         closed = true
         onClose?(outcome)
+    }
+
+    /// What the person typed into one of a move's fields, while the sheet waits for them: it
+    /// goes into the write that Touch ID confirms, and nowhere else (CC-40).
+    public func edit(_ field: TaskMove.Field, _ text: String) {
+        guard case .ready = state, case .move(var move) = write.kind, move.text(of: field) != text else { return }
+        move.set(field, text)
+        // The write's didSet draws the sheet again.
+        write.kind = .move(move)
     }
 }
 

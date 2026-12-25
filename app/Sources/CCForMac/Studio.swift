@@ -42,7 +42,8 @@ final class AppStudio {
         }
         let link = StudioLink(reader: core.supervisor.map { BoardViewPoller(core: $0) }, handOvers: core.supervisor?.handOvers)
         self.link = link
-        // Every place opens here: a console link in the browser, any other in this window.
+        // Every place opens here: a pull request or a commit on github.com in the browser, any
+        // other in this window. No place is the console's (CC-41).
         let inApp = InAppPlaces()
         // Approve and Deny propose here: the desk, once it exists, which needs the model.
         let decisions = Decisions()
@@ -51,9 +52,7 @@ final class AppStudio {
         let composer = Composer()
         let actions = link.actions(
             open: { place in
-                if case .console(let console) = place {
-                    ConsolePage.open(console, on: links)
-                } else if case .githubLink(let github) = place {
+                if case .githubLink(let github) = place {
                     // CC-36: a pull request or a commit of the board's repository, on github.com.
                     GitHubPage.open(github)
                 } else {

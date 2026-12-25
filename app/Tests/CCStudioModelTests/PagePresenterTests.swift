@@ -43,8 +43,8 @@ import Testing
         state.open(.zones(other))
         state.select(other)
         #expect(state.page == nil)
-        // The console is not a place in the window.
-        state.open(.console(.decide(app, .task("CC-4"))))
+        // github.com is not a place in the window; no place is the console's (CC-41).
+        state.open(.githubLink(GitHubLink(board: app, repository: "pow/cc-app", target: .pullRequest(7))!))
         #expect(state.page == nil && state.shown == other)
     }
 
@@ -187,7 +187,7 @@ import Testing
             #expect(refused.sections == content.sections, "\(kind): a refused page keeps what was read")
             let notPaired = try screen(kind, "not-paired")
             #expect(notPaired.notice?.tone == .danger && notPaired.notice?.button?.label == "Pair again", "\(kind)")
-            #expect(notPaired.sections.isEmpty && notPaired.chips.isEmpty && notPaired.console == nil && notPaired.loading == nil, "\(kind)")
+            #expect(notPaired.sections.isEmpty && notPaired.chips.isEmpty && notPaired.loading == nil, "\(kind)")
             // It holds nothing: no time says it shows a read.
             #expect(notPaired.lastRead == nil, "\(kind)")
         }
@@ -231,7 +231,7 @@ import Testing
         let page = try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page)
         #expect(page.notice?.text == "CC's core has no key it can use for pow/cc-app, so nothing reads it. Pair it again to read it.")
         #expect(page.notice?.button?.action == .showPairing)
-        #expect(page.sections.isEmpty && page.chips.isEmpty && page.console == nil && page.loading == nil)
+        #expect(page.sections.isEmpty && page.chips.isEmpty && page.loading == nil)
         #expect(page.lastRead == nil)
         // The core would not open the page, as it holds no key for the board, which the poll
         // says as not paired: the page still says nothing reads the board.
@@ -290,9 +290,10 @@ import Testing
         #expect(page.voiceOver == "CC-14 · Task. The Studio window: a room for each paired board, read-only")
         #expect(page.chips.map(\.text) == ["In Progress", "High priority", "swiftui", "design-system"])
         // CC-35: the console's order, history last.
+        // CC-40: the moves its state allows, after its details.
         #expect(page.sections.map(\.title) == [
-            "Details", "Plan", "Pull requests", "Files touched", "Files expected", "Criteria", "Last reply", "Goal", "Non-goals",
-            "Grant and zones", "Related tasks", "History",
+            "Details", "Move this task", "Plan", "Pull requests", "Files touched", "Files expected", "Criteria", "Last reply", "Goal",
+            "Non-goals", "Grant and zones", "Related tasks", "History",
         ])
         let details = try #require(page.sections.first)
         guard case .facts(let facts) = details.blocks.first else { Issue.record("no facts"); return }
@@ -306,8 +307,6 @@ import Testing
         let grant = try #require(page.sections.first { $0.id == "grant" })
         guard case .facts(let grantFacts) = grant.blocks.first else { Issue.record("no grant facts"); return }
         #expect(grantFacts.first == PageFact(label: "Grant", value: "2h 40m left"))
-        // CC-35: no console button while the task is under way: the console offers no renew.
-        #expect(page.console == nil)
         let history = try #require(page.sections.last)
         guard case .rows(let events) = history.blocks.first else { Issue.record("no history"); return }
         #expect(events.first?.title == "mutation · Edit")
@@ -317,8 +316,7 @@ import Testing
     @Test func aLongTaskSaysWhatItLeavesOutAndAHandInIsShownByItsHeadings() throws {
         let page = try screen(.task, "long")
         #expect(page.chips.last?.text == "+3")
-        #expect(page.console?.voiceOver == "Decide in the console, to close or send back. Opens dash.commitcycle.com in your browser")
-        #expect(page.console?.hint == "Opens dash.commitcycle.com in your browser")
+        // In review: the review is the app's own (CC-40).
         let note = try #require(page.sections.first { $0.id == "note" })
         #expect(note.title == "Hand-in")
         let headings = note.blocks.compactMap { block -> String? in
@@ -334,10 +332,9 @@ import Testing
         #expect(history.blocks.last == .button(PageButton(label: "Show earlier events", action: .showMore(.task(StudioFixtures.ccApp, "CC-14"), .history))))
     }
 
-    @Test func anEmptyTaskSaysWhatItHasNotAndHasNoConsoleButton() throws {
+    @Test func anEmptyTaskSaysWhatItHasNot() throws {
         let page = try screen(.task, "empty")
         #expect(page.chips.map(\.text) == ["Triage"])
-        #expect(page.console == nil)
         let empties = page.sections.flatMap(\.blocks).compactMap { block -> String? in
             if case .empty(let text) = block { return text }
             return nil
@@ -368,16 +365,16 @@ import Testing
         }
         #expect(pending.map(\.title) == ["CC-1431 asks to write in Database schema", "CC-1428 asks to write in Shared contracts"])
         #expect(pending[0].place == .task(StudioFixtures.commitcycle, "CC-1431"))
-        // Where the app can decide, Approve and Deny each propose their one write, and the
-        // console's button is gone (CC-29).
-        #expect(pending.allSatisfy { $0.console == nil })
+        // Where the app can decide, Approve and Deny each propose their one write (CC-29), and
+        // each row opens its task.
+        #expect(pending.allSatisfy { $0.place != nil })
         #expect(pending[0].decisions.map(\.text) == ["Approve", "Deny"])
         #expect(pending[0].decisions.map(\.write) == [WriteFixtures.approve, WriteFixtures.deny])
         #expect(
             pending[0].decisions[0].voiceOver
                 == "Approve REQ-88. Opens a sheet to confirm it with Touch ID or your Mac's password first")
         #expect(pending[0].lines.contains("Reason: The drawer reads the zone's risk from a new column."))
-        #expect(decided.allSatisfy { $0.console == nil && $0.decisions.isEmpty })
+        #expect(decided.allSatisfy { $0.decisions.isEmpty })
         #expect(decided.map(\.chip?.text) == ["Approved", "Denied"])
         #expect(decided[0].lines.last == "Approved by owner@example.com · 5\(StudioPresenter.noBreak)h ago")
         #expect(try screen(.requests, "empty").empty?.title == "No access requests")
@@ -400,7 +397,7 @@ import Testing
             Issue.record("no rows")
             return
         }
-        #expect(pending.allSatisfy { $0.decisions.isEmpty && $0.console == nil })
+        #expect(pending.allSatisfy { $0.decisions.isEmpty })
         // The decided ones say nothing of it.
         #expect(refused.sections[1].blocks.allSatisfy { if case .text = $0 { false } else { true } })
 
@@ -411,7 +408,7 @@ import Testing
             Issue.record("no rows")
             return
         }
-        #expect(rows.allSatisfy { $0.decisions.isEmpty && $0.console == nil })
+        #expect(rows.allSatisfy { $0.decisions.isEmpty })
     }
 
     /// Signed in as the zone's owner, the same page offers Approve and Deny again, each as
@@ -425,7 +422,7 @@ import Testing
             Issue.record("no rows")
             return
         }
-        #expect(pending.allSatisfy { $0.console == nil && $0.decisions.count == 2 })
+        #expect(pending.allSatisfy { $0.decisions.count == 2 })
         let approve = try #require(pending.first?.decisions.first)
         #expect(approve.write.decider == .person(email: "owner@example.com", ownsOrganization: true))
         #expect(approve.write.params.action == .accessDecidePerson)
@@ -445,7 +442,7 @@ import Testing
             Issue.record("no rows")
             return
         }
-        #expect(rows.allSatisfy { $0.decisions.isEmpty && $0.console == nil })
+        #expect(rows.allSatisfy { $0.decisions.isEmpty })
     }
 
     /// One part a zone since CC-34, with what is live on it and its owner: the rest is in

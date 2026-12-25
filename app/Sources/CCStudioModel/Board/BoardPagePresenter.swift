@@ -48,7 +48,7 @@ public enum BoardPagePresenter {
             chips: [],
             notice: StudioPresenter.notice(
                 board, held: held, core: state.core, unheld: unheld, asked: state.asked.contains(board), context: context),
-            loading: loading, empty: empty, console: nil,
+            loading: loading, empty: empty,
             sections: columns.map { total > 0 ? sections($0, board: board, list: list, filtering: active > 0, context: context) : [] }
                 ?? [])
         page.board = bar

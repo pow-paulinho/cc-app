@@ -98,7 +98,7 @@ import Testing
         #expect(rig.center.posted.count == 8)
         // Each opens a page inside the app, and reads it back from its payload: never the console.
         for notification in rig.center.posted {
-            #expect(notification.place.isInApp && notification.place.console == nil, "\(notification.id)")
+            #expect(notification.place.isInApp, "\(notification.id)")
             #expect(NotificationPayload.place(notification.payload) == notification.place)
             #expect(!notification.line.contains("\n"))
         }

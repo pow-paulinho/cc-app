@@ -12,7 +12,7 @@ public enum CCStudioStates {
     public static let now = StudioFixtures.now
     public static let locale = StudioFixtures.locale
     public static let timeZone = StudioFixtures.timeZone
-    /// The console the fixtures' console links open.
+    /// The service the fixtures were built for: the app opens no console page (CC-41).
     public static let base = StudioFixtures.base
     public static let commitcycle = StudioFixtures.commitcycle
     public static let ccApp = StudioFixtures.ccApp

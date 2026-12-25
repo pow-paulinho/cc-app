@@ -33,6 +33,25 @@ public enum BoardWrite: Sendable {
         /// a time box (CC-37).
         case accessDecidePerson = "access.decide.person"
 
+        // CC-40: moving a task (MoveWrites.swift). With the machine key:
+        /// Todo to In Progress, through the gate.
+        case taskStart = "task.start"
+        /// In Progress to Todo, with why.
+        case taskPause = "task.pause"
+        /// Triage, Todo or In Progress to Canceled, with why.
+        case taskCancel = "task.cancel"
+        /// In Progress to In Review, with the note.
+        case taskHandIn = "task.hand_in"
+        /// The grant's time again, on a board with one member.
+        case taskRenew = "task.renew"
+        /// In Review back to In Progress, with what has to change.
+        case taskSendBack = "task.send_back"
+        // And a reviewer's, with the session of the person signed in on this Mac:
+        /// A criterion checked, or checked no more.
+        case taskCheck = "task.check"
+        /// In Review to Done, through the closing gate.
+        case taskClose = "task.close"
+
         // CC-41: an owner's administration, each with a person's session.
         case settingsMode = "settings.mode"
         case settingsFailurePolicy = "settings.failure_policy"
@@ -56,6 +75,7 @@ public enum BoardWrite: Sendable {
         public var isAdmin: Bool {
             switch self {
             case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest, .accessDecidePerson: false
+            case .taskStart, .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack, .taskCheck, .taskClose: false
             case .settingsMode, .settingsFailurePolicy, .settingsPrPolicy, .settingsProof, .zonesEdit, .memberAdd, .memberRole,
                 .memberRemove, .machineRevoke, .pairApprove, .pairInvite, .pairConnector:
                 true
@@ -63,11 +83,15 @@ public enum BoardWrite: Sendable {
         }
 
         /// The credential the core sends the action's request with, as its action table names it
-        /// (CC-37): CC-38's writes carry the machine key, as CC-29's decision does.
+        /// (CC-37): CC-38's writes carry the machine key, as CC-29's decision does; of CC-40's moves,
+        /// a reviewer's check and close carry the person's session, the other six the machine key.
         public var credential: Credential {
             switch self {
             case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest: .machine
             case .accessDecidePerson: .person
+            // CC-40.
+            case .taskStart, .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack: .machine
+            case .taskCheck, .taskClose: .person
             // CC-41: an owner's administration goes with the person's session, never the key.
             case .settingsMode, .settingsFailurePolicy, .settingsPrPolicy, .settingsProof, .zonesEdit, .memberAdd, .memberRole,
                 .memberRemove, .machineRevoke, .pairApprove, .pairInvite, .pairConnector:
@@ -219,6 +243,8 @@ public enum BoardWrite: Sendable {
         case accessRequest(AccessRequest)
         // CC-37.
         case accessDecidePerson(DecidePersonFields)
+        // CC-40.
+        case move(Move)
         // CC-41: one of an owner's administration, which its action names.
         case admin(Action, AdminFields)
 
@@ -233,6 +259,8 @@ public enum BoardWrite: Sendable {
             case .taskInterview: .taskInterview
             case .accessRequest: .accessRequest
             case .accessDecidePerson: .accessDecidePerson
+            // CC-40.
+            case .move(let move): move.action
             case .admin(let action, _): action
             }
         }
@@ -279,7 +307,8 @@ public enum BoardWrite: Sendable {
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             board = try container.decode(String.self, forKey: .board)
-            switch try container.decode(Action.self, forKey: .action) {
+            let action = try container.decode(Action.self, forKey: .action)
+            switch action {
             case .accessDecide: fields = .accessDecide(try container.decode(DecideFields.self, forKey: .fields))
             case .taskCreate: fields = .taskCreate(try container.decode(TaskCreate.self, forKey: .fields))
             case .taskFile: fields = .taskFile(try container.decode(TaskFile.self, forKey: .fields))
@@ -288,6 +317,9 @@ public enum BoardWrite: Sendable {
             case .taskInterview: fields = .taskInterview(try container.decode(TaskInterview.self, forKey: .fields))
             case .accessRequest: fields = .accessRequest(try container.decode(AccessRequest.self, forKey: .fields))
             case .accessDecidePerson: fields = .accessDecidePerson(try container.decode(DecidePersonFields.self, forKey: .fields))
+            // CC-40.
+            case .taskStart, .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack, .taskCheck, .taskClose:
+                fields = .move(try Move(action, from: container.superDecoder(forKey: .fields)))
             // CC-41
             case let action:
                 fields = .admin(action, try container.decode(AdminFields.self, forKey: .fields))
@@ -307,6 +339,8 @@ public enum BoardWrite: Sendable {
             case .taskInterview(let fields): try container.encode(fields, forKey: .fields)
             case .accessRequest(let fields): try container.encode(fields, forKey: .fields)
             case .accessDecidePerson(let fields): try container.encode(fields, forKey: .fields)
+            // CC-40.
+            case .move(let move): try move.encode(to: container.superEncoder(forKey: .fields))
             case .admin(_, let fields): try container.encode(fields, forKey: .fields)
             }
         }
@@ -339,7 +373,7 @@ public enum BoardWrite: Sendable {
         /// Failed: whether the request left the Mac, so that the board may have done it.
         public var sent: Bool?
         // CC-38: what a task's write made, and a refusal's words field by field.
-        /// Done: the task it made or concerns.
+        /// Done: the task it made, concerns or moved.
         public var task: String?
         /// Done: the plan item a task was filed on, as `P-1#2`.
         public var item: String?
@@ -349,6 +383,13 @@ public enum BoardWrite: Sendable {
         public var draft: Draft?
         /// Refused: the board's words field by field, when it gave them so.
         public var failures: [Failure]?
+        // CC-40: what a move's answer says.
+        /// Done: the branch the grant of a start, a send-back or a renewal binds.
+        public var branch: String?
+        /// Done: when that grant ends, ISO 8601.
+        public var expires: String?
+        /// Done: whether the board kept a hand-in's note.
+        public var noteKept: Bool?
         // CC-41
         /// Done: what the board said beside it, such as that an address was a member already.
         public var note: String?
@@ -362,7 +403,8 @@ public enum BoardWrite: Sendable {
         public init(
             board: String, action: Action, status: Status, recordedBy: String? = nil, http: Int? = nil, message: String? = nil,
             sent: Bool? = nil, task: String? = nil, item: String? = nil, request: String? = nil, draft: Draft? = nil,
-            failures: [Failure]? = nil, note: String? = nil, ticket: String? = nil, expiresAt: String? = nil, url: String? = nil
+            failures: [Failure]? = nil, branch: String? = nil, expires: String? = nil, noteKept: Bool? = nil, note: String? = nil,
+            ticket: String? = nil, expiresAt: String? = nil, url: String? = nil
         ) {
             self.board = board
             self.action = action
@@ -376,6 +418,9 @@ public enum BoardWrite: Sendable {
             self.request = request
             self.draft = draft
             self.failures = failures
+            self.branch = branch
+            self.expires = expires
+            self.noteKept = noteKept
             self.note = note
             self.ticket = ticket
             self.expiresAt = expiresAt
@@ -386,6 +431,9 @@ public enum BoardWrite: Sendable {
             case board, action, status, http, message, sent, note, ticket, url
             case recordedBy = "recorded_by"
             case task, item, request, draft, failures
+            // CC-40.
+            case branch, expires
+            case noteKept = "note_kept"
             case expiresAt = "expires_at"
         }
 

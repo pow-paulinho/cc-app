@@ -28,9 +28,6 @@ public struct PageScreen: Equatable, Sendable {
     public let loading: RoomLoading?
     /// What the page says in place of its sections: nothing found, or nothing in it.
     public let empty: PageEmpty?
-    /// The console's one button on the page, for what writes: Decide in the console. Its
-    /// hint says where it goes before it goes there.
-    public let console: LinkRow?
     /// The page's parts, in reading order.
     public let sections: [PageSection]
     /// A task's Copy prompt for Claude Code and Copy branch, as the console's menu has them
@@ -209,9 +206,6 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     public let voiceOver: String
     /// The page the row opens; nil for a row that only reads.
     public let place: Place?
-    /// The console's button on the row. None since CC-37: the app decides a pending request,
-    /// as the paired Mac or as the person signed in, or says how to sign in to decide it.
-    public let console: LinkRow?
     /// The row's decisions: a pending request's Approve and Deny, where the app can decide it
     /// (CC-29). Each opens the confirmation sheet; none sends anything itself.
     public let decisions: [DecisionButton]
@@ -224,7 +218,7 @@ public struct PageRow: Equatable, Sendable, Identifiable {
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
-        mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil,
+        mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil,
         decisions: [DecisionButton] = [],
         links: [LinkRow] = []
     ) {
@@ -238,7 +232,6 @@ public struct PageRow: Equatable, Sendable, Identifiable {
         self.isIndented = isIndented
         self.voiceOver = voiceOver
         self.place = place
-        self.console = console
         self.decisions = decisions
         self.links = links
     }
@@ -250,29 +243,22 @@ public struct DecisionButton: Equatable, Sendable, Identifiable {
     public let text: String
     public let voiceOver: String
     public let write: ProposedWrite
+    /// How the button stands among the others: Approve's and a move's primary (CC-40).
+    public let emphasis: DecisionEmphasis
 
     public var id: String { text }
 
-    public init(text: String, voiceOver: String, write: ProposedWrite) {
+    public init(text: String, voiceOver: String, write: ProposedWrite, emphasis: DecisionEmphasis? = nil) {
         self.text = text
         self.voiceOver = voiceOver
         self.write = write
-    }
-
-    /// How the button looks (CC-41): Approve as the primary one, a change that takes
-    /// something away as a destructive one, any other as an outline.
-    public var prominence: DecisionProminence {
-        switch write.kind {
-        case .decide(_, let decision): decision == .approved ? .primary : .outline
-        case .task: .outline
-        case .admin(let change): change.takesAway ? .danger : .outline
+        // CC-41: a change of an owner's administration that takes something away is a destructive one.
+        if emphasis == nil, case .admin(let change) = write.kind {
+            self.emphasis = change.takesAway ? .danger : .outline
+        } else {
+            self.emphasis = emphasis ?? (write.decision == .approved ? .primary : .outline)
         }
     }
-}
-
-/// How a decision's button looks (CC-41).
-public enum DecisionProminence: String, Sendable {
-    case primary, outline, danger
 }
 
 /// A criterion's mark.

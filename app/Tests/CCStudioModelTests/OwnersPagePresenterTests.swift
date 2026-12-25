@@ -163,7 +163,6 @@ import Testing
             "Changing these settings", "How this repository works", "When the hook cannot answer", "Agent pull requests", "Quality gates",
             "Proof and required checks", "Members and machines",
         ])
-        #expect(page.console == nil)
 
         let mode = try section(page, "mode")
         #expect(rows(mode).map(\.chip?.text) == [nil, "This board"])

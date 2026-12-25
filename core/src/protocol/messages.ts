@@ -497,6 +497,44 @@ export const WRITE_FAILURES_MAX = 10;
 /** A spec's fields a page names when it could not show them whole (a task page's `scope.cut`). */
 export const SCOPE_FIELDS = ["goal", "non_goals", "acceptance_criteria", "affected_zones", "topics", "quality_gate"] as const;
 
+// --- Moving a task (CC-40) ----------------------------------------------------------------
+
+/**
+ * The moves of a task the core can send (CC-40), after access.decide.person in WRITE_ACTIONS
+ * and before CC-41's: with the board's machine key, start, pause, cancel, hand in, renew the
+ * grant, and send back; and a reviewer's, with the session of the person signed in on this
+ * Mac, check a criterion and close.
+ */
+export const MOVE_ACTIONS = [
+  "task.start",
+  "task.pause",
+  "task.cancel",
+  "task.hand_in",
+  "task.renew",
+  "task.send_back",
+  "task.check",
+  "task.close",
+] as const;
+/** The most UTF-16 code units of each text a move sends. */
+export const MOVE_TEXT = {
+  /** Why a task pauses, is canceled or is sent back: one line. */
+  reason: 500,
+  /** A hand-in's note: the most the board keeps (pow/commitcycle routes/tasks.ts, `NOTE_MAX`). */
+  note: 20_000,
+  /** The branch a start names. */
+  branch: 200,
+  /** The folder the session works in, which the grant names as its holder. */
+  checkout: 1_000,
+  /** A link a close gives as evidence: the most the board keeps of one (routes/tasks.ts, closeFromConsole). */
+  evidence: 500,
+  /** An override's reason: the most the board keeps. */
+  override: 1_000,
+} as const;
+/** The most links a close gives as evidence: the most the board keeps. */
+export const CLOSE_EVIDENCE_MAX = 20;
+/** The most criteria a task's page shows, and so the highest one a check names (PAGE_ROWS.criteria). */
+export const CRITERIA_MAX = PAGE_ROWS.criteria;
+
 // --- The board's settings, members, machines and the pairing code (CC-41) -------------------
 
 /**
@@ -555,7 +593,7 @@ export const ADMIN_TEXT = {
  * which board.write names by action. Never a method or a path: the core maps each action to
  * its one request itself (board/writes.ts, WRITES).
  */
-export const WRITE_ACTIONS = ["access.decide", ...TASK_WRITE_ACTIONS, "access.decide.person", ...ADMIN_ACTIONS, ...MINT_ACTIONS] as const;
+export const WRITE_ACTIONS = ["access.decide", ...TASK_WRITE_ACTIONS, "access.decide.person", ...MOVE_ACTIONS, ...ADMIN_ACTIONS, ...MINT_ACTIONS] as const;
 /** What a decision on an access request says, as the board spells it (routes/access.ts:61). */
 export const DECISIONS = ["approved", "denied"] as const;
 /** How a write ended: the board did it, refused it in its own words, or no usable answer came. */
@@ -927,8 +965,10 @@ const taskPage = object(
           checked_at: isoTime,
           evidence: pageText(PAGE_TEXT.line),
           proof: criterionProof,
+          // CC-40: its place on the board, from 1, when it is not its place in the list.
+          n: int({ min: 1 }),
         },
-        ["checked_by", "checked_at", "evidence", "proof"],
+        ["checked_by", "checked_at", "evidence", "proof", "n"],
       ),
       PAGE_ROWS.criteria,
     ),
@@ -1614,6 +1654,8 @@ export const params = {
       action: literal("access.decide.person"),
       fields: object({ request: plainId, decision: str({ values: DECISIONS }), time_box: str({ values: TIME_BOXES }) }),
     }),
+    // CC-40: moving a task.
+    ...moveWriteParams(),
     // CC-41: the board's settings, members, machines and the pairing code.
     ...ADMIN_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: adminFields[action] })),
   ),
@@ -1808,6 +1850,8 @@ export const results = {
     object({ board: boardId, action: str({ values: WRITE_ACTIONS }), status: literal("failed"), sent: bool(), message }),
     // CC-38: what a task's write adds to its answer.
     ...taskWriteResults(),
+    // CC-40: a move the board did, with what its answer says; and its refusal field by field.
+    ...moveResults(),
   ),
   "page.more": object({ page: pageId, outcome: str({ values: MORE_OUTCOMES }) }),
   "pair.ticket": anyOf(object({ status: literal("waiting"), pairing: pairingId }), object({ status: literal("failed"), message })),
@@ -1891,6 +1935,85 @@ export const results = {
     object({ board: boardId, list: adminList, status: literal("failed"), message }),
   ),
 } satisfies Record<Method, Schema>;
+
+// --- Moving a task (CC-40) ----------------------------------------------------------------
+
+/**
+ * board.write's options for the moves of a task (CC-40), one per action of MOVE_ACTIONS, with
+ * its fields. A reason, a note and an override say something: trimmed, they are not empty. A
+ * start's branch holds no space or control character, and its checkout is a path from the
+ * root; a check names a criterion by its place, from 1; a close's evidence is links. The board
+ * judges the rest, and its refusal is answered word for word.
+ */
+function moveWriteParams(): Schema[] {
+  const said = (max: number) => str({ max, pattern: /\S/ });
+  const write = (action: (typeof MOVE_ACTIONS)[number], fields: Schema) => object({ board: boardId, action: literal(action), fields });
+  const because = object({ task: plainId, reason: said(MOVE_TEXT.reason) });
+  return [
+    write(
+      "task.start",
+      object(
+        {
+          task: plainId,
+          branch: str({ max: MOVE_TEXT.branch, pattern: /^[^\s\x00-\x1f\x7f]+$/ }),
+          checkout: str({ max: MOVE_TEXT.checkout, pattern: /^\/[^\x00-\x1f\x7f]*$/ }),
+        },
+        ["branch", "checkout"],
+      ),
+    ),
+    write("task.pause", because),
+    write("task.cancel", because),
+    write("task.hand_in", object({ task: plainId, note: said(MOVE_TEXT.note) })),
+    write("task.renew", object({ task: plainId })),
+    write("task.send_back", because),
+    write("task.check", object({ task: plainId, criterion: int({ min: 1, max: CRITERIA_MAX }), checked: bool() })),
+    write(
+      "task.close",
+      object(
+        {
+          task: plainId,
+          evidence: array(str({ max: MOVE_TEXT.evidence, pattern: /^https?:\/\/\S+$/ }), CLOSE_EVIDENCE_MAX),
+          override: said(MOVE_TEXT.override),
+        },
+        ["override"],
+      ),
+    ),
+  ];
+}
+
+/**
+ * board.write's answer to a move the board did (CC-40): the task it moved; for a start, a
+ * send-back and a renewal, the branch the grant binds and when the grant ends; who the board
+ * recorded as issuing a new grant; and for a hand-in with a note, whether the board kept it.
+ * And its refusal, with the board's words field by field when it gave them so, as CC-38's
+ * are: the gate's spec failures, and the closing gate's `events`, which an override answers.
+ */
+function moveResults(): Schema[] {
+  const action = str({ values: MOVE_ACTIONS });
+  return [
+    object(
+      {
+        board: boardId,
+        action,
+        status: literal("done"),
+        recorded_by: pageText(PAGE_TEXT.person),
+        task: plainId,
+        branch: viewText(MOVE_TEXT.branch),
+        expires: isoTime,
+        note_kept: bool(),
+      },
+      ["recorded_by", "task", "branch", "expires", "note_kept"],
+    ),
+    object({
+      board: boardId,
+      action,
+      status: literal("refused"),
+      http: int({ min: 400, max: 499 }),
+      message: str({ max: WRITE_REFUSAL_MAX }),
+      failures: array(object({ field: viewText(VIEW_TEXT.id), message: str({ max: WRITE_REFUSAL_MAX }) }), WRITE_FAILURES_MAX),
+    }),
+  ];
+}
 
 /**
  * Messages that carry a key, a person's session or a poll token, in the order of PROTOCOL.md's

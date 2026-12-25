@@ -215,7 +215,7 @@ public enum AdminPagePresenter {
         return PageScreen(
             place: place, back: PagePresenter.back(to: around.under), eyebrow: header.eyebrow, title: header.title,
             voiceOver: "\(header.eyebrow). \(header.title)", lastRead: nil, chips: [], notice: notice, loading: loading,
-            empty: around.core.isRunning ? empty : nil, console: nil, sections: around.core.isRunning ? sections : [])
+            empty: around.core.isRunning ? empty : nil, sections: around.core.isRunning ? sections : [])
     }
 
     /// A day in the context's locale and time zone, from an ISO 8601 time.

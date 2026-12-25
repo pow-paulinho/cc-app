@@ -61,7 +61,7 @@ public enum TaskWrite: Hashable, Sendable {
     }
 }
 
-/// What a task's write made, from the board's answer (CC-38).
+/// What a task's write made, from the board's answer (CC-38), or what a move moved (CC-40).
 public struct WriteMade: Hashable, Sendable {
     /// The task it made or concerns.
     public var task: String?
@@ -71,15 +71,30 @@ public struct WriteMade: Hashable, Sendable {
     public var request: String?
     /// The interview's draft.
     public var draft: BoardWrite.Draft?
+    // CC-40: what a move's answer says.
+    /// The branch the grant of a start, a send-back or a renewal binds.
+    public var branch: String?
+    /// When that grant ends: ISO 8601, as the board wrote it.
+    public var expires: String?
+    /// Whether the board kept a hand-in's note.
+    public var noteKept: Bool?
 
-    public init(task: String? = nil, item: String? = nil, request: String? = nil, draft: BoardWrite.Draft? = nil) {
+    public init(
+        task: String? = nil, item: String? = nil, request: String? = nil, draft: BoardWrite.Draft? = nil, branch: String? = nil,
+        expires: String? = nil, noteKept: Bool? = nil
+    ) {
         self.task = task
         self.item = item
         self.request = request
         self.draft = draft
+        self.branch = branch
+        self.expires = expires
+        self.noteKept = noteKept
     }
 
-    public var isEmpty: Bool { task == nil && item == nil && request == nil && draft == nil }
+    public var isEmpty: Bool {
+        task == nil && item == nil && request == nil && draft == nil && branch == nil && expires == nil && noteKept == nil
+    }
 }
 
 extension TaskWrite {

@@ -6,10 +6,10 @@ import CCTokens
 import SwiftUI
 
 /// A page of the Studio, in the room's place on the panel: a task, the board's access
-/// requests, its zones, its plans or a plan. The top bar holds Back, the page's
-/// last read and, on a task in review, Decide in the console with the line that says it
-/// opens the browser; under it the page's eyebrow, its title, its chips, a task's Copy
-/// prompt and Copy branch (CC-35), its line about its state, and its parts.
+/// requests, its zones, its plans or a plan. The top bar holds Back and the page's last
+/// read (a console button too, where a page has one: none since CC-40); under it the page's
+/// eyebrow, its title, its chips, a task's Copy prompt and Copy branch (CC-35), its line about
+/// its state, and its parts, a task's moves among them (CC-40).
 ///
 /// With keyboard navigation on, focus lands on the title as the page opens, and again as
 /// another page takes its place: the title is the page's first heading, which VoiceOver
@@ -134,9 +134,6 @@ struct StudioPage: View {
                     .fixedSize()
             }
             Spacer(minLength: CCSpace.space4)
-            if let console = page.console {
-                StudioConsoleButton(link: console, actions: actions)
-            }
         }
         .padding(.horizontal, CCSpace.space6)
         .frame(height: CCStudioPage.topBarHeight)
@@ -215,41 +212,6 @@ struct StudioCopyButton: View {
         .fixedSize()
         .help(copy.voiceOver)
         .accessibilityLabel(isCopied ? "\(copy.copied). \(copy.voiceOver)" : copy.voiceOver)
-    }
-}
-
-/// A console button, with the line before it that says it opens the browser: whole where
-/// it fits, shorter where it does not, and gone at the narrowest, where the button's own
-/// words still say it goes to the console.
-struct StudioConsoleButton: View {
-    let link: LinkRow
-    let actions: StudioActions
-    var size: CCButtonStyle.Size = .regular
-
-    var body: some View {
-        HStack(spacing: CCSpace.space3) {
-            if let hint = link.hint {
-                ViewThatFits(in: .horizontal) {
-                    Text(hint).fixedSize()
-                    Text(ConsoleLink.opensShort).fixedSize()
-                    EmptyView()
-                }
-                .ccTextStyle(.small, color: CCColor.textSecondary)
-                .lineLimit(1)
-                .accessibilityHidden(true)
-            }
-            Button {
-                actions.open(link.place)
-            } label: {
-                HStack(spacing: CCSpace.space2) {
-                    CCIconView(.link01).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
-                    Text(link.text)
-                }
-            }
-            .buttonStyle(.cc(.outline, size: size))
-            .fixedSize()
-            .accessibilityLabel(link.voiceOver)
-        }
     }
 }
 
@@ -448,12 +410,6 @@ struct StudioPageRow: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(row.voiceOver)
             }
-            if let console = row.console {
-                StudioConsoleButton(link: console, actions: actions, size: .small)
-                    .padding(.horizontal, CCSpace.space4)
-                    .padding(.bottom, CCSpace.space3)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
             if !row.decisions.isEmpty {
                 StudioDecisionButtons(decisions: row.decisions, actions: actions)
                     .padding(.horizontal, CCSpace.space4)
@@ -521,10 +477,11 @@ struct StudioPageRow: View {
     }
 }
 
-/// A pending request's Approve and Deny (CC-29), and a row's change of an owner's
-/// administration (CC-41): Choose, Make owner, Remove, Revoke. Each opens the confirmation
-/// sheet, through the Studio's one action for it, ``StudioActions/decide``: nothing is sent
-/// from here, and nothing before Touch ID or the Mac's password passed in the sheet.
+/// A pending request's Approve and Deny (CC-29), a task's moves (CC-40), and a row's change of
+/// an owner's administration (CC-41): Choose, Make owner, Remove, Revoke. Each opens the
+/// confirmation sheet, through the Studio's one action for it, ``StudioActions/decide``:
+/// nothing is sent from here, and nothing before Touch ID or the Mac's password passed in the
+/// sheet.
 struct StudioDecisionButtons: View {
     let decisions: [DecisionButton]
     let actions: StudioActions
@@ -537,10 +494,19 @@ struct StudioDecisionButtons: View {
                 } label: {
                     Text(decision.text)
                 }
-                .buttonStyle(.cc(decision.prominence.variant, size: .small))
+                .buttonStyle(.cc(Self.variant(decision.emphasis), size: .small))
                 .fixedSize()
                 .accessibilityLabel(decision.voiceOver)
             }
+        }
+    }
+
+    /// The design system's button for a decision's emphasis (CC-40).
+    static func variant(_ emphasis: DecisionEmphasis) -> CCButtonStyle.Variant {
+        switch emphasis {
+        case .primary: .primary
+        case .outline: .outline
+        case .danger: .danger
         }
     }
 }

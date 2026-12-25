@@ -63,7 +63,7 @@ import Testing
         #expect(page.voiceOver == "pow/commitcycle. Board")
         #expect(page.back.voiceOver == "Back to pow/commitcycle")
         #expect(page.lastRead == "Updated 12\u{00A0}s ago")
-        #expect(page.notice == nil && page.loading == nil && page.empty == nil && page.console == nil)
+        #expect(page.notice == nil && page.loading == nil && page.empty == nil)
         #expect(page.sections.map(\.title) == ["Triage", "Todo", "In Progress", "In Review", "Done", "Canceled"])
         #expect(page.sections.map(\.count) == ["3", "5", "3", "2", "4", "1"])
         // Triage the oldest asked for first; Todo by priority, then the oldest first; the rest

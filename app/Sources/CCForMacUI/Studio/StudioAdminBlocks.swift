@@ -9,17 +9,6 @@ import SwiftUI
 // nothing is sent from here, and nothing before Touch ID or the Mac's password passed in the
 // sheet. Tab reaches each control in reading order, with the design system's focus outline.
 
-extension DecisionProminence {
-    /// The button style of a change.
-    var variant: CCButtonStyle.Variant {
-        switch self {
-        case .primary: .primary
-        case .outline: .outline
-        case .danger: .danger
-        }
-    }
-}
-
 /// Changes side by side, wrapping where the card is narrow: Make an invite ticket, Make a
 /// connector.
 struct StudioWrites: View {
@@ -35,7 +24,7 @@ struct StudioWrites: View {
                 } label: {
                     Text(button.text)
                 }
-                .buttonStyle(.cc(button.prominence.variant, size: .small))
+                .buttonStyle(.cc(StudioDecisionButtons.variant(button.emphasis), size: .small))
                 .fixedSize()
                 .accessibilityLabel(button.voiceOver)
             }

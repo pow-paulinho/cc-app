@@ -320,7 +320,7 @@ import Testing
         for signedIn in [false, true] {
             for phase in everyPhase {
                 for action in screen(phase, signedIn: signedIn).actions {
-                    if case .console = action.place { Issue.record("\(phase): \(action.label) opens the console") }
+                    if let place = action.place, !place.isInApp { Issue.record("\(phase): \(action.label) opens the browser") }
                 }
             }
         }

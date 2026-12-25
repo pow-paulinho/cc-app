@@ -189,11 +189,11 @@ extension WindowTests {
         // appearance, opens a page, and closes the window.
         let store = AppearanceStore(defaults: defaults)
         let opened = OpenedPages()
-        let links = try #require(StudioLinks(base: CCStudioStates.base))
         for (name, state) in CCStudioStates.named {
             let actions = StudioActions(
                 open: { place in
-                    if case .console(let link) = place { opened.urls.append(links.url(link)) }
+                    // A pull request or a commit on github.com is the one place that leaves the app (CC-41).
+                    if case .githubLink(let link) = place { opened.urls.append(link.url) }
                 }, readAgain: { _ in }, showPairing: {},
                 setAppearance: { $0.apply(to: NSApplication.shared) })
             let model = CCStudioStates.model(state, actions: actions, appearance: store)
@@ -203,15 +203,11 @@ extension WindowTests {
                     CCScreenRenderer.nested { model.actions.setAppearance(appearance) }
                     await CCScreenRenderer.settle(for: .milliseconds(100))
                 }
-                // The console, as deciding opens it: New task is a form in the app (CC-38), and a
-                // pairing code is confirmed in the app (CC-41).
-                if let board = model.screen.room?.board {
-                    model.actions.open(.console(.decide(board, .task("CC-4"))))
-                }
                 await keys.press(.w, modifiers: .command)
             }
         }
-        #expect(!opened.urls.isEmpty)
+        // Nothing the session pressed opened the browser: no place is the console's (CC-41).
+        #expect(opened.urls.isEmpty)
 
         // The defaults the session wrote are the app's own, and AppKit's for the menu bar item.
         let after = AppDefaultsDomain.values()
