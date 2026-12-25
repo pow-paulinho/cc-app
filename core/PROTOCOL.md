@@ -502,16 +502,26 @@ What each holds, each list `{rows, left_out}` as in a view:
 | `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
 | `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. |
 | `plans` (50) | `id`, `title`, `state`, `outcome?`, `counts`, `current_phase?`, `updated_at?`. Active, draft, closed; then by id. |
-| `plan` | `id`, `title`, `state`, `outcome?`, `goal?`, `owner?`, `current_phase?`, `counts`, `phases` (12) `{key, heading, goal?, complete, items}`, 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current}`; `unplanned` (30) `{task_id, title, state}`. |
+| `plan` | `id`, `title`, `state`, `outcome?`, `rev?`, `stage_gate` (`advise` or `enforce`), `goal?`, `owner?`, `current_phase?`, `summary?`, what the person wrote as the plan closed, on a closed plan only; `counts`; `not_yet` (10), what the whole plan leaves for later; `phases` (12) `{key, heading, goal?, complete, exit, not_yet, items}`: 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current, unbound}`, its canceled ones left out as the console leaves them out (`unbound`: put on the item without a person's confirmation); 20 exit criteria in the whole plan `{text, checked_by?, checked_at?}`, who checked each and when; and 12 lines of what the phases leave for later, both in the phases' order, as the items are; `unplanned` (30) `{task_id, title, state}`; `holds` (12) `{task_id, title, state, hold}`, the tasks start and renew refuse until a person settles them, and why; `proposals` (10), the open ones, newest first, `{n, kind, task_id?, item_ref?, text, author?}`: `kind` is `different`, `beyond` or `note`, `item_ref` the reference of the item its task is on, and `text` keeps its line breaks; `decided` (10), the decided ones, newest first, `{n, state, decided_by?, reason?, rev?}`: `state` is `accepted` or `rejected`, and `rev` the revision it became; `revisions` (8), newest first, `{rev, author?, at?, note?, impact}`, each with 3 `impact` `{task_id, consequence, why, move_to?, follow_up?}`, by task: what the change did to each task it touched (`consequence`, what the person chose or else the default: `cancel`, `unplanned`, `move`, `rebind`, `stale`, `confirm`, `follow_up` or `defer`), and why (its item `removed` or `changed`). |
 
 Text is cut and cleaned as in a view: ids 40; titles, headings and items' text 300 (a
 plan's tasks' titles 120); goals and non-goals 3,000; criteria and their evidence, a
 note's items, reasons and alternatives, lines of history, a phase's goal and why an
 item is in its state 500; a note shown whole 8,000; a file's path 300; a zone's path 120;
-people 100; names, topics and states 100. Goals, non-goals, reasons, alternatives and a
-note shown whole keep their line breaks. The largest task page, every list full and every
-text at its length in three-byte characters, is 474,316 bytes: under 512 KiB, half the
-app's 1 MiB line. A test builds it, and the largest plan and list of requests.
+people 100; names, topics and states 100. A plan's exit criteria, its lines of not yet,
+why a task is on hold, a proposal, why a proposal was decided and a revision's note 300; a
+closed plan's summary 2,000. Goals, non-goals, reasons, alternatives, a note shown whole, a
+proposal and a plan's summary keep their line breaks. The largest task page, every list
+full and every text at its length in three-byte characters, is 474,316 bytes, and the
+largest plan page, every part full, 508,055: both under 512 KiB, half the app's 1 MiB line.
+Tests build them, and the largest list of requests.
+
+A plan's page shows all of `GET plans/<id>` that the console's Plans page shows, from that
+one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/plans.ts,
+`planView`) and its revisions (routes/plans.ts). `core/protocol/fixtures/page.view/` holds
+a page of each kind beyond the task the top fixture shows: `plan.result.json` is the page
+the core builds of an active plan with every part, an answer the board's own `planView`
+gave, recorded in `core/test/board/recorded/`.
 
 ## Find
 

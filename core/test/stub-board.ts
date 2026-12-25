@@ -207,6 +207,8 @@ export type BoardFacts = {
   files: StubFile[];
   /** A plan's computed view as GET plans/<id> gives it (plans.ts:316-324, `viewOf`), by plan id. */
   planViews: Map<string, Record<string, unknown>>;
+  /** A plan's revisions as GET plans/<id> gives them beside its view (routes/plans.ts:322), by plan id. */
+  planRevisions: Map<string, unknown[]>;
 };
 
 /** A pairing as the board's store holds it: apps/api/src/pairing.ts:82-91. */
@@ -362,6 +364,7 @@ const emptyFacts = (): BoardFacts => ({
   prs: [],
   files: [],
   planViews: new Map(),
+  planRevisions: new Map(),
 });
 
 export function stubZone(fields: Partial<StubZone> & { zone_id: string; name: string }): StubZone {
@@ -593,7 +596,9 @@ export function startStubBoard(
     // plans.ts:42, a 404 for a plan the board has not.
     if (first === "plans" && second && rest.length === 2) {
       const plan = facts.planViews.get(second);
-      return plan ? { body: { plan, revisions: [] } } : { status: 404, body: { error: `no plan ${second} on this board` } };
+      return plan
+        ? { body: { plan, revisions: facts.planRevisions.get(second) ?? [] } }
+        : { status: 404, body: { error: `no plan ${second} on this board` } };
     }
     // Any other path: routes.ts:629, `bad('not found', 404)`.
     return { status: 404, body: { error: "not found" } };
