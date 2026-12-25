@@ -11,6 +11,8 @@ public enum PageFixtures {
     /// The kinds of page, as the catalog names them.
     public enum Kind: String, CaseIterable, Sendable {
         case task, requests, zones, plans, plan
+        /// The board's GitHub page and its proof queue (CC-36).
+        case github
     }
 
     /// The states every page is drawn in, in order.
@@ -37,6 +39,7 @@ public enum PageFixtures {
         case .zones: .zones(lists)
         case .plans: .plans(lists)
         case .plan: .plan(board, notFound ? "P-404" : "P-1")
+        case .github: .github(lists)
         }
     }
 
@@ -105,6 +108,7 @@ public enum PageFixtures {
         case .zones: kind = .zones
         case .plans: kind = .plans
         case .plan: kind = .plan
+        case .github: kind = .github
         }
         return snapshot(address, kind: kind, facts: .content)
     }
@@ -123,6 +127,8 @@ public enum PageFixtures {
             page.plans = facts == .content ? plans() : facts == .long ? longPlans() : .init(rows: [])
         case .plan:
             page.plan = facts == .content ? plan() : facts == .long ? longPlan() : emptyPlan()
+        case .github:
+            page.github = facts == .content ? github() : facts == .long ? longGithub() : emptyGithub()
         }
         return page
     }

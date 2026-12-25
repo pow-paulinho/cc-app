@@ -87,6 +87,10 @@ public struct StudioState: Equatable, Sendable {
     /// takes focus back. Nil once anything else is opened or pressed.
     public private(set) var closedToRoom: Place?
 
+    /// Each board's export under way, failed or saved (CC-36): what its room's Export says.
+    /// Kept in memory only, and never the export itself.
+    public internal(set) var exports: [BoardName: BoardExportStatus] = [:]
+
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
 

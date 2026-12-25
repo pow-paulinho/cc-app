@@ -318,6 +318,7 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                 for row in rows {
                     if let place = row.place { stops.append(.action(.open(place))) }
                     if let console = row.console { stops.append(.action(.open(console.place))) }
+                    stops += row.links.map { StudioPress.action(.open($0.place)) }
                 }
             default:
                 break
@@ -350,6 +351,9 @@ func pageTexts(in state: StudioState) -> [String] {
         texts += page.plans?.rows.map(\.title) ?? []
         if let plan = page.plan {
             texts += [plan.title] + plan.phases.rows.flatMap { $0.items.rows.map(\.text) }
+        }
+        if let github = page.github {
+            texts += github.needsYou.rows.flatMap { [$0.title] + [$0.refusal].compactMap { $0 } } + github.proofs.rows.map(\.title)
         }
         // Long enough to be the board's own words, not a word the app writes anyway.
         return texts.filter { $0.count >= 12 }

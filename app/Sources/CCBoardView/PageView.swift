@@ -17,6 +17,8 @@ public enum PageView: Sendable {
         case requests
         case zones
         case plans
+        /// The board's GitHub page and its proof queue (CC-36).
+        case github
 
         enum CodingKeys: String, CodingKey {
             case kind, id
@@ -30,6 +32,7 @@ public enum PageView: Sendable {
             case "requests": self = .requests
             case "zones": self = .zones
             case "plans": self = .plans
+            case "github": self = .github
             case let kind:
                 throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "a page of \(kind)")
             }
@@ -47,6 +50,7 @@ public enum PageView: Sendable {
             case .requests: try container.encode("requests", forKey: .kind)
             case .zones: try container.encode("zones", forKey: .kind)
             case .plans: try container.encode("plans", forKey: .kind)
+            case .github: try container.encode("github", forKey: .kind)
             }
         }
     }
@@ -88,11 +92,13 @@ public enum PageView: Sendable {
         public var zones: Rows<Zone>?
         public var plans: Rows<PlanRow>?
         public var plan: Plan?
+        /// The board's GitHub page and its proof queue (CC-36).
+        public var github: GithubPage?
 
         public init(
             page: String, board: String, place: Place, state: State, updating: Bool = false, message: String? = nil,
             lastOkAt: String? = nil, task: TaskPage? = nil, requests: Rows<Request>? = nil, zones: Rows<Zone>? = nil,
-            plans: Rows<PlanRow>? = nil, plan: Plan? = nil
+            plans: Rows<PlanRow>? = nil, plan: Plan? = nil, github: GithubPage? = nil
         ) {
             self.page = page
             self.board = board
@@ -106,10 +112,11 @@ public enum PageView: Sendable {
             self.zones = zones
             self.plans = plans
             self.plan = plan
+            self.github = github
         }
 
         enum CodingKeys: String, CodingKey {
-            case page, board, place, state, updating, message, task, requests, zones, plans, plan
+            case page, board, place, state, updating, message, task, requests, zones, plans, plan, github
             case lastOkAt = "last_ok_at"
         }
     }
@@ -574,6 +581,7 @@ public struct PageAddress: Hashable, Sendable, CustomStringConvertible {
         case .requests: "\(board) requests"
         case .zones: "\(board) zones"
         case .plans: "\(board) plans"
+        case .github: "\(board) github"
         }
     }
 }

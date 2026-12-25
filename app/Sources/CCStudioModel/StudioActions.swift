@@ -1,9 +1,10 @@
 import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
-/// open the pairing window, set the appearance, and open the Notifications window. The
-/// Studio's views get one of these from their model, and every control calls one of its five
-/// members: the window decides nothing on the board, and every decision is the console's.
+/// open the pairing window, set the appearance, open the Notifications window, and save a
+/// board's export. The Studio's views get one of these from their model, and every control
+/// calls one of its members: the window decides nothing on the board, and every decision is
+/// the console's.
 public struct StudioActions: Sendable {
     /// Opens a place: a page inside the app, or, for what writes, the console in the default
     /// browser. The one route every row and button of the Studio, the menu and the pages
@@ -17,19 +18,24 @@ public struct StudioActions: Sendable {
     public var setAppearance: @MainActor @Sendable (Appearance) -> Void
     /// Opens the Notifications window, as This Mac's Notifications… does (CC-7).
     public var showNotifications: @MainActor @Sendable () -> Void
+    /// Reads a board's export through the core and saves it to a file the person chooses, as
+    /// the room's Export does (CC-36). The only thing the app writes that a person asked for.
+    public var exportBoard: @MainActor @Sendable (BoardName) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
         readAgain: @escaping @MainActor @Sendable (BoardName) -> Void,
         showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
-        showNotifications: @escaping @MainActor @Sendable () -> Void = {}
+        showNotifications: @escaping @MainActor @Sendable () -> Void = {},
+        exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
         self.showPairing = showPairing
         self.setAppearance = setAppearance
         self.showNotifications = showNotifications
+        self.exportBoard = exportBoard
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -43,17 +49,20 @@ public struct StudioActions: Sendable {
         case .showPairing: showPairing()
         case .setAppearance(let appearance): setAppearance(appearance)
         case .showNotifications: showNotifications()
+        case .exportBoard(let board): exportBoard(board)
         }
     }
 }
 
-/// What one control of the Studio does: one of the five members of ``StudioActions``.
+/// What one control of the Studio does: one of the members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
     case showPairing
     case setAppearance(Appearance)
     case showNotifications
+    /// Export: the board's export, saved to a file the person chooses (CC-36).
+    case exportBoard(BoardName)
 }
 
 /// How the app looks: as the Mac does, or always light, or always dark.

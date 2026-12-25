@@ -83,12 +83,17 @@ public enum PagePresenter {
             return (board.description, board.description, board.description)
         case .console(let link):
             return (link.label, link.label, link.label)
+        case .github(let board):
+            return (board.description, "GitHub", "the GitHub page")
+        case .githubLink(let link):
+            return (link.board.description, link.label, link.label)
         }
     }
 
     static func hasFacts(_ read: PageView.Snapshot?) -> Bool {
         guard let read else { return false }
         return read.task != nil || read.requests != nil || read.zones != nil || read.plans != nil || read.plan != nil
+            || read.github != nil
     }
 
     /// Back, named by what it shows: the room's board, or the page under this one.
@@ -101,6 +106,8 @@ public enum PagePresenter {
         case .zones: name = "Zone map"
         case .plans: name = "Plans"
         case .console(let link): name = link.label
+        case .github: name = "GitHub"
+        case .githubLink(let link): name = link.label
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }
@@ -273,6 +280,7 @@ public enum PagePresenter {
         if let zones = facts?.zones { return zoneSections(zones, context: context) }
         if let plans = facts?.plans { return planListSections(plans, board: board, context: context) }
         if let plan = facts?.plan { return planSections(plan, board: board, context: context) }
+        if let github = facts?.github { return githubSections(github, board: board, context: context) }
         return []
     }
 

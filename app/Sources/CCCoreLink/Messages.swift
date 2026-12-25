@@ -296,6 +296,8 @@ public struct CoreError: Codable, Sendable, Equatable, Error {
         case overBudget = "over_budget"
         case timeout
         case `internal`
+        /// The core holds no such export, or no such part of it (CC-36).
+        case unknownExport = "unknown_export"
     }
 
     public let code: Code
@@ -378,6 +380,8 @@ public enum CoreMessages {
         PageOpen.self, PageView.self, PageClose.self,
         PairStart.self, PairWait.self, PairCancel.self, PairRevoke.self,
         Find.self,
+        // Pairing with an invite ticket, and the board's export (CC-36).
+        PairTicket.self, ExportStart.self, ExportPart.self, ExportClose.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

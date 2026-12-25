@@ -169,10 +169,14 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     public let place: Place?
     /// The console's button on the row: a pending request's Decide in the console.
     public let console: LinkRow?
+    /// Buttons that open the row's pull requests and commits on github.com (CC-36), each a
+    /// ``Place/githubLink(_:)``, in the order the row names them.
+    public let links: [LinkRow]
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
-        mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil
+        mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil,
+        links: [LinkRow] = []
     ) {
         self.id = id
         self.eyebrow = eyebrow
@@ -185,6 +189,7 @@ public struct PageRow: Equatable, Sendable, Identifiable {
         self.voiceOver = voiceOver
         self.place = place
         self.console = console
+        self.links = links
     }
 }
 

@@ -4,7 +4,8 @@ import Foundation
 /// Where a click in the app goes: a read-only page inside the app, or, for what writes, the
 /// console. Every row and button of the Studio, the menu and the pages opens one of these,
 /// through one action, ``StudioActions/open``: the Studio shows an in-app place, and only a
-/// ``ConsoleLink`` leaves the app, for the browser.
+/// ``ConsoleLink`` and a ``GitHubLink``, a pull request or a commit on github.com, leave the
+/// app, for the browser.
 public enum Place: Hashable, Sendable {
     /// A board's room in the Studio: its counts, its tasks In Progress and what waits.
     case room(BoardName)
@@ -20,6 +21,10 @@ public enum Place: Hashable, Sendable {
     case plan(BoardName, String)
     /// The console, for one of the few things that write.
     case console(ConsoleLink)
+    /// The board's GitHub page and its proof queue (CC-36).
+    case github(BoardName)
+    /// A pull request or a commit of the board's repository, on github.com (CC-36).
+    case githubLink(GitHubLink)
 
     /// The board the place belongs to. Nil only for Connect a machine with no board named.
     public var board: BoardName? {
@@ -28,25 +33,30 @@ public enum Place: Hashable, Sendable {
             .plan(let board, _):
             board
         case .console(let link): link.board
+        case .github(let board): board
+        case .githubLink(let link): link.board
         }
     }
 
-    /// Whether the place is a page inside the app: everything but the console.
+    /// Whether the place is a page inside the app: everything but the console and github.com.
     public var isInApp: Bool {
-        if case .console = self { return false }
-        return true
+        switch self {
+        case .console, .githubLink: false
+        default: true
+        }
     }
 
     /// The page the core reads for the place: nil for a room, which the board's view draws,
-    /// and for the console.
+    /// and for the console and github.com.
     public var page: PageAddress? {
         switch self {
-        case .room, .console: nil
+        case .room, .console, .githubLink: nil
         case .task(let board, let id): PageAddress(board: board.description, place: .task(id))
         case .requests(let board): PageAddress(board: board.description, place: .requests)
         case .zones(let board): PageAddress(board: board.description, place: .zones)
         case .plans(let board): PageAddress(board: board.description, place: .plans)
         case .plan(let board, let id): PageAddress(board: board.description, place: .plan(id))
+        case .github(let board): PageAddress(board: board.description, place: .github)
         }
     }
 
@@ -59,6 +69,7 @@ public enum Place: Hashable, Sendable {
         case .zones: self = .zones(board)
         case .plans: self = .plans(board)
         case .plan(let id): self = .plan(board, id)
+        case .github: self = .github(board)
         }
     }
 }
