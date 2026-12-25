@@ -1,0 +1,3 @@
+struct Helper {}
+
+struct Twice {}

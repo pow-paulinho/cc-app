@@ -101,6 +101,13 @@ CC_CORE_BIN="$PWD/core/dist/cc-core" CC_STUB_BOARD_BIN="$PWD/core/dist/stub-boar
 
 Without `CC_STUB_BOARD_BIN`, the board reader's Swift tests are skipped.
 
+Nothing on Linux compiles the targets declared on macOS only, so a guard reads every
+Swift file for a type it names whose module it does not import (CC-27):
+
+```bash
+bun test ./tools/guards/imports && bun tools/guards/imports/guard.ts app
+```
+
 A task that changes what a screen shows draws the catalog on a Mac, or takes `screens/`
 from the owner's run of `tools/mac-check.sh`, and looks at every picture it changed:
 
