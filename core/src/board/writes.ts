@@ -61,7 +61,7 @@
 // The board's 401 to it means the session is no longer live: the core forgets it, and the app,
 // told, deletes its own copy.
 //
-// CC-40 adds the moves of a task, after it, at the end of WRITES (move-writes.ts): start,
+// CC-40 adds the moves of a task, after it, in WRITES (move-writes.ts): start,
 // pause, cancel, hand in, renew the grant and send back with the machine key, each sent as the
 // decision is; and a reviewer's check of a criterion and close, which carry the session of the
 // person signed in on this Mac, as CC-37's decision does, and are not sent while the core

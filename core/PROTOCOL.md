@@ -1199,7 +1199,7 @@ P-1#2, a scope the board refuses for a zone it does not hold, Triage to Todo, th
 draft, and an access request).
 ### Moving a task (CC-40)
 
-The moves of a task are rows of their own at the end of `WRITES`
+The moves of a task are rows of their own in `WRITES`, after CC-37's
 (`core/src/board/move-writes.ts`, `MOVE_WRITES`), sent as the decision is: once, within the
 budget, one at a time, never again. Six go with the board's machine key; a reviewer's two,
 which the board refuses to a machine key, go with the session of the person signed in on
