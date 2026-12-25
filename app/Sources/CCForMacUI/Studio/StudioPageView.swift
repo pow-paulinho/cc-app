@@ -497,9 +497,10 @@ struct StudioPageRow: View {
     }
 }
 
-/// A pending request's Approve and Deny (CC-29). Each opens the confirmation sheet, through
-/// the Studio's one action for it, ``StudioActions/decide``: nothing is sent from here, and
-/// nothing before Touch ID or the Mac's password passed in the sheet.
+/// A pending request's Approve and Deny (CC-29), and a task's moves (CC-40). Each opens the
+/// confirmation sheet, through the Studio's one action for it, ``StudioActions/decide``:
+/// nothing is sent from here, and nothing before Touch ID or the Mac's password passed in the
+/// sheet.
 struct StudioDecisionButtons: View {
     let decisions: [DecisionButton]
     let actions: StudioActions
@@ -512,10 +513,19 @@ struct StudioDecisionButtons: View {
                 } label: {
                     Text(decision.text)
                 }
-                .buttonStyle(.cc(decision.write.decision == BoardWrite.Decision.approved ? .primary : .outline, size: .small))
+                .buttonStyle(.cc(Self.variant(decision.emphasis), size: .small))
                 .fixedSize()
                 .accessibilityLabel(decision.voiceOver)
             }
+        }
+    }
+
+    /// The design system's button for a decision's emphasis (CC-40).
+    static func variant(_ emphasis: DecisionEmphasis) -> CCButtonStyle.Variant {
+        switch emphasis {
+        case .primary: .primary
+        case .outline: .outline
+        case .danger: .danger
         }
     }
 }

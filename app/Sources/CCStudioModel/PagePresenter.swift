@@ -303,7 +303,7 @@ public enum PagePresenter {
     static func sections(
         _ board: BoardName, facts: PageView.Snapshot?, context: StudioContext, decisions: BoardDecisions? = nil
     ) -> [PageSection] {
-        if let task = facts?.task { return taskSections(task, board: board, context: context) }
+        if let task = facts?.task { return taskSections(task, board: board, context: context, canMove: decisions != nil) }
         if let requests = facts?.requests {
             return requestSections(requests, board: board, context: context, decisions: decisions)
         }
@@ -319,14 +319,17 @@ public enum PagePresenter {
     /// auto-triage drafted; its code; how we know it is done; the hand-in; the scope; the
     /// risky areas; the tasks related to it; a Done task's audit records (CC-33); and its
     /// history.
-    static func taskSections(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> [PageSection] {
+    /// `canMove`: the app can send a move now, the core running (CC-40).
+    static func taskSections(_ task: PageView.TaskPage, board: BoardName, context: StudioContext, canMove: Bool = false) -> [PageSection] {
         var sections = [details(task, board: board, context: context)]
+        // CC-40: the moves the task's state allows, after its facts.
+        if canMove, let moves = moves(task, board: board, context: context) { sections.append(moves) }
         if let plan = planContext(task, board: board, context: context) { sections.append(plan) }
         if let suggestion = suggestion(task, context: context) { sections.append(suggestion) }
         sections.append(pullRequests(task, context: context))
         sections.append(files(task, board: board, context: context))
         sections.append(expectedFiles(task, context: context))
-        sections.append(criteria(task, context: context))
+        sections.append(criteria(task, context: context, checks: canMove ? board : nil))
         sections.append(note(task, context: context))
         sections.append(
             PageSection(id: "goal", title: "Goal", blocks: [task.goal.map(PageBlock.text) ?? .empty("The task has no goal written yet.")]))
@@ -366,8 +369,9 @@ public enum PagePresenter {
     }
 
     /// The criteria, each with the person's check, what the hand-in said of it and the
-    /// verifier's verdict (CC-35); then the proof's whole.
-    static func criteria(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
+    /// verifier's verdict (CC-35); then the proof's whole. `checks`: the board, while the app
+    /// can send a move: a task in review then offers Check on each (CC-40).
+    static func criteria(_ task: PageView.TaskPage, context: StudioContext, checks board: BoardName? = nil) -> PageSection {
         let rows = task.criteria.rows
         let total = rows.count + task.criteria.leftOut
         let checked = rows.filter { $0.checkedBy != nil }.count
@@ -381,7 +385,8 @@ public enum PagePresenter {
             return PageRow(
                 id: "criterion-\(index)", title: criterion.text, lines: lines, chip: proof?.chip, mark: criterion.checkedBy == nil ? .open : .checked,
                 voiceOver: "Criterion \(index + 1) of \(total), \(check?.lowercasedFirst ?? "not checked yet"): \(criterion.text)"
-                    + (criterion.evidence.map { ". Hand-in: \($0)" } ?? "") + (proof.map { ". \($0.line)" } ?? ""))
+                    + (criterion.evidence.map { ". Hand-in: \($0)" } ?? "") + (proof.map { ". \($0.line)" } ?? ""),
+                decisions: board.map { criterionChecks(task, criterion: criterion, at: index, board: $0, context: context) } ?? [])
         }
         var blocks: [PageBlock] = [shown.isEmpty ? .empty("The task has no criteria yet.") : .rows(shown)]
         if task.criteria.leftOut > 0 {

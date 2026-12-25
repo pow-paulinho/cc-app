@@ -19,6 +19,8 @@ public enum CCCatalog {
         + [CCWriteSheetPage.entry]
         // CC-33: a Done task's audit record and earlier events, below the fold of its page.
         + [CCStudioHistoryPage.entry]
+        // CC-40: the confirmation sheet of each move of a task.
+        + [CCMoveSheetPage.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.

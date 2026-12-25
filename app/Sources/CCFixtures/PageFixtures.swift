@@ -26,8 +26,8 @@ public enum PageFixtures {
 
     /// The task page's own states, after those every page has (CC-35): a spike in its time
     /// box, a task its plan holds, a task whose proof failed, and one in Triage with what
-    /// auto-triage drafted.
-    public static let taskStateNames = ["spike", "held", "failed-proofs", "triage"]
+    /// auto-triage drafted; and the review page, a task In Review with its hand-in (CC-40).
+    public static let taskStateNames = ["spike", "held", "failed-proofs", "triage", "review"]
 
     /// The names of a kind of page's states, in the order the catalog draws them.
     public static func names(_ kind: Kind) -> [String] {
@@ -344,6 +344,7 @@ public enum PageFixtures {
         case "held": heldTask()
         case "failed-proofs": failedTask()
         case "triage": triageTask()
+        case "review": reviewTask()
         default: preconditionFailure("no task state \(name)")
         }
     }
@@ -425,6 +426,28 @@ public enum PageFixtures {
                 "The menu shows at most three items per board.", "Each item opens its plan's page in the Studio.",
                 "VoiceOver reads each item with its plan.",
             ]))
+        return task
+    }
+
+    /// The review page (CC-40): a task In Review with its hand-in note, one criterion of three
+    /// checked, and its pull request open: Close, Send back and Check on each criterion.
+    static func reviewTask() -> PageView.TaskPage {
+        var task = task()
+        task.state = "In Review"
+        task.grant = .noGrant
+        task.criteria = .init(rows: [
+            .init(
+                text: "Each state of the room is drawn, light and dark, at both sizes.", checkedBy: "owner@example.com", checkedAt: iso(-20 * 60),
+                evidence: "RenderScreens draws 14 states at both sizes."),
+            .init(text: "Tab reaches every control in reading order.", evidence: "StudioTests walks every state."),
+            .init(text: "Nothing read from the board is written to disk.", evidence: "A session test reads every file the app wrote."),
+        ])
+        task.note = .init(
+            kind: .handIn, at: iso(-40 * 60), author: "agent",
+            parts: [
+                .init(part: .done, items: .init(rows: ["The room, its rows and its notices.", "The sidebar's boards, with what waits."])),
+                .init(part: .verification, items: .init(rows: ["swift test on Linux: 107 tests pass."])),
+            ])
         return task
     }
 

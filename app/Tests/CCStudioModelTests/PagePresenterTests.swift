@@ -290,9 +290,10 @@ import Testing
         #expect(page.voiceOver == "CC-14 · Task. The Studio window: a room for each paired board, read-only")
         #expect(page.chips.map(\.text) == ["In Progress", "High priority", "swiftui", "design-system"])
         // CC-35: the console's order, history last.
+        // CC-40: the moves its state allows, after its details.
         #expect(page.sections.map(\.title) == [
-            "Details", "Plan", "Pull requests", "Files touched", "Files expected", "Criteria", "Last reply", "Goal", "Non-goals",
-            "Grant and zones", "Related tasks", "History",
+            "Details", "Move this task", "Plan", "Pull requests", "Files touched", "Files expected", "Criteria", "Last reply", "Goal",
+            "Non-goals", "Grant and zones", "Related tasks", "History",
         ])
         let details = try #require(page.sections.first)
         guard case .facts(let facts) = details.blocks.first else { Issue.record("no facts"); return }

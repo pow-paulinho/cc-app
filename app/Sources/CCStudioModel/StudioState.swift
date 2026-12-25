@@ -410,11 +410,14 @@ public struct StudioState: Equatable, Sendable {
     /// pending requests to the console again, with the board's words.
     public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
         var said = decisions[write.board] ?? BoardDecisions()
+        // CC-40: a move's refusal says nothing of the decisions, and the name a move records is
+        // whoever paired this Mac only when it is an address, not the machine's own label.
+        let isDecision = write.decision != nil
         switch outcome {
-        case .done(let recordedBy):
-            if let recordedBy { said.recordedBy = recordedBy }
+        case .done(let recordedBy, _):
+            if let recordedBy, isDecision || recordedBy.contains("@") { said.recordedBy = recordedBy }
         case .refused(let http, let message):
-            if http == 403 { said.refusal = message }
+            if http == 403, isDecision { said.refusal = message }
         case .failed:
             return
         }

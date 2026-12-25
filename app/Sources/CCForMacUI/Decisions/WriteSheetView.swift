@@ -47,7 +47,8 @@ public struct CCWriteSheetView: View {
 
     public var body: some View {
         let model = observer.model
-        CCWriteSheetContent(screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() })
+        CCWriteSheetContent(
+            screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() }, edit: { model.edit($0, $1) })
     }
 }
 
@@ -56,6 +57,8 @@ struct CCWriteSheetContent: View {
     let screen: WriteSheet
     let confirm: @MainActor () -> Void
     let cancel: @MainActor () -> Void
+    /// What the person types into a move's fields (CC-40).
+    var edit: @MainActor (TaskMove.Field, String) -> Void = { _, _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: CCSpace.space4) {
@@ -69,6 +72,11 @@ struct CCWriteSheetContent: View {
             }
             ScrollView {
                 WriteSheetFacts(facts: screen.facts)
+                // CC-40: what a move asks for, under its facts.
+                if !screen.fields.isEmpty {
+                    Rectangle().fill(CCColor.border).frame(height: 1)
+                    WriteSheetFieldsView(fields: screen.fields, edit: edit)
+                }
             }
             .frame(maxHeight: .infinity)
             .background(CCColor.bgElev1, in: RoundedRectangle(cornerRadius: CCRadius.radiusCard))
@@ -114,7 +122,8 @@ struct CCWriteSheetContent: View {
                     }
                 }
                 .buttonStyle(.cc(.primary))
-                .disabled(screen.isBusy)
+                // CC-40: and until a move's fields say what it needs.
+                .disabled(screen.isBusy || !screen.canConfirm)
                 .fixedSize()
             }
         }

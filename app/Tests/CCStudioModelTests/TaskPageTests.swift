@@ -53,11 +53,12 @@ import Testing
 
     @Test func theTaskPageShowsEveryPartInTheConsolesOrderWithTheHistoryLast() throws {
         let content = try screen("content")
+        // CC-40: the moves its state allows come after its details.
         #expect(content.sections.map(\.id) == [
-            "details", "plan", "prs", "files", "expected-files", "criteria", "note", "goal", "non-goals", "grant", "related", "history",
+            "details", "moves", "plan", "prs", "files", "expected-files", "criteria", "note", "goal", "non-goals", "grant", "related", "history",
         ])
         // A task in Triage shows what auto-triage drafted after its plan, where the console's notice is.
-        #expect(try screen("triage").sections.map(\.id).prefix(3) == ["details", "suggestion", "prs"])
+        #expect(try screen("triage").sections.map(\.id).prefix(4) == ["details", "moves", "suggestion", "prs"])
         // Every state of the task page ends with its history, whatever it holds.
         for name in ["content", "long", "empty"] + PageFixtures.taskStateNames {
             #expect(try screen(name).sections.last?.id == "history", "\(name)")

@@ -232,13 +232,16 @@ public struct DecisionButton: Equatable, Sendable, Identifiable {
     public let text: String
     public let voiceOver: String
     public let write: ProposedWrite
+    /// How the button stands among the others: Approve's and a move's primary (CC-40).
+    public let emphasis: DecisionEmphasis
 
     public var id: String { text }
 
-    public init(text: String, voiceOver: String, write: ProposedWrite) {
+    public init(text: String, voiceOver: String, write: ProposedWrite, emphasis: DecisionEmphasis? = nil) {
         self.text = text
         self.voiceOver = voiceOver
         self.write = write
+        self.emphasis = emphasis ?? (write.decision == .approved ? .primary : .outline)
     }
 }
 

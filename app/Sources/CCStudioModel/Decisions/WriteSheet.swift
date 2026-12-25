@@ -22,6 +22,12 @@ public struct WriteSheet: Equatable, Sendable {
     public let canCancel: Bool
     /// What VoiceOver reads as the sheet changes: the status, when there is one.
     public let voiceOver: String
+    /// What the person types before confirming: a move's reason, note, branch or evidence
+    /// (CC-40). Empty for a decision.
+    public var fields: [WriteSheetField] = []
+    /// Whether the confirm button asks for Touch ID now: off until the fields say what the
+    /// move needs (CC-40).
+    public var canConfirm = true
 }
 
 /// A line under the sheet's facts: what Touch ID did, that the write is on its way, or how it ended.
@@ -50,8 +56,11 @@ public enum WriteSheetPresenter {
     /// The sheet for a write in a state. `recorder`: the name the board recorded for this
     /// board's last decision from this Mac, when the app has learned it.
     public static func sheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
-        let request = write.request
-        let approve = write.decision == .approved
+        // CC-40: a move of a task has its own facts, fields and words (TaskMoveSheet.swift).
+        guard case .decide(let request, let decision) = write.kind else {
+            return moveSheet(write, recorder: recorder, state: state)
+        }
+        let approve = decision == .approved
         let verb = approve ? "Approve" : "Deny"
         let zone = request.zoneName.map { "\($0) (\(request.zoneId))" } ?? request.zoneId
         let mode = request.mode == .write ? "write" : "read"
@@ -94,7 +103,7 @@ public enum WriteSheetPresenter {
 
     static func status(_ write: ProposedWrite, state: WriteConfirmationState) -> WriteSheetStatus? {
         let board = write.board.description
-        let id = write.request.id
+        let id = write.request?.id ?? ""
         switch state {
         case .ready(let note):
             return note.map { WriteSheetStatus(tone: .warning, text: $0, detail: nil) }
@@ -102,7 +111,7 @@ public enum WriteSheetPresenter {
             return WriteSheetStatus(tone: .busy, text: "Waiting for \(confirmation)…", detail: nil)
         case .sending:
             return WriteSheetStatus(tone: .busy, text: "Sending to \(board)…", detail: nil)
-        case .done(let recordedBy):
+        case .done(let recordedBy, _):
             let did = write.decision == .approved ? "approved" : "denied"
             let by = recordedBy.map { ", recorded as \($0)" } ?? ""
             return WriteSheetStatus(
