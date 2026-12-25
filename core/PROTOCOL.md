@@ -1177,9 +1177,10 @@ Mac's password; the core sends no move on its own, and none of them starts a ses
   key (whoever paired it), and the gate decides the rest.
 - **The gate's rules are the board's.** Which moves a state allows, which need a reason,
   and what a branch may be are not checked here: the board refuses, `refused` with 422
-  and its own words, every failure joined. An illegal move is answered so too, as
+  and its own words, every failure joined in `message` and each in `failures`, with the
+  field it is about, as CC-38's writes are refused. An illegal move is answered so too, as
   `A task in "Todo" can only move to In Progress or Canceled — not Todo.` or
-  `"Canceled" is final. Nothing moves out of it.`
+  `"Canceled" is final. Nothing moves out of it.`, about the field `state`.
 - **The answer.** `done` adds what the board's answer says: `task`, the task it moved;
   for a start, a send-back and a renewal, `branch`, the branch the grant binds, and
   `expires`, when the grant ends; for a start and a send-back, `recorded_by`, whom the
