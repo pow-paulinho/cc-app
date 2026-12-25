@@ -23,7 +23,7 @@ extension PagePresenter {
             return "CC's core is not running, so \(what) cannot be changed from here until it runs."
         }
         guard let person = admin.person else {
-            return "An owner of \(board.tenant) changes \(what) here, signed in to CC on this Mac. Sign in to change them: this Mac's key reads them and changes none."
+            return "An owner of \(board.tenant) changes \(what) here, signed in to CC on this Mac: \(AccountPresenter.menuSignIn) in CC's menu. This Mac's key reads them and changes none."
         }
         return "Signed in as \(person). Each change opens a confirmation sheet and is sent to \(board) once, after Touch ID or your password. It is an owner's decision: the board says so, in its words, if you are not one."
     }

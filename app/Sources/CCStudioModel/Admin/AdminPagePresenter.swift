@@ -202,7 +202,9 @@ public enum AdminPagePresenter {
             case .read:
                 break
             case .signedOut:
-                notice = Notice(tone: .info, text: answer?.message ?? "Sign in to CC on this Mac to see this page.", button: nil)
+                // CC-37's sign-in is in CC's menu.
+                let said = answer?.message ?? "Sign in to CC on this Mac to see this page."
+                notice = Notice(tone: .info, text: "\(said) Choose \(AccountPresenter.menuSignIn) in CC's menu.", button: nil)
             case .refused:
                 // The board's own words.
                 notice = Notice(tone: .danger, text: answer?.message ?? "The board refused it.", button: retry)

@@ -124,7 +124,7 @@ import Testing
         let waiting = screen(.waiting(board, code: "KX7P-M3QH", expiresAt: now + 545, pairing: "p", label: label))
         let code = try #require(waiting.code)
         #expect(code.steps == [
-            "Sign in to CC on this Mac to confirm the code here.",
+            "Sign in to CC on this Mac, from Sign in… in CC's menu, to confirm the code here.",
             "Or, in the console at dash.commitcycle.com, open Settings › Connect a machine for pow/cc-app, choose From an editor, type the code, and press Connect.",
             "This Mac says Paired as soon as the key is in its Keychain.",
         ])

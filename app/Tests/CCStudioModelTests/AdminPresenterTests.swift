@@ -114,7 +114,7 @@ import Testing
         let page = try page(named: "settings-signed-out")
         #expect(page.sections.map(\.id) == ["changes", "mode", "failure-policy", "pr-policy", "gates", "proof", "people"])
         #expect(texts(try section(page, "changes")) == [
-            "An owner of pow changes these settings here, signed in to CC on this Mac. Sign in to change them: this Mac's key reads them and changes none."
+            "An owner of pow changes these settings here, signed in to CC on this Mac: Sign in… in CC's menu. This Mac's key reads them and changes none."
         ])
         #expect(changes(page).isEmpty && forms(page).isEmpty)
         // The members and the machines open from the last part, signed in or not.
@@ -210,7 +210,9 @@ import Testing
 
     @Test func signedOutTheMembersPageSaysSignInInTheCoresWordsAndOffersNothing() throws {
         let page = try page(named: "members-signed-out")
-        #expect(page.notice == Notice(tone: .info, text: "Sign in to see who belongs to pow: this Mac's key cannot.", button: nil))
+        #expect(
+            page.notice
+                == Notice(tone: .info, text: "Sign in to see who belongs to pow: this Mac's key cannot. Choose Sign in… in CC's menu.", button: nil))
         #expect(page.sections.isEmpty && changes(page).isEmpty && forms(page).isEmpty)
         let reading = try self.page(named: "members-reading")
         #expect(reading.loading == RoomLoading(text: "Reading the members of pow from pow/commitcycle…", isBusy: true))
@@ -248,7 +250,9 @@ import Testing
         #expect(writes.first?.map(\.write.admin) == [.invite(label: "Invited from CC for Mac"), .connector(label: "Connector from CC for Mac")])
         // Signed out, nothing is listed or offered.
         let signedOut = try self.page(named: "machines-signed-out")
-        #expect(signedOut.notice?.text == "Sign in to see the machines paired with pow/commitcycle: this Mac's key cannot.")
+        #expect(
+            signedOut.notice?.text
+                == "Sign in to see the machines paired with pow/commitcycle: this Mac's key cannot. Choose Sign in… in CC's menu.")
         #expect(changes(signedOut).isEmpty && forms(signedOut).isEmpty)
         #expect(try section(self.page(named: "machines-empty"), "machines").blocks == [.empty("No machine is paired with pow/commitcycle.")])
     }

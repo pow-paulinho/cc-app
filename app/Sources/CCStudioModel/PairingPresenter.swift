@@ -206,7 +206,7 @@ public enum PairingPresenter {
                     code: .init(
                         code: code, spoken: spoken(code), timeLeft: time,
                         steps: [
-                            "Sign in to CC on this Mac to confirm the code here.",
+                            "Sign in to CC on this Mac, from \(AccountPresenter.menuSignIn) in CC's menu, to confirm the code here.",
                             "Or, in \(consoleName), open Settings › Connect a machine for \(board), choose From an editor, type the code, and press Connect.",
                             "This Mac says Paired as soon as the key is in its Keychain.",
                         ]),
