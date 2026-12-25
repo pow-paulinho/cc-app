@@ -1,0 +1,28 @@
+{
+  "comment": "The herdr-core release the proof runs (CC-8), pinned by version and by checksum. The archive checksums are the ones the release's manifest gave on 2026-12-25 and that the downloads matched; install-hc.sh trusts these, not the manifest it fetches, and fails when the two disagree.",
+  "version": "0.1.23",
+  "generation": 1,
+  "source": "https://github.com/herdrdev/herdr-core",
+  "tag": "v0.1.23",
+  "commit": "d21484342a1431b018f41e753b328ad049983649",
+  "license": "Apache-2.0",
+  "manifest": "https://releases.herdr.dev/core/0.1.23/manifest.json",
+  "targets": {
+    "macos-aarch64": {
+      "url": "https://releases.herdr.dev/core/0.1.23/herdr-core-macos-aarch64.tar.gz",
+      "sha256": "42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09",
+      "executable_sha256": "afd6f11c0ba7cc84ed69b5dd4eced3d997d72e8db2ed527b8bacc1fa5064f66d"
+    },
+    "linux-x86_64": {
+      "url": "https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz",
+      "sha256": "c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d",
+      "executable_sha256": "10efdba04b80f46be9c13a68fc28f9293084456f778f60c49f1ed0e4e6eedbee"
+    }
+  },
+  "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "notices_sha256": "57e9c8a2f5e5ea508d719c5bc8d02dc1b3828ce897c713644e187532af9a274c",
+  "macos_signature": {
+    "identifier": "dev.herdr.core",
+    "team": "2W9652Q7QR"
+  }
+}
