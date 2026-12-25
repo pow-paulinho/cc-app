@@ -1,10 +1,12 @@
 import CCBoardView
 import Foundation
 
-/// Where a click in the app goes: a read-only page inside the app, or, for what writes, the
-/// console. Every row and button of the Studio, the menu and the pages opens one of these,
-/// through one action, ``StudioActions/open``: the Studio shows an in-app place, and only a
-/// ``ConsoleLink`` leaves the app, for the browser.
+/// Where a click in the app goes: a page inside the app, or, for what writes and the app does
+/// not decide, the console. Every row and button of the Studio, the menu and the pages that
+/// leads somewhere opens one of these, through one action, ``StudioActions/open``: the Studio
+/// shows an in-app place, and only a ``ConsoleLink`` leaves the app, for the browser. The one
+/// decision the app makes, Approve or Deny on a pending access request, is no place: it opens
+/// the confirmation sheet through ``StudioActions/decide`` (CC-29).
 public enum Place: Hashable, Sendable {
     /// A board's room in the Studio: its counts, its tasks In Progress and what waits.
     case room(BoardName)
@@ -66,7 +68,10 @@ public enum Place: Hashable, Sendable {
 /// The console's pages the app still opens, each for something that writes, until its
 /// server task lands on the board: deciding (CC-1486), pairing's Connect a machine
 /// (CC-1487), and New task. A closed list: the link test pins its kinds, so a fourth fails
-/// it. Only a console link makes a URL, through ``StudioLinks/url(_:)``.
+/// it. Only a console link makes a URL, through ``StudioLinks/url(_:)``. Deciding an access
+/// request goes to the console only where the app cannot decide it (CC-29): its core is not
+/// running, or the board refused a decision from this Mac, as a board with more than one
+/// member does.
 public enum ConsoleLink: Hashable, Sendable {
     /// What a decision is about: an access request, or a task in review.
     public enum Decision: Hashable, Sendable {
