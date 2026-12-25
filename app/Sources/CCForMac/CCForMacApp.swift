@@ -129,11 +129,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Account window (CC-37): sign in with an emailed code, and the person's sessions. Made
     /// at launch, so that the Studio decides as the person kept in the Keychain from the start.
     lazy var account: AppAccount = {
-        let account = AppAccount(core: core, store: sessions, studio: studio.model, windows: windows)
+        let account = AppAccount(core: self.core, store: self.sessions, studio: self.studio.model, windows: self.windows)
         // CC-41: the pairing view confirms a code as the person signed in, as the Studio's
         // pages change a board's settings, members and machines as them.
         let flow = account.flow
-        pairing.flow.signedIn = flow.person
+        self.pairing.flow.signedIn = flow.person
         flow.observe { [weak self, weak flow] in self?.pairing.flow.signedIn = flow?.person }
         return account
     }()
