@@ -233,6 +233,12 @@ import Testing
     @Test func theReviewOffersCheckOnEachCriterionByItsPlaceOnTheBoard() throws {
         let review = PageFixtures.completeTask("review")
         let page = try page(review)
+        let row = try #require(moves(page))
+        #expect(row.title == "Waiting for review.")
+        #expect(row.lines == [
+            "Check each criterion below, then close it with the evidence, or send it back with what has to change. "
+                + "Checking and closing are a reviewer's acts, for a person signed in."
+        ])
         let rows = try criteria(page)
         #expect(rows.map { $0.decisions.map(\.text) } == [["Uncheck"], ["Check"], ["Check"]])
         let steps = try rows.map { try taskMove($0.decisions.first).step }

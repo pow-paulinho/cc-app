@@ -67,7 +67,7 @@ extension PagePresenter {
         case "In Progress":
             return ["Hand it in with the final report as the note. Renew gives its grant the gate's time again, on a board with one member."]
         case "In Review":
-            return ["Check each criterion below, then close it with the evidence, or send it back with what has to change. Both are a reviewer's acts."]
+            return ["Check each criterion below, then close it with the evidence, or send it back with what has to change. Checking and closing are a reviewer's acts, for a person signed in."]
         default:
             return []
         }
