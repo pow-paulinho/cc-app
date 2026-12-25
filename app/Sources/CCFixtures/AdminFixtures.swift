@@ -10,8 +10,10 @@ import Foundation
 /// same pages and sheets as the pictures.
 public enum AdminFixtures {
     public static let board = StudioFixtures.commitcycle
-    /// Who is signed in, in the signed-in states.
+    /// Who is signed in, in the signed-in states, by address.
     public static let person = "owner@example.com"
+    /// Who is signed in, as the app's Account holds them (CC-37): an owner of pow.
+    public static let signedIn = WriteFixtures.person
 
     /// The board's refusal of a member's change, word for word (pow/commitcycle
     /// apps/api/src/routes/identity.ts, as the stub board records it).
@@ -68,28 +70,28 @@ public enum AdminFixtures {
     /// The Settings page as read, with a person signed in or not.
     public static func settings(signedIn: Bool) -> StudioState {
         var state = PageFixtures.state(.settings, "content")
-        if signedIn { state.signedIn(person) }
+        if signedIn { state.signedIn = Self.signedIn }
         return state
     }
 
     /// The Settings page once the board refused a change of the mode, in its words.
     public static func settingsRefused() -> StudioState {
         var state = settings(signedIn: true)
-        state.wrote(ProposedWrite(board: board, admin: .mode(.memory)), .refused(http: 403, message: modeOwnersOnly))
+        state.wrote(write(.mode(.memory)), .refused(http: 403, message: modeOwnersOnly))
         return state
     }
 
     /// The zone map as read, with a person signed in.
     public static func zones() -> StudioState {
         var state = PageFixtures.state(.zones, "content")
-        state.signedIn(person)
+        state.signedIn = signedIn
         return state
     }
 
     /// The Members page once the board refused a change of a role, in its words.
     public static func membersRefusedChange() -> StudioState {
         var state = page(.members(board), signedIn: true, answers: [membersRead])
-        state.wrote(ProposedWrite(board: board, admin: .memberRole(members[1], role: .owner)), .refused(http: 403, message: ownersOnly))
+        state.wrote(write(.memberRole(members[1], role: .owner)), .refused(http: 403, message: ownersOnly))
         return state
     }
 
@@ -97,7 +99,7 @@ public enum AdminFixtures {
     /// and never what it was.
     public static func machinesMade() -> StudioState {
         var state = page(.machines(board), signedIn: true, answers: [machinesRead, membersRead])
-        state.wrote(ProposedWrite(board: board, admin: .invite(label: AdminChange.inviteLabel)), .made(ticket))
+        state.wrote(write(.invite(label: AdminChange.inviteLabel)), .made(ticket))
         // The lists read again after it.
         state.receivedAdmin(machinesRead)
         state.receivedAdmin(membersRead)
@@ -124,7 +126,7 @@ public enum AdminFixtures {
         var state = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: board)
         state.open(.settings(board))
         state.open(place)
-        if signedIn { state.signedIn(person) }
+        if signedIn { state.signedIn = Self.signedIn }
         for answer in answers { state.receivedAdmin(answer) }
         return state
     }
@@ -137,9 +139,13 @@ public enum AdminFixtures {
     public static let connector = MadeCredential(
         kind: .connector, value: "https://dash.commitcycle.com/v1/mcp/ccm_fixture_not_a_real_key")
 
-    static func write(_ change: AdminChange) -> ProposedWrite {
-        ProposedWrite(board: board, admin: change)
+    /// A change made as the person signed in, or with no one signed in.
+    public static func write(_ change: AdminChange, signedIn person: SignedInPerson? = AdminFixtures.signedIn) -> ProposedWrite {
+        ProposedWrite(board: board, admin: change, decider: .admin(board, signedIn: person))
     }
+
+    /// What the board answers a session it no longer takes (CC-37's stub board, as identity.ts:45-111 says it).
+    public static let sessionEnded = "That session is not valid any more. Sign in again."
 
     /// Every sheet, in the order the catalog draws them.
     public static let sheets: [WriteFixtures.State] = [
@@ -160,7 +166,7 @@ public enum AdminFixtures {
         WriteFixtures.State(
             name: "admin-confirm-code", write: write(.approveCode("KX7P-M3QH", base: nil)), recorder: nil, state: .sending),
         WriteFixtures.State(
-            name: "admin-confirm-code-signed-out", write: write(.approveCode("KX7P-M3QH", base: nil)), recorder: nil,
+            name: "admin-confirm-code-signed-out", write: write(.approveCode("KX7P-M3QH", base: nil), signedIn: nil), recorder: nil,
             state: .failed(message: "Sign in to confirm a pairing code: this Mac's key cannot, so nothing was sent.", sent: false)),
         WriteFixtures.State(name: "admin-invite", write: write(.invite(label: AdminChange.inviteLabel)), recorder: nil, state: .ready(note: nil)),
         WriteFixtures.State(
@@ -168,5 +174,7 @@ public enum AdminFixtures {
         WriteFixtures.State(
             name: "admin-connector-copied", write: write(.connector(label: AdminChange.connectorLabel)), recorder: nil,
             state: .made(connector, copied: true)),
+        WriteFixtures.State(
+            name: "admin-session-ended", write: write(.mode(.memory)), recorder: nil, state: .refused(http: 401, message: sessionEnded)),
     ]
 }

@@ -86,7 +86,10 @@ enum ProtocolFiles {
         }
         #expect(secret == CoreMessages.secretTypes)
         #expect(
-            secret == ["boards.set.request", "pair.wait.result", "pair.revoke.request", "pair.ticket.request", "board.mint.result"])
+            secret == [
+                "boards.set.request", "pair.wait.result", "pair.revoke.request", "pair.ticket.request", "auth.verify.result",
+                "session.set.request", "board.mint.result",
+            ])
     }
 
     @Test func aPairingsKeyNeverPrints() {

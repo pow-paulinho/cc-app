@@ -69,7 +69,7 @@ extension PagePresenter {
                 rows.map { row in
                     guard row.id != held, let change = choose(row.id) else { return row }
                     let button = DecisionButton(
-                        text: "Choose", voiceOver: "Choose \(row.title), on \(board)", write: ProposedWrite(board: board, admin: change))
+                        text: "Choose", voiceOver: "Choose \(row.title), on \(board)", write: admin.write(board, change))
                     return PageRow(
                         id: row.id, eyebrow: row.eyebrow, title: row.title, lines: row.lines, code: row.code, chip: row.chip,
                         mark: row.mark, isIndented: row.isIndented, voiceOver: row.voiceOver, place: row.place, console: row.console,
@@ -102,7 +102,7 @@ extension PagePresenter {
         let forms: [PageBlock] = [
             .form(
                 PageForm(
-                    id: "github-repo", board: board, target: .githubRepo,
+                    id: "github-repo", board: board, decider: admin.decider(on: board), target: .githubRepo,
                     fields: [
                         PageFormField(
                             id: "repo", label: "GitHub repository", kind: .text(placeholder: policy?.githubRepo ?? "owner/name"),
@@ -110,7 +110,7 @@ extension PagePresenter {
                     ], submit: "Connect", voiceOver: "Connect a GitHub repository to \(board)")),
             .form(
                 PageForm(
-                    id: "credential", board: board, target: .prCredential,
+                    id: "credential", board: board, decider: admin.decider(on: board), target: .prCredential,
                     fields: [
                         PageFormField(
                             id: "credential", label: "Credential", kind: .text(placeholder: policy?.credential ?? "CC_GITHUB_TOKEN"),
@@ -144,14 +144,14 @@ extension PagePresenter {
                             decisions: [
                                 DecisionButton(
                                     text: "Remove", voiceOver: "Remove \(label), where a verifier looks, from \(board)",
-                                    write: ProposedWrite(board: board, admin: .removeProofURL(label: label)))
+                                    write: admin.write(board, .removeProofURL(label: label)))
                             ])
                     }))
         }
         blocks.append(
             .form(
                 PageForm(
-                    id: "add-url", board: board, target: .addProofURL,
+                    id: "add-url", board: board, decider: admin.decider(on: board), target: .addProofURL,
                     fields: [
                         PageFormField(id: "label", label: "Label", kind: .text(placeholder: "Preview")),
                         PageFormField(
@@ -161,13 +161,13 @@ extension PagePresenter {
         blocks.append(
             .form(
                 PageForm(
-                    id: "notes", board: board, target: .proofNotes,
+                    id: "notes", board: board, decider: admin.decider(on: board), target: .proofNotes,
                     fields: [PageFormField(id: "notes", label: "Notes", kind: .text(placeholder: "None"), initial: proof.notes ?? "")],
                     submit: "Change", voiceOver: "Change the proof notes of \(board)")))
         blocks.append(
             .form(
                 PageForm(
-                    id: "checks", board: board, target: .proofChecks,
+                    id: "checks", board: board, decider: admin.decider(on: board), target: .proofChecks,
                     fields: [
                         PageFormField(
                             id: "checks", label: "Required checks", kind: .text(placeholder: "build, test"),
@@ -212,7 +212,7 @@ extension PagePresenter {
             blocks.append(
                 .form(
                     PageForm(
-                        id: "zone", board: board, target: .zone,
+                        id: "zone", board: board, decider: admin.decider(on: board), target: .zone,
                         fields: [
                             PageFormField(
                                 id: "zone", label: "Zone", kind: .choice(zones.rows.map { PageFormChoice(id: $0.id, label: "\($0.name) (\($0.id))") }),

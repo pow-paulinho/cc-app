@@ -62,7 +62,6 @@ import Testing
     // MARK: - The changes and their fields
 
     @Test func eachChangeIsItsActionAndItsFieldsAndNothingElse() {
-        let board = Self.board
         let member = AdminFixtures.members[1]
         let machine = AdminFixtures.machines[0]
         let cases: [(AdminChange, BoardWrite.Action, String)] = [
@@ -97,14 +96,16 @@ import Testing
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         for (change, action, fields) in cases {
-            let params = ProposedWrite(board: board, admin: change).params
+            let params = AdminFixtures.write(change).params
             #expect(params.board == "pow/commitcycle" && params.action == action, "\(change)")
             #expect(String(decoding: (try? encoder.encode(params.admin)) ?? Data(), as: UTF8.self) == fields, "\(change)")
             #expect(change.isMint == action.isMint, "\(change)")
         }
-        #expect(ProposedWrite(board: board, admin: .mode(.memory)).request == nil)
-        #expect(ProposedWrite(board: board, admin: .mode(.memory)).authenticationReason == "set pow/commitcycle's mode to memory")
-        #expect(ProposedWrite(board: board, admin: .removeMember(member)).authenticationReason == "remove ana@example.com from pow")
+        #expect(AdminFixtures.write(.mode(.memory)).request == nil)
+        // As the person signed in (CC-37), whose session it goes with.
+        #expect(AdminFixtures.write(.mode(.memory)).authenticationReason == "set pow/commitcycle's mode to memory as owner@example.com")
+        #expect(AdminFixtures.write(.removeMember(member)).authenticationReason == "remove ana@example.com from pow as owner@example.com")
+        #expect(AdminFixtures.write(.mode(.memory), signedIn: nil).authenticationReason == "set pow/commitcycle's mode to memory")
     }
 
     // MARK: - The Settings page
@@ -126,7 +127,7 @@ import Testing
         let mode = rows(try section(page, "mode"))
         // The board holds governance: memory carries Choose, governance its chip.
         #expect(mode.map(\.decisions.count) == [1, 0])
-        #expect(mode[0].decisions.first?.write == ProposedWrite(board: Self.board, admin: .mode(.memory)))
+        #expect(mode[0].decisions.first?.write == AdminFixtures.write(.mode(.memory)))
         #expect(mode[0].decisions.first?.text == "Choose")
         #expect(mode[0].decisions.first?.voiceOver == "Choose Memory — tasks and records, no zones, on pow/commitcycle")
         let policy = rows(try section(page, "failure-policy"))
@@ -178,7 +179,7 @@ import Testing
         #expect(form.proposal([:]) == .incomplete)
         #expect(
             form.proposal(["zone": "schema", "risk": "medium", "add": "db/**"])
-                == .write(ProposedWrite(board: Self.board, admin: .zone(.init(zone: "schema", risk: .medium, addPaths: ["db/**"])))))
+                == .write(AdminFixtures.write(.zone(.init(zone: "schema", risk: .medium, addPaths: ["db/**"])))))
         #expect(form.proposal(["zone": "schema", "owner": "nobody"]).problem == "The owner is an email address, as name@example.com.")
         let signedOut = try self.page(PageFixtures.state(.zones, "content"))
         #expect(forms(signedOut).isEmpty)
@@ -286,7 +287,7 @@ import Testing
         let board = Self.board
         func form(_ target: PageForm.Target, _ ids: [String], initial: [String: String] = [:]) -> PageForm {
             PageForm(
-                id: "f", board: board, target: target,
+                id: "f", board: board, decider: .admin(board, signedIn: AdminFixtures.signedIn), target: target,
                 fields: ids.map { PageFormField(id: $0, label: $0, kind: .text(placeholder: ""), initial: initial[$0] ?? "") }, submit: "Go",
                 voiceOver: "Go")
         }

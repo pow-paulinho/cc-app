@@ -103,14 +103,25 @@ public struct StudioState: Equatable, Sendable {
     /// Kept in memory only, and never the export itself.
     public internal(set) var exports: [BoardName: BoardExportStatus] = [:]
 
+    // Signing in (CC-37).
+
+    /// The person signed in on this Mac, as the app's Account holds them: nil while nobody is.
+    /// A pending request on a board of their organizations is decided as them.
+    public var signedIn: SignedInPerson? {
+        // CC-41: what was read with another person's session goes (StudioStateAdmin.swift).
+        didSet { if signedIn != oldValue { signedInChanged() } }
+    }
+    /// The decisions this Mac sent, newest last, at most ``sentAtMost``: the board's events they
+    /// produce are this Mac's own, which its notifications do not announce back to it.
+    public private(set) var sent: [SentWrite] = []
+    /// The most decisions ``sent`` keeps.
+    public static let sentAtMost = 50
+
     // An owner's administration (CC-41): StudioStateAdmin.swift.
 
-    /// The person signed in to CC on this Mac, by their address: nil while no one is. The
-    /// sign-in's to say (CC-37); the pages offer an owner's changes only while someone is.
-    public internal(set) var person: String?
-    /// What the core last answered of each board's members and machines, and how the last
-    /// change sent from this Mac ended: in memory only, never written anywhere, and never a
-    /// credential the board made.
+    /// What the core last answered of each board's members and machines, read with the
+    /// session of the person signed in, and how the last change sent from this Mac ended: in
+    /// memory only, never written anywhere, and never a credential the board made.
     public internal(set) var admin: [BoardName: BoardAdmin] = [:]
 
     /// The most pages the stack holds: opening one more lets go of the one opened first.
@@ -423,9 +434,13 @@ public struct StudioState: Equatable, Sendable {
 
     /// How a decision sent from this Mac ended (CC-29). Done, the board's answer named who it
     /// recorded: the next sheet for the board says it. Refused with 403, the board does not
-    /// take this Mac's decisions, as on a board with more than one member: its pages send its
-    /// pending requests to the console again, with the board's words.
-    public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+    /// take this Mac's decisions, as on a board with more than one member: its pages say so
+    /// over its pending requests, in the board's words, and how to decide them signed in.
+    ///
+    /// A decision made as the signed-in person (CC-37) changes neither: the name is theirs, and
+    /// a refusal of theirs is the board's word on that request, which the sheet showed. `at`:
+    /// when it was sent, for a decision the board did or may have done, which ``sent`` keeps.
+    public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome, at: Date? = nil) {
         // CC-38: a task's write says nothing of decisions; it may name whoever paired the Mac.
         if case .task(let task) = write.kind {
             if let pairer = task.pairer(in: outcome) { decisions[write.board, default: BoardDecisions()].recordedBy = pairer }
@@ -437,6 +452,11 @@ public struct StudioState: Equatable, Sendable {
             wroteAdmin(write.board, change, outcome)
             return
         }
+        if let at, outcome.mayHaveHappened, let sentWrite = SentWrite(write, at: at) {
+            sent.append(sentWrite)
+            if sent.count > Self.sentAtMost { sent.removeFirst(sent.count - Self.sentAtMost) }
+        }
+        guard write.decider == .pairedMac else { return }
         var said = decisions[write.board] ?? BoardDecisions()
         switch outcome {
         case .done(let recordedBy, _):

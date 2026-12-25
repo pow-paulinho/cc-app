@@ -45,7 +45,7 @@ public enum AdminPagePresenter {
                             .text("They prove the address at their first sign-in. An owner adds and removes members, changes roles and changes this organization's settings."),
                             .form(
                                 PageForm(
-                                    id: "add-member", board: board, target: .addMember,
+                                    id: "add-member", board: board, decider: admin.decider(on: board), target: .addMember,
                                     fields: [
                                         PageFormField(id: "email", label: "Email", kind: .text(placeholder: "name@example.com")),
                                         PageFormField(
@@ -74,11 +74,11 @@ public enum AdminPagePresenter {
                 DecisionButton(
                     text: other == .owner ? "Make owner" : "Make member",
                     voiceOver: "Make \(member.email) \(other == .owner ? "an owner" : "a member") of \(board.tenant)",
-                    write: ProposedWrite(board: board, admin: .memberRole(member, role: other))))
+                    write: admin.write(board, .memberRole(member, role: other))))
             decisions.append(
                 DecisionButton(
                     text: "Remove", voiceOver: "Remove \(member.email) from \(board.tenant)",
-                    write: ProposedWrite(board: board, admin: .removeMember(member))))
+                    write: admin.write(board, .removeMember(member))))
         }
         return PageRow(
             id: member.userId, title: member.email, lines: lines,
@@ -117,7 +117,7 @@ public enum AdminPagePresenter {
                             .text("A machine pairing with \(board) shows a code, as cycle connect does. Confirm it here, and the board hands that machine a key."),
                             .form(
                                 PageForm(
-                                    id: "approve-code", board: board, target: .approveCode,
+                                    id: "approve-code", board: board, decider: admin.decider(on: board), target: .approveCode,
                                     fields: [PageFormField(id: "code", label: "Code", kind: .text(placeholder: "XXXX-XXXX"))],
                                     submit: "Confirm", voiceOver: "Confirm a pairing code for \(board)")),
                         ]))
@@ -129,10 +129,10 @@ public enum AdminPagePresenter {
                             .writes([
                                 DecisionButton(
                                     text: "Make an invite ticket", voiceOver: "Make an invite ticket for \(board)",
-                                    write: ProposedWrite(board: board, admin: .invite(label: AdminChange.inviteLabel))),
+                                    write: admin.write(board, .invite(label: AdminChange.inviteLabel))),
                                 DecisionButton(
                                     text: "Make a connector", voiceOver: "Make a connector for \(board)",
-                                    write: ProposedWrite(board: board, admin: .connector(label: AdminChange.connectorLabel))),
+                                    write: admin.write(board, .connector(label: AdminChange.connectorLabel))),
                             ]),
                         ]))
             }
@@ -168,7 +168,7 @@ public enum AdminPagePresenter {
             decisions.append(
                 DecisionButton(
                     text: "Revoke", voiceOver: "Revoke \(title), a machine of \(board)",
-                    write: ProposedWrite(board: board, admin: .revokeMachine(machine))))
+                    write: admin.write(board, .revokeMachine(machine))))
         }
         return PageRow(
             id: machine.id, eyebrow: machine.id, title: title, lines: lines,

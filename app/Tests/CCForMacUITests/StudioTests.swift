@@ -206,7 +206,7 @@ extension WindowTests {
                 // The console, as deciding opens it: New task is a form in the app (CC-38), and a
                 // pairing code is confirmed in the app (CC-41).
                 if let board = model.screen.room?.board {
-                    model.actions.open(.console(.decide(board, .request("REQ-7"))))
+                    model.actions.open(.console(.decide(board, .task("CC-4"))))
                 }
                 await keys.press(.w, modifiers: .command)
             }

@@ -161,9 +161,26 @@ public final class StudioModel: StudioViewModel {
         state.receive(list)
     }
 
-    /// How a decision sent from this Mac ended (CC-29): its board's pages say it at once.
+    /// How a decision sent from this Mac ended (CC-29): its board's pages say it at once. One
+    /// the board did, or may have, is kept with the time it was sent, so that the notifications
+    /// do not announce it back (CC-37). A person's session the board no longer takes ends the
+    /// sign-in: ``onSessionEnded`` hears it.
     public func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
-        state.wrote(write, outcome)
+        state.wrote(write, outcome, at: clock())
+        if write.decider != .pairedMac, case .refused(401, let message, _) = outcome {
+            onSessionEnded?(message)
+        }
+    }
+
+    // MARK: Signing in (CC-37)
+
+    /// Called when a board refused a decision made as the signed-in person with 401: the
+    /// app's Account, which forgets the session and says so.
+    public var onSessionEnded: (@MainActor (String) -> Void)?
+
+    /// Who is signed in on this Mac, as the app's Account holds them: nil once nobody is.
+    public func signedIn(_ person: SignedInPerson?) {
+        state.signedIn = person
     }
 
     /// The core holds a board no more.
@@ -209,14 +226,10 @@ public final class StudioModel: StudioViewModel {
 
     // MARK: - An owner's administration (CC-41)
 
-    /// The person signed in to CC on this Mac, by address, or nil once no one is: the
-    /// sign-in's to say (CC-37). The members and the machines are read again.
-    public func signedIn(_ person: String?) {
-        state.signedIn(person)
-    }
-
-    /// What the core answered of one of a board's lists, read with the person's session.
+    /// What the core answered of one of a board's lists, read with the person's session. A
+    /// session the board no longer takes ends the sign-in, as a decision's 401 does (CC-37).
     public func receivedAdmin(_ answer: AdminRead.Answer) {
         state.receivedAdmin(answer)
+        if answer.status == .refused, answer.http == 401, state.signedIn != nil { onSessionEnded?(answer.message ?? "") }
     }
 }

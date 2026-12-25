@@ -41,6 +41,14 @@
 // interview answers as the deployment a test gives it (`interview`): no model (501), the
 // rules' draft (interview/deterministic.ts), or a model that does not answer (503).
 //
+// And signing a person in (CC-37): POST /v1/auth/request-code, /v1/auth/verify and
+// /v1/auth/logout, GET /v1/auth/sessions and DELETE /v1/auth/sessions/<id>, as
+// routes/identity.ts:132-193 and :296-339 and auth.ts:97-335 answer them: a six-digit code for
+// 10 minutes and five attempts, which a test reads with `code` as the person reads their mail,
+// and a session for 30 days, labelled as verify names it. A session reads the boards of the
+// organizations its person belongs to, and decides an access request in their own name, for a
+// zone they own, or for a placeholder's zone as an owner of the organization (access.ts:85-158).
+//
 // `handle` answers a request in this process, without the network, for tests that
 // move a clock of their own and must know when every answer is in.
 //
@@ -413,6 +421,20 @@ export type StubMachine = {
   revoked_at?: string;
 };
 
+/** A person the board knows (CC-37): their address, and their role in each organization they belong to. */
+export type StubUser = { email: string; orgs: Record<string, "owner" | "member"> };
+/** A code the board mailed: auth.ts:195-203, six digits, 10 minutes, five attempts, used once. */
+export type StubCode = { email: string; code: string; expiresAt: number; attempts: number; consumed: boolean; createdAt: number };
+/** A person's session: auth.ts:325-334, with the token the board hands over once. */
+export type StubSession = {
+  token: string;
+  email: string;
+  label: string | null;
+  created_at: string;
+  expires_at: string;
+  last_seen_at: string | null;
+};
+
 export type StubOptions = {
   /** The stub's clock, since the epoch, for a pairing's 10 minutes and the door's minute. */
   now?: () => number;
@@ -455,6 +477,18 @@ export type StubBoard = {
   invite(board: string): string;
   /** The board a key opens: one the stub was started with, or handed over, until revoked. */
   opens(key: string): string | null;
+  /** The people the board knows (CC-37): owner@example.com, an owner of pow, to begin with. */
+  users: StubUser[];
+  /** Every code the board mailed, oldest first. */
+  codes: StubCode[];
+  /** Every live session, oldest first. */
+  sessions: StubSession[];
+  /** The newest code the board mailed to an address, still to be used: what the person reads in their mail. */
+  code(email: string): string | null;
+  /** Ends the 10 minutes of every code mailed to an address now. */
+  expireCode(email: string): void;
+  /** Ends every session of a person, as a revoke from another of their sessions does. */
+  endSessions(email: string): void;
   /** What the stub holds for a board it was started with, such as "pow/cc-app". */
   facts(board?: string): BoardFacts;
   /** Answers one request in this process, as the server does over the network. */
@@ -656,6 +690,18 @@ export function notSolo(members: number): string {
   );
 }
 
+/** A sign-in code lasts 10 minutes, and takes five attempts: identity.ts:359-362. */
+const SIGN_IN_CODE_TTL_MS = 10 * 60_000;
+const SIGN_IN_CODE_ATTEMPTS = 5;
+/** Five codes an hour for one address: identity.ts:362, auth.ts:149-168. */
+const SIGN_IN_CODES_PER_HOUR = 5;
+/** A session lasts 30 days: identity.ts:365. */
+const SESSION_MS = 30 * 86_400_000;
+/** What the board says of every code it will not take: auth.ts:280-285. */
+const CODE_REFUSED = "That code is not valid. Ask for a new one.";
+
+const sha256 = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+
 /** The board's 32 characters for a code: apps/api/src/pairing.ts:29. */
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /** A pairing lasts 10 minutes: apps/api/src/pairing.ts:31. */
@@ -676,6 +722,21 @@ export function startStubBoard(
   const machines: StubMachine[] = [];
   const people: StubPerson[] = options.people ?? [];
   const revoked = new Set<string>();
+  const users: StubUser[] = [{ email: "owner@example.com", orgs: { pow: "owner" } }];
+  const codes: StubCode[] = [];
+  const sessions: StubSession[] = [];
+  /** The live session a token is, if any: an expired one is deleted as it is met (auth.ts:422-438). */
+  const sessionOf = (token: string | null): StubSession | null => {
+    if (token === null) return null;
+    const found = sessions.find((session) => session.token === token);
+    if (!found) return null;
+    if (found.expires_at <= new Date(now()).toISOString()) {
+      sessions.splice(sessions.indexOf(found), 1);
+      return null;
+    }
+    return found;
+  };
+  const userOf = (email: string) => users.find((user) => user.email === email);
   /** When each request to the door went, on the stub's clock. */
   const door: number[] = [];
   /** The board a key opens, or null: a key the stub was started with, or one it handed over. */
@@ -1090,6 +1151,114 @@ export function startStubBoard(
     return { status: 401, body: { error: "Sign in first." }, headers: rate };
   };
 
+  /** Signing in: routes/identity.ts:132-193 and :296-339, after routes.ts's door for the first two. */
+  const authAnswer = (request: Request, url: URL, token: string | null, text: string | undefined): Queued => {
+    const seg = url.pathname.split("/").slice(2);
+    const at = now();
+    let body: Record<string, unknown> = {};
+    if (request.method !== "GET" && (text ?? "").trim() !== "") {
+      try {
+        const parsed: unknown = JSON.parse(text ?? "");
+        body = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+      } catch {
+        return { status: 400, body: { error: "body must be JSON" } };
+      }
+    }
+    const failure = (status: number, field: string, message: string): Queued => ({
+      status,
+      body: { ok: false, failures: [{ field, message }] },
+    });
+    if (seg.length === 2 && (seg[1] === "request-code" || seg[1] === "verify") && request.method === "POST") {
+      while (door.length > 0 && at - (door[0] ?? 0) >= 60_000) door.shift();
+      if (door.length >= DOOR_PER_MINUTE) {
+        return { ...failure(429, "rate", "Too many attempts from here. Wait a minute and try again."), headers: { "cc-rate": "limited" } };
+      }
+      door.push(at);
+      const email = String(body.email ?? "").trim().toLowerCase();
+      if (seg[1] === "request-code") {
+        // auth.ts:97-205: an address, five codes an hour, then a code, the same answer for anybody.
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return failure(400, "email", "That does not look like an address mail could reach.");
+        if (codes.filter((code) => code.email === email && at - code.createdAt < 3_600_000).length >= SIGN_IN_CODES_PER_HOUR) {
+          return failure(
+            429,
+            "email",
+            `That address has asked for ${SIGN_IN_CODES_PER_HOUR} codes in the last hour, which is the limit. Try again in a while, or use a code you already have — they last 10 minutes.`,
+          );
+        }
+        const code = String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0");
+        codes.push({ email, code, expiresAt: at + SIGN_IN_CODE_TTL_MS, attempts: 0, consumed: false, createdAt: at });
+        return { status: 202, body: { ok: true, sent: true, from: "sign-in@commitcycle.com" } };
+      }
+      // auth.ts:272-335: the newest live code, an attempt spent before the comparison, used once.
+      const latest = [...codes].reverse().find((code) => code.email === email && !code.consumed && code.expiresAt > at);
+      if (!latest || latest.attempts >= SIGN_IN_CODE_ATTEMPTS) return failure(401, "code", CODE_REFUSED);
+      latest.attempts++;
+      if (latest.code !== String(body.code ?? "").trim()) return failure(401, "code", CODE_REFUSED);
+      latest.consumed = true;
+      let user = userOf(email);
+      const signedUp = !user;
+      if (!user) {
+        user = { email, orgs: {} };
+        users.push(user);
+      }
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      sessions.push({
+        token,
+        email,
+        label: typeof body.label === "string" ? body.label : "console",
+        created_at: new Date(at).toISOString(),
+        expires_at: new Date(at + SESSION_MS).toISOString(),
+        last_seen_at: null,
+      });
+      const organizations = Object.entries(user.orgs).map(([id, role]) => ({
+        id,
+        name: id,
+        created_at: AT,
+        created_by: "U-1",
+        role,
+      }));
+      return {
+        body: { ok: true, token, user: { id: `U-${sha256(email).slice(0, 8)}`, email, created_at: AT }, signed_up: signedUp, organizations },
+        headers: { "set-cookie": `cc_session=${token}; Path=/; HttpOnly; SameSite=Lax` },
+      };
+    }
+    if (seg.length === 2 && seg[1] === "logout" && request.method === "POST") {
+      const held = sessions.findIndex((session) => session.token === token);
+      if (held !== -1) sessions.splice(held, 1);
+      return { body: { ok: true }, headers: { "set-cookie": "cc_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" } };
+    }
+    const session = sessionOf(token);
+    // identity.ts:250: everything below is someone's.
+    if (!session) return { status: 401, body: { error: "Sign in first." } };
+    session.last_seen_at = new Date(at).toISOString();
+    const mine = sessions.filter((other) => other.email === session.email);
+    if (seg.length === 2 && seg[1] === "sessions" && request.method === "GET") {
+      return {
+        body: {
+          sessions: mine.map((other) => ({
+            id: sha256(other.token).slice(0, 12),
+            label: other.label,
+            created_at: other.created_at,
+            expires_at: other.expires_at,
+            last_seen_at: other.last_seen_at,
+            current: other.token === session.token,
+          })),
+        },
+      };
+    }
+    if (seg.length === 3 && seg[1] === "sessions" && request.method === "DELETE") {
+      const target = mine.find((other) => sha256(other.token).startsWith(seg[2] ?? "-"));
+      if (!target) return { status: 404, body: { error: "No such session." } };
+      if (target.token === session.token) {
+        return failure(422, "session", "That is the session you are using now. Sign out to end it.");
+      }
+      sessions.splice(sessions.indexOf(target), 1);
+      return { body: { ok: true } };
+    }
+    return { status: 404, body: { error: "not found" } };
+  };
+
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     const authorization = request.headers.get("authorization") ?? "";
@@ -1138,23 +1307,28 @@ export function startStubBoard(
     if (url.pathname === "/v1/pair" || url.pathname.startsWith("/v1/pair/")) {
       return reply(await pairingAnswer(request, url, key, body));
     }
+    if (url.pathname.startsWith("/v1/auth/")) return reply(authAnswer(request, url, key, body));
     const match = /^\/v1\/([^/]+)\/([^/]+)\/(.+)$/.exec(url.pathname);
     if (!match) return reply({ text: "<!doctype html><title>CC</title>", noProtocolHeader: true });
     const board = `${match[1]}/${match[2]}`;
     const instead = options.before ? await options.before(request) : undefined;
     if (instead) return reply(instead);
     // CC-41: a person's session, a member of every board here, reads it and writes its settings.
-    const person = people.find((candidate) => candidate.session === key);
-    if (person) {
+    const owner = people.find((candidate) => candidate.session === key);
+    if (owner) {
       const rest = (match[3] ?? "").split("/");
       if (request.method === "GET") return reply(answerFor(board, rest, url.searchParams));
-      return reply(settingsAnswer(admin(), board, request.method, rest, person, body) ?? { status: 405, body: { error: "method not allowed" } });
+      return reply(settingsAnswer(admin(), board, request.method, rest, owner, body) ?? { status: 405, body: { error: "method not allowed" } });
     }
     // routes/identity.ts:50 without a key, :97 with one the board does not know, and :81
     // with the key of another board.
     if (key === null) return reply({ status: 401, body: { error: "Sign in first — this board is not public." } });
-    const opens = holder(key);
-    if (opens === null) {
+    // A person's session (CC-37), checked after a machine's key as identity.ts:45-111 checks it:
+    // its person must belong to the board's organization.
+    const person = holder(key) === null ? sessionOf(key) : null;
+    const known = Object.hasOwn(boards, board) || machines.some((m) => `${m.tenant}/${m.repo}` === board && !m.revoked);
+    const opens = person ? (userOf(person.email)?.orgs[match[1] ?? ""] && known ? board : null) : holder(key);
+    if (opens === null && !person) {
       return reply({ status: 401, body: { error: "That session is not valid any more. Sign in again." } });
     }
     if (opens !== board) return reply({ status: 404, body: { error: "No such board." } });
@@ -1162,7 +1336,7 @@ export function startStubBoard(
       const rest = (match[3] ?? "").split("/");
       // The one write the core sends. The board answers other writes on these paths; the core sends none.
       if (request.method === "POST" && rest.length === 3 && rest[0] === "access-requests" && rest[2] === "resolve") {
-        return reply(resolve(board, rest[1] ?? "", body));
+        return reply(resolve(board, rest[1] ?? "", body, person ? userOf(person.email) : undefined));
       }
       // CC-38: a task's writes before the gate, and asking for access.
       const taskWrite = taskWriteAnswer(board, request.method, rest, body);
@@ -1181,7 +1355,7 @@ export function startStubBoard(
    * route lets through. It does not widen a grant or amend a declaration: the core reads
    * neither from its answer.
    */
-  const resolve = (board: string, id: string, text: string | undefined): Queued => {
+  const resolve = (board: string, id: string, text: string | undefined, person?: StubUser): Queued => {
     let body: Record<string, unknown> = {};
     // routes.ts:346-361: an empty body is empty, a malformed one refused.
     if (text !== undefined && text.trim() !== "") {
@@ -1207,15 +1381,16 @@ export function startStubBoard(
           "amended the declaration. Send the decision again.",
       );
     }
-    if (facts.members !== 1) return fail(403, "caller", notSolo(facts.members));
-    if (facts.pairer === null) {
+    // A person decides as themself, on any board (access.ts:85-87); a paired machine as its pairer, alone on the board.
+    if (!person && facts.members !== 1) return fail(403, "caller", notSolo(facts.members));
+    if (!person && facts.pairer === null) {
       return fail(
         403,
         "caller",
         "Nobody this board knows paired this machine, so there is nobody to record as deciding. Pair it again, or answer in the console.",
       );
     }
-    const decidedBy = facts.pairer;
+    const decidedBy = person ? person.email : (facts.pairer as string);
     const asked = facts.requests.find((request) => request.id === id);
     const owner = asked ? facts.zones.find((zone) => zone.zone_id === asked.zone_id)?.owner : undefined;
     const placeholder = typeof owner === "string" && owner.trim().toLowerCase().startsWith("todo@");
@@ -1227,7 +1402,17 @@ export function startStubBoard(
           "An approval attributed to somebody who did not give it is worth less than no approval.",
       );
     }
-    // A placeholder owner answers to an owner of the organization: Solo's one person is that owner.
+    // A placeholder owner answers to an owner of the organization (access.ts:139-157): Solo's one person is that owner.
+    const tenant = board.split("/")[0] ?? "";
+    if (placeholder && person && person.orgs[tenant] !== "owner") {
+      return fail(
+        403,
+        "decided_by",
+        `${asked!.zone_id} has no owner yet (${owner} is cycle init's placeholder), so an owner of ` +
+          `this organization answers its requests, and ${decidedBy} is not one. Ask an owner to decide it, ` +
+          "or name the zone's owner in .zones/zones.yml and sync.",
+      );
+    }
     const ttl = typeof body.ttl_hours === "number" ? body.ttl_hours : null;
     if (!asked) return fail(422, "id", `No access request ${id}.`);
     if (asked.state !== "pending") {
@@ -1601,6 +1786,16 @@ export function startStubBoard(
       return pairing.pollToken;
     },
     opens: holder,
+    users,
+    codes,
+    sessions,
+    code: (email) => [...codes].reverse().find((code) => code.email === email.trim().toLowerCase() && !code.consumed)?.code ?? null,
+    expireCode: (email) => {
+      for (const code of codes) if (code.email === email.trim().toLowerCase()) code.expiresAt = now();
+    },
+    endSessions: (email) => {
+      for (let i = sessions.length - 1; i >= 0; i--) if (sessions[i]!.email === email) sessions.splice(i, 1);
+    },
     facts: (board = "pow/cc-app") => facts(board),
     handle,
     stop: () => server.stop(true),

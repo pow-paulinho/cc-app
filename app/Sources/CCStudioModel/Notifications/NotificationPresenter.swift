@@ -91,19 +91,30 @@ public enum NotificationPresenter {
     /// started, whose summary says 'since you last opened CC'. `registered`: the grants'
     /// identifiers scheduled since the app started, so that one the ledger holds as scheduled
     /// is handed to the center again at a launch, and only then.
+    ///
+    /// `sent`: the decisions this Mac sent (CC-37), which the ledger keeps as its own: the
+    /// board's event for one is recorded as seen and not announced.
     public static func decide(
         _ views: [BoardName: BoardView.Snapshot], ledger: NotificationLedger, settings: NotificationSettings,
-        launching: Set<BoardName>, registered: Set<String>, now: Date
+        launching: Set<BoardName>, registered: Set<String>, now: Date, sent: [SentWrite] = []
     ) -> Decision {
         // Whole seconds: what the ledger keeps reads back the same.
         let now = wholeSeconds(now)
         var decision = Decision(ledger: ledger)
+        // This Mac's own decisions first, on every board it sent one to, read or not. Each is
+        // handed over once: the notifier passes only those it has not passed before.
+        for write in sent where now.timeIntervalSince(write.at) <= catchUp {
+            var record = decision.ledger.boards[write.board.description] ?? NotificationLedger.Board()
+            let at = wholeSeconds(write.at)
+            if (record.mine[write.key] ?? .distantPast) < at { record.mine[write.key] = at }
+            decision.ledger.boards[write.board.description] = record
+        }
         for board in views.keys.sorted() {
             guard let view = views[board],
                 view.requests != nil || view.inReview != nil || view.inProgress != nil || view.events != nil
             else { continue }
             var part = BoardDecision(
-                board: board, record: ledger.boards[board.description] ?? NotificationLedger.Board(), settings: settings,
+                board: board, record: decision.ledger.boards[board.description] ?? NotificationLedger.Board(), settings: settings,
                 launching: launching.contains(board), registered: registered, now: now)
             part.read(view)
             decision.cancel += part.cancel
@@ -291,12 +302,19 @@ private struct BoardDecision {
             let key = NotificationPresenter.eventKey(row)
             guard seen[key] == nil, let at = PairingPresenter.date(row.t) else { continue }
             seen[key] = at
+            // This Mac's own decision (CC-37): seen, and not announced back to it.
+            let mine = NotificationPresenter.mineKey(kind: row.kind, taskId: row.taskId)
+            if let sent = record.mine[mine], abs(at.timeIntervalSince(sent)) <= NotificationPresenter.echoWindow {
+                record.mine[mine] = nil
+                continue
+            }
             guard at >= since, now.timeIntervalSince(at) <= window,
                 settings.isOn(NotificationPresenter.kind(of: row.kind), for: board)
             else { continue }
             fresh.append(NotificationPresenter.event(board, row))
         }
         record.events = seen.filter { now.timeIntervalSince($0.value) <= window }
+        record.mine = record.mine.filter { now.timeIntervalSince($0.value) <= window }
     }
 
     /// Each pending request not seen before notifies, unless this is the first read of the

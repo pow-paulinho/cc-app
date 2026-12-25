@@ -47,7 +47,7 @@ public enum StudioPresenter {
             var around = PagePresenter.Around(
                 under: state.stack.dropLast().last ?? .room(board), core: state.core, isNotPaired: state.isNotPaired(board),
                 isUnheld: state.isUnheld(board), asked: state.asked.contains(board),
-                decisions: state.decisions[board] ?? BoardDecisions())
+                decisions: state.decisions[board] ?? BoardDecisions(), signedIn: state.signedIn)
             around.admin = state.pageAdmin(board)
             // The members and the machines, which the person's session reads (CC-41).
             if let admin = AdminPagePresenter.screen(place, state: state, around: around, context: context) { return admin }

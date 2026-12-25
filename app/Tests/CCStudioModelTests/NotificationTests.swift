@@ -656,7 +656,7 @@ import Testing
         #expect(rig.notifier.opens(.task(ccApp, "CC-2")) == .task(ccApp, "CC-2"))
         #expect(rig.notifier.opens(.requests(ccApp)) == .requests(ccApp))
         #expect(rig.notifier.opens(.zones(ccApp)) == nil)
-        #expect(rig.notifier.opens(.console(.decide(ccApp, .request("REQ-1")))) == nil)
+        #expect(rig.notifier.opens(.console(.decide(ccApp, .task("CC-1")))) == nil)
         // Unpaired: the Keychain lists it no more, and the core drops it.
         rig.model.paired([])
         rig.model.removed("pow/cc-app")
@@ -832,7 +832,7 @@ import Testing
 
     @Test func thePayloadOpensOnlyATaskTheRequestsOrTheRoomAndNeverTheConsole() {
         #expect(NotificationPayload.strings(.zones(ccApp)) == nil)
-        #expect(NotificationPayload.strings(.console(.decide(ccApp, .request("REQ-1")))) == nil)
+        #expect(NotificationPayload.strings(.console(.decide(ccApp, .task("CC-1")))) == nil)
         #expect(NotificationPayload.place(["board": "pow/cc-app", "kind": "console"]) == nil)
         #expect(NotificationPayload.place(["board": "not a board", "kind": "room"]) == nil)
         #expect(NotificationPayload.place(["board": "pow/cc-app", "kind": "task"]) == nil)

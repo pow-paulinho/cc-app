@@ -6,8 +6,11 @@ import Foundation
 /// confirmation is, and the board's answer, word for word. A credential the board made is
 /// shown once, with Copy.
 public enum AdminSheetPresenter {
-    /// What every change goes with.
-    static let sentAs = "The person signed in to CC on this Mac, never this Mac's key"
+    /// What every change goes with: the session of the person signed in (CC-37), never the key.
+    static func sentAs(_ decider: ProposedWrite.Decider) -> String {
+        guard let email = decider.email else { return "The person signed in to CC on this Mac, never this Mac's key" }
+        return "\(email), signed in on this Mac, with your own session: never this Mac's key"
+    }
 
     public static func sheet(_ write: ProposedWrite, state: WriteConfirmationState) -> WriteSheet {
         guard let change = write.admin else {
@@ -17,10 +20,10 @@ public enum AdminSheetPresenter {
         let words = words(change, board: board)
         var facts = [PageFact(label: "Board", value: board.description), PageFact(label: "Action", value: words.action)]
         facts += words.facts
-        facts.append(PageFact(label: "Sent as", value: sentAs))
+        facts.append(PageFact(label: "Sent as", value: sentAs(write.decider)))
         let lede =
             "CC sends this to \(board) once, after \(WriteSheetPresenter.confirmation). Nothing is sent before. It is an owner's decision: the board says so if you are not one."
-        let status = status(change, board: board, state: state)
+        let status = status(change, board: board, state: state, decider: write.decider)
         let isOver = state.isOver && state != .cancelled
         var sheet = WriteSheet(
             title: words.title, lede: lede, facts: facts, status: status, confirm: isOver ? nil : words.verb,
@@ -173,7 +176,9 @@ public enum AdminSheetPresenter {
         }
     }
 
-    static func status(_ change: AdminChange, board: BoardName, state: WriteConfirmationState) -> WriteSheetStatus? {
+    static func status(
+        _ change: AdminChange, board: BoardName, state: WriteConfirmationState, decider: ProposedWrite.Decider = .pairedMac
+    ) -> WriteSheetStatus? {
         switch state {
         case .ready(let note):
             return note.map { WriteSheetStatus(tone: .warning, text: $0, detail: nil) }
@@ -191,7 +196,13 @@ public enum AdminSheetPresenter {
             return WriteSheetStatus(
                 tone: .success, text: "\(board) made the \(what).",
                 detail: copied ? "Copied. CC keeps no copy of it." : "It is shown once, here: copy it now. CC keeps no copy of it.")
-        case .refused(_, let message):
+        case .refused(let http, let message):
+            // A session the board no longer takes (CC-37): this Mac is signed out, as for a decision.
+            if http == 401, let email = decider.email {
+                return WriteSheetStatus(
+                    tone: .danger, text: "\(board) no longer takes the session of \(email) on this Mac: sign in again to change it.",
+                    detail: message)
+            }
             return WriteSheetStatus(tone: .danger, text: "\(board) refused it, in its words:", detail: message)
         case .failed(let message, let sent):
             return WriteSheetStatus(

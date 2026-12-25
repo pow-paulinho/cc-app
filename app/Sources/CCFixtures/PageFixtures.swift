@@ -33,11 +33,17 @@ public enum PageFixtures {
     /// auto-triage drafted.
     public static let taskStateNames = ["spike", "held", "failed-proofs", "triage"]
 
+    /// The states the access requests' page is drawn in besides, after the others (CC-37): a
+    /// board that refused the paired Mac's decision, and the same with the zone's owner signed in.
+    public static let requestStateNames = ["team-refused", "team-signed-in"]
+
     /// The names of a kind of page's states, in the order the catalog draws them.
     public static func names(_ kind: Kind) -> [String] {
         switch kind {
         case .plan: stateNames + planStateNames
         case .task: stateNames + taskStateNames + historyStateNames(kind)
+        // The access requests' page on a team board besides (CC-37).
+        case .requests: stateNames + requestStateNames
         default: stateNames + historyStateNames(kind)
         }
     }
@@ -90,6 +96,13 @@ public enum PageFixtures {
             state.receive(snapshot(address, kind: kind, facts: .draft))
         case "closed":
             state.receive(snapshot(address, kind: kind, facts: .closed))
+        case "team-refused":
+            state.receive(snapshot(address, kind: kind, facts: .content))
+            state.wrote(WriteFixtures.approve, .refused(http: 403, message: WriteFixtures.teamBoardRefusal))
+        case "team-signed-in":
+            state.receive(snapshot(address, kind: kind, facts: .content))
+            state.wrote(WriteFixtures.approve, .refused(http: 403, message: WriteFixtures.teamBoardRefusal))
+            state.signedIn = WriteFixtures.person
         case "not-found":
             // The core says when the read that found nothing ended.
             let message = kind == .task || kind == .plan || kind == .taskHistory ? nil : "\(lists): No such board."
@@ -455,11 +468,11 @@ public enum PageFixtures {
             .init(
                 id: "REQ-88", taskId: "CC-1431", taskTitle: "Show a zone's risk in the task drawer", zoneId: "schema", zoneName: "Database schema",
                 mode: .write, reason: "The drawer reads the zone's risk from a new column.", alternative: "Read it from the zone map instead.",
-                requestedBy: "agent@example.com", state: .pending, createdAt: iso(-30 * 60)),
+                requestedBy: "agent@example.com", state: .pending, createdAt: iso(-30 * 60), zoneOwner: "owner@example.com"),
             .init(
                 id: "REQ-91", taskId: "CC-1428", taskTitle: "Answer access requests from the review page", zoneId: "contracts",
                 zoneName: "Shared contracts", mode: .write, reason: "The review page needs the request's shape.",
-                requestedBy: "agent@example.com", state: .pending, createdAt: iso(-12 * 60)),
+                requestedBy: "agent@example.com", state: .pending, createdAt: iso(-12 * 60), zoneOwner: "owner@example.com"),
             .init(
                 id: "REQ-80", taskId: "CC-1419", taskTitle: "Keep the board's filters in the address", zoneId: "brand", zoneName: "Brand and design system",
                 mode: .read, reason: "The filters use the brand's chips.", requestedBy: "agent@example.com", state: .approved,

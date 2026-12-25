@@ -22,8 +22,35 @@ public struct WriteSheet: Equatable, Sendable {
     public let canCancel: Bool
     /// What VoiceOver reads as the sheet changes: the status, when there is one.
     public let voiceOver: String
+    /// An approval made as a person (CC-37): how long it opens the zone for, one chosen.
+    public var timeBoxes: [WriteSheetChoice] = []
+    /// A decision made as a person (CC-37): the owner and placeholder checks, before anything is sent.
+    public var checks: [WriteSheetCheck] = []
     /// A credential the board made, shown once with Copy (CC-41): nil on every other sheet.
     public var made: WriteSheetMade? = nil
+}
+
+/// One time box of an approval made as a person (CC-37).
+public struct WriteSheetChoice: Equatable, Sendable, Identifiable {
+    public let timeBox: BoardWrite.TimeBox
+    /// '1 hour', 'Until CC-3 closes'.
+    public let text: String
+    public let isSelected: Bool
+    /// Whether it can be chosen now: while the sheet waits for the person.
+    public let isEnabled: Bool
+    public let voiceOver: String
+
+    public var id: String { timeBox.rawValue }
+}
+
+/// One check of a decision made as a person (CC-37), as the sheet shows it.
+public struct WriteSheetCheck: Equatable, Sendable, Identifiable {
+    public let tone: WriteSheetStatus.Tone
+    /// 'Zone owner', 'Placeholder'.
+    public let label: String
+    public let text: String
+
+    public var id: String { label }
 }
 
 /// A credential the board made, in the sheet that made it (CC-41): its value once, with Copy,
@@ -63,6 +90,10 @@ public struct WriteSheetStatus: Equatable, Sendable {
 public enum WriteSheetPresenter {
     /// The words CC uses for what Touch ID asks: Touch ID, or the Mac's password.
     public static let confirmation = "Touch ID or your Mac's password"
+    /// The label over the time boxes of an approval made as a person (CC-37).
+    public static let timeBoxLabel = "Open for"
+    /// The label over the owner and placeholder checks of a decision made as a person (CC-37).
+    public static let checksLabel = "Before it is sent"
 
     /// The sheet for a write in a state. `recorder`: the name the board recorded for this
     /// board's last decision from this Mac, when the app has learned it.
@@ -93,35 +124,82 @@ public enum WriteSheetPresenter {
             facts.append(PageFact(label: "Otherwise", value: request.alternative))
         }
         facts.append(PageFact(label: "Asked by", value: request.requestedBy))
-        facts.append(
-            approve
-                ? PageFact(label: "Open for", value: "Until \(request.taskId) closes")
-                : PageFact(label: "Decision", value: "\(request.taskId) goes on without \(mode) access to \(request.zoneId)"))
-        facts.append(PageFact(label: "Recorded as", value: recorded(recorder, board: write.board)))
+        // A person's decision (CC-37): the zone's owner as the page read it, and who decides.
+        if let email = write.decider.email {
+            facts.append(PageFact(label: "Zone owner", value: request.zoneOwner ?? "Not read yet"))
+            facts.append(PageFact(label: "Decided as", value: "\(email), signed in on this Mac"))
+        }
+        if approve, write.choosesTimeBox {
+            facts.append(PageFact(label: "Open for", value: timeBoxText(write.timeBox, task: request.taskId)))
+        } else {
+            facts.append(
+                approve
+                    ? PageFact(label: "Open for", value: "Until \(request.taskId) closes")
+                    : PageFact(label: "Decision", value: "\(request.taskId) goes on without \(mode) access to \(request.zoneId)"))
+        }
+        facts.append(PageFact(label: "Recorded as", value: recorded(recorder, board: write.board, decider: write.decider)))
 
         let lede = "CC sends this to \(write.board) once, after \(confirmation). Nothing is sent before."
-        let status = status(write, state: state)
+        let failed = write.failedCheck
+        let status = status(write, state: state, failed: failed)
         let isOver = state.isOver && state != .cancelled
-        return WriteSheet(
-            title: "\(verb) \(request.id)?", lede: lede, facts: facts, status: status, confirm: isOver ? nil : verb,
+        let ready = state.kind == .ready
+        var sheet = WriteSheet(
+            title: "\(verb) \(request.id)?", lede: lede, facts: facts, status: status,
+            confirm: isOver || (failed != nil && ready) ? nil : verb,
             cancel: isOver ? "Close" : "Cancel", isBusy: state == .authenticating || state == .sending,
             canCancel: state != .sending, voiceOver: status.map { [$0.text, $0.detail].compactMap { $0 }.joined(separator: " ") } ?? "")
+        if write.choosesTimeBox {
+            sheet.timeBoxes = BoardWrite.TimeBox.allCases.map { box in
+                let text = timeBoxText(box, task: request.taskId)
+                return WriteSheetChoice(
+                    timeBox: box, text: text, isSelected: box == write.timeBox, isEnabled: ready,
+                    voiceOver: "Open for \(text)\(box == write.timeBox ? ", chosen" : "")")
+            }
+        }
+        sheet.checks = write.checks.map { check in
+            let tone: WriteSheetStatus.Tone =
+                switch check.result {
+                case .passed: .success
+                case .failed: .danger
+                case .unknown: .neutral
+                }
+            return WriteSheetCheck(tone: tone, label: check.kind == .owner ? "Zone owner" : "Placeholder", text: check.text)
+        }
+        return sheet
+    }
+
+    /// A time box in words: '1 hour', '4 hours', '8 hours', 'Until CC-3 closes'.
+    public static func timeBoxText(_ box: BoardWrite.TimeBox, task: String) -> String {
+        switch box {
+        case .oneHour: "1 hour"
+        case .fourHours: "4 hours"
+        case .eightHours: "8 hours"
+        case .untilClose: "Until \(task) closes"
+        }
     }
 
     /// The name the board records: the person who paired this Mac with the board. The board's
     /// pairing does not say who that is, so the app knows it only once a decision came back.
-    static func recorded(_ recorder: String?, board: BoardName) -> String {
+    static func recorded(_ recorder: String?, board: BoardName, decider: ProposedWrite.Decider = .pairedMac) -> String {
+        if let email = decider.email {
+            return "\(email), via mac: you, with your own session"
+        }
         guard let recorder else {
             return "Whoever paired this Mac with \(board), via mac. CC does not know their address: the board does not say it when a Mac is paired."
         }
         return "\(recorder), via mac: who paired this Mac with \(board)"
     }
 
-    static func status(_ write: ProposedWrite, state: WriteConfirmationState) -> WriteSheetStatus? {
+    static func status(_ write: ProposedWrite, state: WriteConfirmationState, failed: DecisionCheck? = nil) -> WriteSheetStatus? {
         let board = write.board.description
         let id = write.request?.id ?? ""
         switch state {
         case .ready(let note):
+            // A check failed (CC-37): the board would refuse it, so CC sends nothing.
+            if let failed {
+                return WriteSheetStatus(tone: .danger, text: "\(board) would refuse this decision, so CC does not send it.", detail: failed.text)
+            }
             return note.map { WriteSheetStatus(tone: .warning, text: $0, detail: nil) }
         case .authenticating:
             return WriteSheetStatus(tone: .busy, text: "Waiting for \(confirmation)…", detail: nil)
@@ -132,7 +210,13 @@ public enum WriteSheetPresenter {
             let by = recordedBy.map { ", recorded as \($0)" } ?? ""
             return WriteSheetStatus(
                 tone: .success, text: "\(board) \(did) \(id)\(by).", detail: "The page shows it after the board's next read.")
-        case .refused(_, let message):
+        case .refused(let http, let message):
+            // A person's session the board no longer takes (CC-37): this Mac is signed out.
+            if http == 401, let email = write.decider.email {
+                return WriteSheetStatus(
+                    tone: .danger, text: "\(board) no longer takes the session of \(email) on this Mac: sign in again to decide.",
+                    detail: message)
+            }
             return WriteSheetStatus(tone: .danger, text: "\(board) refused it, in its words:", detail: message)
         case .failed(let message, let sent):
             return WriteSheetStatus(

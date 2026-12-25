@@ -69,7 +69,7 @@ async function send(action: (typeof TASK_WRITE_ACTIONS)[number], fields: Record<
 describe("the action table's rows for a task and for asking for access", () => {
   test("come after CC-29's decision, each mapped to one request under the board", () => {
     // CC-41's rows follow these: admin-writes.test.ts pins them.
-    expect(WRITE_ACTIONS.slice(0, 7)).toEqual([
+    expect(WRITE_ACTIONS.slice(0, 8)).toEqual([
       "access.decide",
       "task.create",
       "task.file",
@@ -77,20 +77,25 @@ describe("the action table's rows for a task and for asking for access", () => {
       "task.todo",
       "task.interview",
       "access.request",
+      // CC-37's decision as the signed-in person, at the end.
+      "access.decide.person",
     ]);
     expect(Object.keys(WRITES)).toEqual([...WRITE_ACTIONS]);
-    // Pinned whole: a request changed, or one added, fails here.
-    expect(WRITES["task.create"]({ title: "Add a banner" })).toEqual({ method: "POST", path: "tasks", body: { title: "Add a banner" } });
+    // Pinned whole: a request changed, or one added, fails here. Each carries the machine key
+    // (CC-37's credential column).
+    expect(WRITES["task.create"]({ title: "Add a banner" })).toEqual({ method: "POST", path: "tasks", body: { title: "Add a banner" }, credential: "machine" });
     expect(WRITES["task.create"]({ title: "Add a banner", requested_by: "owner@example.com" })).toEqual({
       method: "POST",
       path: "tasks",
       body: { title: "Add a banner", requested_by: "owner@example.com" },
+      credential: "machine",
     });
-    expect(WRITES["task.file"]({ plan: "P-1", item: "2" })).toEqual({ method: "POST", path: "plans/P-1/items/2/tasks", body: {} });
+    expect(WRITES["task.file"]({ plan: "P-1", item: "2" })).toEqual({ method: "POST", path: "plans/P-1/items/2/tasks", body: {}, credential: "machine" });
     expect(WRITES["task.file"]({ plan: "P-1", item: "2", title: "The menu" })).toEqual({
       method: "POST",
       path: "plans/P-1/items/2/tasks",
       body: { title: "The menu" },
+      credential: "machine",
     });
     expect(
       WRITES["task.scope"]({
@@ -104,15 +109,22 @@ describe("the action table's rows for a task and for asking for access", () => {
       method: "PUT",
       path: "tasks/CC-3",
       body: { goal: "Shows the board.", non_goals: "", affected_zones: [{ id: "core", mode: "read" }], priority: "high" },
+      credential: "machine",
     });
-    expect(WRITES["task.todo"]({ task: "CC-3" })).toEqual({ method: "POST", path: "tasks/CC-3/transition", body: { to: "Todo" } });
-    expect(WRITES["task.interview"]({ request: "Add a banner" })).toEqual({ method: "POST", path: "interview", body: { request: "Add a banner" } });
+    expect(WRITES["task.todo"]({ task: "CC-3" })).toEqual({ method: "POST", path: "tasks/CC-3/transition", body: { to: "Todo" }, credential: "machine" });
+    expect(WRITES["task.interview"]({ request: "Add a banner" })).toEqual({
+      method: "POST",
+      path: "interview",
+      body: { request: "Add a banner" },
+      credential: "machine",
+    });
     expect(
       WRITES["access.request"]({ task: "CC-4", zone: "core", mode: "write", reason: "It needs the core now.", alternative: "It waits for the owner." }),
     ).toEqual({
       method: "POST",
       path: "access-requests",
       body: { task_id: "CC-4", zone_id: "core", mode: "write", reason: "It needs the core now.", alternative: "It waits for the owner." },
+      credential: "machine",
     });
   });
 

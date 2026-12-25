@@ -354,7 +354,7 @@ final class OnboardingUnderTest {
                 }),
             step: step)
         // CC-41: a person signed in confirms the code in the app; the test records each proposal.
-        flow.signedIn = true
+        flow.signedIn = SignedInPerson(base: "https://dash.commitcycle.com", email: "owner@example.com", memberships: [.init(organization: "pow", isOwner: true)], signedInAt: Date())
         flow.confirmCode = { proposed.writes.append($0) }
         views.listen { [weak model] in model?.pairingChanged(flow.phase) }
         flow.keysChanged = { [weak model] in model?.paired(PairedBoards.inUse(in: store)) }

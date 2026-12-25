@@ -7,8 +7,8 @@
 // for none of them (pow/commitcycle apps/api/src/routes/board-config.ts:353-470 refuse a
 // machine with "… is a person’s decision — sign in to change it."; the identity routes under
 // /v1 answer a machine "Sign in first.", routes/identity.ts:250). The core holds the person's
-// session in memory, once a person signed in in the app (CC-37); with none, nothing is sent,
-// and the answer says to sign in. Whether the person may is the board's to decide: settings,
+// session in memory, as the app hands it over in session.set once a person signed in
+// (CC-37, auth/sessions.ts); with none, nothing is sent, and the answer says to sign in. Whether the person may is the board's to decide: settings,
 // members and another person's machine are an owner's (identity.ts:31-32, ownersOnly), and
 // its refusal is passed on word for word.
 //
@@ -38,12 +38,6 @@ export type AdminRequest = {
   credential: "person";
 };
 
-/**
- * The person's session the core holds for a board's service, if any: CC-37 holds it, in
- * memory only. None until a person signs in.
- */
-export type PersonSession = (board: BoardCredential) => string | null;
-export const NO_SESSION: PersonSession = () => null;
 
 type Board = { tenant: string; repo: string };
 type ProofUrl = { label: string; url: string };

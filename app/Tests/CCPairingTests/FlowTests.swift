@@ -323,9 +323,18 @@ import Testing
         flow.perform(.confirmCode)
         #expect(proposed.isEmpty)
         #expect(!flow.screen.actions.contains { $0.operation == .confirmCode })
-        flow.signedIn = true
+        let person = SignedInPerson(
+            base: "https://dash.commitcycle.com", email: "owner@example.com", memberships: [.init(organization: "pow", isOwner: true)],
+            signedInAt: Date())
+        flow.signedIn = person
         flow.perform(.confirmCode)
-        #expect(proposed == [ProposedWrite(board: board, admin: .approveCode(code, base: "https://dash.commitcycle.com"))])
+        #expect(
+            proposed == [
+                ProposedWrite(
+                    board: board, admin: .approveCode(code, base: "https://dash.commitcycle.com"),
+                    decider: .person(email: "owner@example.com", ownsOrganization: true))
+            ])
+        #expect(proposed.first?.authenticationReason.hasSuffix(" as owner@example.com") == true)
         #expect(proposed.first?.params.action == .pairApprove)
         #expect(proposed.first?.params.admin?.code == code)
         #expect(proposed.first?.params.admin?.base == "https://dash.commitcycle.com")

@@ -1,9 +1,9 @@
 import CCBoardView
 import Foundation
 
-// An owner's administration in the Studio's state (CC-41): who is signed in, what the core
-// read of a board's members and machines with their session, and how the last change sent
-// from this Mac ended. Held in memory only, never written anywhere. A credential the board
+// An owner's administration in the Studio's state (CC-41): what the core read of a board's
+// members and machines with the session of the person signed in (CC-37's ``StudioState/signedIn``),
+// and how the last change sent from this Mac ended. Held in memory only, never written anywhere. A credential the board
 // made is never held here: the sheet that made it shows it once, and it goes with the sheet.
 
 /// What the Studio holds of one board's administration.
@@ -57,36 +57,58 @@ public struct AdminShown: Equatable, Sendable {
     /// paired each machine.
     public let lists: [AdminRead.List]
     public let generation: Int
-    /// Who is signed in: another person reads other lists.
+    /// Who is signed in, by address: another person reads other lists.
     public let person: String?
 }
 
 /// What a page of an owner's administration knows besides what was read (CC-41).
 public struct PageAdmin: Equatable, Sendable {
-    /// The person signed in, by address: nil while no one is.
-    public var person: String?
+    /// The person signed in on this Mac (CC-37): nil while no one is.
+    public var signedIn: SignedInPerson?
     /// Whether the core runs, so that a change can be sent.
     public var canSend: Bool
     /// How the last change sent from this Mac to the board ended.
     public var last: AdminOutcome?
 
-    public init(person: String? = nil, canSend: Bool = false, last: AdminOutcome? = nil) {
-        self.person = person
+    public init(signedIn: SignedInPerson? = nil, canSend: Bool = false, last: AdminOutcome? = nil) {
+        self.signedIn = signedIn
         self.canSend = canSend
         self.last = last
     }
 
+    /// The person signed in, by address: nil while no one is.
+    public var person: String? { signedIn?.email }
+
     /// Whether the page offers an owner's changes: someone is signed in, and the core runs.
     /// Whether they may is the board's to say.
-    public var offersChanges: Bool { person != nil && canSend }
+    public var offersChanges: Bool { signedIn != nil && canSend }
+
+    /// One change of an owner's administration on `board`, made as the person signed in: the
+    /// core sends it with their session. Offered only while ``offersChanges``.
+    public func write(_ board: BoardName, _ change: AdminChange) -> ProposedWrite {
+        ProposedWrite(board: board, admin: change, decider: decider(on: board))
+    }
+
+    /// Who makes a change on `board`: the person signed in.
+    public func decider(on board: BoardName) -> ProposedWrite.Decider {
+        .admin(board, signedIn: signedIn)
+    }
+}
+
+extension ProposedWrite.Decider {
+    /// Who makes a change of an owner's administration on `board` (CC-41): the person signed
+    /// in, whether or not they belong to its organization, as of their sign-in: the board
+    /// decides who may. With no one signed in, the paired Mac, for which the core sends nothing.
+    public static func admin(_ board: BoardName, signedIn: SignedInPerson?) -> ProposedWrite.Decider {
+        guard let signedIn else { return .pairedMac }
+        return .person(email: signedIn.email, ownsOrganization: signedIn.ownsOrganization(of: board))
+    }
 }
 
 extension StudioState {
-    /// The person signed in to CC on this Mac, or nil once no one is. Every board's lists
-    /// are read again, and what was read with another person's session goes.
-    public mutating func signedIn(_ person: String?) {
-        guard person != self.person else { return }
-        self.person = person
+    /// The person signed in on this Mac changed (CC-37): every board's lists are read again,
+    /// and what was read with another person's session goes.
+    mutating func signedInChanged() {
         for board in admin.keys {
             admin[board]?.members = nil
             admin[board]?.machines = nil
@@ -148,11 +170,11 @@ extension StudioState {
         default:
             return nil
         }
-        return AdminShown(board: board, lists: lists, generation: admin[board]?.generation ?? 0, person: person)
+        return AdminShown(board: board, lists: lists, generation: admin[board]?.generation ?? 0, person: signedIn?.email)
     }
 
     /// What a page of the board's administration knows besides what was read.
     public func pageAdmin(_ board: BoardName) -> PageAdmin {
-        PageAdmin(person: person, canSend: core.isRunning, last: admin[board]?.last)
+        PageAdmin(signedIn: signedIn, canSend: core.isRunning, last: admin[board]?.last)
     }
 }

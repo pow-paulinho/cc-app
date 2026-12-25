@@ -26,12 +26,12 @@ import Testing
     @Test func aChangeAsksForTouchIDNamingItAndIsSentOnceItPassed() async throws {
         let authenticator = Authenticator()
         let sender = Sender(.changed(note: nil))
-        let write = ProposedWrite(board: board, admin: .failurePolicy(.closed))
+        let write = AdminFixtures.write(.failurePolicy(.closed))
         let confirmation = WriteConfirmation(write, recorder: nil, authenticator: authenticator, sender: sender)
         #expect(confirmation.screen.title == "Set the failure policy to closed?" && confirmation.screen.confirm == "Set")
         confirmation.confirm()
         try await until { authenticator.asked.count == 1 }
-        #expect(authenticator.asked == ["set pow/commitcycle's failure policy to closed"])
+        #expect(authenticator.asked == ["set pow/commitcycle's failure policy to closed as owner@example.com"])
         #expect(sender.sent.isEmpty)
         authenticator.answer(.passed)
         try await until { confirmation.state == .changed(note: nil) }
@@ -47,7 +47,7 @@ import Testing
         let authenticator = Authenticator()
         let sender = Sender(.changed(note: nil))
         let confirmation = WriteConfirmation(
-            ProposedWrite(board: board, admin: .removeMember(AdminFixtures.members[1])), recorder: nil, authenticator: authenticator,
+            AdminFixtures.write(.removeMember(AdminFixtures.members[1])), recorder: nil, authenticator: authenticator,
             sender: sender)
         confirmation.confirm()
         try await until { authenticator.asked.count == 1 }
@@ -61,14 +61,14 @@ import Testing
         let sender = Sender(.made(AdminFixtures.ticket))
         let pasteboard = HeldPasteboard()
         let confirmation = WriteConfirmation(
-            ProposedWrite(board: board, admin: .invite(label: AdminChange.inviteLabel)), recorder: nil, authenticator: authenticator,
+            AdminFixtures.write(.invite(label: AdminChange.inviteLabel)), recorder: nil, authenticator: authenticator,
             sender: sender)
         confirmation.pasteboard = pasteboard
         var closedWith: [WriteOutcome?] = []
         confirmation.onClose = { closedWith.append($0) }
         confirmation.confirm()
         try await until { authenticator.asked.count == 1 }
-        #expect(authenticator.asked == ["make an invite ticket for pow/commitcycle"])
+        #expect(authenticator.asked == ["make an invite ticket for pow/commitcycle as owner@example.com"])
         authenticator.answer(.passed)
         try await until { confirmation.screen.made != nil }
         #expect(confirmation.screen.made?.value == AdminFixtures.ticket.value)
@@ -94,7 +94,7 @@ import Testing
         let desk = WriteDesk(authenticator: authenticator, sender: sender, studio: model)
         desk.pasteboard = HeldPasteboard()
         let before = model.state.admin[board]?.generation ?? 0
-        let confirmation = try #require(desk.propose(ProposedWrite(board: board, admin: .connector(label: AdminChange.connectorLabel))))
+        let confirmation = try #require(desk.propose(AdminFixtures.write(.connector(label: AdminChange.connectorLabel))))
         #expect(confirmation.pasteboard != nil)
         confirmation.confirm()
         try await until { authenticator.asked.count == 1 }
@@ -115,14 +115,14 @@ import Testing
 
     @Test func aRefusedChangeSaysNothingOfTheDecisionsThisMacMaySend() {
         var state = AdminFixtures.settings(signedIn: true)
-        state.wrote(ProposedWrite(board: board, admin: .mode(.memory)), .refused(http: 403, message: AdminFixtures.modeOwnersOnly))
+        state.wrote(AdminFixtures.write(.mode(.memory)), .refused(http: 403, message: AdminFixtures.modeOwnersOnly))
         #expect(state.decisions[board] == nil)
         #expect(state.admin[board]?.last?.ending == .refused(http: 403, message: AdminFixtures.modeOwnersOnly))
         // A failure that never left the Mac reads nothing again; one that may have, does.
         let generation = state.admin[board]?.generation
-        state.wrote(ProposedWrite(board: board, admin: .mode(.memory)), .failed(message: "Nothing was sent.", sent: false))
+        state.wrote(AdminFixtures.write(.mode(.memory)), .failed(message: "Nothing was sent.", sent: false))
         #expect(state.admin[board]?.generation == generation)
-        state.wrote(ProposedWrite(board: board, admin: .mode(.memory)), .failed(message: "No answer.", sent: true))
+        state.wrote(AdminFixtures.write(.mode(.memory)), .failed(message: "No answer.", sent: true))
         #expect(state.admin[board]?.generation == generation.map { $0 + 1 })
     }
 
@@ -140,12 +140,40 @@ import Testing
         #expect(AdminFixtures.settings(signedIn: true).adminShown == nil)
     }
 
+    // CC-37: a change is made as the person signed in, with their session; the board's 401 ends the sign-in.
+    @Test func aChangeIsTheSignedInPersonsAndA401EndsTheSignIn() {
+        let write = AdminFixtures.write(.mode(.memory))
+        #expect(write.decider == .person(email: "owner@example.com", ownsOrganization: true))
+        #expect(write.params.action.credential == .person && write.checks.isEmpty && !write.choosesTimeBox)
+        let page = AdminFixtures.settings(signedIn: true).pageAdmin(board)
+        #expect(page.write(board, .mode(.memory)) == write)
+        let model = StudioFixtures.model(AdminFixtures.settings(signedIn: true))
+        var ended: [String] = []
+        model.onSessionEnded = { ended.append($0) }
+        model.wrote(write, .refused(http: 403, message: AdminFixtures.modeOwnersOnly))
+        #expect(ended.isEmpty)
+        model.wrote(write, .refused(http: 401, message: AdminFixtures.sessionEnded))
+        #expect(ended == [AdminFixtures.sessionEnded])
+        // A list the board no longer reads with the session ends it too.
+        model.receivedAdmin(AdminRead.Answer(board: board.description, list: .members, status: .refused, http: 401, message: "Sign in first."))
+        #expect(ended == [AdminFixtures.sessionEnded, "Sign in first."])
+        let sheet = AdminSheetPresenter.sheet(write, state: .refused(http: 401, message: AdminFixtures.sessionEnded))
+        #expect(
+            sheet.status?.text == "pow/commitcycle no longer takes the session of owner@example.com on this Mac: sign in again to change it.")
+        #expect(sheet.status?.detail == AdminFixtures.sessionEnded)
+        #expect(sheet.facts.last == PageFact(label: "Sent as", value: "owner@example.com, signed in on this Mac, with your own session: never this Mac's key"))
+    }
+
     @Test func anotherPersonSigningInLetsGoOfWhatWasReadWithTheLastOnesSession() {
         var state = AdminFixtures.page(.members(board), signedIn: true, answers: [AdminFixtures.membersRead])
         #expect(state.admin[board]?.members != nil)
-        state.signedIn("ana@example.com")
-        #expect(state.person == "ana@example.com" && state.admin[board]?.members == nil && state.admin[board]?.generation == 1)
-        state.signedIn(nil)
+        state.signedIn = SignedInPerson(
+            base: StudioFixtures.base, email: "ana@example.com", memberships: [.init(organization: "pow", isOwner: false)],
+            signedInAt: StudioFixtures.now)
+        #expect(state.pageAdmin(board).person == "ana@example.com")
+        #expect(state.admin[board]?.members == nil && state.admin[board]?.generation == 1)
+        #expect(state.adminShown?.person == "ana@example.com")
+        state.signedIn = nil
         #expect(state.pageAdmin(board).offersChanges == false)
         // A list of a board not paired is not kept.
         state.receivedAdmin(AdminRead.Answer(board: "pow/elsewhere", list: .members, status: .read))

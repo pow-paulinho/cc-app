@@ -31,6 +31,9 @@ public struct PageForm: Equatable, Sendable, Identifiable {
     /// Unique within the page.
     public let id: String
     public let board: BoardName
+    /// Who the change it proposes is made by: the person signed in (CC-37), whose session the
+    /// core sends it with.
+    public let decider: ProposedWrite.Decider
     public let target: Target
     public let fields: [PageFormField]
     /// The button: 'Add', 'Confirm', 'Change'.
@@ -38,9 +41,13 @@ public struct PageForm: Equatable, Sendable, Identifiable {
     /// What VoiceOver reads for the button.
     public let voiceOver: String
 
-    public init(id: String, board: BoardName, target: Target, fields: [PageFormField], submit: String, voiceOver: String) {
+    public init(
+        id: String, board: BoardName, decider: ProposedWrite.Decider, target: Target, fields: [PageFormField], submit: String,
+        voiceOver: String
+    ) {
         self.id = id
         self.board = board
+        self.decider = decider
         self.target = target
         self.fields = fields
         self.submit = submit
@@ -59,7 +66,7 @@ public struct PageForm: Equatable, Sendable, Identifiable {
             (values[id] ?? fields.first { $0.id == id }?.initial ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         func write(_ change: AdminChange) -> PageFormProposal {
-            .write(ProposedWrite(board: board, admin: change))
+            .write(ProposedWrite(board: board, admin: change, decider: decider))
         }
         switch target {
         case .addMember:

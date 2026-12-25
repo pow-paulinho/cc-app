@@ -6,7 +6,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AdminReads } from "../../src/board/admin-reads.ts";
-import type { PersonSession } from "../../src/board/admin-writes.ts";
 import { BoardClient } from "../../src/board/client.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { Writes } from "../../src/board/writes.ts";
@@ -69,8 +68,8 @@ describe("the examples", () => {
   });
 });
 
-/** A core in this process, with the session `signed` names, and its log. */
-function inProcessCore(signed: () => string | null) {
+/** A core in this process, handed the session `signed` names as the app hands it (CC-37's session.set), and its log. */
+async function inProcessCore(signed: string | null) {
   const logged: string[] = [];
   const runtime: Runtime = {
     fetch: (url, init) => fetch(url, init),
@@ -81,9 +80,12 @@ function inProcessCore(signed: () => string | null) {
   };
   const client = new BoardClient(runtime);
   const registry = new Registry(client, runtime);
-  const session: PersonSession = () => signed();
-  const writes = new Writes(runtime, client, session);
-  const core = new Core(runtime, client, registry, undefined, undefined, undefined, writes, undefined, new AdminReads(runtime, client, session));
+  const writes = new Writes(runtime, client);
+  const core = new Core(runtime, client, registry, undefined, undefined, undefined, writes, undefined, undefined, new AdminReads(runtime, client));
+  if (signed !== null) {
+    const held = await core.handle(line({ id: 99, method: "session.set", params: { sessions: [{ base: stub.base, token: signed }] } }));
+    expect(held).toEqual({ id: 99, result: { sessions: [{ base: stub.base }] } });
+  }
   return { core, logged };
 }
 
@@ -93,7 +95,7 @@ const setBoards = (id: number) =>
 
 describe("the core's answers", () => {
   test("with no person signed in, a change, a mint and a list say to sign in, and nothing is sent", async () => {
-    const { core } = inProcessCore(() => null);
+    const { core } = await inProcessCore(null);
     await core.handle(setBoards(1));
     const from = stub.requests.filter((request) => request.method !== "GET").length;
     expect(
@@ -118,7 +120,7 @@ describe("the core's answers", () => {
   });
 
   test("an owner's change is done, each answer a message of its type", async () => {
-    const { core } = inProcessCore(() => OWNER.session);
+    const { core } = await inProcessCore(OWNER.session);
     await core.handle(setBoards(1));
     const answer = await core.handle(
       line({ id: 2, method: "board.write", params: { board: "pow/cc-app", action: "settings.failure_policy", fields: { policy: "journal" } } }),
@@ -133,8 +135,25 @@ describe("the core's answers", () => {
     core.abortAll();
   });
 
+  // CC-37: the core forgets a session the board answers 401, and the next change says to sign in.
+  test("a session the board no longer takes is forgotten: the next change sends nothing", async () => {
+    const { core } = await inProcessCore("session-revoked-protocol");
+    await core.handle(setBoards(1));
+    const refused = await core.handle(
+      line({ id: 2, method: "board.write", params: { board: "pow/cc-app", action: "member.remove", fields: { member: "u-member" } } }),
+    );
+    expect(refused).toEqual({ id: 2, result: { board: "pow/cc-app", action: "member.remove", status: "refused", http: 401, message: "Sign in first." } });
+    const from = stub.requests.length;
+    expect(await core.handle(line({ id: 3, method: "admin.read", params: { board: "pow/cc-app", list: "members" } }))).toEqual({
+      id: 3,
+      result: example("admin.read.result.signed-out").result,
+    });
+    expect(stub.requests.length).toBe(from);
+    core.abortAll();
+  });
+
   test("a mint's answer carries what it made, a message of its secret type, and the log names it nowhere", async () => {
-    const { core, logged } = inProcessCore(() => OWNER.session);
+    const { core, logged } = await inProcessCore(OWNER.session);
     await core.handle(setBoards(1));
     const answer = (await core.handle(line({ id: 2, method: "board.mint", params: { board: "pow/cc-app", action: "pair.invite", fields: { label: "Build Mac" } } }))) as {
       result: Record<string, unknown>;
@@ -155,7 +174,7 @@ describe("the core's answers", () => {
   });
 
   test("the lists, each a message of its type", async () => {
-    const { core } = inProcessCore(() => OWNER.session);
+    const { core } = await inProcessCore(OWNER.session);
     await core.handle(setBoards(1));
     for (const [id, list] of [[2, "members"], [3, "machines"]] as const) {
       const answer = (await core.handle(line({ id, method: "admin.read", params: { board: "pow/cc-app", list } }))) as { result: { status: string } };
@@ -170,7 +189,7 @@ describe("the core's answers", () => {
   });
 
   test("a code is confirmed into a board the core holds no key for yet, on the service the write names", async () => {
-    const { core } = inProcessCore(() => OWNER.session);
+    const { core } = await inProcessCore(OWNER.session);
     const response = await fetch(`${stub.base}/v1/pair`, { method: "POST", body: JSON.stringify({ label: "This Mac" }) });
     const { code } = (await response.json()) as { code: string };
     const answer = await core.handle(

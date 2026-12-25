@@ -89,6 +89,22 @@ import Testing
         #expect(pages.showsFocus && pages.screen.isResizable)
     }
 
+    // MARK: Signing in (CC-37)
+
+    @Test func theAccountWindowIsDrawnInEveryStateTheTaskNamesLastInTheCatalog() throws {
+        let entry = try #require(CCCatalog.entry(CCAccountPage.screen.id))
+        #expect(entry.states.map(\.name) == AccountFixtures.all.map(\.name))
+        #expect(["email", "code-sent", "wrong-code", "expired-code", "signed-in", "revoking", "revoked"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && entry.screen.isResizable)
+        #expect(entry.screen.title == "Account")
+        // CC-41's two, an owner's administration, follow it.
+        #expect(
+            CCCatalog.entries.last { ![CCAdminPages.screen.id, CCAdminSheetPage.screen.id].contains($0.id) }?.id == CCAccountPage.screen.id)
+        // The team board's decision is the sheet's, as the signed-in zone's owner.
+        let sheet = try #require(CCCatalog.entry(CCWriteSheetPage.screen.id))
+        #expect(["team-ready", "team-owner-check", "team-placeholder", "team-session-ended"].allSatisfy { sheet.state(named: $0) != nil })
+    }
+
     @Test func anOwnersAdministrationIsDrawnPageByPageAndSheetBySheet() throws {
         // CC-41: the Settings page and the zone map signed in, Members and Machines in each
         // state, and the sheet of each change, a ticket made and a connector copied among them.

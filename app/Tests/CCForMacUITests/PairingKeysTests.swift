@@ -22,7 +22,7 @@ extension WindowTests {
         let flow = PairingFlow(core: core, store: NoKeys(), base: "https://dash.commitcycle.com", label: { RecordingCore.label })
         // CC-41: a person signed in confirms the code in the app; the test records each proposal.
         let proposed = ProposedCodes()
-        flow.signedIn = true
+        flow.signedIn = SignedInPerson(base: "https://dash.commitcycle.com", email: "owner@example.com", memberships: [.init(organization: "pow", isOwner: true)], signedInAt: Date())
         flow.confirmCode = { proposed.writes.append($0) }
         let controller = CCWindowController()
         let window = CCScreenRenderer.nested { controller.show(CCPairingPage.screen) { CCPairingView(model: flow) } }

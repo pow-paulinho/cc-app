@@ -208,6 +208,10 @@ public final class CoreProcess: @unchecked Sendable {
         } catch let refusal as CoreError {
             throw Failure.refused(refusal)
         } catch {
+            // A session has no prefix to redact (CC-37): an answer that may carry one is not quoted.
+            if Method.resultHasUnmarkedSecret {
+                throw Failure.unexpectedOutput("an answer to \(Method.name) this app cannot read")
+            }
             // Redacted: the answer that hands a key over carries one.
             throw Failure.unexpectedOutput(CoreMessages.redacted(String(decoding: line.prefix(200), as: UTF8.self)))
         }

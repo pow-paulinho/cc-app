@@ -21,6 +21,8 @@ public enum CCCatalog {
         + [CCStudioHistoryPage.entry]
         // New task, scoping and asking for access: the forms, and the pages that open them (CC-38).
         + [CCTaskFormPage.entry, CCTaskFormPage.pages]
+        // Signing in (CC-37): the Account window.
+        + [CCAccountPage.entry]
         // CC-41: an owner's administration, its pages and the sheet of each change.
         + [CCAdminPages.entry, CCAdminSheetPage.entry]
 

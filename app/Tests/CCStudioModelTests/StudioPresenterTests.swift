@@ -122,7 +122,6 @@ private let nb = "\u{00A0}"
         #expect(
             links.url(.decide(other, .task("P-1#10"))).absoluteString
                 == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2#P-1%2310")
-        #expect(links.url(.decide(other, .request("REQ-4"))).absoluteString == "https://dash.commitcycle.com/requests?board=pow-paulinho/cc.app_2")
         #expect(StudioLinks(base: "dash.commitcycle.com") == nil)
         #expect(StudioLinks(base: "ftp://dash.commitcycle.com") == nil)
     }

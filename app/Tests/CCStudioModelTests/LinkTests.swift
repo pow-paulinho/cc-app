@@ -29,7 +29,6 @@ import Testing
     /// moves fails the walk below.
     static func consolePage(_ link: ConsoleLink) -> (path: String, fragment: String?) {
         switch link {
-        case .decide(_, .request): ("/requests", nil)
         case .decide(_, .task(let id)): ("/board", id)
         }
     }
@@ -38,7 +37,6 @@ import Testing
         let links = try #require(PairingFixtures.console)
         let board = StudioFixtures.ccApp
         let pinned: [(ConsoleLink, String, String)] = [
-            (.decide(board, .request("REQ-7")), "https://dash.commitcycle.com/requests?board=pow/cc-app", "Decide in the console"),
             (.decide(board, .task("CC-14")), "https://dash.commitcycle.com/board?board=pow/cc-app#CC-14", "Decide in the console"),
         ]
         for (link, url, label) in pinned {
@@ -79,11 +77,15 @@ import Testing
         }
 
         // The board's access requests' page once a team board refused a decision from this
-        // Mac (CC-29): its pending requests carry Decide in the console again. Where the app can
-        // decide, they carry Approve and Deny, which open no place: the confirmation sheet.
+        // Mac (CC-29), and with the zone's owner signed in (CC-37): no console link decides a
+        // request any more. Where the app can decide, the rows carry Approve and Deny, which
+        // open no place: the confirmation sheet.
         found.walk(
             StudioPresenter.screen(WriteFixtures.teamBoardRequests(), appearance: .system, context: context),
             from: "page, requests, a team board refused a decision")
+        found.walk(
+            StudioPresenter.screen(WriteFixtures.signedInRequests(), appearance: .system, context: context),
+            from: "page, requests, signed in as the zone's owner")
 
         // The menu: every state, every board paired.
         for (name, state) in StudioFixtures.named {

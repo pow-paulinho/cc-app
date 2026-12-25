@@ -12,7 +12,6 @@
 import { ADMIN_ROWS, ADMIN_TEXT, WRITE_REFUSAL_MAX } from "../protocol/messages.ts";
 import { cut } from "../protocol/schema.ts";
 import { abortError, redact, type Runtime } from "../runtime/index.ts";
-import { NO_SESSION, type PersonSession } from "./admin-writes.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, NAME, origin, outsidePerimeter } from "./client.ts";
 import { boardWords } from "./writes.ts";
 
@@ -107,18 +106,26 @@ export class AdminReads {
   constructor(
     private readonly runtime: Runtime,
     private readonly client: BoardClient,
-    /** The person's session the core holds: none until a person signs in (CC-37). */
-    private readonly session: PersonSession = NO_SESSION,
   ) {}
 
-  async read(board: BoardCredential, list: AdminList, signal: AbortSignal): Promise<AdminReadOutcome> {
+  /**
+   * Reads one of a board's lists, once, with `session`: the person's session the core holds
+   * for the board's service (CC-37, auth/sessions.ts), and nothing with none. `signedOut`
+   * hears the board's 401 to it, which it no longer takes.
+   */
+  async read(
+    board: BoardCredential,
+    list: AdminList,
+    signal: AbortSignal,
+    session?: string,
+    signedOut?: (session: string) => void,
+  ): Promise<AdminReadOutcome> {
     const id = `${board.tenant}/${board.repo}`;
     if (!NAME.test(board.tenant) || !NAME.test(board.repo)) throw new Error("not a board name");
     const path = list === "members" ? `/v1/members/${board.tenant}` : `/v1/machines/${board.tenant}/${board.repo}`;
     const url = `${origin(board.base)}${path}`;
     const host = new URL(url).host;
-    const session = this.session(board);
-    if (session === null) {
+    if (!session) {
       const what = list === "members" ? `see who belongs to ${board.tenant}` : `see the machines paired with ${id}`;
       return { board: id, list, status: "signed_out", message: `Sign in to ${what}: this Mac's key cannot.` };
     }
@@ -134,7 +141,8 @@ export class AdminReads {
     if ("failed" in answer) return failed(answer.failed);
     const { status, body } = answer;
     if (status >= 400 && status < 500) {
-      const said = isObject(body) ? boardWords(body) : null;
+      if (status === 401) signedOut?.(session);
+      const said = isObject(body) ? boardWords(body, session) : null;
       return { board: id, list, status: "refused", http: status, message: cut(said ?? `${id} refused it (${status}).`, WRITE_REFUSAL_MAX) };
     }
     if (status < 200 || status >= 300) return failed(`${host} answered ${status}.`);

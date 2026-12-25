@@ -7,6 +7,7 @@
 // takes time is answered when it ends, or with a typed timeout once the time the
 // request states has passed; the core never sends anything unasked.
 
+import { Sessions } from "../auth/sessions.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { Exports } from "../board/export.ts";
 import { find } from "../board/find.ts";
@@ -77,6 +78,7 @@ export class Core {
     private readonly pages: Pages = new Pages(runtime, client, registry, reader),
     private readonly writes: Writes = new Writes(runtime, client),
     private readonly exports: Exports = new Exports(runtime, client, registry),
+    private readonly sessions: Sessions = new Sessions(runtime),
     // CC-41
     private readonly adminReads: AdminReads = new AdminReads(runtime, client),
   ) {
@@ -106,6 +108,12 @@ export class Core {
       "export.start": (params, signal) => this.startExport(params, signal),
       "export.part": (params) => this.exportPart(params),
       "export.close": (params) => this.closeExport(params),
+      "auth.code": (params, signal) => this.requestCode(params, signal),
+      "auth.verify": (params, signal) => this.verify(params, signal),
+      "session.set": (params) => this.setSessions(params),
+      "session.list": (params, signal) => this.listSessions(params, signal),
+      "session.revoke": (params, signal) => this.revokeSession(params, signal),
+      "auth.logout": (params, signal) => this.signOut(params, signal),
       // CC-41
       "board.mint": (params, signal) => this.write(params, signal),
       "admin.read": (params, signal) => this.adminRead(params, signal),
@@ -378,7 +386,11 @@ export class Core {
     }
     this.writing = true;
     try {
-      const outcome = await this.writes.send(credential, action, params.fields, signal);
+      // The person's session at the board's service, for an action whose row names it (CC-37).
+      const person = this.sessions.token(credential.base);
+      const outcome = await this.writes.send(credential, action, params.fields, signal, person, (session) =>
+        this.sessions.forget(credential.base, session),
+      );
       switch (outcome.status) {
         case "over_budget":
           throw new Refusal("over_budget", outcome.message);
@@ -392,7 +404,8 @@ export class Core {
             const plan = action === "task.file" ? (params.fields as { plan?: string }).plan : undefined;
             this.pages.wrote(id, outcome.task, plan, action);
           }
-          if (action === "access.decide") {
+          // A decision, as the paired Mac or as the signed-in person (CC-37), names only who the board recorded.
+          if (action === "access.decide" || action === "access.decide.person") {
             return outcome.recorded_by === undefined
               ? { board: id, action, status: "done" }
               : { board: id, action, status: "done", recorded_by: outcome.recorded_by };
@@ -410,6 +423,50 @@ export class Core {
     } finally {
       this.writing = false;
     }
+  }
+
+  // --- Signing a person in (CC-37) ---------------------------------------------------------
+
+  /** A service's base, as every sign-in request names it: https, or http on this machine. */
+  private serviceBase(params: Record<string, unknown>): string {
+    const base = params.base as string;
+    if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
+    return base;
+  }
+
+  private requestCode(params: Record<string, unknown>, signal: AbortSignal) {
+    return this.sessions.requestCode(this.serviceBase(params), params.email as string, signal);
+  }
+
+  private verify(params: Record<string, unknown>, signal: AbortSignal) {
+    return this.sessions.verify(this.serviceBase(params), params.email as string, params.code as string, signal);
+  }
+
+  /** The sessions the app holds, which replace the core's: one for each service at most. */
+  private setSessions(params: Record<string, unknown>) {
+    const sessions = params.sessions as { base: string; token: string }[];
+    const origins = new Set<string>();
+    for (const [index, session] of sessions.entries()) {
+      if (!isBase(session.base)) {
+        throw new Refusal("invalid_params", `$.params.sessions[${index}].base must be https, or http on this machine.`);
+      }
+      const at = new URL(session.base).origin;
+      if (origins.has(at)) throw new Refusal("invalid_params", `$.params.sessions[${index}] names a service named before it.`);
+      origins.add(at);
+    }
+    return this.sessions.set(sessions);
+  }
+
+  private listSessions(params: Record<string, unknown>, signal: AbortSignal) {
+    return this.sessions.list(this.serviceBase(params), signal);
+  }
+
+  private revokeSession(params: Record<string, unknown>, signal: AbortSignal) {
+    return this.sessions.revoke(this.serviceBase(params), params.session as string, signal);
+  }
+
+  private signOut(params: Record<string, unknown>, signal: AbortSignal) {
+    return this.sessions.signOut(this.serviceBase(params), signal);
   }
 
   // --- CC-41 ---------------------------------------------------------------------------------
@@ -432,7 +489,10 @@ export class Core {
     const id = params.board as string;
     const credential = this.registry.credential(id);
     if (!credential) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
-    const outcome = await this.adminReads.read(credential, params.list as "members" | "machines", signal);
+    // The person's session at the board's service (CC-37): the core forgets one the board no longer takes.
+    const outcome = await this.adminReads.read(credential, params.list as "members" | "machines", signal, this.sessions.token(credential.base), (session) =>
+      this.sessions.forget(credential.base, session),
+    );
     if (outcome.status === "over_budget") throw new Refusal("over_budget", outcome.message);
     return outcome;
   }

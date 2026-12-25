@@ -18,7 +18,7 @@ import Testing
 
     func confirmed(_ change: AdminChange, through core: CoreWriterTests.Core) async throws -> WriteConfirmationState {
         let confirmation = WriteConfirmation(
-            ProposedWrite(board: board, admin: change), recorder: nil, authenticator: Passes(), sender: CoreWriter(core: core))
+            AdminFixtures.write(change), recorder: nil, authenticator: Passes(), sender: CoreWriter(core: core))
         confirmation.confirm()
         let deadline = ContinuousClock.now + .seconds(5)
         while !confirmation.state.isOver {
@@ -104,7 +104,7 @@ import Testing
     @Test func thePageOnTopReadsItsListsOnceAndAgainAfterAChange() async throws {
         let core = ListsCore([.members: AdminFixtures.membersRead, .machines: AdminFixtures.machinesRead])
         var state = StudioState(paired: [board], core: .running(version: "0.1.0"))
-        state.signedIn(AdminFixtures.person)
+        state.signedIn = AdminFixtures.signedIn
         let (link, model) = linked(core, state: state)
         await link.adminReadsDone()
         #expect(core.reads.isEmpty)
@@ -121,10 +121,10 @@ import Testing
         #expect(core.reads.suffix(2) == ["pow/commitcycle machines", "pow/commitcycle members"])
 
         // A change the board made reads them again; a refused one does not.
-        model.wrote(ProposedWrite(board: board, admin: .revokeMachine(AdminFixtures.machines[1])), .changed(note: nil))
+        model.wrote(AdminFixtures.write(.revokeMachine(AdminFixtures.machines[1])), .changed(note: nil))
         await link.adminReadsDone()
         #expect(core.reads.count == 5)
-        model.wrote(ProposedWrite(board: board, admin: .revokeMachine(AdminFixtures.machines[1])), .refused(http: 403, message: "No."))
+        model.wrote(AdminFixtures.write(.revokeMachine(AdminFixtures.machines[1])), .refused(http: 403, message: "No."))
         await link.adminReadsDone()
         #expect(core.reads.count == 5)
 

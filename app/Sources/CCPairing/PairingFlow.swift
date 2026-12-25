@@ -35,9 +35,9 @@ public final class PairingFlow: PairingViewModel {
     }
     /// Called on the main actor after every change.
     public var onChange: (@MainActor () -> Void)?
-    /// Whether a person is signed in to CC on this Mac, who can confirm the code in the app
-    /// (CC-41): the sign-in's to set (CC-37). Signed out, the view says to sign in.
-    public var signedIn = false {
+    /// The person signed in to CC on this Mac, who can confirm the code in the app (CC-41):
+    /// the app's Account sets it (CC-37). Signed out, the view says to sign in.
+    public var signedIn: SignedInPerson? = nil {
         didSet { if signedIn != oldValue { changed() } }
     }
     /// Confirm the code: proposes the confirmation of the code for the board, which the
@@ -77,15 +77,15 @@ public final class PairingFlow: PairingViewModel {
     /// The screen to draw now.
     public var screen: PairingScreen {
         PairingPresenter.screen(
-            phase: phase, boardText: boardText, core: core, now: now(), console: StudioLinks(base: base), signedIn: signedIn)
+            phase: phase, boardText: boardText, core: core, now: now(), console: StudioLinks(base: base), signedIn: signedIn != nil)
     }
 
     /// What Confirm the code proposes while the view shows a code: confirming it for the
     /// board, with this Mac's service, which the core needs for a board it holds no key for
-    /// yet (CC-41).
+    /// yet, as the person signed in, whose session it goes with (CC-41).
     public var codeConfirmation: ProposedWrite? {
         guard case .waiting(let board, let code, _, _, _) = phase else { return nil }
-        return ProposedWrite(board: board, admin: .approveCode(code, base: base))
+        return ProposedWrite(board: board, admin: .approveCode(code, base: base), decider: .admin(board, signedIn: signedIn))
     }
 
     /// What the supervisor says of the core.

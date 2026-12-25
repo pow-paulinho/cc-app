@@ -5,9 +5,9 @@
 
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { AdminReads } from "../../src/board/admin-reads.ts";
-import { ADMIN_WRITES, identityUrl, type PersonSession } from "../../src/board/admin-writes.ts";
+import { ADMIN_WRITES, identityUrl } from "../../src/board/admin-writes.ts";
 import { BoardClient, type BoardCredential } from "../../src/board/client.ts";
-import { WRITES, Writes } from "../../src/board/writes.ts";
+import { type WriteAction, WRITES, Writes } from "../../src/board/writes.ts";
 import { ADMIN_ACTIONS, MINT_ACTIONS } from "../../src/protocol/messages.ts";
 import { type Runtime, sleep } from "../../src/runtime/index.ts";
 import { machineId, type StubPerson } from "../stub-board-admin.ts";
@@ -53,17 +53,24 @@ function testRuntime() {
 
 let clock: ReturnType<typeof testRuntime>;
 let client: BoardClient;
-/** Whose session the core holds: none, or one of the people. */
+/** Whose session the core holds: none, or one of the people, as CC-37's Sessions holds it. */
 let signedIn: StubPerson | null;
-const session: PersonSession = () => signedIn?.session ?? null;
+/** The sessions the core was told to forget: the board answered 401 to each. */
+let forgotten: string[];
 let writes: Writes;
 let reads: AdminReads;
+/** Sends as dispatch does: with the session the core holds for the board's service, and what forgets it. */
+const send = (credential: BoardCredential, action: WriteAction, fields: unknown, abort: AbortSignal) =>
+  writes.send(credential, action, fields, abort, signedIn?.session, (session) => forgotten.push(session));
+const read = (credential: BoardCredential, list: "members" | "machines", abort: AbortSignal) =>
+  reads.read(credential, list, abort, signedIn?.session, (session) => forgotten.push(session));
 
 beforeEach(() => {
   clock = testRuntime();
   client = new BoardClient(clock.runtime);
-  writes = new Writes(clock.runtime, client, session);
-  reads = new AdminReads(clock.runtime, client, session);
+  writes = new Writes(clock.runtime, client);
+  reads = new AdminReads(clock.runtime, client);
+  forgotten = [];
   people.splice(0, people.length, { ...OWNER }, { ...MEMBER });
   signedIn = people[0]!;
   facts.config = { mode: null, failure_policy: null, pr_policy: null, pr_repo: null, pr_credential: null, proof_config: null };
@@ -180,7 +187,7 @@ describe("the table's rows of CC-41", () => {
       ["pair.approve", { code: "abcd-2345" }],
       ["pair.approve", { code: "ABCD-2345/../x" }],
     ] as const) {
-      await expect(writes.send(board, action, fields, signal())).rejects.toThrow("not a write");
+      await expect(send(board, action, fields, signal())).rejects.toThrow("not a write");
     }
     expect(stub.requests.length).toBe(from);
   });
@@ -201,7 +208,7 @@ describe("with no person signed in", () => {
       ["pair.connector", { label: "Connector" }, "Sign in to make a connector for pow/cc-app"],
     ] as const;
     for (const [action, fields, words] of cases) {
-      const outcome = await writes.send(board, action, fields, signal());
+      const outcome = await send(board, action, fields, signal());
       expect(outcome).toEqual({ status: "failed", sent: false, message: `${words}: this Mac's key cannot, so nothing was sent.` });
     }
     expect(stub.requests.length).toBe(from);
@@ -210,21 +217,33 @@ describe("with no person signed in", () => {
   test("the lists say to sign in, and read nothing", async () => {
     signedIn = null;
     const from = stub.requests.length;
-    expect(await reads.read(board, "members", signal())).toEqual({
+    expect(await read(board, "members", signal())).toEqual({
       board: "pow/cc-app", list: "members", status: "signed_out", message: "Sign in to see who belongs to pow: this Mac's key cannot.",
     });
-    expect(await reads.read(board, "machines", signal())).toEqual({
+    expect(await read(board, "machines", signal())).toEqual({
       board: "pow/cc-app", list: "machines", status: "signed_out", message: "Sign in to see the machines paired with pow/cc-app: this Mac's key cannot.",
     });
     expect(stub.requests.length).toBe(from);
+  });
+
+  // CC-37: a session the board no longer takes is forgotten, as for a decision made as the person.
+  test("a session the board answers 401 is forgotten, and its words never carry it", async () => {
+    const revoked = "session-revoked-0123456789";
+    signedIn = { ...OWNER, session: revoked };
+    const write = await send(board, "member.add", { email: "new@example.com", role: "member" }, signal());
+    expect(write).toEqual({ status: "refused", http: 401, message: "Sign in first." });
+    const listed = await read(board, "members", signal());
+    expect(listed).toEqual({ board: "pow/cc-app", list: "members", status: "refused", http: 401, message: "Sign in first." });
+    expect(forgotten).toEqual([revoked, revoked]);
+    expect(JSON.stringify([write, listed, clock.logged])).not.toContain(revoked);
   });
 });
 
 describe("an owner's settings", () => {
   test("the mode and the failure policy are each one PUT with the session, never the key", async () => {
     const from = clock.sent.length;
-    expect(await writes.send(board, "settings.mode", { mode: "governance" }, signal())).toEqual({ status: "done" });
-    expect(await writes.send(board, "settings.failure_policy", { policy: "reads" }, signal())).toEqual({ status: "done" });
+    expect(await send(board, "settings.mode", { mode: "governance" }, signal())).toEqual({ status: "done" });
+    expect(await send(board, "settings.failure_policy", { policy: "reads" }, signal())).toEqual({ status: "done" });
     expect(facts.config.mode).toBe("governance");
     expect(facts.config.failure_policy).toBe("reads");
     expect(clock.sent.slice(from)).toEqual([
@@ -240,7 +259,7 @@ describe("an owner's settings", () => {
   test("the PR policy sends only what changed", async () => {
     facts.config.pr_repo = "pow/cc-app";
     const from = stub.requests.length;
-    expect(await writes.send(board, "settings.pr_policy", { pr_open: true }, signal())).toEqual({ status: "done" });
+    expect(await send(board, "settings.pr_policy", { pr_open: true }, signal())).toEqual({ status: "done" });
     const [sent] = writesSince(from);
     expect(JSON.parse(sent?.body ?? "")).toEqual({ pr_open: true });
     expect(facts.config.pr_policy).toBe("on");
@@ -251,7 +270,7 @@ describe("an owner's settings", () => {
     facts.config.proof_config = { urls: [{ label: "Docs", url: "https://docs.example.com/a?token=kept" }], notes: "Old", ci_required: ["test"] };
     const from = clock.sent.length;
     const fromRequests = stub.requests.length;
-    expect(await writes.send(board, "settings.proof", { add_url: { label: "Staging", url: "https://staging.example.com" } }, signal())).toEqual({
+    expect(await send(board, "settings.proof", { add_url: { label: "Staging", url: "https://staging.example.com" } }, signal())).toEqual({
       status: "done",
     });
     expect(clock.sent.slice(from)).toEqual([
@@ -266,14 +285,14 @@ describe("an owner's settings", () => {
       notes: "Old",
       ci_required: ["test"],
     });
-    expect(await writes.send(board, "settings.proof", { remove_url: "Docs", notes: "New" }, signal())).toEqual({ status: "done" });
+    expect(await send(board, "settings.proof", { remove_url: "Docs", notes: "New" }, signal())).toEqual({ status: "done" });
     expect(facts.config.proof_config).toEqual({ urls: [{ label: "Staging", url: "https://staging.example.com" }], notes: "New", ci_required: ["test"] });
   });
 
   test("the zone map is read first and sent whole, with the one zone changed and every other kept", async () => {
     const before = structuredClone(facts.zones[1]);
     const from = stub.requests.length;
-    expect(await writes.send(board, "zones.edit", { zone: "core", risk: "high", add_paths: ["core/src/**"], remove_paths: ["core/**"] }, signal())).toEqual({
+    expect(await send(board, "zones.edit", { zone: "core", risk: "high", add_paths: ["core/src/**"], remove_paths: ["core/**"] }, signal())).toEqual({
       status: "done",
     });
     const sent = writesSince(from);
@@ -285,10 +304,10 @@ describe("an owner's settings", () => {
 
   test("a zone change that changes nothing, or names a zone the map no longer holds, sends nothing", async () => {
     const from = stub.requests.length;
-    expect(await writes.send(board, "zones.edit", { zone: "core", add_paths: ["core/**"] }, signal())).toEqual({
+    expect(await send(board, "zones.edit", { zone: "core", add_paths: ["core/**"] }, signal())).toEqual({
       status: "failed", sent: false, message: "pow/cc-app's zone map already holds that, so nothing was sent.",
     });
-    expect(await writes.send(board, "zones.edit", { zone: "gone", risk: "low" }, signal())).toEqual({
+    expect(await send(board, "zones.edit", { zone: "gone", risk: "low" }, signal())).toEqual({
       status: "failed", sent: false, message: "pow/cc-app's zone map holds no zone gone now, so nothing was sent.",
     });
     expect(writesSince(from)).toHaveLength(0);
@@ -309,7 +328,7 @@ describe("the board's refusal", () => {
     ] as const;
     for (const [action, fields, words] of cases) {
       const from = stub.requests.length;
-      expect(await writes.send(board, action, fields, signal())).toEqual({ status: "refused", http: 403, message: words });
+      expect(await send(board, action, fields, signal())).toEqual({ status: "refused", http: 403, message: words });
       expect(writesSince(from)).toHaveLength(1);
     }
     expect(facts.config.mode).toBeNull();
@@ -317,8 +336,8 @@ describe("the board's refusal", () => {
 
   test("a zone change a member makes is the board's to take when it loosens nothing, and refused in its words when it does", async () => {
     signedIn = people[1]!;
-    expect(await writes.send(board, "zones.edit", { zone: "core", add_paths: ["core/test/**"] }, signal())).toEqual({ status: "done" });
-    expect(await writes.send(board, "zones.edit", { zone: "core", owner: "member@example.com", risk: "low" }, signal())).toEqual({
+    expect(await send(board, "zones.edit", { zone: "core", add_paths: ["core/test/**"] }, signal())).toEqual({ status: "done" });
+    expect(await send(board, "zones.edit", { zone: "core", owner: "member@example.com", risk: "low" }, signal())).toEqual({
       status: "refused",
       http: 403,
       message:
@@ -330,7 +349,7 @@ describe("the board's refusal", () => {
   test("the last owner stays one, in the board's 422 sentence", async () => {
     people.splice(1, 1);
     people.push({ ...MEMBER });
-    expect(await writes.send(board, "member.role", { member: "u-owner", role: "member" }, signal())).toEqual({
+    expect(await send(board, "member.role", { member: "u-owner", role: "member" }, signal())).toEqual({
       status: "refused",
       http: 422,
       message:
@@ -341,7 +360,7 @@ describe("the board's refusal", () => {
   test("a 5xx is failed, sent, and never sent again", async () => {
     stub.next("/v1/members/pow", { status: 503, body: { error: "down" } }, undefined, "POST");
     const from = stub.requests.length;
-    const outcome = await writes.send(board, "member.add", { email: "new@example.com", role: "member" }, signal());
+    const outcome = await send(board, "member.add", { email: "new@example.com", role: "member" }, signal());
     expect(outcome).toMatchObject({ status: "failed", sent: true });
     expect(writesSince(from)).toHaveLength(1);
   });
@@ -351,7 +370,7 @@ describe("the board's refusal", () => {
       // Spend the minute's budget.
     }
     const from = stub.requests.length;
-    const outcome = await writes.send(board, "settings.mode", { mode: "memory" }, signal());
+    const outcome = await send(board, "settings.mode", { mode: "memory" }, signal());
     expect(outcome.status).toBe("over_budget");
     expect(stub.requests.length).toBe(from);
   });
@@ -359,19 +378,19 @@ describe("the board's refusal", () => {
 
 describe("members", () => {
   test("added, already in, a role changed, and removed with the machines they paired", async () => {
-    expect(await writes.send(board, "member.add", { email: "New@Example.com", role: "member" }, signal())).toEqual({ status: "done" });
+    expect(await send(board, "member.add", { email: "New@Example.com", role: "member" }, signal())).toEqual({ status: "done" });
     expect(people.map((person) => person.email)).toContain("new@example.com");
-    expect(await writes.send(board, "member.add", { email: "member@example.com", role: "owner" }, signal())).toEqual({
+    expect(await send(board, "member.add", { email: "member@example.com", role: "owner" }, signal())).toEqual({
       status: "done",
       note: "member@example.com is already a member here, so nothing changed.",
     });
-    expect(await writes.send(board, "member.role", { member: "u-member", role: "owner" }, signal())).toEqual({ status: "done" });
+    expect(await send(board, "member.role", { member: "u-member", role: "owner" }, signal())).toEqual({ status: "done" });
     expect(people.find((person) => person.user_id === "u-member")?.role).toBe("owner");
     stub.machines.push(
       { key: "ccm_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", tenant: "pow", repo: "cc-app", label: "Laptop", revoked: false, paired_by: "u-member" },
       { key: "ccm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", tenant: "pow", repo: "cc-app", label: "Desk", revoked: false, paired_by: "u-member" },
     );
-    expect(await writes.send(board, "member.remove", { member: "u-member" }, signal())).toEqual({
+    expect(await send(board, "member.remove", { member: "u-member" }, signal())).toEqual({
       status: "done",
       note: "The board revoked the 2 machines they paired with it.",
     });
@@ -380,8 +399,8 @@ describe("members", () => {
 
   test("the list reads with the session, and names each member's role", async () => {
     const from = clock.sent.length;
-    const read = await reads.read(board, "members", signal());
-    expect(read).toEqual({
+    const listed = await read(board, "members", signal());
+    expect(listed).toEqual({
       board: "pow/cc-app",
       list: "members",
       status: "read",
@@ -399,11 +418,11 @@ describe("members", () => {
 
   test("a list the board refuses is its words, and one it answers in another shape fails", async () => {
     stub.next("/v1/members/pow", { status: 404, body: { error: "No such board." } });
-    expect(await reads.read(board, "members", signal())).toEqual({
+    expect(await read(board, "members", signal())).toEqual({
       board: "pow/cc-app", list: "members", status: "refused", http: 404, message: "No such board.",
     });
     stub.next("/v1/members/pow", { body: { people: [] } });
-    expect(await reads.read(board, "members", signal())).toMatchObject({ status: "failed" });
+    expect(await read(board, "members", signal())).toMatchObject({ status: "failed" });
   });
 });
 
@@ -414,18 +433,18 @@ describe("machines", () => {
       { key: "ccm_dddddddddddddddddddddddddddddddd", tenant: "pow", repo: "cc-app", label: "Old", revoked: true, paired_by: "u-owner" },
       { key: "ccm_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", tenant: "pow", repo: "other", label: "Elsewhere", revoked: false },
     );
-    const read = await reads.read(board, "machines", signal());
+    const listed = await read(board, "machines", signal());
     const id = machineId("ccm_cccccccccccccccccccccccccccccccc");
-    expect(read).toEqual({
+    expect(listed).toEqual({
       board: "pow/cc-app",
       list: "machines",
       status: "read",
       machines: { rows: [{ id, label: "Build Mac", paired_by: "u-owner", paired_at: "2026-12-20T09:00:00.000Z" }], left_out: 0 },
     });
-    expect(JSON.stringify(read)).not.toContain("ccm_");
-    expect(await writes.send(board, "machine.revoke", { machine: id }, signal())).toEqual({ status: "done" });
+    expect(JSON.stringify(listed)).not.toContain("ccm_");
+    expect(await send(board, "machine.revoke", { machine: id }, signal())).toEqual({ status: "done" });
     expect(stub.machines[0]?.revoked).toBe(true);
-    expect(await writes.send(board, "machine.revoke", { machine: "0123456789ab" }, signal())).toEqual({
+    expect(await send(board, "machine.revoke", { machine: "0123456789ab" }, signal())).toEqual({
       status: "refused", http: 404, message: "No such machine.",
     });
   });
@@ -433,7 +452,7 @@ describe("machines", () => {
   test("another person's machine is an owner's to revoke, in the board's words", async () => {
     stub.machines.push({ key: "ccm_ffffffffffffffffffffffffffffffff", tenant: "pow", repo: "cc-app", label: "Owner's", revoked: false, paired_by: "u-owner" });
     signedIn = people[1]!;
-    expect(await writes.send(board, "machine.revoke", { machine: machineId("ccm_ffffffffffffffffffffffffffffffff") }, signal())).toEqual({
+    expect(await send(board, "machine.revoke", { machine: machineId("ccm_ffffffffffffffffffffffffffffffff") }, signal())).toEqual({
       status: "refused",
       http: 403,
       message: "Revoking a machine somebody else paired is an owner’s decision — ask an owner of this organization.",
@@ -451,21 +470,21 @@ describe("a pairing code, a ticket and a connector", () => {
   test("a code confirmed into the board once; again, it is the board's 422 sentence", async () => {
     const given = await code();
     const from = clock.sent.length;
-    expect(await writes.send(board, "pair.approve", { code: given }, signal())).toEqual({ status: "done" });
+    expect(await send(board, "pair.approve", { code: given }, signal())).toEqual({ status: "done" });
     expect(stub.pairings.at(-1)?.approved).toEqual({ tenant: "pow", repo: "cc-app" });
     expect(clock.sent.slice(from)).toEqual([{ method: "POST", path: `/v1/pair/${given}/approve`, bearer: OWNER.session }]);
-    expect(await writes.send(board, "pair.approve", { code: given }, signal())).toEqual({
+    expect(await send(board, "pair.approve", { code: given }, signal())).toEqual({
       status: "refused", http: 422, message: "That code was already confirmed.",
     });
-    expect(await writes.send(board, "pair.approve", { code: "ZZZZ-9999" }, signal())).toEqual({
+    expect(await send(board, "pair.approve", { code: "ZZZZ-9999" }, signal())).toEqual({
       status: "refused", http: 422, message: "That code is not one this board is waiting for. Check it, or start again in your editor.",
     });
   });
 
   test("a ticket and a connector come back in the outcome alone: the log names neither", async () => {
-    const ticket = await writes.send(board, "pair.invite", { label: "Build Mac" }, signal());
+    const ticket = await send(board, "pair.invite", { label: "Build Mac" }, signal());
     expect(ticket).toMatchObject({ status: "done", minted: { ticket: expect.stringMatching(/^pair_[0-9a-f]{32}$/) } });
-    const connector = await writes.send(board, "pair.connector", { label: "Connector" }, signal());
+    const connector = await send(board, "pair.connector", { label: "Connector" }, signal());
     expect(connector).toMatchObject({ status: "done", minted: { url: expect.stringMatching(new RegExp(`^${stub.base}/v1/mcp/ccm_[0-9a-f]{32}$`)) } });
     expect(stub.machines.at(-1)?.label).toBe("Connector");
     for (const line of clock.logged) {
@@ -477,7 +496,7 @@ describe("a pairing code, a ticket and a connector", () => {
 
   test("a ticket the board answers in another shape is not a ticket", async () => {
     stub.next("/v1/pair/invite", { status: 201, body: { ok: true, ticket: "not-a-ticket", expires_at: "soon" } });
-    expect(await writes.send(board, "pair.invite", { label: "x" }, signal())).toMatchObject({ status: "failed", sent: true });
+    expect(await send(board, "pair.invite", { label: "x" }, signal())).toMatchObject({ status: "failed", sent: true });
   });
 });
 
