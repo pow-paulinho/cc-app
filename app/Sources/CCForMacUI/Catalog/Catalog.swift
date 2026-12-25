@@ -13,6 +13,7 @@ public enum CCCatalog {
     public static let entries: [CCCatalogEntry] =
         [CCSpecimen.entry, CCCanary.entry, CCPairingPage.entry, CCStudioPage.entry]
         + CCStudioPages.entries + [CCOnboardingPage.entry, CCNotificationsPage.entry, CCFindPage.entry, CCIslandPage.entry]
+        + [CCWriteSheetPage.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.

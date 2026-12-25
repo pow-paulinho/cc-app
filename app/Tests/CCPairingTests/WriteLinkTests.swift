@@ -1,5 +1,6 @@
 import CCBoardView
 import CCCoreLink
+import CCFixtures
 import CCPairing
 import CCStudioModel
 import Foundation
@@ -273,5 +274,103 @@ import Testing
         let asked = try #require(before.range(of: "await authenticator.authenticate(reason: reason)"))
         #expect(asked.lowerBound < passed.lowerBound)
         #expect(!before[passed.upperBound...].contains("case "))
+    }
+}
+
+/// What the core's answer, or the error its call met, means for the sheet: whether anything
+/// may have left the Mac.
+@Suite struct CoreWriterTests {
+    /// A core that answers each write with `answer`, or fails it with `error`, and counts them.
+    final class Core: CoreCalling, @unchecked Sendable {
+        let answer: BoardWrite.Answer?
+        let error: (any Error)?
+        private let lock = NSLock()
+        private var calls: [String] = []
+
+        init(answer: BoardWrite.Answer? = nil, error: (any Error)? = nil) {
+            self.answer = answer
+            self.error = error
+        }
+
+        var called: [String] { lock.withLock { calls } }
+
+        func call<Method: CoreMethod>(_ method: Method.Type, _ params: Method.Params?, timeout: Duration) async throws
+            -> Method.Result
+        {
+            lock.withLock { calls.append(Method.name) }
+            if let error { throw error }
+            return try #require(answer as? Method.Result)
+        }
+    }
+
+    /// A write confirmed as the app confirms it: through a confirmation whose Touch ID passed.
+    @MainActor func confirmed(through core: Core) async throws -> WriteConfirmationState {
+        struct Passes: WriteAuthenticating {
+            func authenticate(reason: String) async -> WriteAuthentication { .passed }
+        }
+        let confirmation = WriteConfirmation(
+            WriteFixtures.approve, recorder: nil, authenticator: Passes(), sender: CoreWriter(core: core))
+        confirmation.confirm()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !confirmation.state.isOver {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return confirmation.state
+    }
+
+    func answer(_ json: String) throws -> BoardWrite.Answer {
+        try JSONDecoder().decode(BoardWrite.Answer.self, from: Data(json.utf8))
+    }
+
+    @Test @MainActor func eachAnswerOfTheCoreIsWhatTheSheetSays() async throws {
+        let done = Core(answer: try answer(#"{"board":"pow/commitcycle","action":"access.decide","status":"done","recorded_by":"owner@example.com"}"#))
+        #expect(try await confirmed(through: done) == .done(recordedBy: "owner@example.com"))
+        #expect(done.called == ["board.write"])
+
+        let refused = Core(
+            answer: try answer(#"{"board":"pow/commitcycle","action":"access.decide","status":"refused","http":403,"message":"No."}"#))
+        #expect(try await confirmed(through: refused) == .refused(http: 403, message: "No."))
+
+        let failed = Core(
+            answer: try answer(#"{"board":"pow/commitcycle","action":"access.decide","status":"failed","sent":false,"message":"Paused."}"#))
+        #expect(try await confirmed(through: failed) == .failed(message: "Paused.", sent: false))
+    }
+
+    @Test @MainActor func aRefusalOfTheCoreSentNothingButATimeoutMayHave() async throws {
+        let budget = Core(error: CoreProcess.Failure.refused(CoreError(code: .overBudget, message: "Over budget.")))
+        #expect(try await confirmed(through: budget) == .failed(message: "Over budget.", sent: false))
+
+        let timeout = Core(error: CoreProcess.Failure.refused(CoreError(code: .timeout, message: "Took too long.")))
+        #expect(
+            try await confirmed(through: timeout)
+                == .failed(message: "Took too long. The board may have done it: the page shows it after the next read.", sent: true))
+
+        guard case .failed(_, let sent) = try await confirmed(through: Core(error: CoreProcess.Failure.ended(status: 1))) else {
+            Issue.record("not failed")
+            return
+        }
+        #expect(sent)
+        guard case .failed(let message, let notSent) = try await confirmed(through: Core(error: CoreSupervisor.Failure.notReady)) else {
+            Issue.record("not failed")
+            return
+        }
+        #expect(!notSent)
+        #expect(message.hasSuffix("Nothing was sent."))
+    }
+
+    @Test @MainActor func withNoCoreNothingIsSent() async throws {
+        struct Passes: WriteAuthenticating {
+            func authenticate(reason: String) async -> WriteAuthentication { .passed }
+        }
+        let confirmation = WriteConfirmation(
+            WriteFixtures.deny, recorder: nil, authenticator: Passes(), sender: CoreWriter(core: nil))
+        confirmation.confirm()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !confirmation.state.isOver {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(confirmation.state == .failed(message: "CC's core is not running, so nothing was sent.", sent: false))
     }
 }

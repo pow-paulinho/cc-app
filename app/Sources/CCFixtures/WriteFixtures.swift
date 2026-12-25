@@ -74,3 +74,23 @@ public enum WriteFixtures {
         return state
     }
 }
+
+/// The confirmation sheet held in one fixture state, for the catalog: its buttons change
+/// nothing, and nothing is sent.
+@MainActor
+public final class WriteFixtureModel: WriteConfirmationViewModel {
+    public var onChange: (@MainActor () -> Void)?
+    private let fixture: WriteFixtures.State
+
+    public init(_ fixture: WriteFixtures.State) {
+        self.fixture = fixture
+    }
+
+    public var screen: WriteSheet {
+        fixture.screen
+    }
+
+    public func confirm() {}
+
+    public func cancel() {}
+}

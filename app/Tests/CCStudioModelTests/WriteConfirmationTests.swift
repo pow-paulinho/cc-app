@@ -193,7 +193,9 @@ import Testing
         let studio = StudioFixtures.model(PageFixtures.state(.requests, "content"))
         let desk = WriteDesk(authenticator: authenticator, sender: sender, studio: studio)
         var opened = 0
+        var closed: [WriteConfirmation] = []
         desk.onOpen = { _ in opened += 1 }
+        desk.onClose = { closed.append($0) }
         let first = try #require(desk.propose(write))
         // No second while one is open: never a batch.
         #expect(desk.propose(WriteFixtures.deny) == nil)
@@ -204,8 +206,12 @@ import Testing
         try await until { first.state.isOver }
         #expect(studio.state.decisions[StudioFixtures.commitcycle]?.refusal == WriteFixtures.teamBoardRefusal)
         #expect(desk.current === first)
+        #expect(closed.isEmpty)
         first.cancel()
         #expect(desk.current == nil)
+        #expect(closed.count == 1 && closed.first === first)
+        first.cancel()
+        #expect(closed.count == 1)
         #expect(desk.propose(WriteFixtures.deny) != nil)
         #expect(sender.sent.count == 1)
     }

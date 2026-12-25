@@ -260,6 +260,8 @@ public final class WriteDesk {
     public private(set) var current: WriteConfirmation?
     /// Called with each confirmation it opens: the app's, to show its sheet.
     public var onOpen: (@MainActor (WriteConfirmation) -> Void)?
+    /// Called as each closes, Cancel, Escape or Close, once: the app's, to take its sheet down.
+    public var onClose: (@MainActor (WriteConfirmation) -> Void)?
 
     private let authenticator: any WriteAuthenticating
     private let sender: any WriteSending
@@ -283,6 +285,7 @@ public final class WriteDesk {
         confirmation.onClose = { [weak self, weak confirmation] _ in
             guard let self, let confirmation, self.current === confirmation else { return }
             self.current = nil
+            self.onClose?(confirmation)
         }
         current = confirmation
         onOpen?(confirmation)
