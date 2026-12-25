@@ -60,6 +60,7 @@ final class AppStudio {
             setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) },
             showNotifications: showNotifications,
             decide: { decisions.propose?($0) },
+            pasteboard: SystemPasteboard(),
             compose: { composer.open?($0) })
         let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }

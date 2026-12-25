@@ -121,6 +121,6 @@ extension PagePresenter {
         return PageScreen(
             place: screen.place, back: screen.back, eyebrow: screen.eyebrow, title: screen.title, voiceOver: screen.voiceOver,
             lastRead: screen.lastRead, chips: screen.chips, notice: screen.notice, loading: screen.loading, empty: screen.empty,
-            console: screen.console, sections: sections, board: screen.board, actions: screen.actions)
+            console: screen.console, sections: sections, copies: screen.copies, board: screen.board, actions: screen.actions)
     }
 }

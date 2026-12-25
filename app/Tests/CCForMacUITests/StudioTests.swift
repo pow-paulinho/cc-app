@@ -275,7 +275,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its eight actions, a board's room asked for,
+/// What one press in the Studio did: one of its nine actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -298,6 +298,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
                 "confirm \(write.authenticationReason)"
             }
         case .action(.showMore(let place, let part)): "read more of \(place): \(part.rawValue)"
+        case .action(.copy(let text)): "copy \(text)"
         case .action(.compose(let kind)): "open the form \(kind)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
@@ -306,7 +307,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The eight actions, each recording its call and doing nothing else.
+/// The nine actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -320,6 +321,7 @@ final class RecordedActions {
             showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) },
             decide: { [weak self] in self?.presses.append(.action(.decide($0))) },
             showMore: { [weak self] place, part in self?.presses.append(.action(.showMore(place, part))) },
+            copy: { [weak self] in self?.presses.append(.action(.copy($0))) },
             compose: { [weak self] in self?.presses.append(.action(.compose($0))) })
     }
 }

@@ -24,9 +24,18 @@ public enum PageFixtures {
     /// agent made, and a closed plan with its outcome.
     public static let planStateNames = ["draft", "closed"]
 
+    /// The task page's own states, after those every page has (CC-35): a spike in its time
+    /// box, a task its plan holds, a task whose proof failed, and one in Triage with what
+    /// auto-triage drafted.
+    public static let taskStateNames = ["spike", "held", "failed-proofs", "triage"]
+
     /// The names of a kind of page's states, in the order the catalog draws them.
     public static func names(_ kind: Kind) -> [String] {
-        kind == .plan ? stateNames + planStateNames : stateNames + historyStateNames(kind)
+        switch kind {
+        case .plan: stateNames + planStateNames
+        case .task: stateNames + taskStateNames + historyStateNames(kind)
+        default: stateNames + historyStateNames(kind)
+        }
     }
 
     /// Every state of a kind of page, by name, in the order the catalog draws them.
@@ -103,6 +112,10 @@ public enum PageFixtures {
                 PageView.Snapshot(
                     page: "page-1", board: address.board, place: address.place, state: .notPaired, message: message,
                     lastOkAt: iso(-12 * 60)))
+        case _ where kind == .task && taskStateNames.contains(name):
+            var page = PageView.Snapshot(page: "page-1", board: address.board, place: address.place, state: .content, lastOkAt: iso(-9))
+            page.task = completeTask(name)
+            state.receive(page)
         default:
             preconditionFailure("no page state \(name)")
         }
@@ -194,7 +207,21 @@ public enum PageFixtures {
                     .init(at: iso(-26 * 3600), head: "Gate passed, grant issued", note: "expires in 2 h · zones: app", by: "owner@example.com"),
                     .init(at: iso(-26 * 3600 - 60), head: "Todo → In Progress", by: "agent"),
                     .init(at: iso(-2 * 86_400), head: "Created", by: "owner@example.com"),
-                ], more: false))
+                ], more: false),
+            // CC-35: what else the console's drawer shows of it.
+            expectedFiles: .init(rows: ["app/Sources/CCForMacUI/Studio/**", "app/Sources/CCStudioModel/StudioPresenter.swift"]),
+            plan: .init(
+                id: "P-1", title: "CC for Mac", state: "active", rev: 3, phase: "The Studio", item: .init(ref: "10", text: "The Studio window")),
+            grantDetails: .init(
+                branch: "task/CC-14-the-studio-window", holder: .init(path: "/Users/owner/code/cc-app", branch: "task/CC-14-the-studio-window"),
+                issuedBy: "owner@example.com", issuedAt: iso(-26 * 3600)),
+            related: .read(
+                .init(rows: [
+                    .init(
+                        taskId: "CC-12", title: "The menu bar's list of tasks", state: "Done", why: "The menu lists the same tasks.",
+                        shared: ["app/Sources/CCStudioModel/StudioPresenter.swift"], via: [.files, .words]),
+                    .init(taskId: "CC-21", title: "Open the console's pages inside the app", state: "Done", via: [.meaning]),
+                ])))
     }
 
     /// A task whose every list runs to the core's caps: a title at its 300 characters, 40
@@ -224,7 +251,56 @@ public enum PageFixtures {
         task.note = PageView.Note(kind: .handIn, at: iso(-15 * 60), author: "agent", parts: parts)
         let events: [PageView.HistoryLine] = (0..<25).map(longEvent)
         task.history = PageView.History(rows: events, more: true)
+        longParts(&task)
         return task
+    }
+
+    /// The long task's CC-35 parts, each at the core's caps: a spike's time box, twelve
+    /// expected files and more, a verdict on every criterion, the proof's whole, a held plan
+    /// whose item changed, a refused merge, every signal it can have and five related tasks.
+    static func longParts(_ task: inout PageView.TaskPage) {
+        task.mode = .spike
+        task.timeBox = iso(-2 * 3600)
+        task.triageDraft = true
+        task.expectedFiles = PageView.Rows(rows: (0..<12).map { "app/Sources/CCForMacUI/Studio/Pages/A/Folder/Deep/In/The/Tree/Expected\($0)/**" }, leftOut: 6)
+        let verdicts: [PageView.Verdict] = [.pass, .fail, .unclear]
+        task.criteria.rows = task.criteria.rows.enumerated().map { index, criterion in
+            var criterion = criterion
+            criterion.proof = PageView.CriterionProof(
+                verdict: verdicts[index % 3], note: String("The verifier's note on this criterion, cut at the core's eighty characters, as here".prefix(80)),
+                captures: index % 4)
+            return criterion
+        }
+        task.proof = PageView.Proof(
+            verdict: .unclear, verifier: "verifier-with-a-long-address@example.com", by: "agent-with-a-long-address@example.com", at: iso(-30 * 60),
+            summary: String(repeating: "Some criteria were met, some failed and some could not be judged from the captures. ", count: 4).prefix(300).description,
+            captures: 9)
+        task.attention = String(repeating: "The closing gate refused the merge: the proof is unclear. ", count: 5)
+        task.signals = [.merged, .attention]
+        task.prs = PageView.Rows(
+            rows: (0..<10).map { index in
+                PageView.PullRequest(
+                    number: 100 + index, title: "CC-14: part \(index + 1) of the pages, long enough to wrap at the smallest window",
+                    state: index == 0 ? .merged : .open, verified: index % 2 == 0)
+            }, leftOut: 3)
+        task.plan = PageView.TaskPlan(
+            id: "P-1", title: "CC for Mac: all of CC in the menu bar, with every page of the console inside the app", state: "active", rev: 12,
+            phase: "Phase 2 · The Studio and its pages, each drawn light and dark at every size",
+            item: .init(ref: "10", text: String(repeating: "Every page of the console inside the app, read-only. ", count: 5)), changed: true,
+            hold: String(repeating: "The owner holds this item while the phase is reordered. ", count: 3))
+        task.grantDetails = PageView.GrantDetails(
+            branch: "task/CC-14-make-every-click-that-opens-a-console-page-open-a-read-only-page",
+            holder: .init(path: "/Users/owner-with-a-long-name/code/a/deep/folder/cc-app", branch: "task/CC-14-make-every-click"),
+            issuedBy: "owner-with-a-long-address@example.com", issuedAt: iso(-26 * 3600))
+        task.related = .read(
+            PageView.Rows(
+                rows: (0..<5).map { index in
+                    PageView.RelatedTask(
+                        taskId: "CC-\(1_200 + index)", title: String(repeating: "A related task whose title runs long ", count: 3).prefix(120).description,
+                        state: index % 2 == 0 ? "Done" : "In Progress", why: "It touched the same pages and the same presenter, and its spec says why.",
+                        shared: ["app/Sources/CCStudioModel/PagePresenter.swift", "app/Sources/CCForMacUI/Studio/StudioPageView.swift"],
+                        via: [.meaning, .files, .words])
+                }))
     }
 
     /// A file of the long task, deep in the tree: every fourth modified, the rest added.
@@ -251,9 +327,105 @@ public enum PageFixtures {
             evidence: index % 2 == 0 ? "The link test walks every presenter over every catalog state, and fails on a link that is in neither list." : nil)
     }
 
-    /// A task just filed: a title and a state, and nothing else yet.
+    /// A task just filed: a title and a state, and nothing else yet: no plan, no pull
+    /// request, no proof, and no task related to it (CC-35).
     static func emptyTask() -> PageView.TaskPage {
-        PageView.TaskPage(id: "CC-14", title: "Show the plan's items in the menu", state: "Triage", priority: .noPriority, grant: .noGrant)
+        PageView.TaskPage(
+            id: "CC-14", title: "Show the plan's items in the menu", state: "Triage", priority: .noPriority, grant: .noGrant,
+            related: .read(.init(rows: [])))
+    }
+
+    // MARK: - A task's page, complete (CC-35)
+
+    /// The task page's own states: `spike`, `held`, `failed-proofs` and `triage`.
+    public static func completeTask(_ name: String) -> PageView.TaskPage {
+        switch name {
+        case "spike": spikeTask()
+        case "held": heldTask()
+        case "failed-proofs": failedTask()
+        case "triage": triageTask()
+        default: preconditionFailure("no task state \(name)")
+        }
+    }
+
+    /// A spike under way, three days into its seven: its time box, the files it expects,
+    /// and its related tasks still being looked for.
+    static func spikeTask() -> PageView.TaskPage {
+        var task = task()
+        task.title = "Try reading the board's activity feed in the Island"
+        task.mode = .spike
+        task.timeBox = iso(4 * 86_400)
+        task.branch = "task/CC-14-try-reading-the-boards-activity-feed"
+        task.planId = nil
+        task.planItem = nil
+        task.plan = nil
+        task.expectedFiles = .init(rows: ["app/Sources/CCForMacUI/Island/**", "core/src/board/feed.ts", "core/test/board/feed.test.ts"])
+        task.grantDetails = .init(branch: task.branch, issuedBy: "owner@example.com", issuedAt: iso(-3 * 86_400))
+        task.prs = .init(rows: [])
+        task.related = .unread
+        return task
+    }
+
+    /// A task its plan holds: the item it was bound to changed since, the plan's hold says
+    /// why, and its related tasks could not be read.
+    static func heldTask() -> PageView.TaskPage {
+        var task = task()
+        task.planItem = "12"
+        task.plan = .init(
+            id: "P-1", title: "CC for Mac", state: "active", rev: 4, phase: "The Studio",
+            item: .init(ref: "12", text: "The task page, complete: every part the console's drawer shows"), changed: true,
+            hold: "The plan's phase was reordered: the owner decides whether this item still comes first.")
+        task.related = .failed("pow/cc-app answered related in a shape this app cannot read.")
+        return task
+    }
+
+    /// A task In Review whose proof failed: a verdict on each criterion, the proof's whole,
+    /// a merge the closing gate refused, a pull request GitHub has not confirmed, and the
+    /// board's signals.
+    static func failedTask() -> PageView.TaskPage {
+        var task = task()
+        task.state = "In Review"
+        task.criteria = .init(rows: [
+            .init(
+                text: "Each state of the room is drawn, light and dark, at both sizes.", checkedBy: "owner@example.com", checkedAt: iso(-3 * 3600),
+                evidence: "RenderScreens draws 14 states at both sizes.", proof: .init(verdict: .pass, note: "Drawn in light and dark.", captures: 2)),
+            .init(
+                text: "Tab reaches every control in reading order.", evidence: "StudioTests walks every state.",
+                proof: .init(verdict: .fail, note: "Shift-Tab skips the chips.")),
+            .init(
+                text: "Nothing read from the board is written to disk.", evidence: "A session test reads every file the app wrote.",
+                proof: .init(verdict: .unclear, note: "No session test was run.")),
+        ])
+        task.proof = .init(
+            verdict: .fail, verifier: "verifier", by: "agent", at: iso(-40 * 60), summary: "One of three criteria met; Tab order fails.",
+            captures: 2)
+        task.attention = "The closing gate refused the merge: a criterion failed its proof."
+        task.signals = [.attention]
+        task.prs = .init(rows: [
+            .init(number: 41, title: "CC-14: The Studio window", state: .merged, verified: true),
+            .init(number: 44, title: "CC-14: Tab order on the room", state: .open, verified: false),
+        ])
+        task.grantDetails = nil
+        task.grant = .noGrant
+        return task
+    }
+
+    /// A task in Triage, with what auto-triage drafted for its spec, which nothing applies
+    /// until a person chooses it in the console.
+    static func triageTask() -> PageView.TaskPage {
+        var task = emptyTask()
+        task.triageDraft = true
+        task.requestedBy = "owner@example.com"
+        task.createdAt = iso(-15 * 60)
+        task.updatedAt = iso(-14 * 60)
+        task.suggestion = .init(
+            goal: "The menu lists each active plan's next items under its board, each opening the plan's page.",
+            nonGoals: "No writes to the plan. No items of draft plans.",
+            criteria: .init(rows: [
+                "The menu shows at most three items per board.", "Each item opens its plan's page in the Studio.",
+                "VoiceOver reads each item with its plan.",
+            ]))
+        return task
     }
 
     // MARK: - The board's lists

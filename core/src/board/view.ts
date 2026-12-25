@@ -17,7 +17,9 @@ import {
   PLAN_STATES,
   POLICIES,
   PRIORITIES,
+  PAGE_TEXT,
   RISKS,
+  SIGNALS,
   SPEC_FIELDS,
   type STATE_COUNTS,
   VIEW_LEFT_OUT_IDS,
@@ -58,7 +60,7 @@ export type GrantView =
   | { state: "none" }
   | { state: "granted"; expires?: string; zones: Rows<GrantZone> };
 export type InProgressRow = { id: string; title: string; plan_id?: string; plan_item?: string; grant: GrantView };
-export type InReviewRow = { id: string; title: string; updated_at?: string };
+export type InReviewRow = { id: string; title: string; updated_at?: string; signals?: Signal[] };
 export type TodoRow = { id: string; title: string; priority: Priority; created_at?: string };
 export type RequestRow = {
   id: string;
@@ -159,6 +161,8 @@ export type GrantFacts = {
   /** The zones the view can show, soonest to expire first. */
   zones: { id: string; mode: Mode; expires?: number }[];
   zonesLeftOut: number;
+  /** What a task's page shows of the grant besides (CC-35): no view shows it. */
+  details?: GrantDetails;
 };
 
 /** An id that can be a path segment under the board: no dot segment, nothing to escape. */
@@ -364,6 +368,7 @@ export function grantFrom(body: unknown): GrantFacts | null | undefined {
     expires: timeOf(body.grant.expires),
     zones: zones.slice(0, ROWS.grant_zones),
     zonesLeftOut: Math.max(zones.length - ROWS.grant_zones, 0),
+    details: grantDetailsFrom(body.grant),
   };
 }
 
@@ -452,6 +457,8 @@ export type ViewInput = {
   plans?: readonly PlanFacts[];
   /** The grant read for each task, by its id: none, or one. A task not here was not read yet. */
   grants: ReadonlyMap<string, GrantFacts | null>;
+  /** What GET task-facts said of each task it named, by its id (CC-35): undefined until it was read. */
+  reviews?: ReadonlyMap<string, ReviewFacts>;
   /**
    * What happened, from the board's own events the reader read in its feed, newest first and
    * at most VIEW_ROWS.events, and how many older ones it read and no longer holds (CC-32).
@@ -507,7 +514,12 @@ export function buildView(input: ViewInput): BoardView {
     const inReview = input.tasks
       .filter((task) => task.state === "In Review")
       .sort((a, b) => newestFirst(a.updated, b.updated) || naturalCompare(a.id, b.id));
-    view.in_review = cappedWithIds(inReview, input.rows?.inReview ?? ROWS.in_review, (task) => ({ id: task.id, title: task.title, updated_at: iso(task.updated) }));
+    view.in_review = cappedWithIds(inReview, input.rows?.inReview ?? ROWS.in_review, (task) => ({
+      id: task.id,
+      title: task.title,
+      updated_at: iso(task.updated),
+      signals: someSignals(signalsOf(input.reviews?.get(task.id))),
+    }));
     const todo = input.tasks
       .filter((task) => task.state === "Todo")
       .sort(
@@ -598,3 +610,93 @@ export function encodeView(view: BoardView): string {
 export function revisionOf(view: BoardView): string {
   return createHash("sha256").update(encodeView(view)).digest("hex").slice(0, 16);
 }
+
+// --- Review signals and the grant's details (CC-35) -------------------------------------
+
+export type Signal = (typeof SIGNALS)[number];
+
+/**
+ * What GET task-facts says of one task, as the reader keeps it: how many pull requests it
+ * has, whether GitHub said every one merged, whether the closing gate refused a merge the
+ * board saw (meta.attention), and whether it has been in review with no pull request for
+ * 14 days (meta.stale_since). Nothing else of the answer is kept.
+ */
+export type ReviewFacts = { prs: number; merged: boolean; attention: boolean; stale: boolean };
+
+/**
+ * GET task-facts: `{prs, meta}`, every pull request and every record of the board
+ * (pow/commitcycle apps/api/src/routes/board-reads.ts, store.ts TaskPr and TaskMeta). What
+ * each task's review signals need, by its id; null when the answer is not that.
+ */
+export function reviewsFrom(body: unknown): Map<string, ReviewFacts> | null {
+  if (!isObject(body) || !Array.isArray(body.prs) || !Array.isArray(body.meta)) return null;
+  const byTask = new Map<string, { prs: unknown[]; meta: unknown[] }>();
+  const of = (row: unknown) => {
+    if (!isObject(row) || typeof row.task_id !== "string") return undefined;
+    let rows = byTask.get(row.task_id);
+    if (!rows) {
+      rows = { prs: [], meta: [] };
+      byTask.set(row.task_id, rows);
+    }
+    return rows;
+  };
+  for (const pr of body.prs) of(pr)?.prs.push(pr);
+  for (const meta of body.meta) of(meta)?.meta.push(meta);
+  return new Map([...byTask].map(([task, rows]) => [task, reviewOf(rows.prs, rows.meta)]));
+}
+
+/** What one task's pull requests and records say of its review: a task's page reads them in its dossier. */
+export function reviewOf(prs: readonly unknown[], meta: readonly unknown[]): ReviewFacts {
+  const rows = prs.filter(isObject);
+  const records = meta.filter(isObject);
+  return {
+    prs: rows.length,
+    // Only GitHub's word counts as a merge (pow/commitcycle lib/task-panel.ts, prSummaryOf).
+    merged: rows.every((pr) => pr.state === "MERGED" && pr.verified === true),
+    attention: records.some((record) => hasText(record.attention)),
+    stale: records.some((record) => hasText(record.stale_since)),
+  };
+}
+
+/**
+ * A task In Review's signals, in the console's order and on its terms (pow/commitcycle
+ * apps/dashboard/src/lib/use-board.ts, flagsFor): every pull request merged, a merge the
+ * closing gate refused, and no pull request 14 days into review.
+ */
+export function signalsOf(facts: ReviewFacts | undefined): Signal[] {
+  if (!facts) return [];
+  const signals: Signal[] = [];
+  if (facts.prs > 0 && facts.merged) signals.push("merged");
+  if (facts.attention) signals.push("attention");
+  if (facts.stale && facts.prs === 0) signals.push("no_pr");
+  return signals;
+}
+
+/** The signals, or undefined when there are none: a row without any leaves the field out. */
+export function someSignals(signals: Signal[]): Signal[] | undefined {
+  return signals.length > 0 ? signals : undefined;
+}
+
+/**
+ * What a task's page shows of a grant besides its time and its zones: the branch it binds,
+ * the worktree that holds it, who issued it and when (pow/commitcycle store.ts, GrantRecord).
+ */
+export type GrantDetails = {
+  branch?: string;
+  holder?: { path: string; branch?: string };
+  issuedBy?: string;
+  issued?: number;
+};
+
+function grantDetailsFrom(grant: Record<string, unknown>): GrantDetails {
+  const holder = isObject(grant.holder) ? grant.holder : undefined;
+  const path = holder ? line(holder.path, PAGE_TEXT.path) : undefined;
+  return {
+    branch: line(grant.branch, PAGE_TEXT.path),
+    holder: path ? { path, branch: line(holder?.branch, PAGE_TEXT.path) } : undefined,
+    issuedBy: line(grant.issued_by, PAGE_TEXT.person),
+    issued: timeOf(grant.issued_at),
+  };
+}
+
+const hasText = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";

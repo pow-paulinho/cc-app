@@ -575,10 +575,10 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   of each page's parts in cards.
 - Only two things open the console, each for something that writes, until the board
   has a way for this app to do it (`ConsoleLink`, a closed list the link test pins):
-  **Decide in the console** on a task In Review or In Progress (close, send back or
-  renew), and beside each request waiting on a decision where the app cannot decide it
-  (its core is not running, or its board refused a decision from this Mac), at
-  `<base>/board?board=<t>/<r>#<id>` and `<base>/requests?board=<t>/<r>`; and the pairing
+  **Decide in the console** on a task In Review (close or send back: no task offers to
+  renew in the console, CC-35), and beside each request waiting on a decision where the app
+  cannot decide it (its core is not running, or its board refused a decision from this
+  Mac), at `<base>/board?board=<t>/<r>#<id>` and `<base>/requests?board=<t>/<r>`; and the pairing
   view's **Open Connect a machine**, at `<base>/settings?board=<t>/<r>#connect`, which its
   flow hands the app as a console link too. Only `ConsolePage` opens the browser, and only
   for a console link. Each button says on its line what it does before it does it:

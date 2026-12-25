@@ -210,12 +210,12 @@ public enum MenuPresenter {
         if let requests = StudioPresenter.requestsRow(view, context: context) {
             rows.append(MenuRow(text: requests.text, voiceOver: requests.voiceOver, action: .open(requests.place)))
         }
-        let review = (view.inReview?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Review") }
-        let progress = (view.inProgress?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Progress") }
+        let review = (view.inReview?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Review", signals: $0.signals ?? []) }
+        let progress = (view.inProgress?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Progress", signals: [BoardView.Signal]()) }
         let tasks = review + progress
         let shown = tasks.prefix(tasksPerBoard)
         for task in shown {
-            rows.append(taskRow(id: task.id, title: task.title, state: task.state, board: board, context: context))
+            rows.append(taskRow(id: task.id, title: task.title, state: task.state, board: board, context: context, signals: task.signals))
         }
         let total =
             (view.counts?.inReview ?? view.inReview?.total ?? 0) + (view.counts?.inProgress ?? view.inProgress?.total ?? 0)
@@ -230,11 +230,15 @@ public enum MenuPresenter {
         return rows
     }
 
-    /// A task: 'CC-12 · Its title · In Review', which opens its page in the Studio. VoiceOver
-    /// reads '<id>, <title>, <state>'.
-    public static func taskRow(id: String, title: String, state: String, board: BoardName, context: StudioContext) -> MenuRow {
-        MenuRow(
-            text: "\(id) · \(cut(title)) · \(state)", voiceOver: "\(id), \(title), \(state)",
+    /// A task: 'CC-12 · Its title · In Review', which opens its page in the Studio, with its
+    /// review signals after its state (CC-35): 'CC-12 · Its title · In Review · PR merged'.
+    /// VoiceOver reads '<id>, <title>, <state>' and each signal.
+    public static func taskRow(
+        id: String, title: String, state: String, board: BoardName, context: StudioContext, signals: [BoardView.Signal] = []
+    ) -> MenuRow {
+        let flags = signals.map(PagePresenter.signalText)
+        return MenuRow(
+            text: ([id, cut(title), state] + flags).joined(separator: " · "), voiceOver: ([id, title, state] + flags).joined(separator: ", "),
             action: .open(.task(board, id)))
     }
 

@@ -10,7 +10,9 @@
 // no updated_at, read again once its last read is a minute old (PAGES.partsEveryMs). No page
 // reads on a timer of its own: the app's page.view of the page on screen calls for that. What a page read
 // is kept in memory while the page is open, and only there: nothing goes to disk, and the
-// log says how many requests a page read took, never what they brought.
+// log says how many requests a page read took, never what they brought. A task's page asks
+// the board for its related tasks once, after its first read that worked, only in the room
+// beyond the pages' share (CC-35).
 //
 // Page reads share the board's budget with the reader. Every GET goes through the same
 // client, and so counts on the same per-board meter, and none goes once the board has had
@@ -43,7 +45,9 @@ import {
   auditPageFrom,
   auditRecordsFrom,
   boardCursor,
+  dropDraftToFit,
   filePageFrom,
+  grantDetails,
   historyNext,
   historyPageFrom,
   type HistoryLine,
@@ -52,6 +56,9 @@ import {
   planPageFrom,
   plansPageFrom,
   recentFilesPageFrom,
+  type Related,
+  relatedFrom,
+  relatedPath,
   requestsPageFrom,
   type TaskBase,
   taskBaseFrom,
@@ -67,14 +74,16 @@ export const PAGES = {
   /**
    * Page requests a minute, retries included, that go whatever the reader's schedule, while
    * the board has had fewer than the reader's 19 in the last minute: that schedule, a full
-   * read a minute with zones and plans (four) and ten grants, needs 14 of them at most.
+   * read a minute with zones and plans, or with the task facts (four), and ten grants, needs
+   * 14 of them at most.
    */
   share: READER.perMinute - 4 - READER.grantsPerMinute,
   /**
    * Beyond their share, a page's GET is sent only while the board has had fewer than this
    * many requests in the last minute, retries included, less the grant reads the reader has
    * still to send within the minute (Reader.grantsDueWithin), and with that as the client's
-   * limit: the four above it are a full read's (tasks, the pending requests, zones and plans).
+   * limit: the four above it are a full read's (tasks, the pending requests, and zones and
+   * plans or the task facts).
    */
   ceiling: 15,
   /** How often a page's GET that waits for room looks again: the room grows as the reader reads its grants. */
@@ -156,6 +165,14 @@ type Page = {
   held?: TaskBase;
   /** The read under way, which closing the page aborts. */
   reading: AbortController | null;
+  /**
+   * A task's page: the tasks GET related found for it, asked once, after the first read of
+   * the page that worked (CC-35); `relatedOwed` until it has been asked, and `relating`
+   * while it is, which closing the page aborts.
+   */
+  related?: Related;
+  relatedOwed: boolean;
+  relating: AbortController | null;
   /** The key the read under way goes with. */
   readingWith?: BoardCredential;
   /** A task's page is owed a read of the next older page of its history: page.more asked (CC-33). */
@@ -224,6 +241,8 @@ export class Pages {
       due: true,
       parts: false,
       reading: null,
+      relatedOwed: place.kind === "task",
+      relating: null,
       older: false,
       olderReading: false,
       records: false,
@@ -292,7 +311,7 @@ export class Pages {
     if (page.lastOkAt !== undefined) view.last_ok_at = new Date(page.lastOkAt).toISOString();
     // What the last good read found, but for a page the board no longer has.
     if (page.facts && state !== "not_found" && state !== "not_paired") {
-      Object.assign(view, this.withGrant(page, this.withHistory(page, page.facts)));
+      Object.assign(view, this.withRelated(page, this.withGrant(page, this.withHistory(page, page.facts))));
     }
     const clean = this.fit(page, JSON.parse(JSON.stringify(view)) as Record<string, unknown>);
     const revision = createHash("sha256").update(JSON.stringify(clean)).digest("hex").slice(0, 16);
@@ -314,7 +333,14 @@ export class Pages {
   /** A task's grant as the reader holds it now: a grant read after the page was read shows. */
   private withGrant(page: Page, facts: PageFacts): PageFacts {
     if (!("task" in facts) || facts.task.state !== "In Progress") return facts;
-    return { task: { ...facts.task, grant: grantView(this.reader.grantOf(page.board, facts.task.id)) } };
+    const grant = this.reader.grantOf(page.board, facts.task.id);
+    return { task: { ...facts.task, grant: grantView(grant), grant_details: grantDetails(grant) } };
+  }
+
+  /** A task's related tasks as GET related gave them, once it has been asked (CC-35). */
+  private withRelated(page: Page, facts: PageFacts): PageFacts {
+    if (!("task" in facts) || !page.related) return facts;
+    return { task: { ...facts.task, related: page.related } };
   }
 
   /**
@@ -357,6 +383,7 @@ export class Pages {
       task.audits = { rows: task.audits.rows.slice(0, -1), left_out: task.audits.left_out + 1 };
       task.cut = true;
     }
+    dropDraftToFit(view, most); // CC-38: last, a scope's draft.
     page.cut = task.cut === true;
     return view;
   }
@@ -450,6 +477,8 @@ export class Pages {
   private drop(page: Page): void {
     page.reading?.abort();
     page.reading = null;
+    page.relating?.abort();
+    page.relating = null;
     this.pages.delete(page.id);
   }
 
@@ -494,7 +523,8 @@ export class Pages {
         [...this.pages.values()]
           .filter((candidate) => candidate.board === board && (candidate.due || candidate.parts || candidate.records || candidate.older))
           .sort((a, b) => b.order - a.order)[0];
-      if (!owed()) return end();
+      const relating = [...this.pages.values()].filter((candidate) => candidate.board === board && relatedDue(candidate)).sort((a, b) => b.order - a.order)[0];
+      if (!owed() && !relating) return end();
       const credential = this.registry.credential(board);
       const blocked = this.client.blocked(board);
       if (!credential || blocked?.kind === "not_paired") {
@@ -512,6 +542,14 @@ export class Pages {
       }
       if (blocked?.kind === "paused") {
         await this.wait(line, blocked.resumeAt - this.runtime.monotonic(), signal);
+        continue;
+      }
+      if (!owed() && relating) {
+        // Owed only a page's related tasks (CC-35), which go only in the room beyond the
+        // pages' share: a page opened meanwhile wakes the line, and is read first.
+        const room = this.relatedRoom(board);
+        if (room === undefined) await this.wait(line, PAGES.recheckMs, signal);
+        else await this.readRelated(relating, credential, room, signal);
         continue;
       }
       try {
@@ -856,6 +894,74 @@ export class Pages {
     }
   }
 
+  /**
+   * A task's related tasks: GET related with the task's title and the files it expected to
+   * touch, once, after the first read of its page that worked. What it meets is the related
+   * tasks' alone: the page keeps its state, and a related query that failed is not asked
+   * again until the page opens again. One the board's pause or a new key stopped is asked
+   * once the board takes requests again.
+   */
+  private async readRelated(page: Page, credential: BoardCredential, room: number, signal: AbortSignal): Promise<void> {
+    if (page.place.kind !== "task" || !page.held) return;
+    const id = page.place.id;
+    page.relatedOwed = false;
+    const path = relatedPath(page.held);
+    if (!path) {
+      page.related = { state: "read", rows: { rows: [], left_out: 0 } };
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    page.relating = controller;
+    const started = this.runtime.monotonic();
+    let outcome = "ok";
+    try {
+      // Not counted in the pages' share, which it never takes (relatedRoom).
+      const result = await this.client.get(credential, path, controller.signal, { limit: room, timeoutMs: READER.requestTimeoutMs });
+      if (controller.signal.aborted) throw abortError();
+      if (result.kind === "paused" || result.kind === "not_paired" || result.kind === "over_budget") {
+        page.relatedOwed = true;
+        outcome = result.kind;
+        return;
+      }
+      const related = result.kind === "ok" && result.http >= 200 && result.http < 300 ? relatedFrom(result.body, id) : null;
+      if (related) {
+        page.related = related;
+        return;
+      }
+      outcome = result.kind === "ok" ? "refused" : result.kind;
+      const message =
+        result.kind === "ok"
+          ? `${page.board} answered related in a shape this app cannot read.`
+          : result.kind === "not_found"
+            ? `${page.board} has no related to read.`
+            : result.message;
+      page.related = { state: "failed", message: line(message, 500) ?? "" };
+    } catch (error) {
+      outcome = "aborted";
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
+      if (page.relating === controller) page.relating = null;
+      if (outcome !== "aborted") {
+        // The board and how it went: never what was asked, nor what it found.
+        this.runtime.log(`page ${page.board} task (related): ${outcome}, ${Math.round(this.runtime.monotonic() - started)} ms`);
+      }
+    }
+  }
+
+  /**
+   * The limit a page's related query goes with, or undefined while it may not go: only in
+   * the pages' room beyond their share, their ceiling less the grants the reader has still to
+   * read within the minute, so that it keeps no page from showing at once (CC-35).
+   */
+  private relatedRoom(board: string): number | undefined {
+    const sent = this.client.sentInLastMinute(board).length;
+    const room = PAGES.ceiling - this.reader.grantsDueWithin(board, 60_000);
+    return sent < room ? room : undefined;
+  }
+
   private settle(page: Page, state: PageState, message?: string): void {
     page.state = state;
     page.message = message;
@@ -1012,4 +1118,9 @@ function mergeNewest(newest: HistoryLine[], held: HistoryLine[]): HistoryLine[] 
     if (meets) return [...newest.slice(0, start), ...held];
   }
   return newest.length === 0 ? held : null;
+}
+
+/** A task's page owed its related tasks (CC-35): asked once its first read worked, and not while another read of it runs. */
+function relatedDue(page: Page): boolean {
+  return page.relatedOwed && page.state === "content" && page.held !== undefined && !page.reading && !page.relating;
 }
