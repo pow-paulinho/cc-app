@@ -3,8 +3,8 @@ import Foundation
 /// A session recorded by macOS's `script -r`, read the way `script -p` plays it back.
 ///
 /// The format is what Apple's script.c writes (shell_cmds-329, `record()` and
-/// `playback()`; its man page only names it "timestamped"): a series of records, each a
-/// 24-byte header followed by its bytes.
+/// `playback()`; its man page says only that -r records "input, output, and
+/// timestamping"): a series of records, each a 24-byte header followed by its bytes.
 ///
 ///     uint64_t scr_len;        bytes that follow the header
 ///     uint64_t scr_sec;        gettimeofday() when the bytes arrived: seconds ...
