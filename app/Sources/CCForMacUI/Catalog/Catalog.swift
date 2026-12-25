@@ -23,6 +23,8 @@ public enum CCCatalog {
         + [CCTaskFormPage.entry, CCTaskFormPage.pages]
         // CC-40: the confirmation sheet of each move of a task.
         + [CCMoveSheetPage.entry]
+        // Signing in (CC-37): the Account window.
+        + [CCAccountPage.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.

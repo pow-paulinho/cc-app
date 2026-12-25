@@ -135,6 +135,8 @@ export type RequestPageRow = {
   decided_by?: string;
   decided_at?: string;
   created_at?: string;
+  /** The zone's owner, as the zone map the reader holds names it (CC-37). */
+  zone_owner?: string;
 };
 
 export type ZonePageRow = {
@@ -773,6 +775,8 @@ export function requestsPageFrom(
   if (!isObject(body) || !Array.isArray(body.requests)) return null;
   const tasks = new Map((held?.tasks ?? []).map((task) => [task.id, task.title]));
   const zones = new Map((held?.zones ?? []).map((zone) => [zone.id, zone.name]));
+  // Whose decision the board takes on a request as a person: the zone's owner (CC-37).
+  const owners = new Map((held?.zones ?? []).map((zone) => [zone.id, zone.owner]));
   const rows: (RequestPageRow & { at?: string })[] = [];
   for (const item of body.requests) {
     if (!isObject(item) || !oneOf(ACCESS_MODES, item.mode) || !oneOf(REQUEST_STATES, item.state)) continue;
@@ -795,6 +799,7 @@ export function requestsPageFrom(
       decided_by: item.state === "pending" ? undefined : some(item.decided_by, TEXT.person),
       decided_at: decided,
       created_at: created,
+      zone_owner: owners.get(zoneId) || undefined,
       at: decided ?? created,
     });
   }

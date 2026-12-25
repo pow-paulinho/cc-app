@@ -36,20 +36,25 @@ extension WriteSheetPresenter {
     static func moveSheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
         guard case .move(let move) = write.kind else { preconditionFailure("not a move") }
         let board = write.board
-        let waitsForAPerson = move.step.isReviewers
+        // A reviewer's move goes as the person signed in on this Mac (CC-37), and waits for one.
+        let waitsForAPerson = move.step.isReviewers && write.decider == .pairedMac
         let isOver = [.done, .refused, .failed].contains(state.kind)
         let isReady = state.kind == .ready
         var facts = [PageFact(label: "Board", value: board.description)]
         facts.append(PageFact(label: "Task", value: move.title.map { "\(move.task) · \($0)" } ?? move.task))
         facts += moveFacts(move)
-        facts.append(PageFact(label: "Recorded as", value: waitsForAPerson ? signedIn : recordedForMove(recorder, board: board)))
+        facts.append(PageFact(label: "Recorded as", value: recordedAs(write, recorder: recorder)))
 
         let fields = move.fields.map { field(for: $0, of: move, isEnabled: isReady && !waitsForAPerson) }
         let status = waitsForAPerson && isReady ? signIn(move) : moveStatus(write, move: move, state: state)
-        let lede =
-            waitsForAPerson
-            ? "\(action(move.step).uppercasedFirst) is a reviewer's act: the board takes it from a person signed in, never from this Mac's key."
-            : "CC sends this to \(board) once, after \(confirmation). Nothing is sent before."
+        let lede: String
+        if waitsForAPerson {
+            lede = "\(action(move.step).uppercasedFirst) is a reviewer's act: the board takes it from a person signed in, never from this Mac's key."
+        } else if let email = write.decider.email {
+            lede = "CC sends this to \(board) once, as \(email), after \(confirmation). Nothing is sent before."
+        } else {
+            lede = "CC sends this to \(board) once, after \(confirmation). Nothing is sent before."
+        }
         return WriteSheet(
             title: title(move), lede: lede, facts: facts, status: status,
             confirm: isOver || waitsForAPerson ? nil : confirmText(move.step),
@@ -217,8 +222,18 @@ extension WriteSheetPresenter {
         return "\(recorder): who paired this Mac with \(board)"
     }
 
-    /// Who a reviewer's move is recorded as: the person signed in, nobody yet.
-    static let signedIn = "The person signed in on this Mac. Nobody is signed in."
+    /// Who a move is recorded as: whoever paired this Mac, for a move of its key; the person
+    /// signed in, for a reviewer's, or nobody yet.
+    static func recordedAs(_ write: ProposedWrite, recorder: String?) -> String {
+        guard case .move(let move) = write.kind, move.step.isReviewers else { return recordedForMove(recorder, board: write.board) }
+        guard let email = write.decider.email else { return signedIn(write.board) }
+        return "\(email): you, with your own session"
+    }
+
+    /// Who a reviewer's move is recorded as while nobody who can make it is signed in.
+    static func signedIn(_ board: BoardName) -> String {
+        "A person of \(board.tenant) signed in on this Mac, with their own session. None is signed in."
+    }
 
     /// What a reviewer's move says while nobody is signed in on this Mac: it sends nothing.
     static func signIn(_ move: TaskMove) -> WriteSheetStatus {
@@ -229,15 +244,35 @@ extension WriteSheetPresenter {
         }
         return WriteSheetStatus(
             tone: .warning, text: "Sign in to \(what).",
-            detail: "The board refuses \(action(move.step)) to a paired Mac's key, so CC sends nothing until a person is signed in on this Mac.")
+            detail:
+                "The board refuses \(action(move.step)) to a paired Mac's key, so CC sends nothing until a person of the board's organization is signed in on this Mac: \(AccountPresenter.menuSignIn) in CC's menu."
+        )
+    }
+
+    /// What a close says once the closing gate refused it for files that avoided the hook: the
+    /// board's words, and that an override lets it through, signed with the person's name.
+    static func asksForOverride(_ write: ProposedWrite, refusal: String) -> WriteSheetStatus {
+        WriteSheetStatus(
+            tone: .warning,
+            text: "\(write.board)'s closing gate refused it, in its words. To close it anyway, give an override: it is signed with your name, and the record keeps it as one.",
+            detail: refusal)
     }
 
     /// Where the confirmation of a move is, and how it ended.
     static func moveStatus(_ write: ProposedWrite, move: TaskMove, state: WriteConfirmationState) -> WriteSheetStatus? {
+        // The closing gate asked for an override (CC-40): its words, until the person types one or closes the sheet.
+        if case .ready(nil) = state, let refusal = move.context.refusal { return asksForOverride(write, refusal: refusal) }
+        // A session the board no longer takes (CC-37): this Mac is signed out.
+        if case .refused(401, let message) = state, let email = write.decider.email {
+            return WriteSheetStatus(
+                tone: .danger, text: "\(write.board) no longer takes the session of \(email) on this Mac: sign in again to do this.",
+                detail: message)
+        }
         guard case .done(let recordedBy, let made) = state else { return status(write, state: state) }
         let board = write.board.description
         let task = move.task
-        let by = recordedBy.map { ", recorded as \($0)" } ?? ""
+        // A reviewer's move is recorded as the person it went as (CC-37).
+        let by = (recordedBy ?? write.decider.email).map { ", recorded as \($0)" } ?? ""
         let next = "The page shows it after the board's next read."
         let branch = made?.branch ?? move.context.branch
         let ends = made?.expires.flatMap(PairingPresenter.date).map { "The grant is valid until \(time($0, move.context))." }

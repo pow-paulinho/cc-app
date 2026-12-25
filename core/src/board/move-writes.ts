@@ -12,7 +12,7 @@
 // (pow/commitcycle apps/api/src/routes/tasks.ts:376-483 and 506-546, gate.ts:528-760 and
 // 963-1072). The board takes each from a machine key and records it in the name of whoever
 // paired the key. And a reviewer's two, which the board refuses to a machine key, so they
-// carry the session of the person signed in on this Mac and are not sent without one:
+// carry the session of the person signed in on this Mac (CC-37) and are not sent without one:
 //
 //   task.check      PUT tasks/<task>/criteria/<n>  {"checked"}
 //   task.close      POST tasks/<task>/close        {"evidence": [links], "override"?: {"reason"}}
@@ -47,6 +47,7 @@ const transition = (task: string, body: Record<string, unknown>): WriteRequest =
   method: "POST",
   path: `tasks/${task}/transition`,
   body,
+  credential: "machine",
 });
 
 /**
@@ -68,7 +69,12 @@ export const MOVE_WRITES = {
   /** In Progress to In Review, with the note the board keeps on the ticket. */
   "task.hand_in": (fields: HandInFields): WriteRequest => transition(fields.task, { to: "In Review", note: fields.note }),
   /** The same grant for its time again, on a board with one member. */
-  "task.renew": (fields: TaskFields): WriteRequest => ({ method: "POST", path: `tasks/${fields.task}/grant/renew`, body: {} }),
+  "task.renew": (fields: TaskFields): WriteRequest => ({
+    method: "POST",
+    path: `tasks/${fields.task}/grant/renew`,
+    body: {},
+    credential: "machine",
+  }),
   /** In Review back to In Progress, through the gate again, with what has to change. */
   "task.send_back": (fields: BecauseFields): WriteRequest => transition(fields.task, { to: "In Progress", reason: fields.reason }),
   /** A criterion checked, or checked no more, by its place from 1: a reviewer's act. */

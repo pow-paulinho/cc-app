@@ -1,7 +1,8 @@
 // The moves of a task (CC-40): their rows of the action table, each sent once with the
 // board's machine key and never again, and what the board answers, against the stub board as
 // the gate answers: the move done, with the branch and the grant it holds, or refused in the
-// gate's own words, an illegal move included.
+// gate's own words, an illegal move included. And a reviewer's check and close, with the
+// session of the person signed in (CC-37), through the closing gate and its override.
 
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { BoardClient, type BoardCredential } from "../../src/board/client.ts";
@@ -11,7 +12,7 @@ import { WRITES, Writes } from "../../src/board/writes.ts";
 import { MOVE_ACTIONS } from "../../src/protocol/messages.ts";
 import { type Runtime, sleep } from "../../src/runtime/index.ts";
 import { notSoloFor } from "../stub-board-moves.ts";
-import { startStubBoard, stubGrant, stubTask } from "../stub-board.ts";
+import { startStubBoard, stubEvent, stubGrant, stubPr, stubTask } from "../stub-board.ts";
 
 const KEY = "ccm_stubmoves0123456789abcdef0";
 const NOW = Date.parse("2026-12-25T10:00:00.000Z");
@@ -50,6 +51,10 @@ beforeEach(() => {
   facts.pairer = "owner@example.com";
   facts.events.length = 0;
   facts.notes.length = 0;
+  facts.checks.length = 0;
+  facts.prs.length = 0;
+  facts.files.length = 0;
+  facts.audits.length = 0;
   facts.grants.clear();
   facts.tasks.length = 0;
   facts.tasks.push(
@@ -62,6 +67,22 @@ beforeEach(() => {
   );
   facts.grants.set("CC-2", stubGrant("pow/cc-app", { task_id: "CC-2", branch: "task/CC-2-the-core", expires: "2026-12-25T12:00:00.000Z" }));
 });
+
+/** A session of `email` the stub board holds, as auth.verify would have handed it over (CC-37). */
+function sessionOf(email = "owner@example.com"): string {
+  const token = `s${stub.sessions.length}_${crypto.randomUUID().replaceAll("-", "")}`;
+  stub.sessions.push({ token, email, label: "mac", created_at: "2026-12-25T09:00:00.000Z", expires_at: "2027-01-24T09:00:00.000Z", last_seen_at: null });
+  return token;
+}
+
+/** CC-4 handed in with two files, one of which the hook saw an agent's tool change, and its pull request merged. */
+function handedIn(merge: "MERGED" | "OPEN" = "MERGED") {
+  facts.prs.push(stubPr({ task_id: "CC-4", number: 4, title: "CC-4: The window", state: merge, verified: merge === "MERGED" }));
+  for (const path of ["app/Sources/Window.swift", "app/Sources/Studio.swift"]) {
+    facts.files.push({ task_id: "CC-4", path, status: "A", source: "git", recorded_at: "2026-12-25T08:00:00.000Z" });
+  }
+  facts.events.push(stubEvent({ task_id: "CC-4", t: "2026-12-25T07:00:00.000Z", type: "mutation", tool: "Edit", path: "app/Sources/Window.swift" }));
+}
 
 /** The writes the stub received since `from`, with their bodies. */
 const sentSince = (from: number) =>
@@ -86,32 +107,37 @@ describe("the moves' rows", () => {
     expect(Object.keys(MOVE_WRITES)).toEqual([...MOVE_ACTIONS]);
     expect(Object.keys(WRITES).slice(-MOVE_ACTIONS.length)).toEqual([...MOVE_ACTIONS]);
     // Pinned whole: a request changed, or one added, fails here.
-    expect(MOVE_WRITES["task.start"]({ task: "CC-5" })).toEqual({ method: "POST", path: "tasks/CC-5/transition", body: { to: "In Progress" } });
+    expect(MOVE_WRITES["task.start"]({ task: "CC-5" })).toEqual({ method: "POST", path: "tasks/CC-5/transition", body: { to: "In Progress" }, credential: "machine" });
     expect(MOVE_WRITES["task.start"]({ task: "CC-5", branch: "task/CC-5-menu", checkout: "/Users/me/cc-app" })).toEqual({
       method: "POST",
       path: "tasks/CC-5/transition",
       body: { to: "In Progress", branch: "task/CC-5-menu", holder_path: "/Users/me/cc-app" },
+      credential: "machine",
     });
     expect(MOVE_WRITES["task.pause"]({ task: "CC-2", reason: "Waiting on the design." })).toEqual({
       method: "POST",
       path: "tasks/CC-2/transition",
       body: { to: "Todo", reason: "Waiting on the design." },
+      credential: "machine",
     });
     expect(MOVE_WRITES["task.cancel"]({ task: "CC-2", reason: "Not needed." })).toEqual({
       method: "POST",
       path: "tasks/CC-2/transition",
       body: { to: "Canceled", reason: "Not needed." },
+      credential: "machine",
     });
     expect(MOVE_WRITES["task.hand_in"]({ task: "CC-2", note: "## Done\n- It." })).toEqual({
       method: "POST",
       path: "tasks/CC-2/transition",
       body: { to: "In Review", note: "## Done\n- It." },
+      credential: "machine",
     });
-    expect(MOVE_WRITES["task.renew"]({ task: "CC-2" })).toEqual({ method: "POST", path: "tasks/CC-2/grant/renew", body: {} });
+    expect(MOVE_WRITES["task.renew"]({ task: "CC-2" })).toEqual({ method: "POST", path: "tasks/CC-2/grant/renew", body: {}, credential: "machine" });
     expect(MOVE_WRITES["task.send_back"]({ task: "CC-4", reason: "The banner does not dismiss." })).toEqual({
       method: "POST",
       path: "tasks/CC-4/transition",
       body: { to: "In Progress", reason: "The banner does not dismiss." },
+      credential: "machine",
     });
     // A reviewer's two carry the person's session, never the machine key.
     expect(MOVE_WRITES["task.check"]({ task: "CC-4", criterion: 2, checked: true })).toEqual({
@@ -132,7 +158,8 @@ describe("the moves' rows", () => {
       body: { evidence: [], override: { reason: "The files were moved by a rename script." } },
       credential: "person",
     });
-    for (const action of MOVE_ACTIONS.slice(0, 6)) expect(MOVE_WRITES[action]({ task: "CC-2", reason: "r", note: "n" } as never)).not.toHaveProperty("credential");
+    // The other six carry the board's machine key, as CC-29's and CC-38's rows do.
+    for (const action of MOVE_ACTIONS.slice(0, 6)) expect(MOVE_WRITES[action]({ task: "CC-2", reason: "r", note: "n" } as never).credential).toBe("machine");
   });
 
   test("fields that are not a move's are not sent: nothing reaches the board", async () => {
@@ -402,6 +429,104 @@ describe("a reviewer's check and close", () => {
     }
     expect(stub.requests.length).toBe(from);
     expect(task("CC-4")?.state).toBe("In Review");
+    // The board would refuse the machine key both, in its words.
+    meant += 2;
+    for (const [method, path, words] of [
+      ["PUT", "tasks/CC-4/criteria/1", "Checking a criterion is a reviewer’s act — sign in to do it."],
+      ["POST", "tasks/CC-4/close", "Closing is a reviewer’s act — sign in to do it."],
+    ] as const) {
+      const answer = await stub.handle(
+        new Request(`${stub.base}/v1/pow/cc-app/${path}`, { method, headers: { authorization: `Bearer ${KEY}` }, body: "{}" }),
+      );
+      expect([answer.status, await answer.json()]).toEqual([403, { error: words }]);
+    }
+  });
+
+  test("with the person's session, a check checks the criterion at its place in their name, and checks it no more", async () => {
+    const person = sessionOf();
+    meant += 3;
+    expect(await writes.send(board, "task.check", { task: "CC-4", criterion: 2, checked: true }, signal(), person)).toEqual({
+      status: "done",
+      task: "CC-4",
+    });
+    expect(facts.checks).toEqual([{ task_id: "CC-4", idx: 1, checked_by: "owner@example.com", checked_at: "2026-12-25T10:00:00.000Z", text_hash: null }]);
+    expect(await writes.send(board, "task.check", { task: "CC-4", criterion: 2, checked: false }, signal(), person)).toEqual({
+      status: "done",
+      task: "CC-4",
+    });
+    expect(facts.checks).toEqual([]);
+    // A place the task does not have is the board's words.
+    expect(await writes.send(board, "task.check", { task: "CC-4", criterion: 3, checked: true }, signal(), person)).toEqual({
+      status: "refused",
+      http: 404,
+      message: "criterion 3 does not exist on CC-4 (it has 2)",
+    });
+    expect(logged.join("\n")).not.toContain(person);
+  });
+
+  test("a close the closing gate refuses comes back field by field; again with an override, it closes, signed by the person", async () => {
+    const person = sessionOf();
+    const evidence = ["https://example.com/capture"];
+    // A pull request still open.
+    handedIn("OPEN");
+    meant++;
+    expect(await writes.send(board, "task.close", { task: "CC-4", evidence }, signal(), person)).toEqual({
+      status: "refused",
+      http: 422,
+      message: "#4 is still open. Merge before closing.",
+      failures: [{ field: "prs", message: "#4 is still open. Merge before closing." }],
+    });
+    facts.prs.length = 0;
+    facts.files.length = 0;
+    facts.events.length = 0;
+    handedIn();
+    // A file the hook did not see change, while it saw another: the events check, which an override is for.
+    const events = "1 changed file(s) have no mutation event, but 1 other(s) do: app/Sources/Studio.swift. The hook was running and these files avoided it.";
+    meant++;
+    expect(await writes.send(board, "task.close", { task: "CC-4", evidence }, signal(), person)).toEqual({
+      status: "refused",
+      http: 422,
+      message: events,
+      failures: [{ field: "events", message: events }],
+    });
+    expect(task("CC-4")?.state).toBe("In Review");
+    // An override says why in at least four words: the board's 400 otherwise.
+    meant++;
+    expect(await writes.send(board, "task.close", { task: "CC-4", evidence, override: "A rename." }, signal(), person)).toMatchObject({
+      status: "refused",
+      http: 400,
+      message: '"override.reason" is required: at least four words a reader of the record can weigh',
+    });
+    meant++;
+    const reason = "The file was moved by a rename script, by hand.";
+    expect(await writes.send(board, "task.close", { task: "CC-4", evidence, override: reason }, signal(), person)).toEqual({
+      status: "done",
+      task: "CC-4",
+    });
+    expect(task("CC-4")?.state).toBe("Done");
+    expect(facts.events.filter((event) => event.type === "close").map((event) => [event.actor, event.reason])).toEqual([
+      ["owner@example.com", `warning — ${events} Overridden by owner@example.com: ${reason}`],
+      ["owner@example.com", `override — ${reason}`],
+      ["owner@example.com", "In Review → Done"],
+    ]);
+    expect(sentSince(0).filter(([, path]) => path.endsWith("/close")).at(-1)).toEqual([
+      "POST",
+      "/v1/pow/cc-app/tasks/CC-4/close",
+      { evidence, override: { reason } },
+    ]);
+  });
+
+  test("a session the board no longer takes is refused 401, and the core is told to forget it", async () => {
+    const person = sessionOf();
+    stub.endSessions("owner@example.com");
+    const forgotten: string[] = [];
+    meant++;
+    expect(await writes.send(board, "task.check", { task: "CC-4", criterion: 1, checked: true }, signal(), person, (session) => forgotten.push(session))).toMatchObject({
+      status: "refused",
+      http: 401,
+    });
+    expect(forgotten).toEqual([person]);
+    expect(facts.checks).toEqual([]);
   });
 });
 
@@ -448,10 +573,10 @@ describe("after every test above", () => {
     const sent = stub.requests.filter((request) => request.method !== "GET");
     expect(sent.length).toBe(meant);
     for (const request of sent) {
-      expect(request.method).toBe("POST");
-      expect(request.path).toMatch(/^\/v1\/pow\/cc-app\/tasks\/CC-[0-9]+\/(transition|grant\/renew)$/);
+      expect(request.path).toMatch(/^\/v1\/pow\/cc-app\/tasks\/CC-[0-9]+\/(transition|grant\/renew|criteria\/[0-9]+|close)$/);
+      expect(request.method).toBe(request.path.includes("/criteria/") ? "PUT" : "POST");
       const body = JSON.parse(request.body ?? "");
-      expect(["to", "reason", "note", "branch", "holder_path"]).toEqual(expect.arrayContaining(Object.keys(body)));
+      expect(["to", "reason", "note", "branch", "holder_path", "checked", "evidence", "override"]).toEqual(expect.arrayContaining(Object.keys(body)));
       expect(body.actor).toBeUndefined();
     }
   });

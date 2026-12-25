@@ -539,13 +539,29 @@ export const CRITERIA_MAX = PAGE_ROWS.criteria;
  * which board.write names by action. Never a method or a path: the core maps each action to
  * its one request itself (board/writes.ts, WRITES).
  */
-export const WRITE_ACTIONS = ["access.decide", ...TASK_WRITE_ACTIONS, ...MOVE_ACTIONS] as const;
+export const WRITE_ACTIONS = ["access.decide", ...TASK_WRITE_ACTIONS, "access.decide.person", ...MOVE_ACTIONS] as const;
 /** What a decision on an access request says, as the board spells it (routes/access.ts:61). */
 export const DECISIONS = ["approved", "denied"] as const;
 /** How a write ended: the board did it, refused it in its own words, or no usable answer came. */
 export const WRITE_STATUSES = ["done", "refused", "failed"] as const;
 /** The most UTF-16 code units of the board's own words a refused write carries: whole, as the board wrote them. */
 export const WRITE_REFUSAL_MAX = 2_000;
+
+// --- Signing a person in (CC-37) ---------------------------------------------------------
+
+/**
+ * How long an approval made as a person opens the zone for: 1, 4 or 8 hours, or until the
+ * task closes, as `ttl_hours` 1, 4, 8 or null (pow/commitcycle apps/api/src/escalation.ts:225).
+ */
+export const TIME_BOXES = ["1h", "4h", "8h", "close"] as const;
+/** A member's role in an organization, as the board's verify answer gives it (identity.ts, Membership). */
+export const ROLES = ["owner", "member"] as const;
+/** The most services the core holds a person's session for at once. */
+export const MAX_SESSIONS = 4;
+/** The most of a person's sessions auth.sessions lists. */
+export const SESSION_ROWS = 50;
+/** The most organizations auth.verify's answer names. */
+export const ORGANIZATION_ROWS = 50;
 
 export const ERROR_CODES = [
   "malformed",
@@ -985,8 +1001,10 @@ const requestPageRow = object(
     decided_by: pageText(PAGE_TEXT.person),
     decided_at: isoTime,
     created_at: isoTime,
+    // The zone's owner as the zone map names it, which the app checks a person's decision against (CC-37).
+    zone_owner: pageText(PAGE_TEXT.person),
   },
-  ["task_title", "zone_name", "decided_by", "decided_at", "created_at"],
+  ["task_title", "zone_name", "decided_by", "decided_at", "created_at", "zone_owner"],
 );
 
 const resolution = str({ values: OWNER_RESOLUTIONS });
@@ -1440,6 +1458,21 @@ const exportId = str({ max: 40, pattern: /^export-[0-9]{1,15}$/ });
 export const EXPORT_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,96}\.md$/;
 /** A tenant or repository name, as the board writes them. */
 const boardName = str({ max: 63, pattern: /^[a-z0-9][a-z0-9._-]{0,62}$/ });
+/** A person's address, as they type it and the board writes it back. */
+const email = str({ max: 254, pattern: /^[^\s@]+@[^\s@]+$/ });
+/**
+ * A person's session, as the board's verify answer writes it: 43 characters of base64url
+ * (pow/commitcycle apps/api/src/identity.ts:314). Secret: only session.set and auth.verify's
+ * answer carry one.
+ */
+const sessionToken = str({ max: 200, pattern: /^[A-Za-z0-9_-]{20,200}$/ });
+/** One of a person's sessions, by the twelve characters of its hash the board shows (identity.ts:296-317). */
+const sessionId = str({ max: 64, pattern: /^[0-9a-f]{6,64}$/ });
+/** What a request to a service's /v1/auth/ routes met: a refusal in the board's words, or no usable answer. */
+const authRefused = object({ status: literal("refused"), http: int({ min: 400, max: 499 }), message });
+const authFailed = object({ status: literal("failed"), message });
+/** The board no longer takes the session the core held, or the core holds none: it holds none now. */
+const signedOut = object({ status: literal("signed_out"), message });
 
 /** A request's envelope around its method's params, which hello and boards.status may leave out. */
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
@@ -1495,6 +1528,12 @@ export const params = {
     }),
     // CC-38: a task before the gate, and asking for access.
     ...taskWriteParams(),
+    // As the signed-in person, with their session, and a time box (CC-37).
+    object({
+      board: boardId,
+      action: literal("access.decide.person"),
+      fields: object({ request: plainId, decision: str({ values: DECISIONS }), time_box: str({ values: TIME_BOXES }) }),
+    }),
     // CC-40: moving a task.
     ...moveWriteParams(),
   ),
@@ -1504,6 +1543,13 @@ export const params = {
   "export.start": object({ board: boardId }),
   "export.part": object({ export: exportId, part: int({ min: 0, max: Number.MAX_SAFE_INTEGER }) }),
   "export.close": object({ export: exportId }),
+  // Signing a person in (CC-37): see PROTOCOL.md, "Signing in".
+  "auth.code": object({ base: baseUrl, email }),
+  "auth.verify": object({ base: baseUrl, email, code: str({ max: 6, pattern: /^[0-9]{6}$/ }) }),
+  "session.set": object({ sessions: array(object({ base: baseUrl, token: sessionToken }), MAX_SESSIONS) }),
+  "session.list": object({ base: baseUrl }),
+  "session.revoke": object({ base: baseUrl, session: sessionId }),
+  "auth.logout": object({ base: baseUrl }),
 } satisfies Record<string, Schema>;
 
 /**
@@ -1694,6 +1740,42 @@ export const results = {
   ),
   "export.part": object({ export: exportId, part: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), text: str({ max: EXPORT.partUnits }) }),
   "export.close": object({ export: exportId, closed: bool() }),
+  "auth.code": anyOf(object({ status: literal("sent"), from: email }, ["from"]), authRefused, authFailed),
+  "auth.verify": anyOf(
+    object({
+      status: literal("signed_in"),
+      token: sessionToken,
+      email,
+      organizations: array(object({ id: boardName, role: str({ values: ROLES }) }), ORGANIZATION_ROWS),
+    }),
+    authRefused,
+    authFailed,
+  ),
+  "session.set": object({ sessions: array(object({ base: baseUrl }), MAX_SESSIONS) }),
+  "session.list": anyOf(
+    object({
+      status: literal("listed"),
+      sessions: array(
+        object(
+          {
+            id: sessionId,
+            label: str({ max: 80 }),
+            created_at: isoTime,
+            expires_at: isoTime,
+            last_seen_at: isoTime,
+            current: bool(),
+          },
+          ["label", "last_seen_at"],
+        ),
+        SESSION_ROWS,
+      ),
+    }),
+    signedOut,
+    authRefused,
+    authFailed,
+  ),
+  "session.revoke": anyOf(object({ status: literal("revoked") }), signedOut, authRefused, authFailed),
+  "auth.logout": anyOf(object({ status: literal("signed_out") }), authFailed),
 } satisfies Record<Method, Schema>;
 
 // --- Moving a task (CC-40) ----------------------------------------------------------------
@@ -1776,11 +1858,19 @@ function moveResults(): Schema[] {
 }
 
 /**
- * Messages that carry a key or a poll token, in the order of PROTOCOL.md's table. Never
- * logged, by either side. No answer carries a poll token; the one request that does is
- * pair.ticket, with the invite ticket the person pasted, which is one (CC-36).
+ * Messages that carry a key, a person's session or a poll token, in the order of PROTOCOL.md's
+ * table. Never logged, by either side. No answer carries a poll token; the one request that does
+ * is pair.ticket, with the invite ticket the person pasted, which is one (CC-36).
  */
-export const SECRET_TYPES = new Set(["boards.set.request", "pair.wait.result", "pair.revoke.request", "pair.ticket.request"]);
+export const SECRET_TYPES = new Set([
+  "boards.set.request",
+  "pair.wait.result",
+  "pair.revoke.request",
+  "pair.ticket.request",
+  // A person's session (CC-37): handed to the app once, and back to the core.
+  "auth.verify.result",
+  "session.set.request",
+]);
 
 /**
  * Every message type, by the name its fixture and its row in PROTOCOL.md use:

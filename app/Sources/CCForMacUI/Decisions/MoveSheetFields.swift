@@ -15,7 +15,8 @@ public enum CCMoveSheetPage {
     /// Start with the branch the gate derives, started, refused for its spec and with a branch
     /// it would not take; pause; cancel with no reason yet; hand in, and on its way; renew, and
     /// refused on a team board; send back, and refused as an illegal move; a reviewer's check
-    /// and close, waiting for a person signed in.
+    /// and close, waiting for a person signed in, and as the person signed in: ready, the
+    /// closing gate asking for an override, and closed.
     public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true)
 
     static let states: [CCCatalogState] = MoveFixtures.all.map { fixture in

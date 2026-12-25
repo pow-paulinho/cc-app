@@ -19,11 +19,15 @@ public protocol CoreMethod: Sendable {
     static var isSecret: Bool { get }
     /// Whether the result carries a key. A secret result is never logged, by either side.
     static var resultIsSecret: Bool { get }
+    /// Whether the result carries a secret with no prefix ``CoreMessages/redacted(_:)`` finds,
+    /// such as a person's session (CC-37): an answer of the wrong shape is then never quoted.
+    static var resultHasUnmarkedSecret: Bool { get }
 }
 
 extension CoreMethod {
     public static var isSecret: Bool { false }
     public static var resultIsSecret: Bool { false }
+    public static var resultHasUnmarkedSecret: Bool { false }
 }
 
 /// Who are you? The app names its own protocol, and a core that speaks another refuses.
@@ -386,6 +390,8 @@ public enum CoreMessages {
         PageMore.self,
         // Pairing with an invite ticket, and the board's export (CC-36).
         PairTicket.self, ExportStart.self, ExportPart.self, ExportClose.self,
+        // Signing a person in (CC-37).
+        AuthCode.self, AuthVerify.self, SessionSet.self, SessionList.self, SessionRevoke.self, AuthLogout.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

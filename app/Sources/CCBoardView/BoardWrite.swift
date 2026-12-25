@@ -25,6 +25,10 @@ public enum BoardWrite: Sendable {
         case taskInterview = "task.interview"
         /// An access request for a task.
         case accessRequest = "access.request"
+        /// The same as ``accessDecide``, as the person signed in on this Mac, with their session and
+        /// a time box (CC-37).
+        case accessDecidePerson = "access.decide.person"
+
         // CC-40: moving a task (MoveWrites.swift). With the machine key:
         /// Todo to In Progress, through the gate.
         case taskStart = "task.start"
@@ -43,6 +47,34 @@ public enum BoardWrite: Sendable {
         case taskCheck = "task.check"
         /// In Review to Done, through the closing gate.
         case taskClose = "task.close"
+
+        /// The credential the core sends the action's request with, as its action table names it
+        /// (CC-37): CC-38's writes carry the machine key, as CC-29's decision does; of CC-40's moves,
+        /// a reviewer's check and close carry the person's session, the other six the machine key.
+        public var credential: Credential {
+            switch self {
+            case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest: .machine
+            case .accessDecidePerson: .person
+            // CC-40.
+            case .taskStart, .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack: .machine
+            case .taskCheck, .taskClose: .person
+            }
+        }
+    }
+
+    /// The credential a write's request carries (CC-37): the board's machine key, or the session
+    /// of the person signed in on this Mac.
+    public enum Credential: String, Sendable, CaseIterable, Hashable {
+        case machine, person
+    }
+
+    /// How long an approval made as a person opens the zone for (CC-37): 1, 4 or 8 hours, or
+    /// until the task closes.
+    public enum TimeBox: String, Codable, Sendable, CaseIterable, Hashable {
+        case oneHour = "1h"
+        case fourHours = "4h"
+        case eightHours = "8h"
+        case untilClose = "close"
     }
 
     /// A decision on an access request, as the board spells it.
@@ -55,10 +87,38 @@ public enum BoardWrite: Sendable {
         /// The access request's id, as `REQ-7`.
         public var request: String
         public var decision: Decision
+        /// ``Action/accessDecidePerson`` only: how long an approval opens the zone for.
+        public var timeBox: TimeBox?
 
-        public init(request: String, decision: Decision) {
+        public init(request: String, decision: Decision, timeBox: TimeBox? = nil) {
             self.request = request
             self.decision = decision
+            self.timeBox = timeBox
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case request, decision
+            case timeBox = "time_box"
+        }
+    }
+
+    /// The fields of ``Action/accessDecidePerson`` (CC-37): which request, the decision, and how
+    /// long an approval opens the zone for.
+    public struct DecidePersonFields: Codable, Sendable, Hashable {
+        /// The access request's id, as `REQ-7`.
+        public var request: String
+        public var decision: Decision
+        public var timeBox: TimeBox
+
+        public init(request: String, decision: Decision, timeBox: TimeBox) {
+            self.request = request
+            self.decision = decision
+            self.timeBox = timeBox
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case request, decision
+            case timeBox = "time_box"
         }
     }
 
@@ -72,6 +132,8 @@ public enum BoardWrite: Sendable {
         case taskTodo(TaskTodo)
         case taskInterview(TaskInterview)
         case accessRequest(AccessRequest)
+        // CC-37.
+        case accessDecidePerson(DecidePersonFields)
         // CC-40.
         case move(Move)
 
@@ -85,6 +147,7 @@ public enum BoardWrite: Sendable {
             case .taskTodo: .taskTodo
             case .taskInterview: .taskInterview
             case .accessRequest: .accessRequest
+            case .accessDecidePerson: .accessDecidePerson
             // CC-40.
             case .move(let move): move.action
             }
@@ -109,6 +172,11 @@ public enum BoardWrite: Sendable {
             Params(board: board, fields: .accessDecide(DecideFields(request: request, decision: decision)))
         }
 
+        /// Approve or deny `request` on `board` as the signed-in person, an approval for `timeBox` (CC-37).
+        public static func decideAsPerson(board: String, request: String, decision: Decision, timeBox: TimeBox) -> Params {
+            Params(board: board, fields: .accessDecidePerson(DecidePersonFields(request: request, decision: decision, timeBox: timeBox)))
+        }
+
         enum CodingKeys: String, CodingKey {
             case board, action, fields
         }
@@ -125,6 +193,7 @@ public enum BoardWrite: Sendable {
             case .taskTodo: fields = .taskTodo(try container.decode(TaskTodo.self, forKey: .fields))
             case .taskInterview: fields = .taskInterview(try container.decode(TaskInterview.self, forKey: .fields))
             case .accessRequest: fields = .accessRequest(try container.decode(AccessRequest.self, forKey: .fields))
+            case .accessDecidePerson: fields = .accessDecidePerson(try container.decode(DecidePersonFields.self, forKey: .fields))
             // CC-40.
             case .taskStart, .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack, .taskCheck, .taskClose:
                 fields = .move(try Move(action, from: container.superDecoder(forKey: .fields)))
@@ -143,6 +212,7 @@ public enum BoardWrite: Sendable {
             case .taskTodo(let fields): try container.encode(fields, forKey: .fields)
             case .taskInterview(let fields): try container.encode(fields, forKey: .fields)
             case .accessRequest(let fields): try container.encode(fields, forKey: .fields)
+            case .accessDecidePerson(let fields): try container.encode(fields, forKey: .fields)
             // CC-40.
             case .move(let move): try move.encode(to: container.superEncoder(forKey: .fields))
             }

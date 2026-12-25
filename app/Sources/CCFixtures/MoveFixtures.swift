@@ -7,8 +7,10 @@ import Foundation
 /// with a branch it would not take; pause with its reason; cancel with none typed yet; hand
 /// in with its note, and on its way; renew, and refused on a team board; send back, and
 /// refused as an illegal move; and a reviewer's check and close, which wait for a person
-/// signed in. Each board refusal is word for word (pow/commitcycle apps/api/src/gate.ts and
-/// solo.ts). Foundation only, so that the tests on Linux read the same sheets as the pictures.
+/// signed in, and as the person signed in (CC-37): ready, the closing gate's refusal asking
+/// for an override, and closed. Each board refusal is word for word (pow/commitcycle
+/// apps/api/src/gate.ts, solo.ts and packages/contracts closing.ts). Foundation only, so that
+/// the tests on Linux read the same sheets as the pictures.
 public enum MoveFixtures {
     /// A state of a move's sheet.
     public struct State: Sendable {
@@ -42,13 +44,23 @@ public enum MoveFixtures {
     }
 
     /// A move of CC-14 in `state`, with what was typed.
-    public static func move(_ step: TaskMove.Step, state: String, typed: [TaskMove.Field: String] = [:], context: TaskMove.Context? = nil)
-        -> ProposedWrite
-    {
+    public static func move(
+        _ step: TaskMove.Step, state: String, typed: [TaskMove.Field: String] = [:], context: TaskMove.Context? = nil,
+        decider: ProposedWrite.Decider = .pairedMac
+    ) -> ProposedWrite {
         var move = TaskMove(step: step, task: task, title: title, state: state, context: context ?? self.context())
         for (field, text) in typed { move.set(field, text) }
-        return ProposedWrite(board: board, move: move)
+        return ProposedWrite(board: board, move: move, decider: decider)
     }
+
+    /// The person signed in on this Mac, who owns the board's organization (CC-37).
+    public static let person = ProposedWrite.Decider.person(email: "owner@example.com", ownsOrganization: true)
+
+    /// The closing gate's refusal of a close whose diff holds a file the hook did not see
+    /// change while it saw others (packages/contracts closing.ts:347-359): what an override is for.
+    public static let eventsRefusal =
+        "1 changed file(s) have no mutation event, but 3 other(s) do: app/Sources/CCForMacUI/Studio/StudioView.swift. "
+        + "The hook was running and these files avoided it."
 
     /// The gate's refusal of a start whose spec is not written, every failure joined.
     public static let specRefusal =
@@ -110,6 +122,31 @@ public enum MoveFixtures {
             State(
                 name: "close", write: move(.close, state: "In Review", typed: [.evidence: "https://github.com/pow/cc-app/pull/41"]),
                 recorder: "owner@example.com", state: .ready(note: nil)),
+            // As the person signed in (CC-37).
+            State(
+                name: "check-signed-in",
+                write: move(
+                    .check(criterion: 2, checked: true), state: "In Review",
+                    context: context { $0.criterion = "Tab reaches every control in reading order." }, decider: person),
+                recorder: "owner@example.com", state: .ready(note: nil)),
+            State(
+                name: "close-signed-in",
+                write: move(.close, state: "In Review", typed: [.evidence: "https://github.com/pow/cc-app/pull/41"], decider: person),
+                recorder: "owner@example.com", state: .ready(note: nil)),
+            State(
+                name: "close-override",
+                write: move(
+                    .close, state: "In Review",
+                    typed: [.evidence: "https://github.com/pow/cc-app/pull/41", .override: "The view was renamed by a script, by hand."],
+                    context: context {
+                        $0.asksForOverride = true
+                        $0.refusal = eventsRefusal
+                    }, decider: person),
+                recorder: "owner@example.com", state: .ready(note: nil)),
+            State(
+                name: "close-done",
+                write: move(.close, state: "In Review", typed: [.evidence: "https://github.com/pow/cc-app/pull/41"], decider: person),
+                recorder: "owner@example.com", state: .done(recordedBy: nil, made: WriteMade(task: task))),
         ]
     }()
 

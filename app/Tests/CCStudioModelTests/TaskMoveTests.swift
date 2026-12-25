@@ -71,7 +71,9 @@ import Testing
         // Each opens its sheet, and sends nothing itself: none is a write the sheet has confirmed.
         for button in row.decisions {
             #expect(button.write.board == board)
-            #expect(button.voiceOver.hasPrefix("\(button.text), CC-14. Opens a sheet to confirm it with "))
+            // A reviewer's, while nobody is signed in, says it asks to sign in first (CC-37).
+            let opens = try taskMove(button).step.isReviewers ? "Opens a sheet that says to sign in first" : "Opens a sheet to confirm it with "
+            #expect(button.voiceOver.hasPrefix("\(button.text), CC-14. \(opens)"))
         }
         #expect(row.decisions.first { $0.text == "Cancel task" }?.emphasis ?? .danger == .danger)
         #expect(row.decisions.first?.emphasis == (state == "Triage" ? .danger : .primary))
@@ -237,13 +239,15 @@ import Testing
         #expect(row.title == "Waiting for review.")
         #expect(row.lines == [
             "Check each criterion below, then close it with the evidence, or send it back with what has to change. "
-                + "Checking and closing are a reviewer's acts, for a person signed in."
+                + "Checking and closing are a reviewer's acts, for a person signed in: Sign in… in CC's menu."
         ])
         let rows = try criteria(page)
         #expect(rows.map { $0.decisions.map(\.text) } == [["Uncheck"], ["Check"], ["Check"]])
         let steps = try rows.map { try taskMove($0.decisions.first).step }
         #expect(steps == [.check(criterion: 1, checked: false), .check(criterion: 2, checked: true), .check(criterion: 3, checked: true)])
-        #expect(rows[1].decisions.first?.voiceOver == "Check criterion 2 of CC-14. Opens a sheet to confirm it with a person signed in on this Mac first")
+        #expect(
+            rows[1].decisions.first?.voiceOver
+                == "Check criterion 2 of CC-14. Opens a sheet that says to sign in first: a person signed in on this Mac does it")
         // A blank criterion before it left the list: the board's place, as the core says it.
         var gapped = review
         gapped.criteria.rows[1].n = 3
@@ -263,7 +267,8 @@ import Testing
             #expect(sheet.status?.text == (name == "check" ? "Sign in to check the criteria of CC-14." : "Sign in to close CC-14."))
             #expect(sheet.fields.allSatisfy { !$0.isEnabled })
             #expect(!sheet.canConfirm)
-            #expect(sheet.facts.last == PageFact(label: "Recorded as", value: "The person signed in on this Mac. Nobody is signed in."))
+            #expect(
+                sheet.facts.last == PageFact(label: "Recorded as", value: "A person of pow signed in on this Mac, with their own session. None is signed in."))
 
             let authenticator = WriteConfirmationTests.Authenticator()
             let sender = WriteConfirmationTests.Sender()
@@ -354,7 +359,7 @@ import Testing
     @Test func everyMoveFixtureHasASheetThatSaysWhatItIs() {
         #expect(MoveFixtures.all.map(\.name) == [
             "start", "start-done", "start-refused", "start-bad-branch", "pause", "cancel", "hand-in", "hand-in-sending", "renew", "renew-refused",
-            "send-back", "send-back-illegal", "check", "close",
+            "send-back", "send-back-illegal", "check", "close", "check-signed-in", "close-signed-in", "close-override", "close-done",
         ])
         for fixture in MoveFixtures.all {
             let sheet = fixture.screen

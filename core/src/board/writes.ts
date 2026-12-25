@@ -46,17 +46,35 @@
 // paired the key, from the key. The interview writes nothing on the board, so a 5xx with its
 // words is a refusal, and no answer never says the board may have done it.
 //
-// CC-40 adds the moves of a task, at the end of WRITES (move-writes.ts): start, pause,
-// cancel, hand in, renew the grant and send back with the machine key, each sent as the
-// decision is; and a reviewer's check of a criterion and close, which carry the session of
-// the person signed in on this Mac and are not sent while this core holds none.
+// Each row names the credential its request carries (CC-37): the board's machine key, or the
+// session of the person signed in on this Mac at the board's service, which the app hands the
+// core in session.set (auth/sessions.ts). Every row names it: CC-29's decision and CC-38's
+// rows carry the machine key. CC-37's action, after CC-38's rows, decides as that person:
+//
+//   access.decide.person   POST access-requests/<request>/resolve, with the person's session
+//                          {"state": "approved" | "denied", "ttl_hours": 1 | 4 | 8 | null, "channel": "mac"}
+//
+// which the board takes from a person on any board, in their own name, for a zone they own,
+// or, for a zone whose owner is `cycle init`'s placeholder, from an owner of the organization
+// (access.ts:85-158). `ttl_hours` is the time box the person chose: 1, 4 or 8 hours, or null,
+// until the task closes. A denial carries null, as the console sends it (Requests.vue:101-106).
+// The board's 401 to it means the session is no longer live: the core forgets it, and the app,
+// told, deletes its own copy.
+//
+// CC-40 adds the moves of a task, after it, at the end of WRITES (move-writes.ts): start,
+// pause, cancel, hand in, renew the grant and send back with the machine key, each sent as the
+// decision is; and a reviewer's check of a criterion and close, which carry the session of the
+// person signed in on this Mac, as CC-37's decision does, and are not sent while the core
+// holds none.
 
+import { clear } from "../auth/sessions.ts";
 import {
   ACCESS_MODES,
   PRIORITIES,
   SPEC_ROWS,
   SPEC_TEXT,
   TASK_MODES,
+  TIME_BOXES,
   WRITE_ACTIONS,
   WRITE_FAILURES_MAX,
 } from "../protocol/messages.ts";
@@ -77,11 +95,16 @@ export const WRITE = {
 } as const;
 
 /**
- * One write as the board takes it: the method, the path under the board, and the body. CC-40:
- * and the credential it carries, the board's machine key or the session of the person signed
- * in on this Mac (CC-37); none named is the machine key.
+ * The credential a write's request carries: the board's machine key, or the session of the
+ * person signed in at the board's service (CC-37).
  */
-export type WriteRequest = { method: "POST" | "PUT"; path: string; body: Record<string, unknown>; credential?: "machine" | "person" };
+export type Credential = "machine" | "person";
+
+/**
+ * One write as the board takes it: the method, the path under the board, the body, and the
+ * credential it carries.
+ */
+export type WriteRequest = { method: "POST" | "PUT"; path: string; body: Record<string, unknown>; credential: Credential };
 
 type DecideFields = { request: string; decision: "approved" | "denied" };
 type CreateFields = { title: string; requested_by?: string };
@@ -100,6 +123,16 @@ type ScopeFields = { task: string } & Partial<{
 type AccessFields = { task: string; zone: string; mode: (typeof ACCESS_MODES)[number]; reason: string; alternative: string };
 /** The spec fields of task.scope, in the order the board's PUT lists them (store.ts, PATCHABLE_TASK_FIELDS). */
 const SCOPE_KEYS = ["goal", "non_goals", "affected_zones", "acceptance_criteria", "quality_gate", "mode", "topics", "priority"] as const;
+type TimeBox = (typeof TIME_BOXES)[number];
+type PersonDecideFields = DecideFields & { time_box: TimeBox };
+
+/** A time box as the board's `ttl_hours`: hours, or null for until the task closes. */
+const TTL_HOURS: Record<TimeBox, number | null> = { "1h": 1, "4h": 4, "8h": 8, close: null };
+
+/** The credential a write's request carries, as its row names it. */
+export function credentialOf(write: WriteRequest): Credential {
+  return write.credential;
+}
 
 /**
  * Every write the core can send, by action: the one table that maps an action's fields to
@@ -111,6 +144,7 @@ export const WRITES = {
     method: "POST",
     path: `access-requests/${fields.request}/resolve`,
     body: { state: fields.decision, ttl_hours: null, channel: "mac" },
+    credential: "machine",
   }),
   // CC-38: a task before the gate, and asking for access.
   /** A new task, in Triage: who asks only when the app knows the pairer's address. */
@@ -118,36 +152,57 @@ export const WRITES = {
     method: "POST",
     path: "tasks",
     body: fields.requested_by === undefined ? { title: fields.title } : { title: fields.title, requested_by: fields.requested_by },
+    credential: "machine",
   }),
   /** A task filed on an active plan's item; the board names it after the item without a title. */
   "task.file": (fields: FileFields): WriteRequest => ({
     method: "POST",
     path: `plans/${fields.plan}/items/${fields.item}/tasks`,
     body: fields.title === undefined ? {} : { title: fields.title },
+    credential: "machine",
   }),
   /** The four answers and their properties, before the gate: only the fields sent change. */
   "task.scope": (fields: ScopeFields): WriteRequest => ({
     method: "PUT",
     path: `tasks/${fields.task}`,
     body: Object.fromEntries(SCOPE_KEYS.filter((key) => fields[key] !== undefined).map((key) => [key, fields[key]])),
+    credential: "machine",
   }),
   /** Triage to Todo, where the gate can be asked. */
   "task.todo": (fields: { task: string }): WriteRequest => ({
     method: "POST",
     path: `tasks/${fields.task}/transition`,
     body: { to: "Todo" },
+    credential: "machine",
   }),
   /** The board's draft of the four answers from one line; it writes nothing on the board. */
   "task.interview": (fields: { request: string }): WriteRequest => ({
     method: "POST",
     path: "interview",
     body: { request: fields.request },
+    credential: "machine",
   }),
   /** An access request for a task: the board records whoever paired the key as who asks. */
   "access.request": (fields: AccessFields): WriteRequest => ({
     method: "POST",
     path: "access-requests",
     body: { task_id: fields.task, zone_id: fields.zone, mode: fields.mode, reason: fields.reason, alternative: fields.alternative },
+    credential: "machine",
+  }),
+  // CC-37: a decision as the person signed in on this Mac.
+  /**
+   * Approve or deny a pending access request as the person signed in on this Mac, with their
+   * session, recorded "via mac": an approval for the time box they chose, a denial for none.
+   */
+  "access.decide.person": (fields: PersonDecideFields): WriteRequest => ({
+    method: "POST",
+    path: `access-requests/${fields.request}/resolve`,
+    body: {
+      state: fields.decision,
+      ttl_hours: fields.decision === "approved" ? TTL_HOURS[fields.time_box] : null,
+      channel: "mac",
+    },
+    credential: "person",
   }),
   // CC-40: moving a task.
   ...MOVE_WRITES,
@@ -186,7 +241,7 @@ export type WriteOutcome =
   | { status: "over_budget"; message: string };
 
 /** An action's fields, checked again here: the request's path is built from them. */
-function request(action: WriteAction, fields: unknown): WriteRequest | null {
+export function request(action: WriteAction, fields: unknown): WriteRequest | null {
   if (!WRITE_ACTIONS.includes(action) || typeof fields !== "object" || fields === null) return null;
   // CC-40.
   if (isMoveWrite(action)) return moveRequest(action, fields as Record<string, unknown>);
@@ -205,6 +260,13 @@ function request(action: WriteAction, fields: unknown): WriteRequest | null {
     case "task.interview":
     case "access.request":
       return taskRequest(action, fields as Record<string, unknown>);
+    case "access.decide.person": {
+      const { request, decision, time_box: box } = fields as Record<string, unknown>;
+      if (typeof request !== "string" || !plainId(request)) return null;
+      if (decision !== "approved" && decision !== "denied") return null;
+      if (typeof box !== "string" || !(TIME_BOXES as readonly string[]).includes(box)) return null;
+      return WRITES["access.decide.person"]({ request, decision, time_box: box as TimeBox });
+    }
   }
 }
 
@@ -217,12 +279,22 @@ export class Writes {
   /**
    * Sends one write to a board, once. Throws only on an action or fields that are not one
    * the table holds, which the protocol's schema refuses first, and with an AbortError when
-   * `signal` aborts.
+   * `signal` aborts. `person`: the session of the person signed in at the board's service, for
+   * an action whose row names it; with none, such a write is not sent. `signedOut` hears the
+   * board's 401 to that session, which it no longer takes.
    */
-  async send(board: BoardCredential, action: WriteAction, fields: unknown, signal: AbortSignal): Promise<WriteOutcome> {
+  async send(
+    board: BoardCredential,
+    action: WriteAction,
+    fields: unknown,
+    signal: AbortSignal,
+    person?: string,
+    signedOut?: (session: string) => void,
+  ): Promise<WriteOutcome> {
     const id = `${board.tenant}/${board.repo}`;
     const write = request(action, fields);
     if (!write) throw new Error("not a write the core can send");
+    const asPerson = credentialOf(write) === "person";
     const url = boardUrl(board, write.path);
     const pathname = new URL(url).pathname;
     // boardUrl refuses these already: a write is checked twice.
@@ -230,13 +302,12 @@ export class Writes {
       throw new Error("not a path under the board");
     }
     const host = new URL(url).host;
-    // CC-40: a reviewer's write carries the session of the person signed in on this Mac, which
-    // this core does not hold yet (CC-37): nothing goes, and never with the machine key.
-    if (write.credential === "person") {
+    if (asPerson && !person) {
       return { status: "failed", sent: false, message: `This Mac is not signed in at ${host}, so nothing was sent.` };
     }
     const blocked = this.client.blocked(id);
-    if (blocked?.kind === "not_paired") {
+    // A key the board refused says nothing of a person's session.
+    if (blocked?.kind === "not_paired" && !asPerson) {
       return { status: "failed", sent: false, message: `${id} no longer accepts this Mac's key, so nothing was sent.` };
     }
     if (blocked?.kind === "paused") {
@@ -251,7 +322,9 @@ export class Writes {
     }
 
     const started = this.runtime.monotonic();
-    const outcome = await this.once(url, host, board, write, signal, action);
+    const bearer = asPerson ? (person as string) : board.key;
+    const outcome = await this.once(url, host, board, write, signal, bearer, action);
+    if (asPerson && outcome.status === "refused" && outcome.http === 401) signedOut?.(bearer);
     // CC-40: a move concerns the task it names, when its answer does not say it (a check's).
     if (outcome.status === "done" && isMoveWrite(action) && outcome.task === undefined) outcome.task = (fields as { task: string }).task;
     const ms = Math.round(this.runtime.monotonic() - started);
@@ -267,6 +340,7 @@ export class Writes {
     board: BoardCredential,
     write: WriteRequest,
     signal: AbortSignal,
+    bearer: string,
     action: WriteAction,
   ): Promise<WriteOutcome> {
     const controller = new AbortController();
@@ -298,7 +372,7 @@ export class Writes {
         response = await this.runtime.fetch(url, {
           method: write.method,
           headers: {
-            authorization: `Bearer ${board.key}`,
+            authorization: `Bearer ${bearer}`,
             "cc-protocol": String(BOARD_PROTOCOL),
             accept: "application/json",
             "content-type": "application/json",
@@ -341,13 +415,15 @@ export class Writes {
       }
       // CC-38: the interview's 5xx with the board's words (no model, or none answering) is its refusal.
       if (response.status >= 500 && action === "task.interview") {
-        const words = boardWords(answer);
+        const words = boardWords(answer, bearer);
         if (!words) return unanswered(`${host} answered ${response.status}, and nothing was sent again.`);
         return refusal(response.status, words, answer);
       }
       if (response.status >= 400 && response.status < 500) {
-        const words = boardWords(answer) ?? `${board.tenant}/${board.repo} refused it (${response.status}).`;
-        return action === "access.decide" ? { status: "refused", http: response.status, message: words } : refusal(response.status, words, answer);
+        const words = boardWords(answer, bearer) ?? `${board.tenant}/${board.repo} refused it (${response.status}).`;
+        return action === "access.decide" || action === "access.decide.person"
+          ? { status: "refused", http: response.status, message: words }
+          : refusal(response.status, words, answer, bearer);
       }
       return unanswered(`${host} answered ${response.status}, which this app does not take as an answer.`);
     } finally {
@@ -372,22 +448,22 @@ function done(answer: Record<string, unknown>): WriteOutcome {
 /**
  * The board's own words in a refusal, whole: every message of `{"failures": [{field,
  * message}]}` joined by a space, as the console and the CLI join them (Requests.vue:95-99,
- * cli protocol.ts boardSaid), else `{"error": "…"}`. Redacted, and cut only past
- * WRITE.refusalMax characters.
+ * cli protocol.ts boardSaid), else `{"error": "…"}`. Redacted, the credential the write
+ * carried cleared, and cut only past WRITE.refusalMax characters.
  */
-function boardWords(answer: Record<string, unknown>): string | null {
+function boardWords(answer: Record<string, unknown>, bearer: string): string | null {
   const { failures, error } = answer;
   if (Array.isArray(failures)) {
     const said = failures
       .map((failure) => (typeof failure === "object" && failure !== null ? (failure as { message?: unknown }).message : undefined))
       .filter((message): message is string => typeof message === "string" && message !== "");
-    if (said.length > 0) return cut(redact(said.join(" ")), WRITE.refusalMax);
+    if (said.length > 0) return cut(clear(redact(said.join(" ")), bearer), WRITE.refusalMax);
   }
-  if (typeof error === "string" && error !== "") return cut(redact(error), WRITE.refusalMax);
+  if (typeof error === "string" && error !== "") return cut(clear(redact(error), bearer), WRITE.refusalMax);
   // CC-38: the interview's `problems` and `message` (routes/drafting.ts), joined as failures are.
   const problems = fieldWords(answer.problems).map((problem) => problem.message);
-  if (problems.length > 0) return cut(redact(problems.join(" ")), WRITE.refusalMax);
-  if (typeof answer.message === "string" && answer.message.trim() !== "") return cut(redact(answer.message), WRITE.refusalMax);
+  if (problems.length > 0) return cut(clear(redact(problems.join(" ")), bearer), WRITE.refusalMax);
+  if (typeof answer.message === "string" && answer.message.trim() !== "") return cut(clear(redact(answer.message), bearer), WRITE.refusalMax);
   return null;
 }
 
@@ -398,7 +474,10 @@ const texts = (value: unknown, max: number, rows: number): value is string[] =>
   Array.isArray(value) && value.length <= rows && value.every((text) => said(text, max));
 
 /** A task's write's fields, checked again here: the path is built from them, and the body is them. */
-function taskRequest(action: Exclude<WriteAction, "access.decide" | MoveAction>, fields: Record<string, unknown>): WriteRequest | null {
+function taskRequest(
+  action: Exclude<WriteAction, "access.decide" | "access.decide.person" | MoveAction>,
+  fields: Record<string, unknown>,
+): WriteRequest | null {
   const id = (value: unknown): value is string => typeof value === "string" && plainId(value);
   switch (action) {
     case "task.create": {
@@ -547,10 +626,14 @@ function fieldWords(value: unknown): { field: string; message: string }[] {
     .map((entry) => ({ field: typeof entry.field === "string" ? cut(entry.field, 40) : "", message: cut(redact(entry.message as string), WRITE.refusalMax) }));
 }
 
-/** A refusal of a task's write: the board's words whole, and field by field when it gave them so. */
-function refusal(http: number, message: string, answer: Record<string, unknown>): WriteOutcome {
+/**
+ * A refusal of a task's write: the board's words whole, and field by field when it gave them so.
+ * CC-40: each field's words without the credential the write carried, as the whole's are.
+ */
+function refusal(http: number, message: string, answer: Record<string, unknown>, bearer?: string): WriteOutcome {
   const failures = fieldWords(Array.isArray(answer.failures) ? answer.failures : answer.problems)
     .filter((failure) => failure.field !== "")
+    .map((failure) => (bearer === undefined ? failure : { ...failure, message: clear(failure.message, bearer) }))
     .slice(0, WRITE_FAILURES_MAX);
   return failures.length > 0 ? { status: "refused", http, message, failures } : { status: "refused", http, message };
 }

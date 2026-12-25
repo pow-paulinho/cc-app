@@ -6,8 +6,10 @@ import Foundation
 // and Cancel from Todo; Hand in, Renew, Pause and Cancel from In Progress; Send back and
 // Close, and Check on each criterion, from In Review, the review. Done and Canceled are final
 // and offer none. Each button proposes its one move, which the confirmation sheet shows and
-// sends only once the person confirmed it behind Touch ID or the Mac's password. None starts
-// a session, types into anything, or proposes the next task.
+// sends only once the person confirmed it behind Touch ID or the Mac's password. A reviewer's
+// check and close go as the person signed in on this Mac (CC-37), when they belong to the
+// board's organization, and wait for one otherwise. None starts a session, types into
+// anything, or proposes the next task.
 
 /// How a decision's button stands among the others on its row (CC-40).
 public enum DecisionEmphasis: String, Sendable {
@@ -20,14 +22,17 @@ public enum DecisionEmphasis: String, Sendable {
 
 extension PagePresenter {
     /// The part of a task's page that moves it, while the app can send a move: nil on a final
-    /// state, which offers none, and while the core does not run.
-    static func moves(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> PageSection? {
+    /// state, which offers none, and while the core does not run. `reviewer`: who a reviewer's
+    /// move goes as, the person signed in, or nobody yet (the paired Mac, which cannot).
+    static func moves(
+        _ task: PageView.TaskPage, board: BoardName, context: StudioContext, reviewer: ProposedWrite.Decider = .pairedMac
+    ) -> PageSection? {
         let steps = steps(task)
         guard !steps.isEmpty else { return nil }
-        let buttons = steps.map { moveButton($0, task: task, board: board, context: context) }
+        let buttons = steps.map { moveButton($0, task: task, board: board, context: context, reviewer: reviewer) }
         let row = PageRow(
-            id: "moves", eyebrow: task.state, title: movesTitle(task), lines: movesLines(task),
-            voiceOver: "\(task.id) is \(task.state). \(movesTitle(task)) " + movesLines(task).joined(separator: " "),
+            id: "moves", eyebrow: task.state, title: movesTitle(task), lines: movesLines(task, reviewer: reviewer),
+            voiceOver: "\(task.id) is \(task.state). \(movesTitle(task)) " + movesLines(task, reviewer: reviewer).joined(separator: " "),
             decisions: buttons)
         return PageSection(id: "moves", title: "Move this task", blocks: [.rows([row])])
     }
@@ -57,7 +62,7 @@ extension PagePresenter {
     }
 
     /// What the row says each move does, in a line or two.
-    static func movesLines(_ task: PageView.TaskPage) -> [String] {
+    static func movesLines(_ task: PageView.TaskPage, reviewer: ProposedWrite.Decider = .pairedMac) -> [String] {
         switch task.state {
         case "Triage":
             return ["Cancel it if it is not wanted: the reason is all anyone will find later."]
@@ -67,14 +72,19 @@ extension PagePresenter {
         case "In Progress":
             return ["Hand it in with the final report as the note. Renew gives its grant the gate's time again, on a board with one member."]
         case "In Review":
-            return ["Check each criterion below, then close it with the evidence, or send it back with what has to change. Checking and closing are a reviewer's acts, for a person signed in."]
+            let who =
+                reviewer.email.map { "You check and close it as \($0), with your own session." }
+                ?? "Checking and closing are a reviewer's acts, for a person signed in: \(AccountPresenter.menuSignIn) in CC's menu."
+            return ["Check each criterion below, then close it with the evidence, or send it back with what has to change. \(who)"]
         default:
             return []
         }
     }
 
     /// One move's button: it opens the confirmation sheet, and sends nothing itself.
-    static func moveButton(_ step: TaskMove.Step, task: PageView.TaskPage, board: BoardName, context: StudioContext) -> DecisionButton {
+    static func moveButton(
+        _ step: TaskMove.Step, task: PageView.TaskPage, board: BoardName, context: StudioContext, reviewer: ProposedWrite.Decider = .pairedMac
+    ) -> DecisionButton {
         let text = WriteSheetPresenter.confirmText(step)
         let emphasis: DecisionEmphasis
         switch step {
@@ -82,10 +92,16 @@ extension PagePresenter {
         case .cancel: emphasis = .danger
         case .pause, .renew, .sendBack, .check: emphasis = .outline
         }
-        let first = step.isReviewers ? "a person signed in on this Mac" : WriteSheetPresenter.confirmation
         return DecisionButton(
-            text: text, voiceOver: "\(text), \(task.id). Opens a sheet to confirm it with \(first) first",
-            write: ProposedWrite(board: board, move: move(step, task: task, context: context)), emphasis: emphasis)
+            text: text, voiceOver: "\(text), \(task.id). \(opens(step, reviewer: reviewer))",
+            write: ProposedWrite(board: board, move: move(step, task: task, context: context), decider: reviewer), emphasis: emphasis)
+    }
+
+    /// What a move's button says it opens, for VoiceOver: a reviewer's says as whom.
+    static func opens(_ step: TaskMove.Step, reviewer: ProposedWrite.Decider) -> String {
+        guard step.isReviewers else { return "Opens a sheet to confirm it with \(WriteSheetPresenter.confirmation) first" }
+        guard let email = reviewer.email else { return "Opens a sheet that says to sign in first: a person signed in on this Mac does it" }
+        return "Opens a sheet to confirm it as \(email) with \(WriteSheetPresenter.confirmation) first"
     }
 
     /// The move of `step`, with what the page read of the task that its sheet says.
@@ -112,11 +128,13 @@ extension PagePresenter {
         criterion.n ?? row + 1
     }
 
-    /// Check, or Uncheck, on a criterion of a task in review: a reviewer's act, which the sheet
-    /// says waits for a person signed in on this Mac. None on a task in any other state.
-    static func criterionChecks(_ task: PageView.TaskPage, criterion: PageView.Criterion, at row: Int, board: BoardName, context: StudioContext)
-        -> [DecisionButton]
-    {
+    /// Check, or Uncheck, on a criterion of a task in review: a reviewer's act, as the person
+    /// signed in on this Mac, which the sheet says waits for one while nobody is. None on a task
+    /// in any other state.
+    static func criterionChecks(
+        _ task: PageView.TaskPage, criterion: PageView.Criterion, at row: Int, board: BoardName, context: StudioContext,
+        reviewer: ProposedWrite.Decider = .pairedMac
+    ) -> [DecisionButton] {
         guard task.state == "In Review" else { return [] }
         let checked = criterion.checkedBy == nil
         let n = place(of: criterion, at: row)
@@ -125,8 +143,8 @@ extension PagePresenter {
         return [
             DecisionButton(
                 text: text,
-                voiceOver: "\(text) criterion \(n) of \(task.id). Opens a sheet to confirm it with a person signed in on this Mac first",
-                write: ProposedWrite(board: board, move: move(step, task: task, context: context)), emphasis: .outline)
+                voiceOver: "\(text) criterion \(n) of \(task.id). \(opens(step, reviewer: reviewer))",
+                write: ProposedWrite(board: board, move: move(step, task: task, context: context), decider: reviewer), emphasis: .outline)
         ]
     }
 }

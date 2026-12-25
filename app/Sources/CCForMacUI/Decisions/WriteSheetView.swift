@@ -1,4 +1,5 @@
 import AppKit
+import CCBoardView
 import CCDesign
 import CCFixtures
 import CCStudioModel
@@ -49,7 +50,8 @@ public struct CCWriteSheetView: View {
     public var body: some View {
         let model = observer.model
         CCWriteSheetContent(
-            screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() }, edit: { model.edit($0, $1) })
+            screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() }, choose: { model.choose($0) },
+            edit: { model.edit($0, $1) })
     }
 }
 
@@ -58,6 +60,8 @@ struct CCWriteSheetContent: View {
     let screen: WriteSheet
     let confirm: @MainActor () -> Void
     let cancel: @MainActor () -> Void
+    /// The time box of an approval made as a person (CC-37).
+    var choose: @MainActor (BoardWrite.TimeBox) -> Void = { _ in }
     /// What the person types into a move's fields (CC-40).
     var edit: @MainActor (TaskMove.Field, String) -> Void = { _, _ in }
 
@@ -82,6 +86,14 @@ struct CCWriteSheetContent: View {
             .frame(maxHeight: .infinity)
             .background(CCColor.bgElev1, in: RoundedRectangle(cornerRadius: CCRadius.radiusCard))
             .overlay { RoundedRectangle(cornerRadius: CCRadius.radiusCard).strokeBorder(CCColor.border) }
+            // A decision made as a person (CC-37): the owner and placeholder checks, then how
+            // long an approval opens the zone for, before anything is sent.
+            if !screen.checks.isEmpty {
+                WriteSheetChecks(checks: screen.checks)
+            }
+            if !screen.timeBoxes.isEmpty {
+                WriteSheetTimeBoxes(choices: screen.timeBoxes, choose: choose)
+            }
             if let status = screen.status {
                 WriteSheetStatusView(status: status)
             }
@@ -210,6 +222,100 @@ struct WriteSheetStatusView: View {
         case .success: CCColor.successSoft
         case .warning: CCColor.warningSoft
         case .danger: CCColor.dangerSoft
+        }
+    }
+}
+
+// MARK: - Deciding as the signed-in person (CC-37)
+
+/// The owner and placeholder checks of a decision made as a person: each with its icon, toned
+/// passed, failed or not read, and its words, as the presenter made them.
+struct WriteSheetChecks: View {
+    let checks: [WriteSheetCheck]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space2) {
+            Text(WriteSheetPresenter.checksLabel)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(checks) { check in
+                HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
+                    CCIconView(icon(check.tone))
+                        .frame(width: CCSpace.space4, height: CCSpace.space4)
+                        .foregroundStyle(color(check.tone))
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - CCSpace.space1 }
+                    VStack(alignment: .leading, spacing: CCSpace.space1) {
+                        Text(check.label).ccTextStyle(.small, color: CCColor.textSecondary)
+                        Text(check.text)
+                            .ccTextStyle(.body, color: CCColor.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func icon(_ tone: WriteSheetStatus.Tone) -> CCIcon {
+        switch tone {
+        case .success: .checkmarkCircle02
+        case .warning, .danger: .alertCircle
+        case .neutral, .busy: .lock
+        }
+    }
+
+    private func color(_ tone: WriteSheetStatus.Tone) -> Color {
+        switch tone {
+        case .success: CCColor.success
+        case .warning: CCColor.warning
+        case .danger: CCColor.danger
+        case .neutral, .busy: CCColor.info
+        }
+    }
+}
+
+/// How long an approval made as a person opens the zone for: the four time boxes side by side,
+/// the one chosen selected. A choice is the person's until Touch ID is asked; then they hold.
+struct WriteSheetTimeBoxes: View {
+    let choices: [WriteSheetChoice]
+    let choose: @MainActor (BoardWrite.TimeBox) -> Void
+    /// The time box the control shows chosen: the sheet's, until another is chosen.
+    @State private var chosen: BoardWrite.TimeBox
+
+    init(choices: [WriteSheetChoice], choose: @escaping @MainActor (BoardWrite.TimeBox) -> Void) {
+        self.choices = choices
+        self.choose = choose
+        _chosen = State(initialValue: Self.selected(in: choices))
+    }
+
+    private static func selected(in choices: [WriteSheetChoice]) -> BoardWrite.TimeBox {
+        choices.first(where: \.isSelected)?.timeBox ?? choices.first?.timeBox ?? ProposedWrite.defaultTimeBox
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space1) {
+            Text(WriteSheetPresenter.timeBoxLabel)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .accessibilityHidden(true)
+            Picker(WriteSheetPresenter.timeBoxLabel, selection: $chosen) {
+                ForEach(choices) { choice in
+                    Text(choice.text).tag(choice.timeBox)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(choices.contains { !$0.isEnabled })
+            .accessibilityLabel(WriteSheetPresenter.timeBoxLabel)
+            .accessibilityValue(choices.first { $0.timeBox == chosen }?.text ?? "")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: chosen) { box in
+            if box != Self.selected(in: choices) { choose(box) }
+        }
+        .onChange(of: choices) { choices in
+            let selected = Self.selected(in: choices)
+            if selected != chosen { chosen = selected }
         }
     }
 }

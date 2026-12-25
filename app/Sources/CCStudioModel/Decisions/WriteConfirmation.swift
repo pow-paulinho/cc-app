@@ -26,10 +26,12 @@ public struct ProposedWrite: Hashable, Sendable {
         public var reason: String
         public var alternative: String
         public var requestedBy: String
+        /// The zone's owner, as the zone map names it, when the page read it (CC-37).
+        public var zoneOwner: String?
 
         public init(
             id: String, taskId: String, taskTitle: String? = nil, zoneId: String, zoneName: String? = nil, mode: BoardView.Mode,
-            reason: String, alternative: String = "", requestedBy: String
+            reason: String, alternative: String = "", requestedBy: String, zoneOwner: String? = nil
         ) {
             self.id = id
             self.taskId = taskId
@@ -40,6 +42,7 @@ public struct ProposedWrite: Hashable, Sendable {
             self.reason = reason
             self.alternative = alternative
             self.requestedBy = requestedBy
+            self.zoneOwner = zoneOwner
         }
 
         /// The request as a page row read it.
@@ -47,7 +50,22 @@ public struct ProposedWrite: Hashable, Sendable {
             self.init(
                 id: request.id, taskId: request.taskId, taskTitle: request.taskTitle, zoneId: request.zoneId,
                 zoneName: request.zoneName, mode: request.mode, reason: request.reason, alternative: request.alternative,
-                requestedBy: request.requestedBy)
+                requestedBy: request.requestedBy, zoneOwner: request.zoneOwner)
+        }
+    }
+
+    /// Who the decision is made as (CC-37).
+    public enum Decider: Hashable, Sendable {
+        /// The paired Mac, with the board's machine key: the board records whoever paired it (CC-29).
+        case pairedMac
+        /// The person signed in on this Mac, with their session: the board records them.
+        /// `ownsOrganization`: whether they own the board's organization, as of their sign-in.
+        case person(email: String, ownsOrganization: Bool)
+
+        /// The signed-in person's address, when the decision is theirs.
+        public var email: String? {
+            if case .person(let email, _) = self { return email }
+            return nil
         }
     }
 
@@ -63,23 +81,39 @@ public struct ProposedWrite: Hashable, Sendable {
 
     public var board: BoardName
     public var kind: Kind
+    /// Who decides an access request: the paired Mac unless a person is signed in (CC-37). A
+    /// task's write is the paired Mac's, with the board's machine key.
+    public var decider: Decider
+    /// How long an approval made as a person opens the zone for (CC-37). A denial, and a
+    /// decision of the paired Mac, opens nothing for any time: until the task closes.
+    public var timeBox: BoardWrite.TimeBox
 
-    public init(board: BoardName, request: Request, decision: BoardWrite.Decision) {
+    public init(
+        board: BoardName, request: Request, decision: BoardWrite.Decision, decider: Decider = .pairedMac,
+        timeBox: BoardWrite.TimeBox = ProposedWrite.defaultTimeBox
+    ) {
         self.board = board
         self.kind = .decide(request, decision)
+        self.decider = decider
+        self.timeBox = timeBox
     }
 
-    /// A task's write before the gate, or an access request (CC-38).
+    /// A task's write before the gate, or an access request (CC-38): the paired Mac's.
     public init(board: BoardName, task: TaskWrite) {
         self.board = board
         self.kind = .task(task)
+        self.decider = .pairedMac
+        self.timeBox = ProposedWrite.defaultTimeBox
     }
 
     /// The access request a decision is of; nil for a task's write.
-    /// A move of a task (CC-40).
-    public init(board: BoardName, move: TaskMove) {
+    /// A move of a task (CC-40): the paired Mac's, with the board's machine key, but for a
+    /// reviewer's check and close, which go as `decider`, the person signed in, or wait for one.
+    public init(board: BoardName, move: TaskMove, decider: Decider = .pairedMac) {
         self.board = board
         self.kind = .move(move)
+        self.decider = move.step.isReviewers ? decider : .pairedMac
+        self.timeBox = ProposedWrite.defaultTimeBox
     }
 
     /// The access request a decision is of; nil for a task's write or a move.
@@ -94,31 +128,134 @@ public struct ProposedWrite: Hashable, Sendable {
         return decision
     }
 
+    /// The time box a person's approval starts with: the shortest.
+    public static let defaultTimeBox = BoardWrite.TimeBox.oneHour
+
     /// What the core is asked to send: the action and its fields, never a method or a path.
+    /// The action names the credential: the machine key, or the signed-in person's session.
     public var params: BoardWrite.Params {
         switch kind {
-        case .decide(let request, let decision): .decide(board: board.description, request: request.id, decision: decision)
-        case .task(let task): task.params(board: board)
-        case .move(let move): move.params(board: board)
+        case .decide(let request, let decision):
+            switch decider {
+            case .pairedMac:
+                return .decide(board: board.description, request: request.id, decision: decision)
+            case .person:
+                return .decideAsPerson(
+                    board: board.description, request: request.id, decision: decision,
+                    timeBox: decision == .approved ? timeBox : .untilClose)
+            }
+        case .task(let task):
+            return task.params(board: board)
+        case .move(let move):
+            return move.params(board: board)
         }
+    }
+
+    /// Whether the person chooses a time box: an approval made as a person.
+    public var choosesTimeBox: Bool {
+        decision == .approved && decider != .pairedMac
     }
 
     /// What the system's Touch ID prompt says CC is trying to do, after "CC is trying to".
     public var authenticationReason: String {
         switch kind {
-        case .decide(let request, let decision): "\(decision == .approved ? "approve" : "deny") access request \(request.id) on \(board)"
-        case .task(let task): task.authenticationReason(board: board)
-        case .move(let move): move.authenticationReason(board: board)
+        case .decide(let request, let decision):
+            let verb = decision == .approved ? "approve" : "deny"
+            guard let email = decider.email else { return "\(verb) access request \(request.id) on \(board)" }
+            return "\(verb) access request \(request.id) on \(board) as \(email)"
+        case .task(let task):
+            return task.authenticationReason(board: board)
+        case .move(let move):
+            let reason = move.authenticationReason(board: board)
+            guard let email = decider.email else { return reason }
+            return "\(reason) as \(email)"
         }
     }
 
-    /// Whether the sheet can ask for Touch ID: a move's fields say what it needs, and a
-    /// reviewer's move waits for a person signed in on this Mac, which CC-37 brings (CC-40).
+    /// Whether the sheet can ask for Touch ID: none of a decision's checks failed (CC-37); a
+    /// move's fields say what it needs, and a reviewer's move goes only as the person signed in
+    /// on this Mac, never with the machine key (CC-40).
     public var canConfirm: Bool {
         switch kind {
-        case .decide, .task: true
-        case .move(let move): move.isComplete && !move.step.isReviewers
+        case .decide: failedCheck == nil
+        case .task: true
+        case .move(let move): move.isComplete && (!move.step.isReviewers || decider != .pairedMac)
         }
+    }
+
+    /// The owner and placeholder checks of a decision made as a person, as the board makes
+    /// them (pow/commitcycle apps/api/src/routes/access.ts:110-157), from what the page read
+    /// of the zone and the person's sign-in. None for the paired Mac's: the board answers it.
+    public var checks: [DecisionCheck] {
+        guard case .person(let email, let ownsOrganization) = decider, case .decide(let request, _) = kind else { return [] }
+        let zone = request.zoneName.map { "\($0) (\(request.zoneId))" } ?? request.zoneId
+        guard let owner = request.zoneOwner?.trimmingCharacters(in: .whitespacesAndNewlines), !owner.isEmpty else {
+            return [
+                DecisionCheck(
+                    kind: .owner, result: .unknown,
+                    text: "CC has not read who owns \(zone): \(board) checks it as it decides, and refuses it if you are not the owner.")
+            ]
+        }
+        if DecisionCheck.isPlaceholder(owner) {
+            let org = board.tenant
+            return [
+                DecisionCheck(
+                    kind: .owner, result: .passed, text: "\(zone) has no owner yet: \(owner) is cycle init's placeholder."),
+                ownsOrganization
+                    ? DecisionCheck(
+                        kind: .placeholder, result: .passed,
+                        text: "An owner of \(org) answers its requests, and you are one.")
+                    : DecisionCheck(
+                        kind: .placeholder, result: .failed,
+                        text:
+                            "An owner of \(org) answers its requests, and you are not one, as of your sign-in. Ask an owner of \(org) to decide it, or sign in again if that changed."),
+            ]
+        }
+        if owner.lowercased() == email.lowercased() {
+            return [DecisionCheck(kind: .owner, result: .passed, text: "You own \(zone).")]
+        }
+        return [
+            DecisionCheck(
+                kind: .owner, result: .failed,
+                text: "\(owner) owns \(zone), and you are signed in as \(email): \(board) takes this decision only from the zone's owner.")
+        ]
+    }
+
+    /// The first check that failed: while there is one, nothing can be sent.
+    public var failedCheck: DecisionCheck? {
+        checks.first { $0.result == .failed }
+    }
+}
+
+/// One check of a decision made as a person, before anything is sent (CC-37).
+public struct DecisionCheck: Hashable, Sendable {
+    public enum Kind: Sendable, Hashable {
+        /// The zone's owner is the person signed in.
+        case owner
+        /// The zone's owner is a placeholder, and the person owns the organization.
+        case placeholder
+    }
+
+    public enum Result: Sendable, Hashable {
+        case passed, failed
+        /// CC has not read what it needs: the board checks it.
+        case unknown
+    }
+
+    public let kind: Kind
+    public let result: Result
+    public let text: String
+
+    public init(kind: Kind, result: Result, text: String) {
+        self.kind = kind
+        self.result = result
+        self.text = text
+    }
+
+    /// `cycle init`'s placeholder owner, as the board tells it (escalation.ts isPlaceholderOwner):
+    /// an address at todo@.
+    public static func isPlaceholder(_ owner: String) -> Bool {
+        owner.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("todo@")
     }
 }
 
@@ -209,6 +346,8 @@ public protocol WriteConfirmationViewModel: AnyObject {
     func confirm()
     /// Cancel, or Escape: nothing is sent. Once the write ended, it closes the sheet.
     func cancel()
+    /// The time box of an approval made as a person (CC-37), while the sheet waits for the person.
+    func choose(_ timeBox: BoardWrite.TimeBox)
     /// Called after every change of the screen: the view's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
     /// What the person typed into one of the sheet's fields (CC-40).
@@ -220,12 +359,23 @@ extension WriteConfirmationViewModel {
     public func edit(_ field: TaskMove.Field, _ text: String) {}
 }
 
+extension WriteConfirmationViewModel {
+    /// A sheet that offers no time box does nothing with one.
+    public func choose(_ timeBox: BoardWrite.TimeBox) {}
+}
+
 /// One confirmation: one write proposed, shown, confirmed behind Touch ID or the Mac's
 /// password, and sent once; or cancelled, and nothing sent.
 @MainActor
 public final class WriteConfirmation: WriteConfirmationViewModel {
-    /// The write as proposed, with what the person typed into the sheet's fields since (CC-40).
-    public private(set) var write: ProposedWrite
+    /// The write, with the time box the person chose (CC-37), and what the person typed into a
+    /// move's fields since (CC-40).
+    public private(set) var write: ProposedWrite {
+        didSet {
+            guard write != oldValue else { return }
+            onChange?()
+        }
+    }
     public private(set) var state: WriteConfirmationState = .ready(note: nil) {
         didSet {
             guard state != oldValue else { return }
@@ -258,8 +408,16 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
         WriteSheetPresenter.sheet(write, recorder: recorder, state: state)
     }
 
+    /// The time box of an approval made as a person, while the sheet waits for the person
+    /// (CC-37). Nothing else changes a write once it is proposed.
+    public func choose(_ timeBox: BoardWrite.TimeBox) {
+        guard case .ready = state, write.choosesTimeBox else { return }
+        write.timeBox = timeBox
+    }
+
     /// Asks for Touch ID or the Mac's password, and sends the write once it passed. Does
-    /// nothing unless the sheet waits for the person: a second press sends nothing more.
+    /// nothing unless the sheet waits for the person: a second press sends nothing more, and
+    /// a decision made as a person whose owner or placeholder check failed sends nothing (CC-37).
     public func confirm() {
         guard case .ready = state, write.canConfirm else { return }
         state = .authenticating
@@ -281,11 +439,25 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             state = .ready(note: "Touch ID or the password did not pass, so nothing was sent. \(reason)")
         case .passed:
             state = .sending
+            // The write as the sheet showed it when the person confirmed: its time box too.
             let outcome = await sender.send(ConfirmedWrite(write))
             self.outcome = outcome
             switch outcome {
             case .done(let recordedBy, let made): state = .done(recordedBy: recordedBy, made: made)
-            case .refused(let http, let message, _): state = .refused(http: http, message: message)
+            case .refused(let http, let message, let failures):
+                // CC-40: the closing gate refused a close because files avoided the hook, which is
+                // what an override is for: the sheet waits again, with the board's words and the
+                // override's field. Nothing goes unless the person confirms it, behind Touch ID again.
+                if case .move(var move) = write.kind, move.step == .close, !move.context.asksForOverride,
+                    failures.contains(where: { $0.field == "events" })
+                {
+                    move.context.asksForOverride = true
+                    move.context.refusal = message
+                    write.kind = .move(move)
+                    state = .ready(note: nil)
+                } else {
+                    state = .refused(http: http, message: message)
+                }
             case .failed(let message, let sent): state = .failed(message: message, sent: sent)
             }
             onOutcome?(outcome)
@@ -318,8 +490,8 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
     public func edit(_ field: TaskMove.Field, _ text: String) {
         guard case .ready = state, case .move(var move) = write.kind, move.text(of: field) != text else { return }
         move.set(field, text)
+        // The write's didSet draws the sheet again.
         write.kind = .move(move)
-        onChange?()
     }
 }
 
@@ -350,10 +522,11 @@ public final class WriteDesk {
     @discardableResult
     public func propose(_ write: ProposedWrite, closed: (@MainActor (WriteOutcome?) -> Void)? = nil) -> WriteConfirmation? {
         guard current == nil else { return nil }
-        let confirmation = WriteConfirmation(
-            write, recorder: studio?.state.decisions[write.board]?.recordedBy, authenticator: authenticator, sender: sender)
-        confirmation.onOutcome = { [weak self] outcome in
-            self?.studio?.wrote(write, outcome)
+        // A person's decision is recorded in their name (CC-37); the paired Mac's in its pairer's.
+        let recorder = write.decider.email ?? studio?.state.decisions[write.board]?.recordedBy
+        let confirmation = WriteConfirmation(write, recorder: recorder, authenticator: authenticator, sender: sender)
+        confirmation.onOutcome = { [weak self, weak confirmation] outcome in
+            self?.studio?.wrote(confirmation?.write ?? write, outcome)
         }
         confirmation.onClose = { [weak self, weak confirmation] outcome in
             guard let self, let confirmation, self.current === confirmation else { return }

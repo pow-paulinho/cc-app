@@ -10,8 +10,8 @@ import Testing
 /// board's access requests' page opens the confirmation; Touch ID's stand-in passes; the real
 /// core sends the decision to the stub board once, with channel mac; and the page shows it
 /// after the next read. On a team board, the board's refusal is shown word for word, and the
-/// page sends the request to the console again. The tests start processes, so they run on
-/// their own.
+/// page says to sign in as the zone's owner (CC-37). The tests start processes, so they run
+/// on their own.
 @MainActor @Suite(.serialized) struct WriteRealCoreTests {
     nonisolated static var canRun: Bool { Fixtures.realCore != nil && StubBoard.executable != nil }
     let board = BoardName(tenant: "pow", repo: "cc-app")!
@@ -124,7 +124,7 @@ import Testing
     }
 
     @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
-    func denyIsSentOnceAndATeamBoardsRefusalIsShownWordForWordWithTheConsoleLinkKept() async throws {
+    func denyIsSentOnceAndATeamBoardsRefusalIsShownWordForWordWithHowToSignIn() async throws {
         let stub = try await StubBoard.start()
         defer { stub.stop() }
         try await stub.request("REQ-2", task: "CC-2", zone: "core")
@@ -168,12 +168,14 @@ import Testing
         #expect(refused.screen.status?.detail == message)
         refused.cancel()
 
-        // The page keeps the console link for the request, under the board's words.
+        // The page says, under the board's words, to sign in as the zone's owner, and links
+        // to no console to decide it (CC-37).
         let page = try #require(studio.screen.page)
         #expect(page.sections.first?.blocks.first == .text("pow/cc-app refused a decision sent from this Mac, in its words: \(message)"))
+        #expect(page.sections.first?.blocks.dropFirst().first == .text(PagePresenter.signInWords(board, signedIn: nil)))
         let row = try #require(pending(studio).first { $0.id == "REQ-1" })
         #expect(row.decisions.isEmpty)
-        #expect(row.console?.place == .console(.decide(board, .request("REQ-1"))))
+        #expect(row.console == nil)
 
         let writes = try JSONDecoder().decode(Writes.self, from: Data(try await stub.send(#"{"writes":true}"#).utf8)).writes
         #expect(writes.map(\.path) == ["/v1/pow/cc-app/access-requests/REQ-2/resolve", "/v1/pow/cc-app/access-requests/REQ-1/resolve"])

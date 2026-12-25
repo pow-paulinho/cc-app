@@ -477,8 +477,8 @@ enum RenderScreens {
         // A task's page from its title, where focus lands as it opens: the sidebar, Back,
         // Decide in the console, and the link to its plan (CC-21).
         FocusWalk(screen: CCStudioPages.screen(.task).id, state: "content"),
-        // The access requests: each row that opens its task, and the console button beside
-        // each request that waits on a decision.
+        // The access requests: each row that opens its task, and Approve and Deny beside
+        // each request that waits on a decision (CC-29; no console button since CC-37).
         FocusWalk(screen: CCStudioPages.screen(.requests).id, state: "content"),
         // A plan: its phases' items, indented under them, each opening its task.
         FocusWalk(screen: CCStudioPages.screen(.plan).id, state: "content"),

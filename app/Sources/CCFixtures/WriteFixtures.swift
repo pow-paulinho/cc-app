@@ -42,6 +42,46 @@ public enum WriteFixtures {
     public static let approve = ProposedWrite(board: StudioFixtures.commitcycle, request: request, decision: .approved)
     public static let deny = ProposedWrite(board: StudioFixtures.commitcycle, request: request, decision: .denied)
 
+    // MARK: Deciding as the signed-in person (CC-37)
+
+    /// The person signed in on this Mac in the fixtures: owner@example.com, an owner of pow,
+    /// two hours before the fixtures' now.
+    public static let person = SignedInPerson(
+        base: StudioFixtures.base, email: "owner@example.com",
+        memberships: [.init(organization: "pow", isOwner: true), .init(organization: "acme", isOwner: false)],
+        signedInAt: StudioFixtures.now.addingTimeInterval(-2 * 3600))
+
+    /// REQ-88 approved as the signed-in zone's owner, for 4 hours.
+    public static let personApprove = ProposedWrite(
+        board: StudioFixtures.commitcycle, request: request, decision: .approved,
+        decider: .person(email: "owner@example.com", ownsOrganization: true), timeBox: .fourHours)
+    public static let personDeny = ProposedWrite(
+        board: StudioFixtures.commitcycle, request: request, decision: .denied,
+        decider: .person(email: "owner@example.com", ownsOrganization: true))
+
+    /// REQ-88 with another owner, or with cycle init's placeholder for one.
+    static func owned(by owner: String) -> ProposedWrite.Request {
+        var other = request
+        other.zoneOwner = owner
+        return other
+    }
+
+    /// Someone else's zone: the owner check fails, and nothing can be sent.
+    public static let ownerCheckFails = ProposedWrite(
+        board: StudioFixtures.commitcycle, request: owned(by: "pat@example.com"), decision: .approved,
+        decider: .person(email: "owner@example.com", ownsOrganization: true))
+    /// A placeholder's zone, decided by a member who owns no part of pow: the check fails.
+    public static let placeholderFails = ProposedWrite(
+        board: StudioFixtures.commitcycle, request: owned(by: "todo@example.com"), decision: .approved,
+        decider: .person(email: "dev@example.com", ownsOrganization: false))
+    /// A placeholder's zone, decided by an owner of pow: the checks pass.
+    public static let placeholderPasses = ProposedWrite(
+        board: StudioFixtures.commitcycle, request: owned(by: "todo@example.com"), decision: .approved,
+        decider: .person(email: "owner@example.com", ownsOrganization: true), timeBox: .untilClose)
+
+    /// The board's words for a session it no longer takes (identity.ts:97).
+    public static let sessionEnded = "That session is not valid any more. Sign in again."
+
     /// Every state, in the order the catalog draws them.
     public static let all: [State] = [
         State(name: "ready", write: approve, recorder: nil, state: .ready(note: nil)),
@@ -59,6 +99,17 @@ public enum WriteFixtures {
                 message:
                     "dash.commitcycle.com did not answer within 10 s, and nothing was sent again. The board may have done it: the page shows it after the next read.",
                 sent: true)),
+        // As the signed-in zone's owner, on a board with more than one member (CC-37).
+        State(name: "team-ready", write: personApprove, recorder: "owner@example.com", state: .ready(note: nil)),
+        State(name: "team-ready-deny", write: personDeny, recorder: "owner@example.com", state: .ready(note: nil)),
+        State(name: "team-owner-check", write: ownerCheckFails, recorder: "owner@example.com", state: .ready(note: nil)),
+        State(name: "team-placeholder", write: placeholderFails, recorder: "dev@example.com", state: .ready(note: nil)),
+        State(name: "team-placeholder-owner", write: placeholderPasses, recorder: "owner@example.com", state: .ready(note: nil)),
+        State(name: "team-sending", write: personApprove, recorder: "owner@example.com", state: .sending),
+        State(name: "team-done", write: personApprove, recorder: "owner@example.com", state: .done(recordedBy: "owner@example.com")),
+        State(
+            name: "team-session-ended", write: personApprove, recorder: "owner@example.com",
+            state: .refused(http: 401, message: sessionEnded)),
     ]
 
     /// A state by name.
@@ -67,10 +118,18 @@ public enum WriteFixtures {
     }
 
     /// The board's access requests' page once pow/commitcycle refused a decision from this
-    /// Mac: its words over the pending requests, each with Decide in the console again.
+    /// Mac: its words over the pending requests, and how to decide them signed in (CC-37).
     public static func teamBoardRequests() -> StudioState {
         var state = PageFixtures.state(.requests, "content")
         state.wrote(approve, .refused(http: 403, message: teamBoardRefusal))
+        return state
+    }
+
+    /// The same page with the zone's owner signed in on this Mac (CC-37): Approve and Deny
+    /// again, each as them.
+    public static func signedInRequests() -> StudioState {
+        var state = teamBoardRequests()
+        state.signedIn = person
         return state
     }
 }

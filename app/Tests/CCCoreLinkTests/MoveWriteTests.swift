@@ -136,4 +136,52 @@ import Testing
         #expect(writes[2].body == #"{"to":"Todo","reason":"Waiting on the review of the core."}"#)
         _ = supervisor.stopAndWait(timeout: .seconds(1))
     }
+
+    /// A reviewer's two as the person signed in (CC-37): the core signs in at the stub board,
+    /// keeps nothing, and is handed the session back as the app hands it from the Keychain;
+    /// then a check goes as that person, and the closing gate refuses a close while CC-4's pull
+    /// request is open, in its words, field by field.
+    @Test(
+        .enabled(
+            if: Fixtures.realCore != nil && StubBoard.executable != nil,
+            "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func aReviewersMovesGoAsThePersonSignedInAndTheClosingGateRefusesInItsWords() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let board = stub.credential
+        let executable = try #require(Fixtures.realCore)
+        let supervisor = CoreSupervisor(
+            policy: CoreSupervisor.Policy(startTimeout: .seconds(20)), boards: { [board] }, now: { ContinuousClock.now }
+        ) { CoreProcess(executable: executable) }
+        await supervisor.start()
+        defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
+        func send(_ move: BoardWrite.Move) async throws -> BoardWrite.Answer {
+            try await supervisor.sendWrite(BoardWrite.Params(board: stub.board, fields: .move(move)))
+        }
+
+        // Signed in: the code the stub mailed, traded for a session the core hands over and keeps not.
+        let base = stub.hello.base
+        _ = try await supervisor.authCode(base: base, email: "owner@example.com")
+        struct Mail: Decodable { let code: String? }
+        let code = try #require(try JSONDecoder().decode(Mail.self, from: try await stub.send(#"{"code":{"email":"owner@example.com"}}"#)).code)
+        let verified = try await supervisor.authVerify(base: base, email: "owner@example.com", code: code)
+        let token = try #require(verified.token)
+        _ = try await supervisor.sessionSet([SessionCredential(base: base, token: token)])
+
+        let check = try await send(.check(task: "CC-4", criterion: 2, checked: true))
+        #expect(check.status == .done && check.task == "CC-4")
+        let close = try await send(.close(task: "CC-4", evidence: ["https://github.com/pow/cc-app/pull/4"], override: nil))
+        #expect(close.status == .refused && close.http == 422)
+        #expect(close.message == "#4 is still open. Merge before closing.")
+        #expect(close.failures == [BoardWrite.Failure(field: "prs", message: "#4 is still open. Merge before closing.")])
+
+        let writes = try JSONDecoder().decode(WriteThroughTheRealCoreTests.Writes.self, from: try await stub.send(#"{"writes":true}"#)).writes
+            .filter { !$0.path.hasPrefix("/v1/auth/") }
+        #expect(
+            writes.map { "\($0.method) \($0.path)" } == [
+                "PUT /v1/pow/cc-app/tasks/CC-4/criteria/2", "POST /v1/pow/cc-app/tasks/CC-4/close",
+            ])
+        #expect(writes[0].body == #"{"checked":true}"#)
+        #expect(writes.allSatisfy { !($0.body ?? "").contains(token) })
+    }
 }

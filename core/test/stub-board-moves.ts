@@ -10,9 +10,25 @@
 //                                on a board with one member, only for work In Progress that
 //                                holds a grant.
 //
-// What it leaves out: the owner's approvals and a plan's holds at the gate, the closing gate
-// (a move to Done is refused with 405: the core sends none), and a race between two moves.
+// What it leaves out: the owner's approvals and a plan's holds at the gate, and a race between
+// two moves. A move to Done by transition is refused with 405: the core closes by the close.
 // Whoever paired the key is who moves it, or `machine:stub` when nobody the board knows did.
+//
+// And a reviewer's two, which the board takes only from a person's session (CC-37), and which
+// stubReview answers in the person's name:
+//
+//   PUT tasks/<id>/criteria/<n>  routes/tasks.ts:663-690: the criterion at its place from 1,
+//                                checked, or checked no more.
+//   POST tasks/<id>/close        routes/tasks.ts:124-260 and the closing gate, gate.ts:420-520
+//                                and packages/contracts closing.ts:300-362: a pull request still
+//                                open, no merge GitHub confirmed (a row the stub holds as
+//                                verified), no recorded diff, the evidence a quality gate asks
+//                                for, and files of the diff with no mutation event while others
+//                                have one, which an override of at least four words lets through,
+//                                recorded as an override signed with the person's address.
+//
+// What it leaves out of the close: the zones' checks, asking GitHub for a merge, reading a
+// diff from GitHub, and a hand-in's count of its files.
 
 import { type BoardFacts, type Queued, stubEvent, stubGrant, stubNote, type StubTask } from "./stub-board.ts";
 
@@ -93,6 +109,23 @@ function specFailures(task: StubTask): { field: string; message: string }[] {
 
 const fail = (status: number, field: string, message: string): Queued => ({ status, body: { ok: false, failures: [{ field, message }] } });
 
+/** routes.ts:346-361: an empty body is empty, a malformed one null. */
+function bodyOf(text: string | undefined): Record<string, unknown> | null {
+  if (text === undefined || text.trim() === "") return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return null;
+  }
+}
+
+/** The sentence the gate refuses a move off its edges with. */
+function illegal(state: string, to: string): Queued {
+  const legal = TRANSITIONS[state] ?? [];
+  return fail(422, "state", legal.length ? `A task in "${state}" can only move to ${legal.join(" or ")} — not ${to}.` : `"${state}" is final. Nothing moves out of it.`);
+}
+
 /**
  * The answer to a move of a task: `rest` is the path under the board, split. Null for a path
  * that is not one of the two, which the stub refuses as it refuses every other write.
@@ -102,16 +135,8 @@ export function stubMove(facts: BoardFacts, rest: string[], text: string | undef
   const isTransition = rest.length === 3 && rest[0] === "tasks" && rest[2] === "transition";
   const isRenewal = rest.length === 4 && rest[0] === "tasks" && rest[2] === "grant" && rest[3] === "renew";
   if (!isTransition && !isRenewal) return null;
-  let body: Record<string, unknown> = {};
-  // routes.ts:346-361: an empty body is empty, a malformed one refused.
-  if (text !== undefined && text.trim() !== "") {
-    try {
-      const parsed: unknown = JSON.parse(text);
-      body = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
-    } catch {
-      return { status: 400, body: { error: "body must be JSON" } };
-    }
-  }
+  const body = bodyOf(text);
+  if (body === null) return { status: 400, body: { error: "body must be JSON" } };
   // CC-38's task.todo is stub-board.ts's to answer: a move to Todo is this file's only as a pause.
   if (isTransition && body.to === "Todo" && facts.tasks.find((task) => task.id === id)?.state !== "In Progress") return null;
   const actor = facts.pairer ?? "machine:stub";
@@ -124,14 +149,7 @@ function transition(facts: BoardFacts, id: string, body: Record<string, unknown>
   if (!to) return { status: 400, body: { error: '"to" is required' } };
   const task = facts.tasks.find((candidate) => candidate.id === id);
   if (!task) return fail(422, "task", `No task ${id}.`);
-  const legal = TRANSITIONS[task.state] ?? [];
-  if (!legal.includes(to)) {
-    return fail(
-      422,
-      "state",
-      legal.length ? `A task in "${task.state}" can only move to ${legal.join(" or ")} — not ${to}.` : `"${task.state}" is final. Nothing moves out of it.`,
-    );
-  }
+  if (!(TRANSITIONS[task.state] ?? []).includes(to)) return illegal(task.state, to);
   if (to === "Done") return { status: 405, body: { error: "method not allowed" } };
   const reason = typeof body.reason === "string" ? body.reason.trim() : "";
   if (REASON_REQUIRED.some(([from, dest]) => from === task.state && dest === to) && !reason) {
@@ -263,4 +281,136 @@ function renew(facts: BoardFacts, id: string, actor: string, now: number): Queue
     }),
   );
   return { body: { ok: true, grant: { ...renewed }, previous: held.expires, task: { ...task } } };
+}
+
+/**
+ * The answer to a reviewer's check or close: `person` is the address of the person whose
+ * session the request carried, null for a machine key, which the board refuses both. Null for
+ * a path that is not one of the two.
+ */
+export function stubReview(
+  facts: BoardFacts,
+  method: string,
+  rest: string[],
+  text: string | undefined,
+  person: string | null,
+  now: number,
+): Queued | null {
+  const isCheck = method === "PUT" && rest.length === 4 && rest[0] === "tasks" && rest[2] === "criteria";
+  const isClose = method === "POST" && rest.length === 3 && rest[0] === "tasks" && rest[2] === "close";
+  if (!isCheck && !isClose) return null;
+  const body = bodyOf(text);
+  if (body === null) return { status: 400, body: { error: "body must be JSON" } };
+  if (person === null) {
+    return { status: 403, body: { error: isCheck ? "Checking a criterion is a reviewer’s act — sign in to do it." : "Closing is a reviewer’s act — sign in to do it." } };
+  }
+  const task = facts.tasks.find((candidate) => candidate.id === rest[1]);
+  if (!task) return { status: 404, body: { error: "no such task" } };
+  const at = new Date(now).toISOString();
+  return isCheck ? check(facts, task, rest[3] ?? "", body, person, at) : close(facts, task, body, person, at);
+}
+
+function check(facts: BoardFacts, task: StubTask, place: string, body: Record<string, unknown>, person: string, at: string): Queued {
+  const n = Number(place);
+  const count = task.acceptance_criteria.length;
+  if (!Number.isInteger(n) || n < 1 || n > count) {
+    return { status: 404, body: { error: `criterion ${place} does not exist on ${task.id} (it has ${count})` } };
+  }
+  const held = facts.checks.findIndex((check) => check.task_id === task.id && check.idx === n - 1);
+  if (held !== -1) facts.checks.splice(held, 1);
+  // Checked unless it says false: routes/tasks.ts:677.
+  if (body.checked !== false) facts.checks.push({ task_id: task.id, idx: n - 1, checked_by: person, checked_at: at, text_hash: null });
+  return { body: { ok: true, checks: facts.checks.filter((check) => check.task_id === task.id).map((check) => ({ ...check })) } };
+}
+
+function close(facts: BoardFacts, task: StubTask, body: Record<string, unknown>, person: string, at: string): Queued {
+  const id = task.id;
+  const prs = facts.prs.filter((pr) => pr.task_id === id);
+  const open = prs.filter((pr) => pr.state === "OPEN" || pr.state === "DRAFT");
+  if (open.length) {
+    return fail(422, "prs", `${open.map((pr) => `#${pr.number}`).join(", ")} ${open.length === 1 ? "is" : "are"} still open. Merge before closing.`);
+  }
+  if (!prs.some((pr) => pr.state === "MERGED" && pr.verified)) {
+    return fail(
+      422,
+      "prs",
+      `${id} has no merge GitHub confirmed on the board${prs.some((pr) => pr.state === "MERGED") ? " (a merge was reported, not verified)" : ""}. ` +
+        `Close it from the branch with \`cycle verify ${id} --close\`, which checks the branch is in main.`,
+    );
+  }
+  // The latest hand-in's recorded diff.
+  const git = facts.files.filter((file) => file.task_id === id && file.source === "git");
+  const handedIn = git.reduce((latest, file) => (file.recorded_at > latest ? file.recorded_at : latest), "");
+  const files = git.filter((file) => file.recorded_at === handedIn);
+  if (!files.length) {
+    return fail(
+      422,
+      "manifest",
+      `${id} has no diff on the board, and the board cannot read its pull requests from GitHub (no registered repository or no App). ` +
+        `Close it from the branch with \`cycle verify ${id} --close\`.`,
+    );
+  }
+  let override: { by: string; reason: string } | undefined;
+  if (body.override !== undefined) {
+    const given = typeof body.override === "object" && body.override !== null ? (body.override as Record<string, unknown>).reason : undefined;
+    const reason = typeof given === "string" ? given.trim() : "";
+    if (reason.split(/\s+/).filter(Boolean).length < 4) {
+      return { status: 400, body: { error: '"override.reason" is required: at least four words a reader of the record can weigh' } };
+    }
+    override = { by: person, reason: reason.slice(0, 1000) };
+  }
+  const evidence = (Array.isArray(body.evidence) ? body.evidence : [body.evidence]).filter(
+    (value): value is string => typeof value === "string" && /^https?:\/\//.test(value.trim()),
+  );
+  if (!(TRANSITIONS[task.state] ?? []).includes("Done")) return illegal(task.state, "Done");
+
+  // The closing gate, as much of it as the stub holds.
+  const failures: { field: string; message: string }[] = [];
+  const warnings: { field: string; message: string }[] = [];
+  if (task.quality_gate && task.quality_gate !== "none" && evidence.length === 0) {
+    failures.push({
+      field: "evidence",
+      message: `This task's quality gate is "${task.quality_gate}" and nothing has been attached. A URL to the preview, or a capture. Three fields, not a report.`,
+    });
+  }
+  // closing.ts:153-193: watched when the hook saw a tool mutate a file of this task.
+  const isMutation = (event: { type: string; path: string | null }) => event.type === "mutation" && !!event.path;
+  const watched = facts.events.some((event) => event.task_id === id && isMutation(event) && event.tool);
+  const mutated = watched
+    ? [
+        ...new Set(
+          facts.events
+            .filter((event) => isMutation(event) && (event.task_id === id || files.some((file) => file.path === event.path)))
+            .map((event) => event.path as string),
+        ),
+      ]
+    : [];
+  const unrecorded = files.filter((file) => !/^d/i.test(file.status) && !mutated.includes(file.path)).map((file) => file.path);
+  if (unrecorded.length) {
+    const list = `${unrecorded.slice(0, 3).join(", ")}${unrecorded.length > 3 ? ` and ${unrecorded.length - 3} more` : ""}`;
+    if (mutated.length === 0) {
+      warnings.push({
+        field: "events",
+        message:
+          `Nothing observed this work: ${unrecorded.length} changed file(s) and no mutation events at all (${list}). ` +
+          "That is what a hand-edited task looks like — but it is also what a task run with the hook switched off looks like, and from here they are the same.",
+      });
+    } else {
+      const detail = `${unrecorded.length} changed file(s) have no mutation event, but ${mutated.length} other(s) do: ${list}. The hook was running and these files avoided it.`;
+      if (override) warnings.push({ field: "events", message: `${detail} Overridden by ${override.by}: ${override.reason}` });
+      else failures.push({ field: "events", message: detail });
+    }
+  }
+  if (failures.length) return { status: 422, body: { ok: false, failures } };
+
+  for (const warning of warnings) facts.events.push(stubEvent({ task_id: id, t: at, type: "close", actor: person, reason: `warning — ${warning.message}` }));
+  if (override) facts.events.push(stubEvent({ task_id: id, t: at, type: "close", actor: override.by, reason: `override — ${override.reason}` }));
+  facts.events.push(stubEvent({ task_id: id, t: at, type: "close", actor: person, reason: "In Review → Done" }));
+  task.state = "Done";
+  task.updated_at = at;
+  const audit =
+    `# ${id} — audit record\n\nClosed by ${person} against the hand-in's recorded diff, with ${evidence.length} link(s) of evidence.` +
+    (override ? `\n\n## Overrides\n\n- ${override.by}: ${override.reason}` : "");
+  facts.audits.push({ task_id: id, closed_at: at, closed_by: person, body: audit });
+  return { body: { ok: true, task: { ...task }, audit, guard_rendered: false, audit_stored: true, ...(warnings.length ? { warnings } : {}) } };
 }

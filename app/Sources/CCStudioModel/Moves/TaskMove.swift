@@ -81,13 +81,15 @@ public struct TaskMove: Hashable, Sendable {
         public var checked = 0
         /// The closing gate asked for an override: its refusal said files avoided the hook.
         public var asksForOverride = false
+        /// The closing gate's refusal that asked for it, in the board's words.
+        public var refusal: String?
         /// The page's locale and time zone, for the times the sheet says.
         public var locale: Locale
         public var timeZone: TimeZone
 
         public init(
             branch: String? = nil, grantEnds: Date? = nil, qualityGate: String? = nil, criterion: String? = nil, criteria: Int = 0,
-            checked: Int = 0, asksForOverride: Bool = false, locale: Locale = Locale(identifier: "en_US_POSIX"),
+            checked: Int = 0, asksForOverride: Bool = false, refusal: String? = nil, locale: Locale = Locale(identifier: "en_US_POSIX"),
             timeZone: TimeZone = TimeZone(identifier: "UTC") ?? .current
         ) {
             self.branch = branch
@@ -97,6 +99,7 @@ public struct TaskMove: Hashable, Sendable {
             self.criteria = criteria
             self.checked = checked
             self.asksForOverride = asksForOverride
+            self.refusal = refusal
             self.locale = locale
             self.timeZone = timeZone
         }
