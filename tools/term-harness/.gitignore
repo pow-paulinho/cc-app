@@ -1,0 +1,3 @@
+# Build output of the harness, on any machine.
+/.build/
+/.swiftpm/
