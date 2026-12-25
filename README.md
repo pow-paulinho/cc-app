@@ -973,8 +973,8 @@ access request on a board with one member.
   page.
 - On a board with more than one member, the board refuses it: a paired Mac's key is one
   an agent holds too. The sheet shows the board's refusal word for word, and the page puts
-  its words over the pending requests, which carry **Decide in the console** again for as
-  long as the app runs.
+  its words over the pending requests, which carry **Decide in the console** again until
+  the app quits or the board is paired again.
 - The app never types into a terminal or sends to a Claude Code session, and it makes
   no decision a task has not named.
 
