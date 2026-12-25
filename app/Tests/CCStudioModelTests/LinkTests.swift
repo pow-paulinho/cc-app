@@ -201,6 +201,35 @@ import Testing
         notifications += decision.post
         found.walk(decision.post, from: "notifications, a burst")
 
+        // What happened (CC-32): an event of each kind, new since the board's first read, a
+        // minute old; and a grant that expired a minute ago, after that read.
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let minuteAgo = iso.string(from: StudioFixtures.now - 60)
+        let firstRead = NotificationLedger.Board(requests: [:], inReview: [:], since: StudioFixtures.now - 3_600, events: [:])
+        for kind in BoardView.EventKind.allCases {
+            let event = BoardView.Event(
+                t: minuteAgo, kind: kind, taskId: "CC-7", taskTitle: "A task", zoneName: "The core", mode: .write)
+            let happened = BoardView.Snapshot(board: board.description, status: .ok, events: BoardView.Rows(rows: [event]))
+            let decision = NotificationPresenter.decide(
+                [board: happened], ledger: NotificationLedger(boards: [board.description: firstRead]),
+                settings: NotificationSettings(), launching: [], registered: [], now: StudioFixtures.now)
+            #expect(decision.post.count == 1, "\(kind)")
+            notifications += decision.post
+            found.walk(decision.post, from: "notifications, \(kind.rawValue)")
+        }
+        let lapsed = BoardView.Snapshot(
+            board: board.description, status: .ok,
+            inProgress: BoardView.Rows(rows: [
+                BoardView.InProgressTask(id: "CC-8", title: "A task", grant: .granted(expires: minuteAgo, zones: BoardView.Rows(rows: [])))
+            ]))
+        let expired = NotificationPresenter.decide(
+            [board: lapsed], ledger: NotificationLedger(boards: [board.description: firstRead]), settings: NotificationSettings(),
+            launching: [], registered: [], now: StudioFixtures.now)
+        #expect(expired.post.map(\.kind) == [.expired])
+        notifications += expired.post
+        found.walk(expired.post, from: "notifications, a grant expired")
+
         // The window, in every state the catalog draws: no place, and no address.
         for state in NotificationFixtures.all {
             found.walk(state.screen, from: "notifications window, \(state.name)")
@@ -223,7 +252,7 @@ import Testing
             #expect(place.isInApp && place.console == nil, "\(source): \(place)")
         }
         // Every kind of notification is reached: requests, hand-ins, grants posted and
-        // scheduled, and the summary.
+        // scheduled, the summary, and what happened (CC-32).
         #expect(kinds == ["room", "task", "requests"], "\(kinds.sorted())")
         #expect(Set(notifications.compactMap(\.kind)) == Set(NotificationKind.allCases))
         #expect(notifications.contains { $0.kind == nil })
