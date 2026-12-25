@@ -49,6 +49,7 @@ final class AppMenu: ObservableObject {
         case .showNotifications: notifications.show()
         case .openNotificationSettings: AppNotifications.openSystemSettings()
         case .quit: NSApplication.shared.terminate(nil)
+        case .compose(let kind): studio.compose(kind)
         }
     }
 }
@@ -97,6 +98,10 @@ struct CoreMenu: View {
             // The board's Board page, every column with the console's filters (CC-31).
             if let board = section.boardPage {
                 row(board)
+            }
+            // New task…: the Studio, forward, with the form (CC-38).
+            if let newTask = section.newTask {
+                row(newTask)
             }
             Divider()
         }

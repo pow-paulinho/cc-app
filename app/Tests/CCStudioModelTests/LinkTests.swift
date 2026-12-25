@@ -7,18 +7,20 @@ import Testing
 /// Every link the presenters make (CC-21, criterion 1). Each presenter, the pages' among
 /// them, runs over every state the catalog draws, and every value it returns is walked to its leaves: each
 /// ``Place`` found is collected, and nothing else may lead anywhere. A place opens a page
-/// inside the app, or it is a ``ConsoleLink`` of one of the three named kinds, the things
-/// that write: deciding, pairing's Connect a machine, and New task; or, since CC-36, a
+/// inside the app, or it is a ``ConsoleLink`` of one of the two named kinds, the things
+/// that write and the app does not: deciding, and pairing's Connect a machine (New task is
+/// the app's own form since CC-38, and its console link is gone); or, since CC-36, a
 /// ``GitHubLink``: a pull request or a commit of the board's repository on github.com. A
-/// URL anywhere in a screen, a fourth kind of console link, a third kind of GitHub link, or
+/// URL anywhere in a screen, a third kind of console link, a third kind of GitHub link, or
 /// a new kind of place fails the test, and so does a presenter that yields no place at all:
 /// the test cannot pass by seeing nothing.
 @Suite @MainActor struct LinkTests {
-    /// The console links the app keeps, by kind: exactly these three, until their server
-    /// tasks land (CC-1486, CC-1487).
-    static let consoleKinds: [ConsoleLink.Kind] = [.decide, .connectMachine, .newTask]
+    /// The console links the app keeps, by kind: exactly these two, until their server
+    /// tasks land (CC-1486, CC-1487). New task went when the app learned to file one
+    /// itself (CC-38).
+    static let consoleKinds: [ConsoleLink.Kind] = [.decide, .connectMachine]
 
-    @Test func theConsoleLinksAreExactlyTheThreeNamedKinds() {
+    @Test func theConsoleLinksAreExactlyTheTwoNamedKinds() {
         #expect(ConsoleLink.Kind.allCases == Self.consoleKinds)
     }
 
@@ -30,7 +32,6 @@ import Testing
         case .decide(_, .request): ("/requests", nil)
         case .decide(_, .task(let id)): ("/board", id)
         case .connectMachine: ("/settings", "connect")
-        case .newTask: ("/board", "new")
         }
     }
 
@@ -42,7 +43,6 @@ import Testing
             (.decide(board, .task("CC-14")), "https://dash.commitcycle.com/board?board=pow/cc-app#CC-14", "Decide in the console"),
             (.connectMachine(board), "https://dash.commitcycle.com/settings?board=pow/cc-app#connect", "Open Connect a machine"),
             (.connectMachine(nil), "https://dash.commitcycle.com/settings#connect", "Open Connect a machine"),
-            (.newTask(board), "https://dash.commitcycle.com/board?board=pow/cc-app#new", "New task in the console"),
         ]
         for (link, url, label) in pinned {
             #expect(links.url(link).absoluteString == url, "\(link)")
@@ -193,7 +193,7 @@ import Testing
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
         for kind in [
-            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console newTask", "console connectMachine",
+            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console connectMachine",
             "audit", "files", "file", "owners", "settings",
             "github", "github pullRequest", "github commit",
         ] {

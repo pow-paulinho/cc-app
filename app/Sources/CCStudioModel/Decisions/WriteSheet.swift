@@ -50,8 +50,11 @@ public enum WriteSheetPresenter {
     /// The sheet for a write in a state. `recorder`: the name the board recorded for this
     /// board's last decision from this Mac, when the app has learned it.
     public static func sheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
-        let request = write.request
-        let approve = write.decision == .approved
+        // CC-38: a task's write has its own facts and words (TaskWriteSheet.swift).
+        guard case .decide(let request, let decision) = write.kind else {
+            return taskSheet(write, recorder: recorder, state: state)
+        }
+        let approve = decision == .approved
         let verb = approve ? "Approve" : "Deny"
         let zone = request.zoneName.map { "\($0) (\(request.zoneId))" } ?? request.zoneId
         let mode = request.mode == .write ? "write" : "read"
@@ -94,7 +97,7 @@ public enum WriteSheetPresenter {
 
     static func status(_ write: ProposedWrite, state: WriteConfirmationState) -> WriteSheetStatus? {
         let board = write.board.description
-        let id = write.request.id
+        let id = write.request?.id ?? ""
         switch state {
         case .ready(let note):
             return note.map { WriteSheetStatus(tone: .warning, text: $0, detail: nil) }
@@ -102,7 +105,7 @@ public enum WriteSheetPresenter {
             return WriteSheetStatus(tone: .busy, text: "Waiting for \(confirmation)…", detail: nil)
         case .sending:
             return WriteSheetStatus(tone: .busy, text: "Sending to \(board)…", detail: nil)
-        case .done(let recordedBy):
+        case .done(let recordedBy, _):
             let did = write.decision == .approved ? "approved" : "denied"
             let by = recordedBy.map { ", recorded as \($0)" } ?? ""
             return WriteSheetStatus(

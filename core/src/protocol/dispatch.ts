@@ -377,14 +377,24 @@ export class Core {
         case "over_budget":
           throw new Refusal("over_budget", outcome.message);
         case "done": {
-          this.reader.wrote(id);
-          this.pages.wrote(id, outcome.task);
-          return outcome.recorded_by === undefined
-            ? { board: id, action, status: "done" }
-            : { board: id, action, status: "done", recorded_by: outcome.recorded_by };
+          // CC-38: the interview writes nothing on the board, so nothing is read again for it.
+          if (action !== "task.interview") {
+            this.reader.wrote(id);
+            const plan = action === "task.file" ? (params.fields as { plan?: string }).plan : undefined;
+            this.pages.wrote(id, outcome.task, plan);
+          }
+          if (action === "access.decide") {
+            return outcome.recorded_by === undefined
+              ? { board: id, action, status: "done" }
+              : { board: id, action, status: "done", recorded_by: outcome.recorded_by };
+          }
+          const { status: _, ...made } = outcome;
+          return { board: id, action, status: "done", ...made };
         }
         case "refused":
-          return { board: id, action, status: "refused", http: outcome.http, message: outcome.message };
+          return outcome.failures === undefined
+            ? { board: id, action, status: "refused", http: outcome.http, message: outcome.message }
+            : { board: id, action, status: "refused", http: outcome.http, message: outcome.message, failures: outcome.failures };
         case "failed":
           return { board: id, action, status: "failed", sent: outcome.sent, message: outcome.message };
       }

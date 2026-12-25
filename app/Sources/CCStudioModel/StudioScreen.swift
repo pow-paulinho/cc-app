@@ -85,8 +85,9 @@ public struct Room: Equatable, Sendable {
     public let title: String
     /// 'Updated 12 s ago', 'Updating…' or 'Not read yet'.
     public let lastRead: String
-    /// New task in the console, which opens the board's intake in the browser.
-    public let newTask: LinkRow
+    /// New task…, the form inside the app (CC-38). Nil while nothing could send it: the core
+    /// is not running, or the board does not take the key, or nothing reads it.
+    public let newTask: ActionButton?
     /// One line at the top of the room, when the board or the core is not as it should be.
     public let notice: Notice?
     /// What the room says while nothing has been read of the board yet.

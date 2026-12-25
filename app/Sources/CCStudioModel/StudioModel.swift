@@ -108,7 +108,7 @@ public final class StudioModel: StudioViewModel {
                 app.setAppearance(appearance)
                 self?.onChange?()
             }, showNotifications: app.showNotifications, decide: app.decide, showMore: app.showMore, copy: app.copy,
-            exportBoard: app.exportBoard)
+            exportBoard: app.exportBoard, compose: app.compose)
     }
 
     public func select(_ board: BoardName) {
