@@ -6,6 +6,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { BoardClient, type BoardCredential } from "../../src/board/client.ts";
 import { MOVE_WRITES } from "../../src/board/move-writes.ts";
+import { taskPageFrom } from "../../src/board/page-view.ts";
 import { WRITES, Writes } from "../../src/board/writes.ts";
 import { MOVE_ACTIONS } from "../../src/protocol/messages.ts";
 import { type Runtime, sleep } from "../../src/runtime/index.ts";
@@ -413,6 +414,19 @@ describe("sent once", () => {
       http: 403,
       message: words,
     });
+  });
+});
+
+describe("a criterion's place, which a check names", () => {
+  test("the task page says it only where a blank criterion before it left the list", () => {
+    const task = { id: "CC-3", title: "T", state: "In Review", acceptance_criteria: ["One.", "", "Three.", "Four."] };
+    const dossier = { checks: [{ idx: 2, checked_by: "owner@example.com", checked_at: "2026-12-25T09:00:00.000Z" }] };
+    const page = taskPageFrom("CC-3", { task: { task }, dossier, files: { files: [] }, events: { events: [] } }, null);
+    expect(page?.criteria.rows.map((row) => [row.text, row.n, row.checked_by])).toEqual([
+      ["One.", undefined, undefined],
+      ["Three.", 3, "owner@example.com"],
+      ["Four.", 4, undefined],
+    ]);
   });
 });
 

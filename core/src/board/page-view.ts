@@ -67,7 +67,7 @@ export type TaskPage = TaskSpec & TaskReview & {
   plan_item?: string;
   created_at?: string;
   updated_at?: string;
-  criteria: Rows<{ text: string; checked_by?: string; checked_at?: string; evidence?: string; proof?: CriterionProof }>;
+  criteria: Rows<{ text: string; checked_by?: string; checked_at?: string; evidence?: string; proof?: CriterionProof; n?: number }>;
   zones: Rows<{ id: string; mode: Mode }>;
   grant: GrantView;
   files: Rows<{ path: string; status: string }>;
@@ -363,7 +363,7 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
   const evidence = isObject(handIn?.criteria) ? handIn.criteria : {};
   const proof = isObject(dossier.proof) ? dossier.proof : null;
   const criteria = {
-    rows: base.criteria.rows.map(({ index, text }) => {
+    rows: base.criteria.rows.map(({ index, text }, row) => {
       const check = checks.get(index);
       return {
         text,
@@ -371,6 +371,8 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
         checked_at: check ? iso(check.checked_at) : undefined,
         evidence: some(evidence[String(index)], TEXT.line),
         proof: criterionProof(proof, index),
+        // CC-40: its place on the board, which a check names, when a blank one before it left the list.
+        n: index === row ? undefined : index + 1,
       };
     }),
     left_out: base.criteria.left_out,

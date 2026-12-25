@@ -20,7 +20,11 @@ import Testing
         #expect(
             String(decoding: try encoder.encode(params), as: UTF8.self)
                 == #"{"action":"access.decide","board":"pow/cc-app","fields":{"decision":"denied","request":"REQ-7"}}"#)
-        #expect(BoardWrite.Action.allCases.map(\.rawValue) == ["access.decide"])
+        // CC-40: and the moves of a task, after it.
+        #expect(
+            BoardWrite.Action.allCases.map(\.rawValue) == [
+                "access.decide", "task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back", "task.check", "task.close",
+            ])
         #expect(BoardWrite.Decision.allCases.map(\.rawValue) == ["approved", "denied"])
     }
 
@@ -39,7 +43,7 @@ import Testing
     }
 
     @Test func anActionTheAppDoesNotKnowFailsTheMessage() {
-        let line = Data(#"{"id":1,"result":{"board":"pow/cc-app","action":"task.close","status":"done"}}"#.utf8)
+        let line = Data(#"{"id":1,"result":{"board":"pow/cc-app","action":"task.merge","status":"done"}}"#.utf8)
         #expect(throws: (any Error).self) { try CoreMessages.result(of: BoardWrite.self, from: line) }
     }
 }

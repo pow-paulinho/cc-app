@@ -732,8 +732,10 @@ const taskPage = object(
           checked_at: isoTime,
           evidence: pageText(PAGE_TEXT.line),
           proof: criterionProof,
+          // CC-40: its place on the board, from 1, when it is not its place in the list.
+          n: int({ min: 1 }),
         },
-        ["checked_by", "checked_at", "evidence", "proof"],
+        ["checked_by", "checked_at", "evidence", "proof", "n"],
       ),
       PAGE_ROWS.criteria,
     ),

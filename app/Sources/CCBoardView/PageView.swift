@@ -284,17 +284,24 @@ public enum PageView: Sendable {
         public var evidence: String?
         /// The verifier's verdict on it (CC-35).
         public var proof: CriterionProof?
+        /// Its place on the board, from 1, when it is not its place in the list: a blank
+        /// criterion before it was left out (CC-40). A check names this place.
+        public var n: Int?
 
-        public init(text: String, checkedBy: String? = nil, checkedAt: String? = nil, evidence: String? = nil, proof: CriterionProof? = nil) {
+        public init(
+            text: String, checkedBy: String? = nil, checkedAt: String? = nil, evidence: String? = nil, proof: CriterionProof? = nil,
+            n: Int? = nil
+        ) {
             self.text = text
             self.checkedBy = checkedBy
             self.checkedAt = checkedAt
             self.evidence = evidence
             self.proof = proof
+            self.n = n
         }
 
         enum CodingKeys: String, CodingKey {
-            case text, evidence, proof
+            case text, evidence, proof, n
             case checkedBy = "checked_by"
             case checkedAt = "checked_at"
         }
