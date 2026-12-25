@@ -346,8 +346,8 @@ public enum PagePresenter {
 
     /// A task's parts in the console's order (CC-35): its facts, the plan it serves and what
     /// auto-triage drafted; its code; how we know it is done; the hand-in; the scope; the
-    /// risky areas; the tasks related to it; a Done task's audit records (CC-33); and its
-    /// history.
+    /// risky areas; the mentions waiting on it (CC-42) and the tasks related to it; a Done
+    /// task's audit records (CC-33); and its history.
     /// `canMove`: the app can send a move now, the core running (CC-40). `signedIn`: the person
     /// signed in (CC-37), whose session a reviewer's move goes with.
     static func taskSections(
@@ -370,6 +370,8 @@ public enum PagePresenter {
             sections.append(PageSection(id: "non-goals", title: "Non-goals", blocks: [.text(nonGoals)]))
         }
         sections.append(grant(task, context: context))
+        // CC-42: what other tasks told it, before the tasks related to it (TaskMentions.swift).
+        if let mentions = mentions(task, board: board, context: context) { sections.append(mentions) }
         sections.append(related(task, board: board, context: context))
         // CC-33: a Done task's audit records, before its history.
         if let records = auditRecords(task, board: board, context: context) {

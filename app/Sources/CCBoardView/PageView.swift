@@ -236,10 +236,13 @@ public enum PageView: Sendable {
         public var audits: Rows<AuditRecord>?
         /// Those records are being read (CC-33).
         public var auditsReading: Bool?
-        /// The page was cut to fit the core's line: its oldest history, then its oldest records (CC-33).
+        /// The page was cut to fit the core's line: its oldest history, then its oldest records (CC-33),
+        /// and last its oldest mentions (CC-42).
         public var cut: Bool?
         /// CC-38: in Triage and Todo only, what the scoping form needs.
         public var scope: TaskScope?
+        /// CC-42: the mentions addressed to it that no acknowledgement discharged; nil from a core before them.
+        public var mentions: Mentions?
 
         public init(
             id: String, title: String, state: String, priority: BoardView.Priority, topics: Rows<String> = .init(rows: []),
@@ -253,7 +256,7 @@ public enum PageView: Sendable {
             attention: String? = nil, signals: [BoardView.Signal] = [], grantDetails: GrantDetails? = nil,
             related: Related = .unread,
             audits: Rows<AuditRecord>? = nil, auditsReading: Bool? = nil, cut: Bool? = nil,
-            scope: TaskScope? = nil
+            scope: TaskScope? = nil, mentions: Mentions? = nil
         ) {
             self.id = id
             self.title = title
@@ -292,6 +295,7 @@ public enum PageView: Sendable {
             self.auditsReading = auditsReading
             self.cut = cut
             self.scope = scope
+            self.mentions = mentions
         }
 
         enum CodingKeys: String, CodingKey {
@@ -305,6 +309,7 @@ public enum PageView: Sendable {
             case audits, cut
             case auditsReading = "audits_reading"
             case scope  // CC-38
+            case mentions  // CC-42
             case nonGoals = "non_goals"
             case qualityGate = "quality_gate"
             case requestedBy = "requested_by"

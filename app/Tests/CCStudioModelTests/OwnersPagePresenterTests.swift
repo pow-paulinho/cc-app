@@ -161,7 +161,7 @@ import Testing
         #expect(page.eyebrow == Self.board.description && page.title == "Settings")
         #expect(page.sections.map(\.title) == [
             "Changing these settings", "How this repository works", "When the hook cannot answer", "Agent pull requests", "Quality gates",
-            "Proof and required checks", "Members and machines",
+            "Proof and required checks", "Members and machines", "The organization's plan",
         ])
 
         let mode = try section(page, "mode")

@@ -2,8 +2,8 @@ import CCBoardView
 import Foundation
 
 // An owner's administration in the Studio's state (CC-41): what the core read of a board's
-// members and machines with the session of the person signed in (CC-37's ``StudioState/signedIn``),
-// and how the last change sent from this Mac ended. Held in memory only, never written anywhere. A credential the board
+// members and machines, and of its organization's plan (CC-42), with the session of the person
+// signed in (CC-37's ``StudioState/signedIn``), and how the last change sent from this Mac ended. Held in memory only, never written anywhere. A credential the board
 // made is never held here: the sheet that made it shows it once, and it goes with the sheet.
 
 /// What the Studio holds of one board's administration.
@@ -12,15 +12,21 @@ public struct BoardAdmin: Equatable, Sendable {
     public var members: AdminRead.Answer?
     /// The core's last answer for the machines paired with the board: nil until one came.
     public var machines: AdminRead.Answer?
+    /// CC-42: the core's last answer for the organization's plan: nil until one came.
+    public var entitlement: AdminRead.Answer?
     /// How the last change sent from this Mac to the board ended.
     public var last: AdminOutcome?
     /// Moves with each change the board made, each ask to read the board again and each
     /// sign-in: the lists the window shows are read again each time it moves.
     public var generation = 0
 
-    public init(members: AdminRead.Answer? = nil, machines: AdminRead.Answer? = nil, last: AdminOutcome? = nil, generation: Int = 0) {
+    public init(
+        members: AdminRead.Answer? = nil, machines: AdminRead.Answer? = nil, entitlement: AdminRead.Answer? = nil, last: AdminOutcome? = nil,
+        generation: Int = 0
+    ) {
         self.members = members
         self.machines = machines
+        self.entitlement = entitlement
         self.last = last
         self.generation = generation
     }
@@ -69,11 +75,15 @@ public struct PageAdmin: Equatable, Sendable {
     public var canSend: Bool
     /// How the last change sent from this Mac to the board ended.
     public var last: AdminOutcome?
+    /// CC-42: the core's last answer for the organization's plan, which the Settings page shows
+    /// while someone is signed in: nil until one came.
+    public var plan: AdminRead.Answer?
 
-    public init(signedIn: SignedInPerson? = nil, canSend: Bool = false, last: AdminOutcome? = nil) {
+    public init(signedIn: SignedInPerson? = nil, canSend: Bool = false, last: AdminOutcome? = nil, plan: AdminRead.Answer? = nil) {
         self.signedIn = signedIn
         self.canSend = canSend
         self.last = last
+        self.plan = plan
     }
 
     /// The person signed in, by address: nil while no one is.
@@ -112,17 +122,23 @@ extension StudioState {
         for board in admin.keys {
             admin[board]?.members = nil
             admin[board]?.machines = nil
+            admin[board]?.entitlement = nil
             admin[board]?.last = nil
             admin[board]?.generation += 1
         }
     }
 
-    /// What the core answered of one of a board's lists. A list of a board not paired is not kept.
+    /// What the core answered of one of a board's lists. A list of a board not paired is not kept,
+    /// nor the organization's plan once nobody is signed in: it was read with a person's session
+    /// (CC-42).
     public mutating func receivedAdmin(_ answer: AdminRead.Answer) {
         guard let board = BoardName(answer.board), boards.contains(board) else { return }
         switch answer.list {
         case .members: admin[board, default: BoardAdmin()].members = answer
         case .machines: admin[board, default: BoardAdmin()].machines = answer
+        case .entitlement:
+            guard signedIn != nil else { return }
+            admin[board, default: BoardAdmin()].entitlement = answer
         }
     }
 
@@ -155,7 +171,9 @@ extension StudioState {
     }
 
     /// The lists the page on top reads, while the core runs: the members' page reads the
-    /// members; the machines' page, the machines and then the members.
+    /// members; the machines' page, the machines and then the members; the Settings page, the
+    /// organization's plan, and only while someone is signed in (CC-42): signed out, the page
+    /// says how to sign in, and the core is not asked.
     public var adminShown: AdminShown? {
         guard core.isRunning, let page else { return nil }
         let board: BoardName
@@ -167,6 +185,9 @@ extension StudioState {
         case .machines(let shown):
             board = shown
             lists = [.machines, .members]
+        case .settings(let shown) where signedIn != nil:
+            board = shown
+            lists = [.entitlement]
         default:
             return nil
         }
@@ -175,6 +196,6 @@ extension StudioState {
 
     /// What a page of the board's administration knows besides what was read.
     public func pageAdmin(_ board: BoardName) -> PageAdmin {
-        PageAdmin(signedIn: signedIn, canSend: core.isRunning, last: admin[board]?.last)
+        PageAdmin(signedIn: signedIn, canSend: core.isRunning, last: admin[board]?.last, plan: admin[board]?.entitlement)
     }
 }

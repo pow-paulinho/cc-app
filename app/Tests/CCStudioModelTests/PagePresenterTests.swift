@@ -293,7 +293,7 @@ import Testing
         // CC-40: the moves its state allows, after its details.
         #expect(page.sections.map(\.title) == [
             "Details", "Move this task", "Plan", "Pull requests", "Files touched", "Files expected", "Criteria", "Last reply", "Goal",
-            "Non-goals", "Grant and zones", "Related tasks", "History",
+            "Non-goals", "Grant and zones", "Mentions", "Related tasks", "History",
         ])
         let details = try #require(page.sections.first)
         guard case .facts(let facts) = details.blocks.first else { Issue.record("no facts"); return }
@@ -343,7 +343,7 @@ import Testing
         #expect(empties == [
             "No pull request linked to CC-14.", "The task has touched no files yet.", "The task named no files it expects to touch.",
             "The task has no criteria yet.", "No hand-in yet.", "The task has no goal written yet.", "The task declared no zones.",
-            "No related task on pow/cc-app.", "Nothing has happened to the task yet.",
+            "No mention waits on CC-14.", "No related task on pow/cc-app.", "Nothing has happened to the task yet.",
         ])
     }
 

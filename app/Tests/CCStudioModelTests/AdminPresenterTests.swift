@@ -112,7 +112,7 @@ import Testing
 
     @Test func signedOutTheSettingsPageSaysSignInAndOffersNoChange() throws {
         let page = try page(named: "settings-signed-out")
-        #expect(page.sections.map(\.id) == ["changes", "mode", "failure-policy", "pr-policy", "gates", "proof", "people"])
+        #expect(page.sections.map(\.id) == ["changes", "mode", "failure-policy", "pr-policy", "gates", "proof", "people", "organization-plan"])
         #expect(texts(try section(page, "changes")) == [
             "An owner of pow changes these settings here, signed in to CC on this Mac: Sign in… in CC's menu. This Mac's key reads them and changes none."
         ])
