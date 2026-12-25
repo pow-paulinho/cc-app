@@ -185,6 +185,9 @@ public final class StudioLink {
                         board: shown.board.description, list: list, status: .failed,
                         message: "\(CoreTrouble.describe(error)) Nothing was read.")
                 }
+                // CC-42: the plan is read with a person's session; what comes back once they
+                // signed out, or another person signed in, is not kept.
+                if list == .entitlement, self?.shownAdmin != shown { continue }
                 self?.model?.receivedAdmin(answer)
             }
         }

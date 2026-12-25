@@ -254,6 +254,17 @@ public enum PageFixtures {
                         taskId: "CC-12", title: "The menu bar's list of tasks", state: "Done", why: "The menu lists the same tasks.",
                         shared: ["app/Sources/CCStudioModel/StudioPresenter.swift"], via: [.files, .words]),
                     .init(taskId: "CC-21", title: "Open the console's pages inside the app", state: "Done", via: [.meaning]),
+                ])),
+            // CC-42: what another task's agent told it, not acknowledged yet.
+            mentions: .read(
+                .init(rows: [
+                    .init(
+                        at: iso(-35 * 60), fromTask: "CC-13",
+                        words: "the board reader's view adds left_out_ids to every list; read them before you draw Show 30 more · zone app",
+                        by: "machine:cycle on build-runner-2"),
+                    .init(
+                        at: iso(-5 * 3600), fromTask: "CC-12", words: "the menu's rows move to the reader; do not read them from the page",
+                        by: "owner@example.com"),
                 ])))
     }
 
@@ -334,6 +345,18 @@ public enum PageFixtures {
                         shared: ["app/Sources/CCStudioModel/PagePresenter.swift", "app/Sources/CCForMacUI/Studio/StudioPageView.swift"],
                         via: [.meaning, .files, .words])
                 }))
+        // CC-42: ten mentions, each its sentence at length, and more the core left out.
+        task.mentions = .read(PageView.Rows(rows: (0..<10).map(longMention), leftOut: 3))
+    }
+
+    /// A mention of the long task, an hour apart, its words long enough to wrap twice.
+    static func longMention(_ index: Int) -> PageView.Mention {
+        let words =
+            String(repeating: "The zone map changed under this task while it was In Progress, and the files it expects now sit in another zone. ", count: 4)
+            + "· zone a-zone-with-a-long-id-\(index) · claims checkout /Users/owner-with-a-long-name/code/a/deep/folder/cc-app-\(index)"
+        return PageView.Mention(
+            at: iso(Double(-index * 3_600 - 120)), fromTask: "CC-\(1_300 + index)", words: words,
+            by: index % 2 == 0 ? "machine:cycle on build-runner-with-a-long-label-\(index)" : "owner-with-a-long-address@example.com")
     }
 
     /// A file of the long task, deep in the tree: every fourth modified, the rest added.
@@ -365,7 +388,7 @@ public enum PageFixtures {
     static func emptyTask() -> PageView.TaskPage {
         PageView.TaskPage(
             id: "CC-14", title: "Show the plan's items in the menu", state: "Triage", priority: .noPriority, grant: .noGrant,
-            related: .read(.init(rows: [])))
+            related: .read(.init(rows: [])), mentions: .read(.init(rows: [])))
     }
 
     // MARK: - A task's page, complete (CC-35)
@@ -383,7 +406,7 @@ public enum PageFixtures {
     }
 
     /// A spike under way, three days into its seven: its time box, the files it expects,
-    /// and its related tasks still being looked for.
+    /// and its related tasks and mentions still being looked for.
     static func spikeTask() -> PageView.TaskPage {
         var task = task()
         task.title = "Try reading the board's activity feed in the Island"
@@ -397,11 +420,12 @@ public enum PageFixtures {
         task.grantDetails = .init(branch: task.branch, issuedBy: "owner@example.com", issuedAt: iso(-3 * 86_400))
         task.prs = .init(rows: [])
         task.related = .unread
+        task.mentions = .unread
         return task
     }
 
     /// A task its plan holds: the item it was bound to changed since, the plan's hold says
-    /// why, and its related tasks could not be read.
+    /// why, and its related tasks and mentions could not be read.
     static func heldTask() -> PageView.TaskPage {
         var task = task()
         task.planItem = "12"
@@ -410,6 +434,7 @@ public enum PageFixtures {
             item: .init(ref: "12", text: "The task page, complete: every part the console's drawer shows"), changed: true,
             hold: "The plan's phase was reordered: the owner decides whether this item still comes first.")
         task.related = .failed("pow/cc-app answered related in a shape this app cannot read.")
+        task.mentions = .failed("pow/cc-app has no mentions route to read.")
         return task
     }
 

@@ -9,7 +9,17 @@ import { join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { buildView, type GrantFacts, type PlanFacts, revisionOf, type TaskFacts } from "../../src/board/view.ts";
 import { PAGES, Pages } from "../../src/board/pages.ts";
-import { dropDraftToFit, type PlanPage, planPageFrom, relatedFrom, requestsPageFrom, type TaskPage, taskPageFrom } from "../../src/board/page-view.ts";
+import {
+  cutMentionsToFit,
+  dropDraftToFit,
+  mentionsFrom,
+  type PlanPage,
+  planPageFrom,
+  relatedFrom,
+  requestsPageFrom,
+  type TaskPage,
+  taskPageFrom,
+} from "../../src/board/page-view.ts";
 import { READER, Reader } from "../../src/board/reader.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
@@ -27,6 +37,7 @@ import {
   PLAN_PAGE_ROWS,
   PLAN_PAGE_TEXT,
   SIGNALS,
+  TASK_MENTIONS,
   TASK_PAGE_ROWS,
   TASK_PAGE_TEXT,
   VIEW_LEFT_OUT_IDS,
@@ -212,7 +223,7 @@ function planView(id: string, title: string) {
 }
 
 describe("a task's page", () => {
-  test("four reads, then its related tasks once, and the task as the console's drawer shows it", async () => {
+  test("four reads, then its related tasks once and its mentions, and the task as the console's drawer shows it", async () => {
     const t = setup();
     fullTask(t);
     await t.pair();
@@ -228,6 +239,8 @@ describe("a task's page", () => {
       "tasks/CC-7/events?limit=25&order=newest",
       // Its related tasks, once it shows (CC-35): its title, the task itself left out.
       "related?q=Every%20click%20opens%20inside%20the%20app&task=CC-7&limit=5",
+      // Its mentions, after each read of it that worked, last (CC-42).
+      "tasks/CC-7/mentions",
     ]);
     const view = await t.page(id);
     expect(view.state).toBe("content");
@@ -299,9 +312,10 @@ describe("a task's page", () => {
     });
     // The log says how the read went, never what it brought.
     const lines = t.logged.filter((message) => message.startsWith("page "));
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(3);
     expect(lines[0]).toMatch(/^page pow\/cc-app task: ok, 4 of 4 reads, \d+ ms$/);
     expect(lines[1]).toMatch(/^page pow\/cc-app task \(related\): ok, \d+ ms$/);
+    expect(lines[2]).toMatch(/^page pow\/cc-app task \(mentions\): ok, \d+ ms$/);
     for (const message of t.logged) expect(message).not.toContain("Every click");
   });
 
@@ -997,8 +1011,8 @@ describe("when a page reads", () => {
     const second = await t.open({ kind: "task", id: "CC-7" });
     expect(second).toBe(first);
     await t.clock.advance(0);
-    // Its four reads, and its related tasks once (CC-35).
-    expect(t.reads()).toHaveLength(5);
+    // Its four reads, its mentions (CC-42), and its related tasks once (CC-35).
+    expect(t.reads()).toHaveLength(6);
     expect(await t.call("page.close", { page: first })).toMatchObject({ result: { page: first, closed: true } });
     expect((await t.page(first)).state).toBe("content");
     expect(await t.call("page.close", { page: first })).toMatchObject({ result: { closed: true } });
@@ -1054,10 +1068,13 @@ describe("when a page reads", () => {
     await t.clock.advance(10 * MINUTE);
     const firsts = t.reads().filter((r) => /tasks\/CC-\d+$/.test(r.path)).map((r) => r.path.slice(PREFIX.length));
     expect(firsts).toEqual(["tasks/CC-5", "tasks/CC-4", "tasks/CC-3", "tasks/CC-1"]);
-    // Each in one go: its four reads before the next page's first.
+    // Each in one go: its four reads before the next page's first. Their related tasks (CC-35),
+    // then their mentions (CC-42), once none is owed a read, the page opened last first.
     expect(t.reads().map((r) => r.path.slice(PREFIX.length).split("/")[1])).toEqual([
       ...Array(READER.perMinute).fill(undefined),
       ...["CC-5", "CC-4", "CC-3", "CC-1"].flatMap((id) => [id, id, id, id]),
+      ...Array(4).fill(undefined),
+      ...["CC-5", "CC-4", "CC-3", "CC-1"],
     ]);
   });
 
@@ -1104,7 +1121,8 @@ describe("a new key", () => {
     await t.pair(FRESH);
     await t.clock.advance(0);
     expect(await t.page(id)).toMatchObject({ state: "content", task: { id: "CC-7" } });
-    expect(pageReads(t)).toBe(4);
+    // Its four reads and its mentions (CC-42).
+    expect(pageReads(t)).toBe(5);
   });
 
   test("a page that showed what it read when the key was refused is read again with the new key, not left as it was", async () => {
@@ -1127,7 +1145,8 @@ describe("a new key", () => {
     const again = await t.page(id);
     expect(again.state).toBe("content");
     expect(again.task.files.rows).toHaveLength(3);
-    expect(pageReads(t)).toBe(8);
+    // Each read its four, then its mentions (CC-42).
+    expect(pageReads(t)).toBe(10);
   });
 
   test("a key that changes while a page waits for room between its reads: the rest go with the new key, and the board stays paired", async () => {
@@ -1771,6 +1790,32 @@ describe("size", () => {
     expect(bytes).toBeLessThan(PAGE_MAX_BYTES);
     // PROTOCOL.md states this figure; it moves only when the caps do.
     expect(bytes).toBe(LARGEST_TASK_PAGE_BYTES);
+    // CC-42: and its mentions, each at its length, three more than it holds. They are the last
+    // thing it gives up, the oldest first: it keeps what fits, says it was cut, and counts the rest.
+    page.mentions = mentionsFrom(
+      {
+        mentions: many(TASK_MENTIONS.rows + 3, (i) => ({
+          t: `2026-12-11T18:00:${String(i).padStart(2, "0")}.000Z`,
+          to_task: "CC-1",
+          zone: null,
+          actor: wide(PAGE_TEXT.person + 5),
+          reason: `${"C".repeat(37)}-${String(i).padStart(2, "0")} → CC-1: ${wide(TASK_MENTIONS.words + 5)}`,
+        })),
+      },
+      "CC-1",
+      view.board,
+    );
+    expect(page.mentions.state === "read" && page.mentions.rows.rows).toHaveLength(TASK_MENTIONS.rows);
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeGreaterThan(PAGE_MAX_BYTES - 1_024);
+    expect(cutMentionsToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(true);
+    expect(page.cut).toBe(true);
+    const kept = page.mentions.state === "read" ? page.mentions.rows : undefined;
+    expect(kept?.rows.map((row) => row.from_task)).toEqual(["C".repeat(37) + "-12", "C".repeat(37) + "-11"].slice(0, LARGEST_TASK_PAGE_MENTIONS));
+    expect(kept?.left_out).toBe(TASK_MENTIONS.rows + 3 - LARGEST_TASK_PAGE_MENTIONS);
+    expect(cutMentionsToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(false);
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeLessThanOrEqual(PAGE_MAX_BYTES - 1_024);
   });
 
   test("the largest plan page and the largest list of requests stay under 512 KiB", () => {
@@ -2174,6 +2219,9 @@ const LARGEST_CC34_PAGES_BYTES: Record<"zones" | "owners" | "settings", number> 
 
 /** The largest page.view answer of a task, in bytes, as PROTOCOL.md states it. */
 const LARGEST_TASK_PAGE_BYTES = 513_657;
+
+/** How many of its mentions, each at its length, the largest task page keeps, as PROTOCOL.md states it (CC-42). */
+const LARGEST_TASK_PAGE_MENTIONS = 2;
 
 /** The largest page.view answer of a plan, every part full, in bytes, as PROTOCOL.md states it (CC-30). */
 const LARGEST_PLAN_PAGE_BYTES = 508_895;

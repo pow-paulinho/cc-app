@@ -609,6 +609,15 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   Code or its branch (CC-35), open the pairing window, set the appearance, open the
   Notifications window or save the board's
   export, to the file the person chooses in a save panel (CC-36).
+- A task's page shows the mentions waiting on it (CC-42): what another task's agent told it
+  through the board and nobody acknowledged, newest first, each from which task, when, by
+  whom and the board's words, the checkout it names marked as claimed, not checked. Each opens
+  the sending task's page; the page says when none waits. The app sends no mention and
+  acknowledges none. The Settings page shows the organization's plan while a person is
+  signed in: Solo mode, the Team plan or a lapsed one, what the Team plan opens, what is free
+  on every plan, and the board's notice on a lapse. Signed out, it says to choose **Sign
+  in…** in CC's menu, and the core asks the board nothing: the board shows the plan to a
+  person, never to a Mac's key.
 - Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
   its boards, the This Mac card's two buttons and the appearance control, then through the room's
   rows from the top. The window opens with focus on the first board. Return opens the
@@ -953,6 +962,11 @@ decode every fixture, encode it again, and fail on a field they do not know.
   `session.revoke` and `auth.logout`, each sent once, and only to the service's own
   `/v1/auth/*` routes. `auth.verify`'s answer and `session.set`'s request carry the
   person's session, and are secret: neither side logs them ([Signing in](#signing-in)).
+- A task's page asks the board for the task's mentions with the board's key, after each read
+  of the page, beyond the pages' share of the budget; and `admin.read` reads the
+  organization's plan, `entitlement`, with the person's session alone, which the board
+  refuses a machine's key on purpose: signed out, the core sends nothing (CC-42,
+  [A task's mentions and the organization's plan](core/PROTOCOL.md#a-tasks-mentions-and-the-organizations-plan-cc-42)).
 
 To ask CC's service, through the core, what it says of itself (the core answers once
 the board has, so its input stays open a moment):

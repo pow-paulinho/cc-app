@@ -16,7 +16,7 @@ import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
 import { type WriteAction, Writes } from "../board/writes.ts";
-import { AdminReads } from "../board/admin-reads.ts";
+import { type AdminList, AdminReads } from "../board/admin-reads.ts";
 import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
@@ -587,13 +587,13 @@ export class Core {
     return { tenant, repo, base: fields.base, key: "" };
   }
 
-  /** One of the lists a person's session reads: the organization's members, the board's machines. */
+  /** One of the lists a person's session reads: the organization's members, the board's machines, and its plan (CC-42). */
   private async adminRead(params: Record<string, unknown>, signal: AbortSignal) {
     const id = params.board as string;
     const credential = this.registry.credential(id);
     if (!credential) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     // The person's session at the board's service (CC-37): the core forgets one the board no longer takes.
-    const outcome = await this.adminReads.read(credential, params.list as "members" | "machines", signal, this.sessions.token(credential.base), (session) =>
+    const outcome = await this.adminReads.read(credential, params.list as AdminList, signal, this.sessions.token(credential.base), (session) =>
       this.sessions.forget(credential.base, session),
     );
     if (outcome.status === "over_budget") throw new Refusal("over_budget", outcome.message);

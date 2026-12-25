@@ -272,8 +272,9 @@ extension PagePresenter {
     /// The board's settings in the console's order: Access defaults' three decisions, then
     /// the quality gates; then the proof settings, which the console has no page for. Each
     /// part says what the board holds, or why it could not be read. An owner signed in
-    /// changes them here, and the members and machines open from the last part (CC-41,
-    /// PagePresenterAdmin.swift).
+    /// changes them here, and the members and machines open from the next part (CC-41,
+    /// PagePresenterAdmin.swift); the last shows the organization's plan to a person signed in
+    /// (CC-42, OrganizationPlan.swift).
     static func settingsSections(
         _ settings: PageView.Settings, board: BoardName, context: StudioContext, admin: PageAdmin = PageAdmin()
     ) -> [PageSection] {
@@ -285,6 +286,7 @@ extension PagePresenter {
             gatesSection(settings.gates, context: context),
             editableProof(proofSection(settings.proof), settings.proof, board: board, admin: admin),
             peopleAndMachines(board),
+            organizationPlan(board, admin: admin, context: context),
         ]
     }
 

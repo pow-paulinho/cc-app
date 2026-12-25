@@ -137,7 +137,10 @@ import Testing
         // No core, no reads; any other page, none.
         state.coreChanged(.stopped)
         #expect(state.adminShown == nil)
-        #expect(AdminFixtures.settings(signedIn: true).adminShown == nil)
+        // CC-42: the Settings page reads the organization's plan, only while someone is signed in.
+        #expect(AdminFixtures.settings(signedIn: true).adminShown?.lists == [.entitlement])
+        #expect(AdminFixtures.settings(signedIn: false).adminShown == nil)
+        #expect(PageFixtures.state(.zones, "content").adminShown == nil)
     }
 
     // CC-37: a change is made as the person signed in, with their session; the board's 401 ends the sign-in.

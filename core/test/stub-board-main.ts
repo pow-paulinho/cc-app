@@ -90,6 +90,13 @@
 //                                            that board, which GET /v1/pair/<ticket> collects
 //   {"export": {"text"}}                   → {"ok": true}; GET export answers this Markdown
 //
+// And what CC-42 reads: CC-4 has one mention no acknowledgement discharged, from CC-2, and an
+// older one CC-4 acknowledged, which GET tasks/CC-4/mentions leaves out; the organization is on
+// the Team plan, which GET entitlement shows a person's session and refuses the key with the
+// board's 403:
+//
+//   {"plan": "solo"|"team"|"lapsed"}       → {"ok": true}; the organization's plan from now on
+//
 // It exits when its stdin closes.
 
 import {
@@ -98,6 +105,8 @@ import {
   stubEvent,
   stubGithubItem,
   stubGrant,
+  stubMention,
+  stubMentionAck,
   stubNote,
   stubPlan,
   stubPr,
@@ -173,6 +182,13 @@ facts.audits.push({
   body: "---\ntask: CC-1\ntitle: \"The zones\"\n---\n\n# CC-1 — audit record\n\n## What was asked\n\nThe zones, as the board keeps them.",
 });
 facts.events.push(stubEvent({ task_id: "CC-4", t: at(-5e5), type: "transition", reason: "In Progress → In Review — handed in", actor: "agent" }));
+// CC-42: CC-4's mentions, older than its hand-in, so its history still starts with it; and the plan.
+facts.events.push(
+  stubMention({ from: "CC-3", to: "CC-4", fact: "the access request for core is still pending", t: at(-8e5) }),
+  stubMentionAck({ task: "CC-4", mention: at(-8e5), t: at(-7e5) }),
+  stubMention({ from: "CC-2", to: "CC-4", fact: "the reader's schedule changed under you", zone: "core", t: at(-6e5) }),
+);
+facts.plan = "team";
 facts.planViews.set("P-1", {
   id: "P-1",
   title: "CC for Mac",
@@ -457,6 +473,12 @@ const answer = (line: string) => {
   const live = named("live");
   if (live && typeof live.key === "string") {
     write({ live: stub.opens(live.key) !== null });
+    return;
+  }
+  // CC-42: the organization's plan.
+  if (command.plan === "solo" || command.plan === "team" || command.plan === "lapsed") {
+    facts.plan = command.plan;
+    write({ ok: true });
     return;
   }
   const next = named("next");

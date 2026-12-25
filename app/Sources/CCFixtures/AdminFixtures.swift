@@ -59,6 +59,10 @@ public enum AdminFixtures {
             ("machines-empty", page(.machines(board), signedIn: true, answers: [machinesEmpty, membersRead])),
             ("machines-signed-out", page(.machines(board), signedIn: false, answers: [signedOut(.machines)])),
             ("machines-ticket-made", machinesMade()),
+            // CC-42: the organization's plan on the Settings page, read with the person's session.
+            ("settings-plan", settingsPlan(planRead)),
+            ("settings-plan-lapsed", settingsPlan(lapsedRead)),
+            ("settings-plan-refused", settingsPlan(refused(.entitlement))),
         ]
     }
 
@@ -111,9 +115,11 @@ public enum AdminFixtures {
 
     static func signedOut(_ list: AdminRead.List) -> AdminRead.Answer {
         let message =
-            list == .members
-            ? "Sign in to see who belongs to \(board.tenant): this Mac's key cannot."
-            : "Sign in to see the machines paired with \(board): this Mac's key cannot."
+            switch list {
+            case .members: "Sign in to see who belongs to \(board.tenant): this Mac's key cannot."
+            case .machines: "Sign in to see the machines paired with \(board): this Mac's key cannot."
+            case .entitlement: "Sign in to see \(board.tenant)'s plan: the board shows it to a person, never to this Mac's key."
+            }
         return AdminRead.Answer(board: board.description, list: list, status: .signedOut, message: message)
     }
 
@@ -128,6 +134,46 @@ public enum AdminFixtures {
         state.open(place)
         if signedIn { state.signedIn = Self.signedIn }
         for answer in answers { state.receivedAdmin(answer) }
+        return state
+    }
+
+    // MARK: - The organization's plan (CC-42)
+
+    /// The Team plan's capabilities, in the board's order (pow/commitcycle apps/api/src/entitlement.ts).
+    public static let capabilities = ["members-past-the-first", "cross-person-approvals", "audit-across-people", "required-check"]
+    /// What is free on every plan, by the board's names.
+    public static let freeSurfaces = [
+        "board", "cycle-start", "grant-issue", "layer-2-enforcement", "layer-3-advisory", "agent-to-human-approvals", "audit-record",
+    ]
+
+    /// The organization's plan as the board answers a person: the Team plan, or lapsed, with the
+    /// board's notice word for word.
+    public static func entitlement(_ plan: AdminRead.Entitlement.Plan) -> AdminRead.Entitlement {
+        AdminRead.Entitlement(
+            plan: plan, team: BoardView.Rows(rows: capabilities.map { AdminRead.Entitlement.Capability(capability: $0, open: plan == .team) }),
+            free: BoardView.Rows(rows: freeSurfaces), notice: plan == .lapsed ? lapseNotice : nil)
+    }
+
+    /// The board's banner on a lapse (entitlement.ts, `notice`).
+    public static let lapseNotice = AdminRead.Entitlement.Notice(
+        headline: "The Team plan on this organization has lapsed.",
+        changed:
+            "Closed until it is paid again: seats past the first, cross-person approvals, the audit record gathered across more than one person, and the org-grade required check.",
+        unchanged:
+            "Everything Solo mode includes keeps working and is free: the board, cycle start, the grants already issued — which run to their own expiry — and the enforcement on your machine, which has never asked this board for permission and does not now.",
+        action: "Renew the Team plan to reopen them. Your tasks, specs, decisions, playbooks and audit records stay exactly where they are.")
+
+    /// What the board answers a machine's key for the plan, on purpose (routes/board-reads.ts:389-393).
+    public static let planRefusal =
+        "The plan is a person’s to read — sign in. A machine token is refused here on purpose: nothing may carry billing state down to where the hook reads (D-10)."
+
+    public static let planRead = AdminRead.Answer(board: board.description, list: .entitlement, status: .read, entitlement: entitlement(.team))
+    public static let lapsedRead = AdminRead.Answer(board: board.description, list: .entitlement, status: .read, entitlement: entitlement(.lapsed))
+
+    /// The Settings page with a person signed in, and the core's answer for the plan.
+    public static func settingsPlan(_ answer: AdminRead.Answer) -> StudioState {
+        var state = settings(signedIn: true)
+        state.receivedAdmin(answer)
         return state
     }
 

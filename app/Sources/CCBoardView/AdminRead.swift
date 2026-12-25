@@ -2,8 +2,9 @@ import Foundation
 
 // The lists an owner's administration reads with a person's session (CC-41), as
 // core/PROTOCOL.md describes them under "An owner's administration": the members of a board's
-// organization, and the machines paired with the board. The data only: CCCoreLink makes this
-// the `admin.read` method.
+// organization, and the machines paired with the board; and the organization's plan (CC-42),
+// which the board shows a person and refuses a machine's key. The data only: CCCoreLink makes
+// this the `admin.read` method.
 
 /// admin.read: one of a board's lists, read with the person's session.
 public enum AdminRead: Sendable {
@@ -13,6 +14,8 @@ public enum AdminRead: Sendable {
         case members
         /// The machines paired with the board.
         case machines
+        /// The organization's plan (CC-42).
+        case entitlement
     }
 
     public struct Params: Codable, Sendable, Hashable {
@@ -78,6 +81,60 @@ public enum AdminRead: Sendable {
         }
     }
 
+    /// The organization's plan, as the board answers a person (CC-42).
+    public struct Entitlement: Codable, Sendable, Equatable {
+        /// The plan, in the board's words.
+        public enum Plan: String, Codable, Sendable, CaseIterable, Hashable {
+            /// Solo mode, the free tier: an organization that never paid is in it.
+            case solo
+            /// The Team plan.
+            case team
+            /// A Team plan not paid again: it opens what Solo mode does.
+            case lapsed
+        }
+
+        /// One of the Team plan's capabilities, by the board's name, and whether it is open.
+        public struct Capability: Codable, Sendable, Equatable, Hashable {
+            public var capability: String
+            public var open: Bool
+
+            public init(capability: String, open: Bool) {
+                self.capability = capability
+                self.open = open
+            }
+        }
+
+        /// The board's banner on a lapse, word for word.
+        public struct Notice: Codable, Sendable, Equatable, Hashable {
+            public var headline: String
+            public var changed: String
+            public var unchanged: String
+            public var action: String
+
+            public init(headline: String, changed: String, unchanged: String, action: String) {
+                self.headline = headline
+                self.changed = changed
+                self.unchanged = unchanged
+                self.action = action
+            }
+        }
+
+        public var plan: Plan
+        /// The Team plan's capabilities, in the board's order, 10 at most.
+        public var team: BoardView.Rows<Capability>
+        /// What no plan stands in front of, by the board's names, 12 at most.
+        public var free: BoardView.Rows<String>
+        /// On a lapse only.
+        public var notice: Notice?
+
+        public init(plan: Plan, team: BoardView.Rows<Capability>, free: BoardView.Rows<String>, notice: Notice? = nil) {
+            self.plan = plan
+            self.team = team
+            self.free = free
+            self.notice = notice
+        }
+    }
+
     /// How the read ended.
     public struct Answer: Codable, Sendable, Equatable {
         public enum Status: String, Codable, Sendable, CaseIterable {
@@ -100,6 +157,8 @@ public enum AdminRead: Sendable {
         public var seats: Int?
         /// Read, machines: the machines, 200 at most, the revoked left out.
         public var machines: BoardView.Rows<Machine>?
+        /// Read, entitlement: the organization's plan (CC-42).
+        public var entitlement: Entitlement?
         /// Refused: the board's HTTP status.
         public var http: Int?
         /// Signed out, refused or failed: what to do, the board's words or the core's.
@@ -107,7 +166,7 @@ public enum AdminRead: Sendable {
 
         public init(
             board: String, list: List, status: Status, members: BoardView.Rows<Member>? = nil, seats: Int? = nil,
-            machines: BoardView.Rows<Machine>? = nil, http: Int? = nil, message: String? = nil
+            machines: BoardView.Rows<Machine>? = nil, entitlement: Entitlement? = nil, http: Int? = nil, message: String? = nil
         ) {
             self.board = board
             self.list = list
@@ -115,6 +174,7 @@ public enum AdminRead: Sendable {
             self.members = members
             self.seats = seats
             self.machines = machines
+            self.entitlement = entitlement
             self.http = http
             self.message = message
         }

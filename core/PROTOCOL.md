@@ -159,8 +159,8 @@ The message is plain English, fit to show a person.
 | `plan.body.result` | core → app | no | `content`, with the plan's `rev`, `state`, `title` and `body`, every text as the board holds it; or `not_found`, `unreachable`, `not_paired` or `refused`, with the `message`. |
 | `board.mint.request` | app → core | no | Make a credential for a board, with a person's session, once a person confirmed it: an invite ticket, `pair.invite`, or a connector, `pair.connector`, with its `label` (see "An owner's administration"). |
 | `board.mint.result` | core → app | **yes** | How it ended: `done`, with the `ticket` and when it `expires_at`, or the connector's `url`, which carries a machine key; `refused` or `failed`, as `board.write` answers. |
-| `admin.read.request` | app → core | no | Read one of a board's `list`s with a person's session: its organization's `members`, or the `machines` paired with it. |
-| `admin.read.result` | core → app | no | `read`, with the `members` and the `seats`, or the `machines`; `signed_out`, with the `message`, when no person is signed in; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
+| `admin.read.request` | app → core | no | Read one of a board's `list`s with a person's session: its organization's `members`, the `machines` paired with it, or its plan, `entitlement` (CC-42). |
+| `admin.read.result` | core → app | no | `read`, with the `members` and the `seats`, the `machines`, or the `entitlement`; `signed_out`, with the `message`, when no person is signed in; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -277,7 +277,7 @@ pages, 41234 bytes, 12 ms`).
 - **No other reads.** The reader never reads `export`, `files`, `audit`, `related`, a
   task's events or its dossier. The board's events feed is read only while following,
   below. A page the app opens reads a task's dossier, files and newest events, its
-  related tasks once, a plan, every access request, the zones' owners, the board's
+  related tasks once, its mentions (CC-42), a plan, every access request, the zones' owners, the board's
   settings, and the GitHub page and the proof queue (see "Pages"), and the audit trail,
   the recently changed files, a file's history, a task's older events and its audit
   records (see "The audit trail and the files' history"); the export is read only when
@@ -517,8 +517,9 @@ the board with the board's key, through the same client and the same budget as t
 reader, with `GET` only, and keeps what it read in memory while it is open, and only
 there: nothing goes to disk, and per page read stderr gets one line with the board, the
 kind of page, how it went, the requests and the milliseconds (`page pow/cc-app task: ok, 4
-of 4 reads, 41 ms`), and per related query one line with the board and how it went
-(`page pow/cc-app task (related): ok, 12 ms`), never what it asked or brought.
+of 4 reads, 41 ms`), and per related query, or read of a task's mentions, one line with the
+board and how it went (`page pow/cc-app task (related): ok, 12 ms`, `page pow/cc-app task
+(mentions): ok, 9 ms`), never what it asked or brought.
 
 - **`page.open`** `{board, place}` answers `{page}`, the core's name for it, `page-` and a
   number. `place` is `{"kind": "task", "id"}`, `{"kind": "plan", "id"}`, or
@@ -538,7 +539,7 @@ What a page reads:
 
 | Page | Reads |
 | --- | --- |
-| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. Then, once, its related tasks: `GET related?q=<title>&task=<id>&limit=5&paths=<expected files>` (CC-35). |
+| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. Then, once, its related tasks: `GET related?q=<title>&task=<id>&limit=5&paths=<expected files>` (CC-35). After each of its reads that worked, its mentions: `GET tasks/<id>/mentions` (CC-42). |
 | Access requests | `GET access-requests`: every request the board keeps, decided ones too. |
 | Zones | `GET zones`, then `GET zone-owners`: two. What is live on each zone is what the reader holds. |
 | Plans | `GET plans` |
@@ -624,7 +625,9 @@ reads until the minute's oldest requests age, which is less than a minute: a ful
 that `board.refresh` or a window coming forward asks for, a retry, or a grant that a
 task's moved `updated_at` calls for. Page reads wait their turn, one at a time per board,
 the page opened last first; a page closed before its turn is never read. A task's page
-costs four requests, and one for its related tasks once, two for its parts; the zone map
+costs four requests, and one for its related tasks once, two for its parts, and one for its
+mentions after each of those reads, beyond the pages' five as its related tasks are, with
+one request of that room left (CC-42); the zone map
 and its owners' page two each, and the settings four (CC-34); the GitHub page three
 (CC-36); any other page one.
 
@@ -684,6 +687,8 @@ A task's page also holds, from the same reads (CC-35):
   `{task_id, title, state, why?, shared, via}`, best first, each text cut to 120 and the
   state to 40, 2 `shared` paths and how the board found it (`meaning`, `files`, `words`),
   or `{"state": "failed", "message"}`.
+- `mentions?`, the mentions addressed to it that no acknowledgement discharged (CC-42):
+  see "A task's mentions and the organization's plan".
 
 Text is cut and cleaned as in a view: ids 40; titles, headings and items' text 300 (a
 plan's tasks' titles 120); goals and non-goals 3,000; criteria and their evidence, a
@@ -696,7 +701,8 @@ proposal and a plan's summary keep their line breaks. The largest task page, eve
 full and every text at its length in three-byte characters, its `scope` too but for its
 draft, is 513,657 bytes with its newest 25 lines of history and none of its records (more
 of either is cut to fit, as "The audit trail and the files' history" says, and then the
-scope's draft, CC-38), and the largest plan page, every part full, 508,895: both under
+scope's draft, CC-38, and last its oldest mentions, CC-42: with its ten at their length, it
+keeps the newest 2), and the largest plan page, every part full, 508,895: both under
 512 KiB, half the app's 1 MiB line. Tests build them, and the largest list of requests;
 and the largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings,
 27,788 (CC-34).
@@ -708,10 +714,10 @@ whole (`goal`, `non_goals`, `acceptance_criteria`, `affected_zones`, `topics`,
 they are rather than send back what it could not show; and `draft?`, the board's
 auto-triage draft of the four answers when the task holds one (`triage_draft`, routes/tasks.ts),
 in the shape of the interview's draft ("Writes", below). The page offers it as choices;
-nothing of it is applied unless a person chooses it and the scope is sent. The draft is the
-last thing a page gives up to fit its line, after its history and its records; `cut` does
-not say so, for nothing of the task's own is missing, and `triage_draft` still says the
-board holds one.
+nothing of it is applied unless a person chooses it and the scope is sent. A page gives up
+the draft to fit its line after its history and its records, and before only its oldest
+mentions (CC-42); `cut` does not say so, for nothing of the task's own is missing, and
+`triage_draft` still says the board holds one.
 
 A plan's page shows all of `GET plans/<id>` that the console's Plans page shows, from that
 one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/plans.ts,
@@ -1444,8 +1450,84 @@ key. A 401 to the session comes back `refused`, and the core forgets the session
 
 - `members`: `GET /v1/members/<tenant>` (identity.ts:459-472). `{rows, left_out}` of
   `{user_id, email, role, joined?}`, 200 at most, and `seats`, the board's count.
+- `entitlement`: `GET /v1/<tenant>/<repo>/entitlement`, the organization's plan (CC-42), in
+  "A task's mentions and the organization's plan" below.
 - `machines`: `GET /v1/machines/<tenant>/<repo>` (identity.ts:429-438). `{rows, left_out}` of
   `{id, label, paired_by?, paired_at?, last_seen_at?}`, 200 at most: `id` is the first 12
   hex digits of the key's hash, as the board gives it, never the key; `paired_by` the user id
   of the member who paired it, which the app names from the members list. A revoked machine
   reads nothing, and is left out, as the console leaves it out.
+
+## A task's mentions and the organization's plan (CC-42)
+
+Two more reads, each of what the console's board keeps and the app did not show: what other
+tasks told a task, and what the organization pays for. The app reads them and decides nothing
+with them. It sends no mention and acknowledges none: a mention is one agent's word to
+another, and sending or discharging one is orchestration, which stays out.
+
+### A task's mentions
+
+A mention is a fact one task's agent tells another task, through the board: an event on the
+task it is addressed to, `result` `unacknowledged`, its `reason` the board's own sentence,
+`<from> → <to>: <fact>`, then ` · zone <zone>` and ` · claims checkout <path>` when the
+sender named them (pow/commitcycle `apps/api/src/mention.ts`, `renderMention`, `mention`).
+An acknowledgement by the task it was addressed to is a second event, `mention_ack`, never an
+erasure. `GET tasks/<id>/mentions` (`routes/tasks.ts:830-834`) answers `{mentions}`, those no
+acknowledgement discharged, `{t, to_task, zone, actor, reason}` in the order written
+(`unacknowledged`), and takes the Mac's machine key: it is advisory, and the board answers it
+for a task it does not have with none.
+
+A task's page asks it after each of its reads that worked, the first, a full read and a read
+of its parts once a minute (above), as one GET with the board's key, in the room beyond the
+pages' five as its related tasks go (CC-35): never in their share, so a page opened after it
+shows first. Owed both, a page asks its related tasks first, and its mentions go only while
+that room has two requests left, so one is always left for what a person asks next, a Done
+task's audit record or an older page of its history. Until the first ends, the page shows
+with `mentions` `{"state": "unread"}`. What it meets is the mentions' alone: the page keeps
+its state. A refusal, a 404 (a board older than the route: "pow/cc-app has no mentions route
+to read."), or an answer in another shape is `{"state": "failed", "message"}`, in the board's
+words where it gave some; no answer, a 5xx after the retries or something in front of the
+board keeps what the last read of them found. One the board's pause, a refused key or the
+budget stopped is asked again once the board takes requests again.
+
+`mentions` `{"state": "read", "rows"}` holds 10 at most, newest first, `{at?, from_task?,
+words, by?}`: `at`, when the board wrote it; `from_task`, the task that sent it, from the head
+of the board's sentence when it names this task as the one addressed and is an id the app can
+open; `words`, the rest of the sentence, word for word, the fact, its zone and the checkout
+the sender claims (the board's own "claims": a checkout it never checked), cut to 1,000 and
+redacted; `by`, who the board stamped it as, a person's address or `machine:<label>`, 100. A
+sentence in another shape is kept whole in `words`, with no `from_task`. A row with no
+sentence, and those past the ten, are counted in `left_out`. The board keeps a fact to 500
+characters and a checkout to 300 (`mention.ts:164-165`). A page gives up its oldest mentions
+last to fit its line, one at a time into `left_out`, and says it was `cut` (above).
+
+### The organization's plan
+
+`GET /v1/<tenant>/<repo>/entitlement` (`routes/board-reads.ts:382-397`,
+`apps/api/src/entitlement.ts`) answers a person the organization's plan, and a machine's key
+403, on purpose: "The plan is a person’s to read — sign in. A machine token is refused here on
+purpose: nothing may carry billing state down to where the hook reads (D-10)." So the core
+never sends it the key. `admin.read` `{board, list: "entitlement"}` reads it with the person's
+session, as the other lists, under the same rules (above): once each time the app asks, never
+retried, within 10 seconds and against the board's budget. With no session it answers
+`signed_out`, "Sign in to see pow's plan: the board shows it to a person, never to this Mac's
+key.", and sends nothing; a 401 comes back `refused`, and the core forgets the session.
+
+Read, `entitlement` is `{plan, team, free, notice?}`, as the board gives it, cut:
+
+- `plan`: `solo` (Solo mode, the free tier, which an organization that never paid is in),
+  `team` (the Team plan), or `lapsed` (a Team plan not paid again). Any other is `failed`.
+- `team` (10): each capability of the Team plan, `{capability, open}`, in the board's order:
+  `members-past-the-first`, `cross-person-approvals`, `audit-across-people`, `required-check`.
+  `solo` and `lapsed` open none.
+- `free` (12): what no plan stands in front of, by the board's names: `board`, `cycle-start`,
+  `grant-issue`, `layer-2-enforcement`, `layer-3-advisory`, `agent-to-human-approvals`,
+  `audit-record`.
+- `notice?`, on a lapse only, the board's banner, word for word: `{headline, changed,
+  unchanged, action}`, each 600. One the board gives in part is left out.
+
+Names are 60 at most, redacted. The app shows the plan on the Settings page while a person
+is signed in; signed out, the page says how to sign in, and the core is not asked.
+
+`core/protocol/fixtures/admin/` holds `admin.read.request.entitlement`, and its answers on
+the Team plan, on a lapse and signed out; `page.view.result.json`'s task carries a mention.
