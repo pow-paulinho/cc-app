@@ -220,6 +220,16 @@ written in, not every way a value can travel.
 bun tools/guards/no-raw-values/guard.ts app/Sources
 ```
 
+Nothing on Linux compiles the targets the manifest declares on macOS only, so
+`tools/guards/imports/` reads every Swift file in every target for a type it names whose
+module it does not import, directly or through an `@_exported` import (CC-27). It reads
+the code as text: it knows the package's own modules and their top-level types, not
+Apple's.
+
+```bash
+bun tools/guards/imports/guard.ts app
+```
+
 ## Run
 
 The core on its own answers one JSON request per line, and exits when its stdin
