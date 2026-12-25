@@ -33,6 +33,12 @@ import Testing
         flow.submit()
         #expect(flow.boardText.isEmpty)
         try await waitUntil(flow) { $0 == .collecting(pairing: "pairing-1") }
+        // The flow shows the pairing first, then waits on it: the wait comes a moment later.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !core.calls.contains("pair.wait pairing-1") {
+            try #require(ContinuousClock.now < deadline, "the core was never asked to wait: \(core.calls)")
+            try await Task.sleep(for: .milliseconds(5))
+        }
         #expect(core.tickets == [link])
         #expect(core.calls == ["pair.ticket \(Self.base)", "pair.wait pairing-1"])
         #expect(!core.calls.contains { $0.contains("pair_") })
