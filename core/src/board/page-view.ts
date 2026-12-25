@@ -7,10 +7,12 @@
 import {
   ACCESS_MODES,
   AUDIT_KINDS,
+  FAILURE_POLICIES,
   HISTORY_ROWS,
   HISTORY_TEXT,
   ITEM_STATES,
   NOTE_PARTS,
+  OWNER_RESOLUTIONS,
   PAGE_ROWS as ROWS,
   PAGE_TEXT as TEXT,
   PLAN_CONSEQUENCES,
@@ -24,6 +26,7 @@ import {
   PRIORITIES,
   PROPOSAL_KINDS,
   RELATED_VIA,
+  REPO_MODES,
   REQUEST_STATES,
   RISKS,
   STAGE_GATES,
@@ -40,6 +43,7 @@ import {
   line,
   naturalCompare,
   paragraph,
+  type RequestFacts,
   reviewOf,
   type Rows,
   type Signal,
@@ -177,16 +181,21 @@ export type PlanPage = {
   revisions: Rows<PlanRevision>;
 };
 
-/** One page's facts, by what it is of. */
+/**
+ * One page's facts, by what it is of. The zone map and its owners' page keep the map their
+ * two reads brought, and the settings page what its four did: each is shown with what the
+ * reader holds now (zonesPageWith, ownersPageWith, settingsPageWith).
+ */
 export type PageFacts =
   | { task: TaskPage }
   | { requests: Rows<RequestPageRow> }
-  | { zones: Rows<ZonePageRow> }
+  | { map: ZoneMap }
   | { plans: Rows<PlanPageRow> }
   | { plan: PlanPage }
   | { audit: AuditPage }
   | { recent_files: RecentFilesPage }
-  | { file: FilePage };
+  | { file: FilePage }
+  | { settings: SettingsRead };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -682,11 +691,14 @@ export function requestsPageFrom(
   );
 }
 
-/** GET zones: the map, each zone with its owner, its default policy and its paths. */
-export function zonesPageFrom(body: unknown): Rows<ZonePageRow> | null {
+/**
+ * GET zones: the map, each zone with its owner, its default policy and its paths, by id. All
+ * of it, up to MAP_MOST: what is live, and each owner's share, count the whole map (CC-34).
+ */
+function zoneRowsFrom(body: unknown): ZonePageRow[] | null {
   if (!isObject(body) || !Array.isArray(body.zones)) return null;
   const zones: ZonePageRow[] = [];
-  for (const item of body.zones) {
+  for (const item of body.zones.slice(0, MAP_MOST)) {
     if (!isObject(item) || typeof item.zone_id !== "string") continue;
     const paths = listOf(item.paths)
       .map((path) => line(path, TEXT.glob))
@@ -701,8 +713,7 @@ export function zonesPageFrom(body: unknown): Rows<ZonePageRow> | null {
       paths: capped(paths, ROWS.zone_paths),
     });
   }
-  zones.sort((a, b) => naturalCompare(a.id, b.id));
-  return capped(zones, ROWS.zones);
+  return zones.sort((a, b) => naturalCompare(a.id, b.id));
 }
 
 function planCounts(value: unknown): PlanCounts {
@@ -1060,4 +1071,324 @@ export function auditRecordsFrom(body: unknown): Rows<AuditRecord> {
     .filter((record) => record.text !== "")
     .reverse();
   return capped(records, HISTORY_ROWS.audits);
+}
+
+// --- The zones' owners and the board's settings (CC-34) ---------------------------------
+
+/**
+ * A read of a page that the board refused, where the page shows the rest without it: GET
+ * zone-owners beside the zone map, and each of the settings' four reads. `missing` when the
+ * board has no such route (a 404), as a board older than the route answers.
+ */
+export class Refused {
+  constructor(
+    readonly message: string,
+    readonly missing: boolean,
+  ) {}
+}
+
+type Resolution = (typeof OWNER_RESOLUTIONS)[number];
+
+/** Whether the zones' owners are members, and the seats, as the pages show it. */
+export type ZoneOwnersView = { determined: boolean; reason?: string; seats?: number };
+
+/**
+ * What the zone map and its owners' page keep of their two reads: every zone, by id, with
+ * what GET zone-owners said of its owner.
+ */
+export type ZoneMap = {
+  zones: (ZonePageRow & { resolution: Resolution })[];
+  owners: ZoneOwnersView;
+};
+
+/** A task that declared a zone, and whether it holds write access there now or waits on the owner. */
+export type DeclaredTask = { task_id: string; title: string; state: string; mode: Mode; granted: boolean; waiting: boolean };
+
+export type ZoneMapRow = ZonePageRow & {
+  resolution: Resolution;
+  /** Tasks with write access open on it now: a grant the reader holds names it. */
+  open: number;
+  /** Its requests waiting on the owner. */
+  waiting: number;
+  /** The zones of the map its owner answers for, and the requests waiting across them. */
+  owner_zones: number;
+  owner_waiting: number;
+  declared: Rows<DeclaredTask>;
+};
+
+export type OwnerPageRow = {
+  /** The zone map's address, or "" for the zones that name no owner. */
+  owner: string;
+  resolution: Resolution;
+  high_risk: number;
+  zones: Rows<{ id: string; name: string; risk: (typeof RISKS)[number]; default_policy: (typeof POLICIES)[number]; declared: number; waiting: number }>;
+  waiting: Rows<{ id: string; task_id: string; task_title?: string; zone_id: string; zone_name?: string; mode: Mode; created_at?: string }>;
+};
+
+/** What the reader holds of a board that the zone map and its owners' page show with it. */
+export type Live = {
+  tasks?: readonly TaskFacts[];
+  requests?: readonly RequestFacts[];
+  /** A task's grant as the reader last read it. */
+  grant: (task: string) => GrantFacts | null | undefined;
+};
+
+/** The most zones a map keeps: a board's map is its configuration, a few dozen at most. */
+const MAP_MOST = 1_000;
+
+/** What the console says when the board does not say whether the owners are members (apps/dashboard/src/lib/board.ts). */
+const OWNERS_UNANSWERED = "This board did not answer whether its zone owners are members, so they are shown unchecked.";
+
+/**
+ * GET zones and GET zone-owners: the map, and what the board says of each owner. Null when
+ * the zones' answer is not a list of zones. An owners' answer of another shape, or a refusal,
+ * leaves every owner unchecked, with the console's sentence for it: it annotates the map and
+ * never holds it up (apps/dashboard/src/lib/board.ts, `loadZoneOwners`).
+ */
+export function zoneMapFrom(zonesBody: unknown, ownersBody: unknown): ZoneMap | null {
+  const rows = zoneRowsFrom(zonesBody);
+  if (!rows) return null;
+  const owners = zoneOwnersFrom(ownersBody);
+  // The console's rule: unknown, unless the board could say (zone-owners.ts, resolutionOf).
+  const zones = rows.map((zone) => ({
+    ...zone,
+    resolution: owners.determined ? (owners.byZone.get(zone.id) ?? "unknown") : ("unknown" as Resolution),
+  }));
+  const view: ZoneOwnersView = { determined: owners.determined };
+  if (owners.reason) view.reason = owners.reason;
+  if (owners.seats !== undefined) view.seats = owners.seats;
+  return { zones, owners: view };
+}
+
+/** GET zone-owners, read as the console reads it (apps/dashboard/src/lib/zone-owners.ts, `readZoneOwners`). */
+function zoneOwnersFrom(body: unknown): { determined: boolean; reason?: string; seats?: number; byZone: Map<string, Resolution> } {
+  if (body instanceof Refused) {
+    const reason = body.missing ? OWNERS_UNANSWERED : `Whether these owners are members could not be established: ${body.message}`;
+    return { determined: false, reason: line(reason, 500), byZone: new Map() };
+  }
+  const rows = isObject(body) && typeof body.determined === "boolean" && Array.isArray(body.zones) ? body.zones : null;
+  const byZone = new Map<string, Resolution>();
+  for (const row of rows ?? []) {
+    if (!isObject(row) || typeof row.zone_id !== "string" || !oneOf(OWNER_RESOLUTIONS, row.resolution)) {
+      return { determined: false, reason: OWNERS_UNANSWERED, byZone: new Map() };
+    }
+    byZone.set(line(row.zone_id, 40) ?? "", row.resolution);
+  }
+  if (!rows || !isObject(body)) return { determined: false, reason: OWNERS_UNANSWERED, byZone };
+  if (body.determined !== true) {
+    return { determined: false, reason: some(body.reason, 500) ?? OWNERS_UNANSWERED, byZone: new Map() };
+  }
+  const seats = typeof body.seats === "number" && Number.isSafeInteger(body.seats) && body.seats >= 0 ? body.seats : undefined;
+  return { determined: true, seats, byZone };
+}
+
+/** The pending requests by zone, and the tasks that hold a grant naming each zone. */
+function liveIndex(live: Live) {
+  const requests = live.requests ?? [];
+  const waitingOn = new Map<string, RequestFacts[]>();
+  for (const request of requests) waitingOn.set(request.zoneId, [...(waitingOn.get(request.zoneId) ?? []), request]);
+  const granted = new Map<string, Set<string>>();
+  for (const task of live.tasks ?? []) {
+    if (task.state !== "In Progress") continue;
+    const grant = live.grant(task.id);
+    if (!grant) continue;
+    for (const zone of grant.named ?? grant.zones.map((held) => held.id)) {
+      const holders = granted.get(zone) ?? new Set<string>();
+      holders.add(task.id);
+      granted.set(zone, holders);
+    }
+  }
+  const declaring = new Map<string, TaskFacts[]>();
+  for (const task of live.tasks ?? []) {
+    for (const zone of task.zones ?? []) declaring.set(zone.id, [...(declaring.get(zone.id) ?? []), task]);
+  }
+  return { waitingOn, granted, declaring, read: live.tasks !== undefined && live.requests !== undefined };
+}
+
+/**
+ * The zone map as the console's shows it (apps/dashboard/src/views/Zones.vue): each zone with
+ * how many tasks hold write access on it now, the requests waiting on its owner, how much of
+ * the map that owner answers for and their whole queue, and the tasks that declared it, the
+ * live ones first: those with access open, then those waiting, each in the board's order.
+ * `tasks_read` says whether the reader holds the board's tasks and pending requests: until it
+ * does, what is live is not known.
+ */
+export function zonesPageWith(map: ZoneMap, live: Live): { zones: Rows<ZoneMapRow>; zone_owners: ZoneOwnersView; tasks_read: boolean } {
+  const index = liveIndex(live);
+  const ownerOf = new Map(map.zones.map((zone) => [zone.id, zone.owner]));
+  const zonesOf = new Map<string, number>();
+  for (const zone of map.zones) zonesOf.set(zone.owner, (zonesOf.get(zone.owner) ?? 0) + 1);
+  const queueOf = new Map<string, number>();
+  for (const request of live.requests ?? []) {
+    const owner = ownerOf.get(request.zoneId);
+    if (owner !== undefined) queueOf.set(owner, (queueOf.get(owner) ?? 0) + 1);
+  }
+  const rows = map.zones.slice(0, ROWS.zones).map((zone): ZoneMapRow => {
+    const holders = index.granted.get(zone.id) ?? new Set<string>();
+    const waiting = index.waitingOn.get(zone.id) ?? [];
+    const asking = new Set(waiting.map((request) => request.taskId));
+    const declared = (index.declaring.get(zone.id) ?? [])
+      .map((task) => ({
+        task,
+        row: {
+          task_id: task.id,
+          title: task.title,
+          state: line(task.state, TEXT.name) ?? "",
+          mode: (task.zones?.find((held) => held.id === zone.id)?.write ? "write" : "read") as Mode,
+          granted: holders.has(task.id),
+          waiting: asking.has(task.id),
+        },
+      }))
+      // Stable, so in the board's order within each.
+      .sort((a, b) => Number(b.row.granted) - Number(a.row.granted) || Number(b.row.waiting) - Number(a.row.waiting))
+      .map(({ row }) => row);
+    return {
+      ...zone,
+      open: holders.size,
+      waiting: waiting.length,
+      owner_zones: zonesOf.get(zone.owner) ?? 0,
+      owner_waiting: queueOf.get(zone.owner) ?? 0,
+      declared: capped(declared, ROWS.zone_tasks),
+    };
+  });
+  return { zones: { rows, left_out: Math.max(map.zones.length - ROWS.zones, 0) }, zone_owners: map.owners, tasks_read: index.read };
+}
+
+/**
+ * The owners' page, the zone map pivoted by the person who answers for it, as the console's
+ * (apps/dashboard/src/views/Owners.vue): one row per owner, and one for the zones that name
+ * none, with their zones, how many tasks declared each and how many requests wait on it, and
+ * the requests waiting on them, newest first. The most waiting first, then the most zones,
+ * then by address. An owner's verdict is the board's for their first zone: every zone of the
+ * row carries the same address. The zones and the requests are capped across the whole page,
+ * in the owners' order.
+ */
+export function ownersPageWith(map: ZoneMap, live: Live): { owners: Rows<OwnerPageRow>; zone_owners: ZoneOwnersView; tasks_read: boolean } {
+  const index = liveIndex(live);
+  const names = new Map(map.zones.map((zone) => [zone.id, zone.name]));
+  const titles = new Map((live.tasks ?? []).map((task) => [task.id, task.title]));
+  const groups = new Map<string, ZoneMap["zones"]>();
+  for (const zone of map.zones) groups.set(zone.owner, [...(groups.get(zone.owner) ?? []), zone]);
+  const owners = [...groups.entries()]
+    .map(([owner, zones]) => {
+      const waiting = zones
+        .flatMap((zone) => index.waitingOn.get(zone.id) ?? [])
+        .sort((a, b) => (b.created ?? 0) - (a.created ?? 0) || naturalCompare(b.id, a.id));
+      return { owner, zones, waiting };
+    })
+    .sort(
+      (a, b) =>
+        b.waiting.length - a.waiting.length || b.zones.length - a.zones.length || (a.owner === "" ? 1 : b.owner === "" ? -1 : naturalCompare(a.owner, b.owner)),
+    );
+  let zoneRoom: number = ROWS.owner_zones;
+  let waitingRoom: number = ROWS.owner_waiting;
+  const rows = owners.slice(0, ROWS.owners).map(({ owner, zones, waiting }): OwnerPageRow => {
+    const zoneRows = zones.slice(0, Math.max(zoneRoom, 0)).map((zone) => ({
+      id: zone.id,
+      name: zone.name,
+      risk: zone.risk,
+      default_policy: zone.default_policy,
+      declared: index.declaring.get(zone.id)?.length ?? 0,
+      waiting: index.waitingOn.get(zone.id)?.length ?? 0,
+    }));
+    zoneRoom -= zoneRows.length;
+    const waitingRows = waiting.slice(0, Math.max(waitingRoom, 0)).map((request) => ({
+      id: request.id,
+      task_id: request.taskId,
+      task_title: titles.get(request.taskId) || undefined,
+      zone_id: request.zoneId,
+      zone_name: names.get(request.zoneId) || undefined,
+      mode: request.mode,
+      created_at: request.created === undefined ? undefined : new Date(request.created).toISOString(),
+    }));
+    waitingRoom -= waitingRows.length;
+    return {
+      owner,
+      resolution: zones[0]?.resolution ?? "unknown",
+      high_risk: zones.filter((zone) => zone.risk === "high").length,
+      zones: { rows: zoneRows, left_out: zones.length - zoneRows.length },
+      waiting: { rows: waitingRows, left_out: waiting.length - waitingRows.length },
+    };
+  });
+  return { owners: { rows, left_out: Math.max(owners.length - ROWS.owners, 0) }, zone_owners: map.owners, tasks_read: index.read };
+}
+
+/** One part of the board's settings: what the board answered, or why it could not be read. */
+export type SettingsPart<T> = ({ state: "read" } & T) | { state: "unread"; message: string };
+
+/** What the settings page keeps of its four reads. */
+export type SettingsRead = {
+  mode: SettingsPart<{ mode: (typeof REPO_MODES)[number]; chosen: boolean }>;
+  failure_policy: SettingsPart<{ policy: (typeof FAILURE_POLICIES)[number] }>;
+  pr_policy: SettingsPart<{ pr_open: boolean; github_repo?: string; credential?: string; never: Rows<string> }>;
+  proof: SettingsPart<{ url_labels: Rows<string>; notes?: string; ci_required: Rows<string> }>;
+};
+
+export type SettingsPage = SettingsRead & { gates: SettingsPart<{ tasks: number; counts: Rows<{ gate: string; tasks: number }> }> };
+
+/**
+ * GET mode, GET failure-policy, GET pr-policy and GET proof-config, in that order: each part
+ * as the board answered it (apps/api/src/routes/board-config.ts), or, for one it refused or
+ * answered in another shape, the board's sentence. Where a verifier looks is kept by its
+ * labels alone: the app shows no address (apps/api/src/proofs.ts, `ProofConfig`).
+ */
+export function settingsFrom(bodies: readonly unknown[], board: string): SettingsRead {
+  const shape = `${board} answered in a shape this app cannot read.`;
+  const part = <T>(body: unknown, read: (body: Record<string, unknown>) => T | null): SettingsPart<T> => {
+    if (body instanceof Refused) return { state: "unread", message: line(body.message, 500) ?? shape };
+    const value = isObject(body) ? read(body) : null;
+    return value ? { state: "read", ...value } : { state: "unread", message: shape };
+  };
+  const names = (value: unknown, max: number) =>
+    capped(
+      listOf(value)
+        .map((item) => line(item, TEXT.name))
+        .filter((item): item is string => !!item),
+      max,
+    );
+  return {
+    mode: part(bodies[0], (body) =>
+      oneOf(REPO_MODES, body.mode) && typeof body.chosen === "boolean" ? { mode: body.mode, chosen: body.chosen } : null,
+    ),
+    failure_policy: part(bodies[1], (body) => (oneOf(FAILURE_POLICIES, body.policy) ? { policy: body.policy } : null)),
+    pr_policy: part(bodies[2], (body) =>
+      typeof body.pr_open === "boolean"
+        ? {
+            pr_open: body.pr_open,
+            github_repo: some(body.github_repo, TEXT.name),
+            credential: some(body.credential, TEXT.name),
+            never: names(body.never, ROWS.never),
+          }
+        : null,
+    ),
+    proof: part(bodies[3], (body) =>
+      Array.isArray(body.urls)
+        ? {
+            url_labels: names(
+              body.urls.map((url) => (isObject(url) ? url.label : undefined)),
+              ROWS.proof_urls,
+            ),
+            notes: somePara(body.notes, TEXT.long),
+            ci_required: names(body.ci_required, ROWS.ci_required),
+          }
+        : null,
+    ),
+  };
+}
+
+/**
+ * The settings page with the quality gates in use, from the tasks the reader holds, as the
+ * console's Settings › Quality gates counts them over the board's task list: how many tasks
+ * carry each gate, the most carried first, and how many tasks there are.
+ */
+export function settingsPageWith(read: SettingsRead, tasks: readonly TaskFacts[] | undefined): SettingsPage {
+  if (!tasks) {
+    return { ...read, gates: { state: "unread", message: "The board's tasks have not been read yet, so how many carry each gate is unknown rather than zero." } };
+  }
+  const counts = new Map<string, number>();
+  for (const task of tasks) if (task.gate) counts.set(task.gate, (counts.get(task.gate) ?? 0) + 1);
+  const rows = [...counts.entries()]
+    .map(([gate, n]) => ({ gate, tasks: n }))
+    .sort((a, b) => b.tasks - a.tasks || naturalCompare(a.gate, b.gate));
+  return { ...read, gates: { state: "read", tasks: tasks.length, counts: capped(rows, ROWS.gates) } };
 }

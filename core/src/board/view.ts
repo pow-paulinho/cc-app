@@ -13,11 +13,11 @@ import {
   ACCESS_MODES,
   type EVENT_KINDS,
   PAGE_ROWS,
+  PAGE_TEXT,
   PLAN_COUNTS,
   PLAN_STATES,
   POLICIES,
   PRIORITIES,
-  PAGE_TEXT,
   RISKS,
   SIGNALS,
   SPEC_FIELDS,
@@ -134,6 +134,9 @@ export type TaskFacts = {
   topics?: string[];
   /** The spec's answers the gate would ask for, in the gate's order (pow/commitcycle apps/api/src/rules.ts, validateSpec). */
   missing?: SpecField[];
+  // The zone map and its owners' page read `zones` too, for what is live against each zone (CC-34).
+  /** Its quality gate, for the gates the board's settings say are in use (CC-34). */
+  gate?: string;
 };
 export type RequestFacts = {
   id: string;
@@ -163,6 +166,12 @@ export type GrantFacts = {
   zonesLeftOut: number;
   /** What a task's page shows of the grant besides (CC-35): no view shows it. */
   details?: GrantDetails;
+  /**
+   * Every zone the grant names, at most PAGE_ROWS.zones, whatever the view shows: the zone
+   * map says which tasks hold write access on each (CC-34). Undefined in a grant made by
+   * hand, whose `zones` are then all of them.
+   */
+  named?: string[];
 };
 
 /** An id that can be a path segment under the board: no dot segment, nothing to escape. */
@@ -239,6 +248,7 @@ export function tasksFrom(body: unknown): TaskFacts[] | null {
       planId: line(item.plan_id, TEXT.id) || undefined,
       planItem: line(item.plan_item, TEXT.id) || undefined,
       ...listFacts(item),
+      ...gateOf(item),
     });
   }
   return tasks;
@@ -270,6 +280,12 @@ function listFacts(item: Record<string, unknown>): Pick<TaskFacts, "zones" | "ow
   if (!Array.isArray(item.acceptance_criteria) || item.acceptance_criteria.length === 0) missing.push("acceptance_criteria");
   if (!declared) missing.push("affected_zones");
   return { zones, owner, topics, missing };
+}
+
+/** A task's quality gate, as the board's task carries it (CC-34). */
+function gateOf(item: Record<string, unknown>): Pick<TaskFacts, "gate"> {
+  const gate = line(item.quality_gate, PAGE_TEXT.name) || undefined;
+  return gate ? { gate } : {};
 }
 
 /**
@@ -369,6 +385,7 @@ export function grantFrom(body: unknown): GrantFacts | null | undefined {
     zones: zones.slice(0, ROWS.grant_zones),
     zonesLeftOut: Math.max(zones.length - ROWS.grant_zones, 0),
     details: grantDetailsFrom(body.grant),
+    named: zones.slice(0, PAGE_ROWS.zones).map((zone) => zone.id),
   };
 }
 

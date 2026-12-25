@@ -2,14 +2,15 @@ import CCBoardView
 import Foundation
 
 /// The pages' words: what the core read of a task, a board's access requests, its zones,
-/// its plans or a plan, as the Studio shows it. Every row that leads somewhere opens another
-/// page inside the app. A pending access request carries Approve and Deny, which open the
-/// confirmation sheet: the one decision the app makes, each confirmed behind Touch ID or the
-/// Mac's password (CC-29). The only button that leaves the app is Decide in the console, on a
-/// task in review (CC-35: none under way, as the console has no renew), and on a pending
-/// request where the app cannot decide: the core is not running, or the board refused a
-/// decision from this Mac. It says where it goes before it goes there. A task's Copy prompt
-/// and Copy branch put text on the pasteboard (CC-35).
+/// its plans or a plan, and its zones' owners and its settings (CC-34), as the Studio shows
+/// it. Every row that leads somewhere opens another page inside the app. A pending access
+/// request carries Approve and Deny, which open the confirmation sheet: the one decision the
+/// app makes, each confirmed behind Touch ID or the Mac's password (CC-29). The only button
+/// that leaves the app is Decide in the console, on a task in review (CC-35: none under way,
+/// as the console has no renew), and on a pending request where the app cannot decide: the
+/// core is not running, or the board refused a decision from this Mac. It says where it goes
+/// before it goes there. A task's Copy prompt and Copy branch put text on the pasteboard
+/// (CC-35).
 public enum PagePresenter {
     /// What the page needs to know besides what the core read of it.
     public struct Around: Sendable {
@@ -103,6 +104,10 @@ public enum PagePresenter {
             return (board.description, BoardPagePresenter.title, "the board")
         case .audit, .files, .file:
             return historyHeader(place)
+        case .owners(let board):
+            return (board.description, "Owners", "the owners")
+        case .settings(let board):
+            return (board.description, "Settings", "the board's settings")
         }
     }
 
@@ -110,6 +115,7 @@ public enum PagePresenter {
         guard let read else { return false }
         return read.task != nil || read.requests != nil || read.zones != nil || read.plans != nil || read.plan != nil
             || read.audit != nil || read.recentFiles != nil || read.file != nil
+            || read.owners != nil || read.settings != nil
     }
 
     /// Back, named by what it shows: the room's board, or the page under this one.
@@ -126,6 +132,8 @@ public enum PagePresenter {
         case .audit: name = "Audit trail"
         case .files: name = "File history"
         case .file(_, let path): name = path
+        case .owners: name = "Owners"
+        case .settings: name = "Settings"
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }
@@ -278,6 +286,12 @@ public enum PagePresenter {
         if let plans = read?.plans, plans.rows.isEmpty, plans.leftOut == 0 {
             return PageEmpty(title: "No plans yet", text: "A plan made on \(board) shows here, with its phases, its items and their tasks.")
         }
+        // The console's words for a board with no zone map (Owners.vue, CC-34).
+        if let owners = read?.owners, owners.rows.isEmpty, owners.leftOut == 0 {
+            return PageEmpty(
+                title: "Nobody owns anything here yet",
+                text: "This board has no zone map, so there is nothing for an owner to answer for and no approval anyone can be waiting on.")
+        }
         return nil
     }
 
@@ -307,9 +321,12 @@ public enum PagePresenter {
         if let requests = facts?.requests {
             return requestSections(requests, board: board, context: context, decisions: decisions)
         }
-        if let zones = facts?.zones { return zoneSections(zones, context: context) }
+        if let facts, let zones = facts.zones { return zoneSections(zones, read: facts, board: board, context: context) }
         if let plans = facts?.plans { return planListSections(plans, board: board, context: context) }
         if let plan = facts?.plan { return planSections(plan, board: board, context: context) }
+        // The zones' owners and the board's settings (CC-34): PagePresenterOwners.swift.
+        if let facts, let owners = facts.owners { return ownerSections(owners, read: facts, board: board, context: context) }
+        if let settings = facts?.settings { return settingsSections(settings, board: board, context: context) }
         return []
     }
 
@@ -603,34 +620,7 @@ public enum PagePresenter {
 
     // MARK: The zone map
 
-    static func zoneSections(_ zones: PageView.Rows<PageView.Zone>, context: StudioContext) -> [PageSection] {
-        guard !zones.rows.isEmpty else { return [] }
-        let rows = zones.rows.map { zone in
-            let risk = zone.risk.rawValue.uppercasedFirst
-            let policy = policy(zone.defaultPolicy)
-            var code = zone.paths.rows
-            if zone.paths.leftOut > 0 { code.append("+ \(StudioPresenter.number(zone.paths.leftOut, context)) more paths") }
-            return PageRow(
-                id: zone.id, eyebrow: zone.id, title: zone.name, lines: ["Owner: \(zone.owner)", "By default: \(policy)"], code: code,
-                chip: Chip(text: "\(risk) risk", tone: zone.risk == .high ? .danger : zone.risk == .medium ? .warning : .neutral),
-                voiceOver: "\(zone.name), \(risk.lowercased()) risk. Owner: \(zone.owner). By default: \(policy). Paths: "
-                    + zone.paths.rows.joined(separator: ", "))
-        }
-        var blocks: [PageBlock] = [.rows(rows)]
-        if zones.leftOut > 0 {
-            blocks.append(.more("\(StudioPresenter.number(zones.leftOut, context)) more zones not listed here"))
-        }
-        return [PageSection(id: "zones", title: "Zones", count: StudioPresenter.number(zones.rows.count + zones.leftOut, context), blocks: blocks)]
-    }
-
-    /// A zone's default policy, as a person reads it.
-    static func policy(_ policy: BoardView.Policy) -> String {
-        switch policy {
-        case .open: "open to any task that declares it"
-        case .readOnly: "read-only unless granted"
-        case .deny: "closed unless granted"
-        }
-    }
+    // What is live on each zone, and its owner: PagePresenterOwners.swift (CC-34).
 
     // MARK: The plans
 

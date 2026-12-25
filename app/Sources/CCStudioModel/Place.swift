@@ -31,6 +31,10 @@ public enum Place: Hashable, Sendable {
     case files(BoardName, FilesQuery = FilesQuery())
     /// One file's or folder's history: the tasks that changed it, and why (CC-33).
     case file(BoardName, String)
+    /// The people who own the board's zones, and what waits on each (CC-34).
+    case owners(BoardName)
+    /// The board's settings, read-only (CC-34).
+    case settings(BoardName)
 
     /// The board the place belongs to. Nil only for Connect a machine with no board named.
     public var board: BoardName? {
@@ -40,6 +44,7 @@ public enum Place: Hashable, Sendable {
             board
         case .console(let link): link.board
         case .audit(let board, _), .files(let board, _), .file(let board, _): board
+        case .owners(let board), .settings(let board): board
         }
     }
 
@@ -62,6 +67,8 @@ public enum Place: Hashable, Sendable {
         case .audit(let board, let query): PageAddress(board: board.description, place: .audit(query.page))
         case .files(let board, let query): PageAddress(board: board.description, place: .files(cursor: query.cursor))
         case .file(let board, let path): PageAddress(board: board.description, place: .file(path))
+        case .owners(let board): PageAddress(board: board.description, place: .owners)
+        case .settings(let board): PageAddress(board: board.description, place: .settings)
         }
     }
 
@@ -77,6 +84,8 @@ public enum Place: Hashable, Sendable {
         case .audit(let query): self = .audit(board, AuditQuery(query))
         case .files(let cursor): self = .files(board, FilesQuery(cursor: cursor))
         case .file(let path): self = .file(board, path)
+        case .owners: self = .owners(board)
+        case .settings: self = .settings(board)
         }
     }
 

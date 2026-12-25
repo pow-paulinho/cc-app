@@ -2,7 +2,7 @@
 // CC_CORE_BIN names one, or the source with bun. It reads the stub board over the
 // loopback with HOME, TMPDIR and its working directory new and empty, and leaves all
 // three empty: nothing it reads is written to disk, and none of it reaches stderr. The
-// app's pages (CC-21) the same: a task, the access requests, the zones, the plans and a plan.
+// app's pages (CC-21) the same: a task, the access requests, the zones and a plan.
 // And find (CC-24), which answers from what it read and logs no query.
 
 import { afterAll, expect, test } from "bun:test";
@@ -178,13 +178,13 @@ test(
     expect(stub.requests.length).toBe(sentBefore);
 
     // Pages: each reads what it shows, and holds it in memory only. The first read and its
-    // grants took 7 requests; the pages' 8 fit under the pages' 15.
+    // grants took 7 requests; the pages' 8, the zone map's two among them (CC-34), fit under
+    // the pages' 15. The plans' list, which the board's view holds too, is left out for it.
     const pages: Record<string, string> = {};
     for (const place of [
       { kind: "task", id: "CC-1" },
       { kind: "requests" },
       { kind: "zones" },
-      { kind: "plans" },
       { kind: "plan", id: "P-1" },
     ]) {
       const answer = await call("page.open", { board: BOARD, place });
@@ -207,7 +207,6 @@ test(
     expect(task.task.prs.rows[0].title).toBe(MARKERS.pr);
     expect((await page("requests")).requests.rows[0]).toMatchObject({ reason: MARKERS.reason, alternative: MARKERS.alternative });
     expect((await page("zones")).zones.rows[0].name).toBe(MARKERS.zone);
-    expect((await page("plans")).plans.rows[0].title).toBe(MARKERS.plan);
     expect((await page("plan")).plan.phases.rows[0].heading).toBe(MARKERS.phase);
     expect(await call("page.close", { page: pages.zones })).toMatchObject({ result: { closed: true } });
 
@@ -228,7 +227,7 @@ test(
     for (const dir of dirs) expect(readdirSync(dir)).toEqual([]);
     const log = await stderr;
     expect(log.match(/^cc-core: read pow\/cc-app: 12 tasks, \d+ bytes, \d+ ms$/gm)).toHaveLength(2);
-    expect(log.match(/^cc-core: page pow\/cc-app (task: ok, 4|requests: ok, 1|zones: ok, 1|plans: ok, 1|plan: ok, 1) of [14] reads, \d+ ms$/gm)).toHaveLength(5);
+    expect(log.match(/^cc-core: page pow\/cc-app (task: ok, 4 of 4|requests: ok, 1 of 1|zones: ok, 2 of 2|plan: ok, 1 of 1) reads, \d+ ms$/gm)).toHaveLength(4);
     expect(log.match(/^cc-core: find: \d+ of \d+ matches, 1 of 1 boards searched, 0 stale, \d+\.\d ms$/gm)).toHaveLength(3);
     for (const marker of Object.values(MARKERS)) expect(log).not.toContain(marker);
     expect(log).not.toContain(KEY);

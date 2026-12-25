@@ -93,8 +93,12 @@ export const VIEW_ROWS_MOST = 150;
  */
 export const VIEW_MOST_MAX_BYTES = 512 * 1024;
 
-/** What a page is of: a task, the board's access requests, its zones, its plans, or a plan; the audit trail, the recently changed files, or one file's history (CC-33). */
-export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "audit", "files", "file"] as const;
+/**
+ * What a page is of: a task, the board's access requests, its zones, its plans, or a plan;
+ * the audit trail, the recently changed files, or one file's history (CC-33); and the zones'
+ * owners and the board's settings (CC-34).
+ */
+export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "audit", "files", "file", "owners", "settings"] as const;
 /**
  * A page's state: loading until its first read ends; content; not_found, the board has no
  * such task or plan; unreachable, the last read met no answer, with the facts of the last
@@ -132,6 +136,26 @@ export const PAGE_ROWS = {
   /** The tasks of one item. */
   item_tasks: 3,
   unplanned: 30,
+  // The zones' owners and the board's settings (CC-34).
+  /**
+   * The tasks that declared one zone, on the zone map: the live ones first. Three, so that
+   * 60 zones of 12 paths each stay under PAGE_MAX_BYTES.
+   */
+  zone_tasks: 3,
+  /** The people who own zones: one row each, and one for the zones nobody owns. */
+  owners: 60,
+  /** The zones of every owner together, in the owners' order. */
+  owner_zones: 60,
+  /** The requests waiting on every owner together, in the owners' order. */
+  owner_waiting: 60,
+  /** The quality gates the board's tasks carry, the most carried first. */
+  gates: 20,
+  /** The labels of where a verifier looks: the board holds 5 at most (apps/api/src/proofs.ts). */
+  proof_urls: 5,
+  /** The checks a CI close requires: the board holds 10 at most (apps/api/src/proofs.ts). */
+  ci_required: 10,
+  /** What the PR policy says never turns on: the board names three. */
+  never: 10,
 } as const;
 
 /** The most UTF-16 code units each text of a page holds, its ellipsis included. */
@@ -206,6 +230,18 @@ export const TASK_PAGE_TEXT = {
   /** A related task's state. */
   state: 40,
 } as const;
+
+// --- The zones' owners and the board's settings (CC-34) ---------------------------------
+
+/**
+ * Whether a zone's owner is a member of the organization, as GET zone-owners says it
+ * (pow/commitcycle apps/api/src/zone-owners.ts): `unknown` when the board could not say.
+ */
+export const OWNER_RESOLUTIONS = ["member", "stranger", "unowned", "unknown"] as const;
+/** A repository's mode (apps/api/src/repo-mode.ts). */
+export const REPO_MODES = ["memory", "governance"] as const;
+/** What the hook does when its core cannot answer (apps/api/src/routes/board-config.ts, failure-policy). */
+export const FAILURE_POLICIES = ["open", "closed", "reads", "journal"] as const;
 
 // --- The audit trail and the files' history (CC-33) ---------------------------------------
 
@@ -576,7 +612,7 @@ const historyPlaces = [
 const place = anyOf(
   object({ kind: literal("task"), id: plainId }),
   object({ kind: literal("plan"), id: plainId }),
-  object({ kind: str({ values: ["requests", "zones", "plans"] }) }),
+  object({ kind: str({ values: ["requests", "zones", "plans", "owners", "settings"] }) }),
   ...historyPlaces,
 );
 /** The core's own name for an open page. */
@@ -784,6 +820,18 @@ const requestPageRow = object(
   ["task_title", "zone_name", "decided_by", "decided_at", "created_at"],
 );
 
+const resolution = str({ values: OWNER_RESOLUTIONS });
+
+/** A task that declared a zone, and whether it holds write access there now or waits on the owner (CC-34). */
+const declaredTask = object({
+  task_id: viewText(VIEW_TEXT.id),
+  title: viewText(VIEW_TEXT.title),
+  state: pageText(PAGE_TEXT.name),
+  mode,
+  granted: bool(),
+  waiting: bool(),
+});
+
 const zonePageRow = object({
   id: viewText(VIEW_TEXT.id),
   name: pageText(PAGE_TEXT.name),
@@ -791,6 +839,77 @@ const zonePageRow = object({
   owner: pageText(PAGE_TEXT.person),
   default_policy: str({ values: POLICIES }),
   paths: rows(pageText(PAGE_TEXT.glob), PAGE_ROWS.zone_paths),
+  // What is live against it, and its owner (CC-34).
+  resolution,
+  open: count,
+  waiting: count,
+  owner_zones: count,
+  owner_waiting: count,
+  declared: rows(declaredTask, PAGE_ROWS.zone_tasks),
+});
+
+/** Whether the zones' owners are members, as GET zone-owners says it, and the seats (CC-34). */
+const zoneOwners = object({ determined: bool(), reason: message, seats: count }, ["reason", "seats"]);
+
+/** One person who owns zones, or the zones nobody owns: an owner `""` (CC-34). */
+const ownerPageRow = object({
+  owner: pageText(PAGE_TEXT.person),
+  resolution,
+  high_risk: count,
+  zones: rows(
+    object({
+      id: viewText(VIEW_TEXT.id),
+      name: pageText(PAGE_TEXT.name),
+      risk: str({ values: RISKS }),
+      default_policy: str({ values: POLICIES }),
+      declared: count,
+      waiting: count,
+    }),
+    PAGE_ROWS.owner_zones,
+  ),
+  waiting: rows(
+    object(
+      {
+        id: viewText(VIEW_TEXT.id),
+        task_id: viewText(VIEW_TEXT.id),
+        task_title: viewText(VIEW_TEXT.title),
+        zone_id: viewText(VIEW_TEXT.id),
+        zone_name: pageText(PAGE_TEXT.name),
+        mode,
+        created_at: isoTime,
+      },
+      ["task_title", "zone_name", "created_at"],
+    ),
+    PAGE_ROWS.owner_waiting,
+  ),
+});
+
+/** One part of the board's settings: what the board answered, or why it could not be read (CC-34). */
+const settingsPart = (fields: Record<string, Schema>, optional: readonly string[] = []): Schema =>
+  anyOf(object({ state: literal("read"), ...fields }, optional), object({ state: literal("unread"), message }));
+
+/** The board's settings: PROTOCOL.md, "A page" (CC-34). */
+const settingsPage = object({
+  mode: settingsPart({ mode: str({ values: REPO_MODES }), chosen: bool() }),
+  failure_policy: settingsPart({ policy: str({ values: FAILURE_POLICIES }) }),
+  pr_policy: settingsPart(
+    {
+      pr_open: bool(),
+      github_repo: pageText(PAGE_TEXT.name),
+      credential: pageText(PAGE_TEXT.name),
+      never: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.never),
+    },
+    ["github_repo", "credential"],
+  ),
+  proof: settingsPart(
+    {
+      url_labels: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.proof_urls),
+      notes: pageText(PAGE_TEXT.long),
+      ci_required: rows(pageText(PAGE_TEXT.name), PAGE_ROWS.ci_required),
+    },
+    ["notes"],
+  ),
+  gates: settingsPart({ tasks: count, counts: rows(object({ gate: pageText(PAGE_TEXT.name), tasks: count }), PAGE_ROWS.gates) }),
 });
 
 const planPageRow = object(
@@ -991,8 +1110,16 @@ const pageView = object(
     audit: auditPage,
     recent_files: recentFilesPage,
     file: filePage,
+    // The zones' owners and the board's settings (CC-34).
+    zone_owners: zoneOwners,
+    tasks_read: bool(),
+    owners: rows(ownerPageRow, PAGE_ROWS.owners),
+    settings: settingsPage,
   },
-  ["message", "last_ok_at", "task", "requests", "zones", "plans", "plan", "audit", "recent_files", "file"],
+  [
+    "message", "last_ok_at", "task", "requests", "zones", "plans", "plan", "audit", "recent_files", "file", "zone_owners",
+    "tasks_read", "owners", "settings",
+  ],
 );
 
 /**

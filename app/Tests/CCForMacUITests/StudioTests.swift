@@ -398,6 +398,13 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
         if let files = room.files {
             stops.append(.action(.open(files.place)))
         }
+        // The zones' owners and the board's settings (CC-34).
+        if let owners = room.owners {
+            stops.append(.action(.open(owners.place)))
+        }
+        if let settings = room.settings {
+            stops.append(.action(.open(settings.place)))
+        }
     } else if screen.empty != nil {
         stops.append(.action(.showPairing))
     }
