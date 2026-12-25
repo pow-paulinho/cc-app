@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import {
   ACCESS_MODES,
+  type EVENT_KINDS,
   PAGE_ROWS,
   PLAN_COUNTS,
   PLAN_STATES,
@@ -43,6 +44,7 @@ type Risk = (typeof RISKS)[number];
 type Policy = (typeof POLICIES)[number];
 type PlanState = (typeof PLAN_STATES)[number];
 export type SpecField = (typeof SPEC_FIELDS)[number];
+export type EventKind = (typeof EVENT_KINDS)[number];
 
 /**
  * At most so many rows, and how many were left out. The lists notifications read (the tasks
@@ -80,6 +82,8 @@ export type PlanRow = {
   current_phase?: string;
 };
 export type StateCounts = Record<(typeof STATE_COUNTS)[number], number>;
+/** What happened on the board, from one of its own events (CC-32). */
+export type EventRow = { t: string; kind: EventKind; task_id: string; task_title?: string; zone_name?: string; mode?: Mode };
 
 /** One board's view, as board.view answers it. A list is absent until it has been read once. */
 export type BoardView = {
@@ -95,6 +99,7 @@ export type BoardView = {
   requests?: Rows<RequestRow>;
   zones?: Rows<ZoneRow>;
   plans?: Rows<PlanRow>;
+  events?: Rows<EventRow>;
 };
 
 // --- Facts: the board's answers, cut down as they arrive -------------------------------
@@ -142,6 +147,13 @@ export type RequestFacts = {
 };
 export type ZoneFacts = { id: string; name: string; risk: Risk; owner: string; policy: Policy; paths: number };
 export type PlanFacts = { id: string; title: string; state: PlanState; counts: PlanRow["counts"]; phase?: string };
+/**
+ * One of the board's own events the reader read in its feed that says what happened (CC-32):
+ * its time as the board wrote it, in the board's own form, what happened, the task it names,
+ * and for a decision the zone's name and the mode, as the event's reason words them. Nothing
+ * else of the event is kept: not its reason, not who did it.
+ */
+export type EventFacts = { t: string; kind: EventKind; task: string; zone?: string; mode?: Mode };
 export type GrantFacts = {
   expires?: number;
   /** The zones the view can show, soonest to expire first. */
@@ -441,6 +453,13 @@ export type ViewInput = {
   /** The grant read for each task, by its id: none, or one. A task not here was not read yet. */
   grants: ReadonlyMap<string, GrantFacts | null>;
   /**
+   * What happened, from the board's own events the reader read in its feed, newest first and
+   * at most VIEW_ROWS.events, and how many older ones it read and no longer holds (CC-32).
+   * Undefined until the reader has followed the feed once.
+   */
+  events?: readonly EventFacts[];
+  eventsLeftOut?: number;
+  /**
    * How many rows the list of tasks In Progress, and the list of tasks In Review, hold at
    * most: the view's 30 each, or up to VIEW_ROWS_MOST when the room asked for more of one.
    */
@@ -546,6 +565,21 @@ export function buildView(input: ViewInput): BoardView {
       counts: plan.counts,
       current_phase: plan.phase,
     }));
+  }
+
+  if (input.events) {
+    const tasks = new Map((input.tasks ?? []).map((task) => [task.id, task]));
+    view.events = {
+      rows: input.events.slice(0, ROWS.events).map((event) => ({
+        t: event.t,
+        kind: event.kind,
+        task_id: event.task,
+        task_title: tasks.get(event.task)?.title,
+        zone_name: event.zone,
+        mode: event.mode,
+      })),
+      left_out: (input.eventsLeftOut ?? 0) + Math.max(input.events.length - ROWS.events, 0),
+    };
   }
   return withoutUndefined(view);
 }
