@@ -73,6 +73,10 @@ public struct WriteSheetStatus: Equatable, Sendable {
 public enum WriteSheetPresenter {
     /// The words CC uses for what Touch ID asks: Touch ID, or the Mac's password.
     public static let confirmation = "Touch ID or your Mac's password"
+    /// The label over the time boxes of an approval made as a person (CC-37).
+    public static let timeBoxLabel = "Open for"
+    /// The label over the owner and placeholder checks of a decision made as a person (CC-37).
+    public static let checksLabel = "Before it is sent"
 
     /// The sheet for a write in a state. `recorder`: the name the board recorded for this
     /// board's last decision from this Mac, when the app has learned it.
