@@ -879,6 +879,11 @@ the board has, so its input stays open a moment):
   `NSWorkspace`. CI fails if any source under `app/Sources`, in any target, imports
   `Network` or uses `URLSession`, `NSURLConnection` or CFNetwork:
   `tools/guards/no-network-in-app/check.sh`.
+- Nothing under `app/` or `core/` types into a session: `tools/guards/no-typing/check.sh`
+  fails on herdr-core's input methods and their hc subcommands, the Herdr app's paste and
+  send_key, CGEventPost, AppleScript and osascript, TIOCSTI, tmux and screen send-keys, and
+  input frames outside the terminal view, `app/Sources/CCTerminal/`, which is not written
+  yet. It reads text, so it is a tripwire, not a proof.
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.
