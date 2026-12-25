@@ -11,19 +11,22 @@ import Security
 @MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "account")
 
 /// The person's session, in the login keychain (CC-37): one generic password item a service,
-/// named for the service's address, apart from the machine keys. Its data is the session;
-/// its generic attribute is who signed in, their address and organizations, which the app
-/// reads without asking; the session it reads only to hand it to the core.
+/// named for the service's address, apart from the machine keys. Its data is one
+/// ``SessionItem``, the session and who signed in, their address and organizations,
+/// together: all of it behind the item's access list. No attribute says anything of the
+/// person: the account and the label name the service's address, and nothing else.
 ///
 /// Never synchronizable, never in the data protection keychain, and with the access list
-/// SecItemAdd gives an item: the app that stored it reads it without asking, and any other
-/// only once the person allows it. Nothing else in the app reads or writes a session: no
-/// file, no defaults, no log, no environment.
+/// SecItemAdd gives an item: the app that stored it reads it without asking, and any other,
+/// another build of the app included, only once the person allows it. Nothing else in the
+/// app reads or writes a session: no file, no defaults, no log, no environment.
 struct KeychainSessionStore: SessionStore {
     /// The service of every session the app holds: not the machine keys'.
     static let service = "com.commitcycle.mac.session"
 
-    func people() throws -> [SignedInPerson] {
+    /// The services a session is kept for: the items' accounts, which the Keychain lists
+    /// without reading any item's data.
+    private func services() throws -> [String] {
         var query = Self.query()
         query[kSecMatchLimit as String] = kSecMatchLimitAll
         query[kSecReturnAttributes as String] = true
@@ -32,32 +35,37 @@ struct KeychainSessionStore: SessionStore {
         if status == errSecItemNotFound { return [] }
         guard status == errSecSuccess else { throw KeychainKeyStore.Failure(status: status) }
         let items = result as? [[String: Any]] ?? []
-        let decoder = JSONDecoder()
-        return items.compactMap { item in
-            guard let facts = item[kSecAttrGeneric as String] as? Data else { return nil }
-            return try? decoder.decode(SignedInPerson.self, from: facts)
-        }
-        .sorted { $0.base < $1.base }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }.sorted()
     }
 
-    func session(base: String) throws -> String {
+    /// The item kept for `base`, read from its data.
+    private func item(base: String) throws -> SessionItem {
         var query = Self.query(base)
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess else { throw KeychainKeyStore.Failure(status: status) }
-        guard let data = result as? Data, let session = String(data: data, encoding: .utf8) else {
+        guard let data = result as? Data, let item = try? SessionItem(data: data) else {
             throw KeychainKeyStore.Failure(status: errSecDecode)
         }
-        return session
+        return item
+    }
+
+    /// Each one read from its item's data: one that cannot be read is left out, and stays
+    /// until a sign-in at its service replaces it or a sign-out deletes it.
+    func people() throws -> [SignedInPerson] {
+        try services().compactMap { try? item(base: $0).person }
+    }
+
+    func session(base: String) throws -> String {
+        try item(base: base).session
     }
 
     func save(_ person: SignedInPerson, session: String) throws {
-        let facts = try JSONEncoder().encode(person)
+        let data = try SessionItem(session: session, person: person).data()
         let attributes: [String: Any] = [
-            kSecValueData as String: Data(session.utf8),
-            kSecAttrGeneric as String: facts,
+            kSecValueData as String: data,
             kSecAttrLabel as String: "CC: signed in at \(person.host)",
         ]
         let updated = SecItemUpdate(Self.query(person.base) as CFDictionary, attributes as CFDictionary)

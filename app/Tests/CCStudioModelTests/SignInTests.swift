@@ -517,3 +517,46 @@ import Testing
         #expect(center.posted.count == 1)
     }
 }
+
+/// Where the person's session is kept (CC-37): one value a service, the session and who
+/// signed in together, written whole, as the Keychain item's data holds it behind the item's
+/// access list. The memory store the tests and the catalog use keeps the same value.
+@Suite struct SessionStoreTests {
+    static let token = "fixture_not_a_real_session_token_0123456789"
+
+    @Test func theSessionAndThePersonAreOneValueWrittenWholeAndPrintedWithoutTheSession() throws {
+        let item = SessionItem(session: Self.token, person: WriteFixtures.person)
+        let data = try item.data()
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object.keys.sorted() == ["person", "session"])
+        #expect(object["session"] as? String == Self.token)
+        let person = try #require(object["person"] as? [String: Any])
+        #expect(person.keys.sorted() == ["base", "email", "memberships", "signedInAt"])
+        #expect(try SessionItem(data: data) == item)
+        // Printed, in a log line or in a debugger, it never shows the session.
+        for text in ["\(item)", String(reflecting: item), "\(Mirror(reflecting: item).children.map(\.value))"] {
+            #expect(!text.contains(Self.token), "\(text)")
+        }
+        #expect(throws: (any Error).self) { try SessionItem(data: Data("{}".utf8)) }
+    }
+
+    @Test func theMemoryStoreKeepsOneValueAServiceAndReadsThePersonFromIt() throws {
+        let store = SessionMemory()
+        #expect(try store.people().isEmpty)
+        #expect(throws: (any Error).self) { try store.session(base: StudioFixtures.base) }
+        try store.save(WriteFixtures.person, session: Self.token)
+        let kept = try #require(store.kept(base: StudioFixtures.base))
+        #expect(try SessionItem(data: kept) == SessionItem(session: Self.token, person: WriteFixtures.person))
+        #expect(try store.people() == [WriteFixtures.person])
+        #expect(try store.session(base: StudioFixtures.base) == Self.token)
+
+        // Another sign-in at the same service takes its place.
+        var other = WriteFixtures.person
+        other.email = "pat@example.com"
+        try store.save(other, session: "another_fixture_session_token_9876543210")
+        #expect(try store.people().map(\.email) == ["pat@example.com"])
+        try store.delete(base: StudioFixtures.base)
+        #expect(try store.people().isEmpty && store.kept(base: StudioFixtures.base) == nil)
+        try store.delete(base: StudioFixtures.base)
+    }
+}
