@@ -71,8 +71,8 @@ async function readPlan(id: string) {
 }
 
 describe("the table's plan rows", () => {
-  test("follow CC-37's row at the end of the protocol's list, in the table's order, and each names its credential", () => {
-    const after = WRITE_ACTIONS.indexOf("access.decide.person") + 1;
+  test("follow CC-40's moves at the end of the protocol's list, in the table's order, and each names its credential", () => {
+    const after = WRITE_ACTIONS.indexOf("task.close") + 1;
     expect([...WRITE_ACTIONS].slice(after)).toEqual([
       "plan.create",
       "plan.change",

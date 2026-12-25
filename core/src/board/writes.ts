@@ -61,7 +61,13 @@
 // The board's 401 to it means the session is no longer live: the core forgets it, and the app,
 // told, deletes its own copy.
 //
-// CC-39 adds the writes of plans after it, at the end of WRITES (plan-writes.ts): a new plan
+// CC-40 adds the moves of a task, after it, at the end of WRITES (move-writes.ts): start,
+// pause, cancel, hand in, renew the grant and send back with the machine key, each sent as the
+// decision is; and a reviewer's check of a criterion and close, which carry the session of the
+// person signed in on this Mac, as CC-37's decision does, and are not sent while the core
+// holds none.
+//
+// CC-39 adds the writes of plans after CC-40's, at the end of WRITES (plan-writes.ts): a new plan
 // from Markdown, a change, a proposal, a task linked or taken out, with the machine key; and a
 // person's steps, with the session of the person signed in at the board's service, which are
 // not sent without one, and whose 401 forgets it as a decision's does. A change is previewed
@@ -80,6 +86,7 @@ import {
   WRITE_ACTIONS,
   WRITE_FAILURES_MAX,
 } from "../protocol/messages.ts";
+import { isMoveWrite, type MoveAction, MOVE_WRITES, moveDone, moveRequest } from "./move-writes.ts";
 import {
   isPlanWrite,
   PLAN_WRITES,
@@ -216,6 +223,8 @@ export const WRITES = {
     },
     credential: "person",
   }),
+  // CC-40: moving a task.
+  ...MOVE_WRITES,
   // CC-39: plans.
   ...PLAN_WRITES,
 } as const satisfies Record<WriteAction, (fields: never) => WriteRequest>;
@@ -225,9 +234,11 @@ export type WriteOutcome =
   /**
    * The board did it. `recorded_by`: the name it recorded, from its answer; `task`: the task it
    * concerns. CC-38: `item`, the plan item a task was filed on; `request`, the access request
-   * it made; `draft`, the interview's draft. CC-39: `plan`, the plan it made or changed, and
-   * `rev`, its revision now; `proposal`, the proposal it made or decided; `failed`, the tasks
-   * whose consequence of a change could not land, in the board's words.
+   * it made; `draft`, the interview's draft. CC-40: `branch`, the branch a move's grant binds,
+   * and `expires`, when it ends; `note_kept`, whether the board kept a hand-in's note. CC-39:
+   * `plan`, the plan it made or changed, and `rev`, its revision now; `proposal`, the proposal
+   * it made or decided; `failed`, the tasks whose consequence of a change could not land, in
+   * the board's words.
    */
   | {
       status: "done";
@@ -236,6 +247,9 @@ export type WriteOutcome =
       item?: string;
       request?: string;
       draft?: SpecDraft;
+      branch?: string;
+      expires?: string;
+      note_kept?: boolean;
       plan?: string;
       rev?: number;
       proposal?: number;
@@ -257,6 +271,8 @@ export type WriteOutcome =
 /** An action's fields, checked again here: the request's path is built from them. */
 export function request(action: WriteAction, fields: unknown): WriteRequest | null {
   if (!WRITE_ACTIONS.includes(action) || typeof fields !== "object" || fields === null) return null;
+  // CC-40.
+  if (isMoveWrite(action)) return moveRequest(action, fields as Record<string, unknown>);
   // CC-39.
   if (isPlanWrite(action)) return planRequest(action, fields as Record<string, unknown>);
   switch (action) {
@@ -339,6 +355,8 @@ export class Writes {
     const bearer = asPerson ? (person as string) : board.key;
     const outcome = await this.once(url, host, board, write, signal, bearer, action, (answer) => doneOf(action, answer));
     if (asPerson && outcome.status === "refused" && outcome.http === 401) signedOut?.(bearer);
+    // CC-40: a move concerns the task it names, when its answer does not say it (a check's).
+    if (outcome.status === "done" && isMoveWrite(action) && outcome.task === undefined) outcome.task = (fields as { task: string }).task;
     const ms = Math.round(this.runtime.monotonic() - started);
     const how = outcome.status === "refused" ? `refused (${outcome.http})` : outcome.status;
     this.runtime.log(`write ${id}: ${action}, ${how}, ${ms} ms`);
@@ -488,7 +506,7 @@ export class Writes {
         // CC-39: a plan's write, and its preview, is refused as a decision is: in words, whole.
         return action === "access.decide" || action === "access.decide.person" || isPlanWrite(action)
           ? { status: "refused", http: response.status, message: words }
-          : refusal(response.status, words, answer);
+          : refusal(response.status, words, answer, bearer);
       }
       return unanswered(`${host} answered ${response.status}, which this app does not take as an answer.`);
     } finally {
@@ -512,7 +530,10 @@ function doneOf(action: WriteAction, answer: Record<string, unknown>): WriteOutc
   if (isPlanWrite(action)) return planDone(action, answer);
   const read = READ_DONE[action];
   if (read) return read(answer);
-  return answer.ok === true ? done(answer) : null;
+  if (answer.ok !== true) return null;
+  // CC-40: a move's answer names its task, and the grant it holds.
+  if (isMoveWrite(action)) return { status: "done", ...moveDone(action, answer) };
+  return done(answer);
 }
 
 /** A write the board did: the name it recorded, and the task it concerns, when its answer says them. */
@@ -557,7 +578,7 @@ const texts = (value: unknown, max: number, rows: number): value is string[] =>
 
 /** A task's write's fields, checked again here: the path is built from them, and the body is them. */
 function taskRequest(
-  action: Exclude<WriteAction, "access.decide" | "access.decide.person" | PlanWriteAction>,
+  action: Exclude<WriteAction, "access.decide" | "access.decide.person" | MoveAction | PlanWriteAction>,
   fields: Record<string, unknown>,
 ): WriteRequest | null {
   const id = (value: unknown): value is string => typeof value === "string" && plainId(value);
@@ -708,10 +729,14 @@ function fieldWords(value: unknown): { field: string; message: string }[] {
     .map((entry) => ({ field: typeof entry.field === "string" ? cut(entry.field, 40) : "", message: cut(redact(entry.message as string), WRITE.refusalMax) }));
 }
 
-/** A refusal of a task's write: the board's words whole, and field by field when it gave them so. */
-function refusal(http: number, message: string, answer: Record<string, unknown>): Refused {
+/**
+ * A refusal of a task's write: the board's words whole, and field by field when it gave them so.
+ * CC-40: each field's words without the credential the write carried, as the whole's are.
+ */
+function refusal(http: number, message: string, answer: Record<string, unknown>, bearer?: string): Refused {
   const failures = fieldWords(Array.isArray(answer.failures) ? answer.failures : answer.problems)
     .filter((failure) => failure.field !== "")
+    .map((failure) => (bearer === undefined ? failure : { ...failure, message: clear(failure.message, bearer) }))
     .slice(0, WRITE_FAILURES_MAX);
   return failures.length > 0 ? { status: "refused", http, message, failures } : { status: "refused", http, message };
 }

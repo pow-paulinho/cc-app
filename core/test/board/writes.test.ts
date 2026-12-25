@@ -5,7 +5,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { BoardClient, type BoardCredential } from "../../src/board/client.ts";
 import { credentialOf, request, WRITE, WRITES, Writes } from "../../src/board/writes.ts";
-import { DECISIONS, TIME_BOXES, WRITE_ACTIONS } from "../../src/protocol/messages.ts";
+import { DECISIONS, MOVE_ACTIONS, PLAN_WRITE_ACTIONS, TIME_BOXES, WRITE_ACTIONS } from "../../src/protocol/messages.ts";
 import { type Runtime, sleep } from "../../src/runtime/index.ts";
 import { notSolo, startStubBoard, stubRequest, stubZone } from "../stub-board.ts";
 
@@ -80,6 +80,15 @@ const FIELDS: Record<(typeof WRITE_ACTIONS)[number], Record<string, unknown>> = 
   "task.interview": { request: "Add a banner" },
   "access.request": { task: "CC-4", zone: "core", mode: "write", reason: "It needs the core now.", alternative: "It waits for the owner." },
   "access.decide.person": { request: "REQ-1", decision: "approved", time_box: "4h" },
+  // CC-40.
+  "task.start": { task: "CC-5" },
+  "task.pause": { task: "CC-2", reason: "Waits for the owner." },
+  "task.cancel": { task: "CC-2", reason: "Not wanted." },
+  "task.hand_in": { task: "CC-2", note: "## Done" },
+  "task.renew": { task: "CC-2" },
+  "task.send_back": { task: "CC-2", reason: "Name the board." },
+  "task.check": { task: "CC-2", criterion: 1, checked: true },
+  "task.close": { task: "CC-2", evidence: ["https://example.com/pr/1"] },
   // CC-39: plans (plan-writes.test.ts pins each request).
   ...PLAN_FIELDS,
 };
@@ -90,8 +99,9 @@ const writesSince = (from: number) => stub.requests.slice(from).filter((request)
 
 describe("the action table", () => {
   test("holds exactly the listed actions, each mapped to one request under the board", () => {
-    // CC-39's writes of plans follow them, pinned in plan-writes.test.ts.
-    expect([...WRITE_ACTIONS].filter((action) => !action.startsWith("plan."))).toEqual([
+    // CC-40: and the moves of a task, after CC-37's, which move-writes.test.ts pins; CC-39's
+    // writes of plans after them, pinned in plan-writes.test.ts.
+    expect([...WRITE_ACTIONS]).toEqual([
       "access.decide",
       "task.create",
       "task.file",
@@ -100,6 +110,8 @@ describe("the action table", () => {
       "task.interview",
       "access.request",
       "access.decide.person",
+      ...MOVE_ACTIONS,
+      ...PLAN_WRITE_ACTIONS,
     ]);
     expect(Object.keys(WRITES)).toEqual([...WRITE_ACTIONS]);
     expect([...DECISIONS]).toEqual(["approved", "denied"]);
@@ -129,6 +141,15 @@ describe("the action table", () => {
       "task.interview": "machine",
       "access.request": "machine",
       "access.decide.person": "person",
+      // CC-40: a reviewer's two as the person, the other moves with the machine key.
+      "task.start": "machine",
+      "task.pause": "machine",
+      "task.cancel": "machine",
+      "task.hand_in": "machine",
+      "task.renew": "machine",
+      "task.send_back": "machine",
+      "task.check": "person",
+      "task.close": "person",
       // CC-39: a machine key's plan writes, then a person's.
       "plan.create": "machine",
       "plan.change": "machine",

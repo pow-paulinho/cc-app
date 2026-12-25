@@ -68,8 +68,9 @@ async function send(action: (typeof TASK_WRITE_ACTIONS)[number], fields: Record<
 
 describe("the action table's rows for a task and for asking for access", () => {
   test("come after CC-29's decision, each mapped to one request under the board", () => {
-    // CC-39's writes of plans follow them, pinned in plan-writes.test.ts.
-    expect([...WRITE_ACTIONS].filter((action) => !action.startsWith("plan."))).toEqual([
+    // CC-40: the moves of a task after them, which move-writes.test.ts pins; CC-39's writes of
+    // plans after those, pinned in plan-writes.test.ts.
+    expect([...WRITE_ACTIONS].slice(0, 8)).toEqual([
       "access.decide",
       "task.create",
       "task.file",
@@ -77,7 +78,7 @@ describe("the action table's rows for a task and for asking for access", () => {
       "task.todo",
       "task.interview",
       "access.request",
-      // CC-37's decision as the signed-in person, at the end.
+      // CC-37's decision as the signed-in person, after them.
       "access.decide.person",
     ]);
     expect(Object.keys(WRITES)).toEqual([...WRITE_ACTIONS]);

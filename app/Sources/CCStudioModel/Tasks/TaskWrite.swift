@@ -61,7 +61,8 @@ public enum TaskWrite: Hashable, Sendable {
     }
 }
 
-/// What a task's write made, from the board's answer (CC-38), or a plan's write (CC-39).
+/// What a task's write made, from the board's answer (CC-38), what a move moved (CC-40), or what
+/// a plan's write made or changed (CC-39).
 public struct WriteMade: Hashable, Sendable {
     /// The task it made or concerns; a plan's write's, the task it linked, took out or confirmed.
     public var task: String?
@@ -71,6 +72,14 @@ public struct WriteMade: Hashable, Sendable {
     public var request: String?
     /// The interview's draft.
     public var draft: BoardWrite.Draft?
+    // CC-40: what a move's answer says.
+    /// The branch the grant of a start, a send-back or a renewal binds.
+    public var branch: String?
+    /// When that grant ends: ISO 8601, as the board wrote it.
+    public var expires: String?
+    /// Whether the board kept a hand-in's note.
+    public var noteKept: Bool?
+
     // CC-39: what a plan's write made or changed.
     /// The plan it made or changed, as `P-3`.
     public var plan: String?
@@ -82,13 +91,17 @@ public struct WriteMade: Hashable, Sendable {
     public var failed: [PlanFailure]
 
     public init(
-        task: String? = nil, item: String? = nil, request: String? = nil, draft: BoardWrite.Draft? = nil,
-        plan: String? = nil, rev: Int? = nil, proposal: Int? = nil, failed: [PlanFailure] = []
+        task: String? = nil, item: String? = nil, request: String? = nil, draft: BoardWrite.Draft? = nil, branch: String? = nil,
+        expires: String? = nil, noteKept: Bool? = nil, plan: String? = nil, rev: Int? = nil, proposal: Int? = nil,
+        failed: [PlanFailure] = []
     ) {
         self.task = task
         self.item = item
         self.request = request
         self.draft = draft
+        self.branch = branch
+        self.expires = expires
+        self.noteKept = noteKept
         self.plan = plan
         self.rev = rev
         self.proposal = proposal
@@ -96,7 +109,8 @@ public struct WriteMade: Hashable, Sendable {
     }
 
     public var isEmpty: Bool {
-        task == nil && item == nil && request == nil && draft == nil && plan == nil && rev == nil && proposal == nil && failed.isEmpty
+        task == nil && item == nil && request == nil && draft == nil && branch == nil && expires == nil && noteKept == nil && plan == nil
+            && rev == nil && proposal == nil && failed.isEmpty
     }
 }
 

@@ -53,9 +53,16 @@
 // organizations its person belongs to, and decides an access request in their own name, for a
 // zone they own, or for a placeholder's zone as an owner of the organization (access.ts:85-158).
 //
+// And the moves of a task the core sends (CC-40), stub-board-moves.ts: POST
+// tasks/<id>/transition and POST tasks/<id>/grant/renew, as the gate answers them; a move to
+// Todo from anywhere but In Progress, CC-38's task.todo, is answered here. And a reviewer's
+// two, as a person's session: PUT tasks/<id>/criteria/<n> and POST tasks/<id>/close, with the
+// closing gate's refusals and an override signed with the person's address.
+//
 // `handle` answers a request in this process, without the network, for tests that
 // move a clock of their own and must know when every answer is in.
 
+import { stubMove, stubReview } from "./stub-board-moves.ts";
 import { planWrite } from "./stub-plans.ts";
 
 export type Recorded = {
@@ -1306,6 +1313,12 @@ export function startStubBoard(
       if (request.method === "POST" && rest.length === 3 && rest[0] === "access-requests" && rest[2] === "resolve") {
         return reply(resolve(board, rest[1] ?? "", body, person ? userOf(person.email) : undefined));
       }
+      // CC-40: the moves of a task, which leave CC-38's move to Todo to it.
+      const moved = request.method === "POST" ? stubMove(held.get(board) ?? emptyFacts(), rest, body, now()) : null;
+      if (moved) return reply(moved);
+      // And a reviewer's two, in the name of the person whose session it carried.
+      const reviewed = stubReview(held.get(board) ?? emptyFacts(), request.method, rest, body, person ? person.email : null, now());
+      if (reviewed) return reply(reviewed);
       // CC-38: a task's writes before the gate, and asking for access.
       const taskWrite = taskWriteAnswer(board, request.method, rest, body);
       if (taskWrite) return reply(taskWrite);

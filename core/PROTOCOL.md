@@ -132,7 +132,7 @@ The message is plain English, fit to show a person.
 | `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them. `revision`, when given, is the one the app holds. |
 | `board.list.result` | core → app | no | The lists' `revision` and the `list`, every column's rows and counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
 | `board.write.request` | app → core | no | Send a board one write a person confirmed in the app: the `board`, an `action` from the closed list and its typed `fields`, never a method or a path (see "Writes"). |
-| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one, and what a task's write made (CC-38) or a plan's write (CC-39); `refused`, with the board's `http` status and its own `message`, whole, and its `failures` field by field when it gave them; or `failed`, with the `message` and whether it was `sent`. |
+| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one, and what a task's write made (CC-38) or a plan's write (CC-39); `refused`, with the board's `http` status and its own `message`, whole, and its `failures` field by field when it gave them; or `failed`, with the `message` and whether it was `sent`. A move of a task's `done` says more (see "Moving a task"). |
 | `pair.ticket.request` | app → core | **yes** | Collect the key of an invite `ticket` the console made, at `base` (`GET /v1/pair/<ticket>`). |
 | `pair.ticket.result` | core → app | no | `waiting`, with the core's name for the `pairing`, which `pair.wait` and `pair.cancel` take as a code's; or `failed`, with the `message`. |
 | `export.start.request` | app → core | no | Read a `board`'s export (`GET /v1/<tenant>/<repo>/export`). |
@@ -644,7 +644,7 @@ What each holds, each list `{rows, left_out}` as in a view:
 
 | Page | Holds |
 | --- | --- |
-| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?}`: who checked it, and what the hand-in note said of it; `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
+| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?, n?}`: who checked it, and what the hand-in note said of it; `n`, its place on the board from 1, which a check names, only when it is not its place in the list (a blank criterion before it was left out, CC-40); `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
 | `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
 | `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. And what is live on it, from what the reader holds (CC-34): `resolution`, whether its owner is a member as GET zone-owners says it (`member`, `stranger`, `unowned`, or `unknown` when the board could not say); `open`, the tasks In Progress whose grant names it; `waiting`, its pending requests; `owner_zones` and `owner_waiting`, the zones its owner answers for and the requests pending across them; `declared` (3) `{task_id, title, state, mode, granted, waiting}`, the tasks that declared it, those holding write access first, then those waiting, then in the board's order. |
 | `zone_owners` | `{determined, reason?, seats?}`: whether the board could say who is a member, why not when it could not, as the board or the console words it, and the organization's seats when it could (CC-34). |
@@ -1197,9 +1197,64 @@ its result for each of these actions, which both sides decode: sent in order to 
 reading the stub board, each is answered as its result says (a new task, a task filed on
 P-1#2, a scope the board refuses for a zone it does not hold, Triage to Todo, the rules'
 draft, and an access request).
+### Moving a task (CC-40)
+
+The moves of a task are rows of their own at the end of `WRITES`
+(`core/src/board/move-writes.ts`, `MOVE_WRITES`), sent as the decision is: once, within the
+budget, one at a time, never again. Six go with the board's machine key; a reviewer's two,
+which the board refuses to a machine key, go with the session of the person signed in on
+this Mac. Each is a person's decision, confirmed in the app's sheet behind Touch ID or the
+Mac's password; the core sends no move on its own, and none of them starts a session.
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| Start, `task.start` | `task`; `branch`, when given, the branch the session will use, without a space or a control character; `checkout`, when given, the folder it works in, a path from the root | `POST /v1/<tenant>/<repo>/tasks/<task>/transition` with `{"to": "In Progress"}`, and `"branch"` and `"holder_path"` when given | Runs the gate: the spec, the owner's approvals, the plan. It binds the branch named, or the task's own, or the one it derives (`task/<id>-<slug of the title>`, `spike/` for a spike), and issues the grant, which names the checkout as its holder when one was given (`apps/api/src/gate.ts:585-748`). |
+| Pause, `task.pause` | `task`; `reason`, what it waits for | `… /transition` with `{"to": "Todo", "reason"}` | Moves work In Progress back to Todo and takes its grant back. |
+| Cancel, `task.cancel` | `task`; `reason`, why it is dropped | `… /transition` with `{"to": "Canceled", "reason"}` | Drops a task in Triage, Todo or In Progress; a running one's grant goes back. A task on a plan's item that the rest of the item would stand for without it is a person's to cancel: the board refuses a machine key with 403. |
+| Hand in, `task.hand_in` | `task`; `note`, the final report, up to 20,000 characters | `… /transition` with `{"to": "In Review", "note"}` | Moves work In Progress to In Review, takes the grant back, and keeps the note on the ticket. |
+| Renew the grant, `task.renew` | `task` | `POST /v1/<tenant>/<repo>/tasks/<task>/grant/renew` with `{}` | Gives the grant of work In Progress the gate's time again, re-asking the owner's approvals. Only on a board with one member: on any other it refuses (`apps/api/src/routes/tasks.ts:506-546`). |
+| Send back, `task.send_back` | `task`; `reason`, what has to change | `… /transition` with `{"to": "In Progress", "reason"}` | Moves work In Review back to In Progress through the gate again, on the task's branch, with a new grant. |
+| Check a criterion, `task.check`: a person's | `task`; `criterion`, its place, from 1; `checked`, true or false | `PUT /v1/<tenant>/<repo>/tasks/<task>/criteria/<criterion>` with `{"checked"}`, and the person's session | Checks the criterion, or checks it no more, in the person's name, bound to its words: a re-scope in between refuses it with 409 (`apps/api/src/routes/tasks.ts:663-690`). |
+| Close, `task.close`: a person's | `task`; `evidence`, at most 20 `http(s)` links; `override`, when given, why the closing gate's refusal does not stand, at least four words | `POST /v1/<tenant>/<repo>/tasks/<task>/close` with `{"evidence"}`, and `"override": {"reason"}` when given, and the person's session | Closes work In Review through the closing gate, against the hand-in's recorded diff and a merge GitHub confirmed, with the reviewer's evidence. An override is recorded as one, signed with the person's address by the board (`routes/tasks.ts:124-260`). |
+
+- **The fields.** A reason and a note say something: the core sends them trimmed, and
+  refuses one that is empty, with `invalid_params`, before anything is sent. A move never
+  carries an `actor`, a state or a grant's hours: the board names who moved it from the
+  key (whoever paired it), and the gate decides the rest.
+- **The gate's rules are the board's.** Which moves a state allows, which need a reason,
+  and what a branch may be are not checked here: the board refuses, `refused` with 422
+  and its own words, every failure joined in `message` and each in `failures`, with the
+  field it is about, as CC-38's writes are refused. An illegal move is answered so too, as
+  `A task in "Todo" can only move to In Progress or Canceled — not Todo.` or
+  `"Canceled" is final. Nothing moves out of it.`, about the field `state`.
+- **The answer.** `done` adds what the board's answer says: `task`, the task it moved;
+  for a start, a send-back and a renewal, `branch`, the branch the grant binds, and
+  `expires`, when the grant ends; for a start and a send-back, `recorded_by`, whom the
+  board recorded as issuing the grant; for a hand-in, `note_kept`, whether the board kept
+  the note (the move stands when it did not). The board's next full read comes soon, and
+  the task's page reads again.
+- **A reviewer's two.** The board refuses a check and a close to a machine key ("Checking
+  a criterion is a reviewer’s act — sign in to do it."), so they carry the session of the
+  person signed in on this Mac, which the app hands the core in `session.set` (see
+  "Signing in"), as CC-37's `access.decide.person` does. While the core holds none for the
+  board's service, they are not sent: `failed`, `sent: false`, `This Mac is not signed in at
+  <host>, so nothing was sent.` The machine key never goes in a session's place. The board's
+  401 to the session is `refused` in its words, and the core forgets the session.
+- **A close the closing gate refuses** comes back `refused` with 422 and its `failures`, each
+  about its field: `prs` (a pull request still open, or no merge GitHub confirmed),
+  `manifest`, `evidence`, a zone's, or `events`, when files of the diff have no mutation
+  event while others do. That last one is what an override is for: the same close again,
+  with `override` saying why, which the board records as an override signed with the
+  person's address, never as a pass.
+
+`core/protocol/fixtures/moves/` holds a request and its answer for each move, in an
+order the stub board answers them in, and an illegal move with the board's refusal. A
+reviewer's two answer as they do without a person's session; core/test/board/move-writes.test.ts
+sends them with one.
+
 ### Plans
 
-CC-39 adds the writes of plans to the same table, after CC-37's `access.decide.person`
+CC-39 adds the writes of plans to the same table, after CC-40's moves
 (`core/src/board/plan-writes.ts`, `PLAN_WRITES`, which `WRITES` spreads at its end), each
 sent once as every write is, and each naming the credential it carries. The board's routes
 are pow/commitcycle `apps/api/src/routes/plans.ts`. With the machine key:

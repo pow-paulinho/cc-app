@@ -437,6 +437,14 @@ public struct StudioState: Equatable, Sendable {
             sent.append(sentWrite)
             if sent.count > Self.sentAtMost { sent.removeFirst(sent.count - Self.sentAtMost) }
         }
+        // CC-40: a move's refusal says nothing of decisions; it names whoever paired the Mac when
+        // it records an address, not the machine's own label, and only for a move of the Mac's key.
+        if case .move = write.kind {
+            if write.decider == .pairedMac, case .done(let recordedBy?, _) = outcome, Self.isAddress(recordedBy) {
+                decisions[write.board, default: BoardDecisions()].recordedBy = recordedBy
+            }
+            return
+        }
         // What a board said of a plan's write is not what it says of decisions (CC-39).
         guard case .decide = write.kind else { return }
         guard write.decider == .pairedMac else { return }

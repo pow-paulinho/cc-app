@@ -21,8 +21,8 @@ import Testing
         #expect(PageFixtures.stateNames == [
             "loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired",
         ])
-        // CC-35: the task page's own states, after those every page has.
-        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage"])
+        // CC-35: the task page's own states, after those every page has; and CC-40's review page.
+        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage", "review"])
         for kind in PageFixtures.Kind.allCases {
             let entry = try #require(CCCatalog.entries.first { $0.screen.id == "studio-\(kind.rawValue)" })
             // A plan's page is drawn as a draft and closed besides (CC-30), a task's with its own (CC-35).
@@ -89,6 +89,19 @@ import Testing
         #expect(pages.showsFocus && pages.screen.isResizable)
     }
 
+    /// CC-40: each move's sheet, the decisions' sheet with the fields the move asks for, and a
+    /// reviewer's as the person signed in, the closing gate's override among them.
+    @Test func eachMovesSheetIsDrawnReadyDoneRefusedAndWaitingForAPerson() throws {
+        let entry = try #require(CCCatalog.entry(CCMoveSheetPage.screen.id))
+        #expect(entry.states.map(\.name) == MoveFixtures.all.map(\.name))
+        #expect(
+            ["start", "start-done", "send-back-illegal", "check", "close", "check-signed-in", "close-override", "close-done"]
+                .allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCWriteSheetPage.size)
+        #expect(entry.screen.title == "Confirm a move")
+    }
+
     /// A plan's forms and editor, and the confirmation of each of its writes (CC-39).
     @Test func aPlansFormsItsEditorAndEachOfItsWritesSheetsAreDrawn() throws {
         let forms = try #require(CCCatalog.entry(CCPlanSheetPage.screen.id))
@@ -145,7 +158,7 @@ import Testing
         let fixed = CCCatalog.entries.filter { !$0.screen.isResizable }.reduce(0) { $0 + $1.states.count }
         #expect(
             CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == [
-                "onboarding", "find", "island", "write-sheet", "task-form",
+                "onboarding", "find", "island", "write-sheet", "task-form", "move-sheet",
                 // CC-39.
                 "plan-sheet", "plan-write-sheet",
             ])

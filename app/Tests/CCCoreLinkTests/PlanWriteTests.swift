@@ -38,6 +38,7 @@ import Testing
     @Test func theActionsAreTheCoresListInItsOrder() {
         #expect(BoardWrite.Action.allCases.map(\.rawValue) == [
             "access.decide", "task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request", "access.decide.person",
+            "task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back", "task.check", "task.close",
             "plan.create", "plan.change", "plan.propose", "plan.link", "plan.unlink", "plan.change.person",
             "plan.activate", "plan.close", "plan.exit", "plan.decide", "plan.confirm", "plan.link.person", "plan.unlink.person",
         ])
