@@ -418,6 +418,7 @@ describe("the board's pages", () => {
       requested_by: "owner@example.com",
       state: "pending",
       created_at: t.at(-5_000),
+      zone_owner: "owner@example.com",
     });
     expect(view.requests.rows[0].task_title).toBeUndefined();
     expect(view.requests.rows[2]).toMatchObject({ state: "approved", decided_by: "owner@example.com", decided_at: t.at(-1_000) });

@@ -42,6 +42,21 @@
 //   {"writes": true}        → {"writes": [{"method", "path", "body"}, …]}: every request to the
 //                              board's routes that was not a GET, with the body it carried
 //
+// And signing a person in (CC-37), which do what the person's mail and their other sessions do.
+// owner@example.com is an owner of pow to begin with; the board takes a session of a member of
+// pow on pow/cc-app, and decides REQ-1 in its person's name:
+//
+//   {"code": {"email"}}                    → {"code": "123456" | null}: the newest code mailed to
+//                                            the address and not yet used, as the person reads it
+//   {"expire_code": {"email"}}             → {"ok": true}; the 10 minutes of its codes end now
+//   {"end_sessions": {"email"}}            → {"ok": true}; every session of the person ends, as a
+//                                            revoke from another of their sessions does
+//   {"user": {"email", "orgs"}}            → {"ok": true}; a person and their role in each
+//                                            organization, {"pow": "member"}, replacing any before
+//   {"zone_owner": {"zone", "owner"}}      → {"ok": true}; the zone's owner in the zone map
+//   {"sessions": true}                     → {"sessions": [{"email", "label"}, …]}: every live
+//                                            session, never its token
+//
 // And pairing's, which do what the person and the network do (stub-board.ts):
 //
 //   {"pairings": true}                     → {"pairings": [{"code", "label", "board", "collected"}, …]},
@@ -283,6 +298,48 @@ const answer = (line: string) => {
     return;
   }
   const named = (field: string) => command[field] as Record<string, unknown> | undefined;
+  // Signing a person in (CC-37).
+  if (command.sessions === true) {
+    write({ sessions: stub.sessions.map(({ email, label }) => ({ email, label })) });
+    return;
+  }
+  const mail = named("code");
+  if (mail && typeof mail.email === "string") {
+    write({ code: stub.code(mail.email) });
+    return;
+  }
+  for (const [field, act] of [
+    ["expire_code", stub.expireCode],
+    ["end_sessions", stub.endSessions],
+  ] as const) {
+    const target = named(field);
+    if (target && typeof target.email === "string") {
+      act(target.email);
+      write({ ok: true });
+      return;
+    }
+  }
+  const person = named("user");
+  if (person && typeof person.email === "string" && typeof person.orgs === "object" && person.orgs !== null) {
+    const orgs: Record<string, "owner" | "member"> = {};
+    for (const [org, role] of Object.entries(person.orgs)) if (role === "owner" || role === "member") orgs[org] = role;
+    const known = stub.users.find((user) => user.email === person.email);
+    if (known) known.orgs = orgs;
+    else stub.users.push({ email: person.email as string, orgs });
+    write({ ok: true });
+    return;
+  }
+  const owned = named("zone_owner");
+  if (owned && typeof owned.zone === "string" && typeof owned.owner === "string") {
+    const zone = facts.zones.find((z) => z.zone_id === owned.zone);
+    if (!zone) {
+      write({ error: "no such zone" });
+      return;
+    }
+    zone.owner = owned.owner;
+    write({ ok: true });
+    return;
+  }
   const approve = named("approve");
   if (approve && typeof approve.code === "string" && typeof approve.board === "string") {
     const refused = stub.approve(approve.code, approve.board);
