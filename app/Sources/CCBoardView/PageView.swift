@@ -1,8 +1,8 @@
 import Foundation
 
 // A page, as core/PROTOCOL.md describes it under "Pages": what the core read of a task, a
-// board's access requests, its zones, its plans or a plan, bounded, for the app's read-only
-// pages. The data only, with no core: CCCoreLink opens, reads and closes pages
+// board's access requests, its zones, its plans or a plan, or of its zones' owners or its
+// settings (PageViewOwners.swift), bounded, for the app's read-only pages. The data only, with no core: CCCoreLink opens, reads and closes pages
 // (`page.open`, `page.view`, `page.close`), and CCStudioModel's presenters draw them.
 
 /// A page: what the core read of one place on a board, with a revision that changes when
@@ -17,6 +17,10 @@ public enum PageView: Sendable {
         case requests
         case zones
         case plans
+        /// The people who own the board's zones (CC-34).
+        case owners
+        /// The board's settings (CC-34).
+        case settings
 
         enum CodingKeys: String, CodingKey {
             case kind, id
@@ -30,6 +34,8 @@ public enum PageView: Sendable {
             case "requests": self = .requests
             case "zones": self = .zones
             case "plans": self = .plans
+            case "owners": self = .owners
+            case "settings": self = .settings
             case let kind:
                 throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "a page of \(kind)")
             }
@@ -47,6 +53,8 @@ public enum PageView: Sendable {
             case .requests: try container.encode("requests", forKey: .kind)
             case .zones: try container.encode("zones", forKey: .kind)
             case .plans: try container.encode("plans", forKey: .kind)
+            case .owners: try container.encode("owners", forKey: .kind)
+            case .settings: try container.encode("settings", forKey: .kind)
             }
         }
     }
@@ -68,8 +76,9 @@ public enum PageView: Sendable {
         case refused
     }
 
-    /// One page. What it shows is one of `task`, `requests`, `zones`, `plans` or `plan`,
-    /// once read, by its place.
+    /// One page. What it shows is one of `task`, `requests`, `zones`, `plans`, `plan`,
+    /// `owners` or `settings`, once read, by its place; the zone map and its owners also
+    /// `zoneOwners` and `tasksRead`.
     public struct Snapshot: Codable, Sendable, Equatable {
         /// The core's name for the page.
         public var page: String
@@ -88,11 +97,20 @@ public enum PageView: Sendable {
         public var zones: Rows<Zone>?
         public var plans: Rows<PlanRow>?
         public var plan: Plan?
+        // The zones' owners and the board's settings (CC-34).
+        /// Whether the board could say which owners are members, and the seats.
+        public var zoneOwners: ZoneOwners?
+        /// Whether the core holds the board's tasks and pending requests: until it does,
+        /// nothing on the zone map or its owners' page is live.
+        public var tasksRead: Bool?
+        public var owners: Rows<Owner>?
+        public var settings: Settings?
 
         public init(
             page: String, board: String, place: Place, state: State, updating: Bool = false, message: String? = nil,
             lastOkAt: String? = nil, task: TaskPage? = nil, requests: Rows<Request>? = nil, zones: Rows<Zone>? = nil,
-            plans: Rows<PlanRow>? = nil, plan: Plan? = nil
+            plans: Rows<PlanRow>? = nil, plan: Plan? = nil, zoneOwners: ZoneOwners? = nil, tasksRead: Bool? = nil,
+            owners: Rows<Owner>? = nil, settings: Settings? = nil
         ) {
             self.page = page
             self.board = board
@@ -106,11 +124,18 @@ public enum PageView: Sendable {
             self.zones = zones
             self.plans = plans
             self.plan = plan
+            self.zoneOwners = zoneOwners
+            self.tasksRead = tasksRead
+            self.owners = owners
+            self.settings = settings
         }
 
         enum CodingKeys: String, CodingKey {
             case page, board, place, state, updating, message, task, requests, zones, plans, plan
             case lastOkAt = "last_ok_at"
+            case zoneOwners = "zone_owners"
+            case tasksRead = "tasks_read"
+            case owners, settings
         }
     }
 
@@ -383,19 +408,44 @@ public enum PageView: Sendable {
         public var owner: String
         public var defaultPolicy: BoardView.Policy
         public var paths: Rows<String>
+        // What is live on it, and its owner (CC-34).
+        /// Whether its owner is a member of the organization, as the board says it.
+        public var resolution: Resolution
+        /// Tasks with write access open on it now.
+        public var open: Int
+        /// Its requests waiting on the owner.
+        public var waiting: Int
+        /// The zones its owner answers for, and the requests waiting across them.
+        public var ownerZones: Int
+        public var ownerWaiting: Int
+        /// The tasks that declared it: those with access open first, then those waiting.
+        public var declared: Rows<DeclaredTask>
 
-        public init(id: String, name: String, risk: BoardView.Risk, owner: String, defaultPolicy: BoardView.Policy, paths: Rows<String>) {
+        public init(
+            id: String, name: String, risk: BoardView.Risk, owner: String, defaultPolicy: BoardView.Policy, paths: Rows<String>,
+            resolution: Resolution = .unknown, open: Int = 0, waiting: Int = 0, ownerZones: Int = 0, ownerWaiting: Int = 0,
+            declared: Rows<DeclaredTask> = .init(rows: [])
+        ) {
             self.id = id
             self.name = name
             self.risk = risk
             self.owner = owner
             self.defaultPolicy = defaultPolicy
             self.paths = paths
+            self.resolution = resolution
+            self.open = open
+            self.waiting = waiting
+            self.ownerZones = ownerZones
+            self.ownerWaiting = ownerWaiting
+            self.declared = declared
         }
 
         enum CodingKeys: String, CodingKey {
             case id, name, risk, owner, paths
             case defaultPolicy = "default_policy"
+            case resolution, open, waiting, declared
+            case ownerZones = "owner_zones"
+            case ownerWaiting = "owner_waiting"
         }
     }
 
@@ -574,6 +624,8 @@ public struct PageAddress: Hashable, Sendable, CustomStringConvertible {
         case .requests: "\(board) requests"
         case .zones: "\(board) zones"
         case .plans: "\(board) plans"
+        case .owners: "\(board) owners"
+        case .settings: "\(board) settings"
         }
     }
 }

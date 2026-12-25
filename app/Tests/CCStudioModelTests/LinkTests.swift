@@ -150,11 +150,16 @@ import Testing
                     #expect(url?.host == links.host && url?.path == page.path && url?.fragment == page.fragment, "\(source): \(link)")
                     #expect(url?.queryItems?.first { $0.name == "board" }?.value == link.board?.description, "\(source): \(link)")
                 }
+            case .owners: kinds.insert("owners")
+            case .settings: kinds.insert("settings")
             }
             #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
-        for kind in ["room", "task", "requests", "zones", "plans", "plan", "console decide", "console newTask", "console connectMachine"] {
+        for kind in [
+            "room", "task", "requests", "zones", "plans", "plan", "console decide", "console newTask", "console connectMachine", "owners",
+            "settings",
+        ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
     }
@@ -218,6 +223,8 @@ import Testing
                 #expect(!id.isEmpty, "\(source): a task with no id")
             case .requests: kinds.insert("requests")
             case .zones, .plans, .plan, .console:
+                Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
+            case .owners, .settings:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             }
             #expect(place.isInApp && place.console == nil, "\(source): \(place)")

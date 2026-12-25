@@ -144,7 +144,9 @@ public enum StudioPresenter {
             inProgress: view.flatMap { inProgress($0, rows: rows.inProgress ?? StudioState.rowsAtFirst, context: context) },
             waiting: view.flatMap { waiting($0, rows: rows.inReview ?? StudioState.rowsAtFirst, context: context) },
             zones: view.flatMap { zones($0, context: context) },
-            plans: view.flatMap { plans($0, context: context) })
+            plans: view.flatMap { plans($0, context: context) },
+            owners: view.flatMap { owners($0, context: context) },
+            settings: view.flatMap { settings($0) })
     }
 
     /// The room's last read: 'Updating…' while a read is under way, the first one included,
@@ -252,6 +254,27 @@ public enum StudioPresenter {
         }
         let count = "\(number(zones.total, context)) \(zones.total == 1 ? "zone" : "zones")"
         return LinkRow(text: "\(count) · Zone map", voiceOver: "\(count). Zone map", place: .zones(board))
+    }
+
+    /// The people who own the board's zones, in one line: '2 owners · Owners', 'Owners' when
+    /// the view lists only some of the zones, or 'No owners yet'. Each opens the owners' page
+    /// (CC-34). Nil until the board's zones are read.
+    public static func owners(_ view: BoardView.Snapshot, context: StudioContext) -> LinkRow? {
+        guard let zones = view.zones, let board = BoardName(view.board) else { return nil }
+        guard zones.total > 0 else {
+            return LinkRow(text: "No owners yet", voiceOver: "No owners yet. Owners", place: .owners(board))
+        }
+        guard zones.leftOut == 0 else { return LinkRow(text: "Owners", voiceOver: "Owners", place: .owners(board)) }
+        let people = Set(zones.rows.map(\.owner)).count
+        let count = "\(number(people, context)) \(people == 1 ? "owner" : "owners")"
+        return LinkRow(text: "\(count) · Owners", voiceOver: "\(count). Owners", place: .owners(board))
+    }
+
+    /// The board's settings, in one line, read-only: the settings page (CC-34). Nil while the
+    /// room shows none of the board's rows: nothing read yet, or its key stopped working.
+    public static func settings(_ view: BoardView.Snapshot) -> LinkRow? {
+        guard view.counts != nil, let board = BoardName(view.board) else { return nil }
+        return LinkRow(text: "Settings · Read-only", voiceOver: "Settings, read-only", place: .settings(board))
     }
 
     /// The plans, in one line: '2 plans · 1 active', or 'No plans yet'. Both open the plans page.

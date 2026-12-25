@@ -31,7 +31,7 @@ import Testing
 
     @Test(arguments: [
         #"{"id":"CC-1","kind":"task"}"#, #"{"id":"P-1","kind":"plan"}"#, #"{"kind":"requests"}"#, #"{"kind":"zones"}"#,
-        #"{"kind":"plans"}"#,
+        #"{"kind":"plans"}"#, #"{"kind":"owners"}"#, #"{"kind":"settings"}"#,
     ])
     func aPlaceEncodesAsTheCoreWritesIt(_ json: String) throws {
         // Keys sorted, as CoreMessages.encode writes them.
@@ -43,7 +43,7 @@ import Testing
 
     @Test func aPlaceOfAnotherKindFailsTheMessage() {
         #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(PageView.Place.self, from: Data(#"{"kind":"settings"}"#.utf8))
+            try JSONDecoder().decode(PageView.Place.self, from: Data(#"{"kind":"elsewhere"}"#.utf8))
         }
     }
 
@@ -51,7 +51,7 @@ import Testing
     /// again to the same JSON.
     @Test(arguments: [
         #"{"id":1,"result":{"page":"page-1","revision":"0123456789abcdef","view":{"page":"page-1","board":"pow/cc-app","place":{"kind":"requests"},"state":"content","updating":false,"last_ok_at":"2026-12-11T18:00:00.000Z","requests":{"rows":[{"id":"REQ-2","task_id":"CC-2","task_title":"The core","zone_id":"core","zone_name":"The core","mode":"write","reason":"It reads the board.","alternative":"","requested_by":"agent","state":"pending","created_at":"2026-12-11T17:00:00.000Z"},{"id":"REQ-1","task_id":"CC-9","zone_id":"brand","mode":"read","reason":"Old.","alternative":"Read less.","requested_by":"agent","state":"denied","decided_by":"owner@example.com","decided_at":"2026-12-11T16:00:00.000Z"}],"left_out":0}}}}"#,
-        #"{"id":2,"result":{"page":"page-2","revision":"0123456789abcdef","view":{"page":"page-2","board":"pow/cc-app","place":{"kind":"zones"},"state":"refused","updating":true,"message":"pow/cc-app answered in a shape this app cannot read.","last_ok_at":"2026-12-11T18:00:00.000Z","zones":{"rows":[{"id":"core","name":"The core","risk":"high","owner":"owner@example.com","default_policy":"read-only","paths":{"rows":["core/**"],"left_out":3}}],"left_out":0}}}}"#,
+        #"{"id":2,"result":{"page":"page-2","revision":"0123456789abcdef","view":{"page":"page-2","board":"pow/cc-app","place":{"kind":"zones"},"state":"refused","updating":true,"message":"pow/cc-app answered in a shape this app cannot read.","last_ok_at":"2026-12-11T18:00:00.000Z","zones":{"rows":[{"id":"core","name":"The core","risk":"high","owner":"owner@example.com","default_policy":"read-only","paths":{"rows":["core/**"],"left_out":3},"resolution":"unknown","open":1,"waiting":0,"owner_zones":1,"owner_waiting":0,"declared":{"rows":[{"task_id":"CC-2","title":"The core","state":"In Progress","mode":"write","granted":true,"waiting":false}],"left_out":0}}],"left_out":0},"zone_owners":{"determined":false,"reason":"This board has no identity service, so who belongs to it cannot be established from here."},"tasks_read":true}}}"#,
         #"{"id":3,"result":{"page":"page-3","revision":"0123456789abcdef","view":{"page":"page-3","board":"pow/cc-app","place":{"kind":"plans"},"state":"content","updating":false,"plans":{"rows":[{"id":"P-1","title":"CC for Mac","state":"closed","outcome":"achieved","counts":{"unfiled":0,"open":1,"in_progress":2,"in_review":0,"stale":0,"declared":0,"proved":3,"items":6,"unplanned":1,"holds":0,"proposals":0},"current_phase":"Phase 2","updated_at":"2026-12-11T18:00:00.000Z"}],"left_out":0}}}}"#,
         #"{"id":4,"result":{"page":"page-4","revision":"0123456789abcdef","view":{"page":"page-4","board":"pow/cc-app","place":{"kind":"plan","id":"P-1"},"state":"content","updating":false,"plan":{"id":"P-1","title":"CC for Mac","state":"active","goal":"All of CC.","owner":"owner@example.com","current_phase":"two","counts":{"unfiled":0,"open":1,"in_progress":2,"in_review":0,"stale":0,"declared":0,"proved":3,"items":6,"unplanned":1,"holds":0,"proposals":0},"phases":{"rows":[{"key":"two","heading":"Phase 2 · The window","goal":"Show it.","complete":false,"items":{"rows":[{"key":"window","ref":"2.1","text":"The window","state":"in_review","why":"CC-4 is In Review","tasks":{"rows":[{"task_id":"CC-4","title":"The window","state":"In Review","current":true}],"left_out":0}}],"left_out":2}}],"left_out":0},"unplanned":{"rows":[{"task_id":"CC-9","title":"A fix","state":"Done"}],"left_out":0}}}}}"#,
         #"{"id":5,"result":{"page":"page-5","revision":"0123456789abcdef","view":{"page":"page-5","board":"pow/cc-app","place":{"kind":"task","id":"CC-404"},"state":"not_found","updating":false}}}"#,

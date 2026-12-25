@@ -97,6 +97,10 @@ public struct Room: Equatable, Sendable {
     public let zones: LinkRow?
     /// '2 plans · Plans', or 'No plans yet': the plans page.
     public let plans: LinkRow?
+    /// '2 owners · Owners', or 'No owners yet': the owners' page (CC-34).
+    public let owners: LinkRow?
+    /// 'Settings · Read-only': the board's settings (CC-34).
+    public let settings: LinkRow?
 }
 
 /// A room with nothing read yet: what it waits for, and whether a read is under way.

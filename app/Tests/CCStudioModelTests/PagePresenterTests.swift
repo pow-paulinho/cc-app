@@ -368,16 +368,21 @@ import Testing
         #expect(try screen(.requests, "empty").empty?.title == "No access requests")
     }
 
+    /// One part a zone since CC-34, with what is live on it and its owner: the rest is in
+    /// OwnersPagePresenterTests.
     @Test func theZoneMapShowsEachZonesOwnerPolicyAndPaths() throws {
         let page = try screen(.zones, "content")
-        guard case .rows(let zones) = page.sections.first?.blocks.first else {
-            Issue.record("no zones")
+        let zones = page.sections.filter { $0.id.hasPrefix("zone-") }
+        #expect(zones.map(\.title) == ["Database schema", "Shared contracts", "Enforcement layers", "Brand and design system"])
+        guard case .facts(let facts) = zones[0].blocks.first, case .rows(let paths) = zones[0].blocks[2] else {
+            Issue.record("no facts or paths in \(zones[0].blocks)")
             return
         }
-        #expect(zones.map(\.title) == ["Database schema", "Shared contracts", "Enforcement layers", "Brand and design system"])
-        #expect(zones[0].lines == ["Owner: owner@example.com", "By default: closed unless granted"])
-        #expect(zones[0].code == ["apps/api/migrations/**", "apps/api/src/db/schema/**"])
-        #expect(zones[0].chip?.text == "High risk" && zones[0].place == nil)
+        #expect(facts.first { $0.label == "Owner" }?.place == .owners(StudioFixtures.commitcycle))
+        #expect(facts.first { $0.label == "Address" }?.value == "owner@example.com")
+        #expect(facts.first { $0.label == "Policy" }?.value == "Deny — No writes without an approved request, even inside an active task.")
+        #expect(paths.first?.code == ["apps/api/migrations/**", "apps/api/src/db/schema/**"] && paths.first?.place == nil)
+        #expect(zones[0].chip?.text == "High risk")
         #expect(try screen(.zones, "empty").empty?.title == "No zones agreed yet")
     }
 

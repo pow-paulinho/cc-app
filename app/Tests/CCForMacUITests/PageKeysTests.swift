@@ -351,6 +351,9 @@ func pageTexts(in state: StudioState) -> [String] {
         if let plan = page.plan {
             texts += [plan.title] + plan.phases.rows.flatMap { $0.items.rows.map(\.text) }
         }
+        // The zones' owners and the board's settings (CC-34).
+        texts += page.owners?.rows.flatMap { $0.waiting.rows.compactMap(\.taskTitle) } ?? []
+        texts += [page.settings?.proof.value?.notes].compactMap { $0 }
         // Long enough to be the board's own words, not a word the app writes anyway.
         return texts.filter { $0.count >= 12 }
     }

@@ -20,6 +20,10 @@ public enum Place: Hashable, Sendable {
     case plan(BoardName, String)
     /// The console, for one of the few things that write.
     case console(ConsoleLink)
+    /// The people who own the board's zones, and what waits on each (CC-34).
+    case owners(BoardName)
+    /// The board's settings, read-only (CC-34).
+    case settings(BoardName)
 
     /// The board the place belongs to. Nil only for Connect a machine with no board named.
     public var board: BoardName? {
@@ -28,6 +32,7 @@ public enum Place: Hashable, Sendable {
             .plan(let board, _):
             board
         case .console(let link): link.board
+        case .owners(let board), .settings(let board): board
         }
     }
 
@@ -47,6 +52,8 @@ public enum Place: Hashable, Sendable {
         case .zones(let board): PageAddress(board: board.description, place: .zones)
         case .plans(let board): PageAddress(board: board.description, place: .plans)
         case .plan(let board, let id): PageAddress(board: board.description, place: .plan(id))
+        case .owners(let board): PageAddress(board: board.description, place: .owners)
+        case .settings(let board): PageAddress(board: board.description, place: .settings)
         }
     }
 
@@ -59,6 +66,8 @@ public enum Place: Hashable, Sendable {
         case .zones: self = .zones(board)
         case .plans: self = .plans(board)
         case .plan(let id): self = .plan(board, id)
+        case .owners: self = .owners(board)
+        case .settings: self = .settings(board)
         }
     }
 }
