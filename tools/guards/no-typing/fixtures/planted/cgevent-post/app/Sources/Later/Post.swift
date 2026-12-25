@@ -1,0 +1,1 @@
+CGEventPost(.cghidEventTap, keyDown)
