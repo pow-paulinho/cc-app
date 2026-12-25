@@ -59,6 +59,12 @@ describe("the action table", () => {
   test("holds exactly the listed actions, each mapped to one request under the board", () => {
     expect([...WRITE_ACTIONS]).toEqual([
       "access.decide",
+      "task.create",
+      "task.file",
+      "task.scope",
+      "task.todo",
+      "task.interview",
+      "access.request",
       // CC-41: admin-writes.test.ts pins each of these.
       "settings.mode",
       "settings.failure_policy",

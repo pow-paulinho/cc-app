@@ -8,6 +8,7 @@
 // request states has passed; the core never sends anything unasked.
 
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
+import { Exports } from "../board/export.ts";
 import { find } from "../board/find.ts";
 import type { ListFilters } from "../board/list.ts";
 import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
@@ -75,6 +76,7 @@ export class Core {
     private readonly pairings: Pairings = new Pairings(runtime),
     private readonly pages: Pages = new Pages(runtime, client, registry, reader),
     private readonly writes: Writes = new Writes(runtime, client),
+    private readonly exports: Exports = new Exports(runtime, client, registry),
     // CC-41
     private readonly adminReads: AdminReads = new AdminReads(runtime, client),
   ) {
@@ -99,6 +101,11 @@ export class Core {
       "board.list": (params) => this.boardList(params),
       "board.write": (params, signal) => this.write(params, signal),
       "page.more": (params) => this.morePage(params),
+      // Pairing with an invite ticket, and the board's export (CC-36).
+      "pair.ticket": (params) => this.ticketPairing(params),
+      "export.start": (params, signal) => this.startExport(params, signal),
+      "export.part": (params) => this.exportPart(params),
+      "export.close": (params) => this.closeExport(params),
       // CC-41
       "board.mint": (params, signal) => this.write(params, signal),
       "admin.read": (params, signal) => this.adminRead(params, signal),
@@ -110,6 +117,7 @@ export class Core {
     this.reader.stop();
     this.pages.closeAll();
     this.pairings.stop();
+    this.exports.release();
     for (const controller of this.inFlight) controller.abort();
   }
 
@@ -377,20 +385,25 @@ export class Core {
         case "done": {
           // CC-41: what a board.mint made goes back in its secret answer, and nowhere else.
           if (outcome.minted !== undefined) return { board: id, action, status: "done", ...outcome.minted };
-          if (this.registry.credential(id)) {
+          // CC-38: the interview writes nothing on the board, so nothing is read again for it.
+          // CC-41: nor is a board this core holds no key for yet, a code confirmed into it.
+          if (action !== "task.interview" && this.registry.credential(id)) {
             this.reader.wrote(id);
-            this.pages.wrote(id, outcome.task, action);
+            const plan = action === "task.file" ? (params.fields as { plan?: string }).plan : undefined;
+            this.pages.wrote(id, outcome.task, plan, action);
           }
-          return {
-            board: id,
-            action,
-            status: "done",
-            ...(outcome.recorded_by === undefined ? {} : { recorded_by: outcome.recorded_by }),
-            ...(outcome.note === undefined ? {} : { note: outcome.note }),
-          };
+          if (action === "access.decide") {
+            return outcome.recorded_by === undefined
+              ? { board: id, action, status: "done" }
+              : { board: id, action, status: "done", recorded_by: outcome.recorded_by };
+          }
+          const { status: _, ...made } = outcome;
+          return { board: id, action, status: "done", ...made };
         }
         case "refused":
-          return { board: id, action, status: "refused", http: outcome.http, message: outcome.message };
+          return outcome.failures === undefined
+            ? { board: id, action, status: "refused", http: outcome.http, message: outcome.message }
+            : { board: id, action, status: "refused", http: outcome.http, message: outcome.message, failures: outcome.failures };
         case "failed":
           return { board: id, action, status: "failed", sent: outcome.sent, message: outcome.message };
       }
@@ -448,6 +461,34 @@ export class Core {
     const base = params.base as string;
     if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
     return this.pairings.revoke(base, params.key as string, signal);
+  }
+
+  // --- Pairing with an invite ticket, and the board's export (CC-36) ---------------------
+
+  /** Collects the key of an invite ticket the console made: pair.wait takes how it ends. */
+  private ticketPairing(params: Record<string, unknown>) {
+    const base = params.base as string;
+    if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
+    return this.pairings.ticketPairing(base, params.ticket as string);
+  }
+
+  private async startExport(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.board as string;
+    const started = await this.exports.start(id, signal);
+    if (!started) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    return started;
+  }
+
+  private exportPart(params: Record<string, unknown>) {
+    const id = params.export as string;
+    const part = this.exports.part(id, params.part as number);
+    if (!part) throw new Refusal("unknown_export", `This core holds no export ${id} with a part ${params.part as number}.`);
+    return part;
+  }
+
+  private closeExport(params: Record<string, unknown>) {
+    const id = params.export as string;
+    return { export: id, closed: this.exports.close(id) };
   }
 
   private async health(params: Record<string, unknown>, signal: AbortSignal) {

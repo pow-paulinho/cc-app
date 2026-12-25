@@ -72,6 +72,11 @@ These hold in every task, whatever it touches.
   person behind Touch ID or the Mac's password before it is sent, one at a time. It
   shows what the board holds; any other change to the board is a decision for a task to
   make.
+- **Two kinds of web address open in the browser, and no other**: the console's three
+  kinds of link, for what the app does not decide, and a pull request or a commit of the
+  repository a board names, on github.com (the owner, 2026-12-25). The one file the app
+  writes from a board is its export, where the person chooses in a save panel; the core
+  writes nothing to disk.
 - **Never type into the owner's terminals, and never send to their Claude Code
   sessions.** The app watches and shows; it does not drive.
 - **Keys live in the Keychain**: never in a file, a log, the environment or a

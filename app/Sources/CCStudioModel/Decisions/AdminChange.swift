@@ -95,7 +95,7 @@ public enum AdminChange: Hashable, Sendable {
 
     /// What the core is asked to send: the action and its fields, never a method or a path.
     public func params(board: BoardName) -> BoardWrite.Params {
-        var fields = BoardWrite.Fields()
+        var fields = BoardWrite.AdminFields()
         let action: BoardWrite.Action
         switch self {
         case .mode(let mode):

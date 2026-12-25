@@ -99,7 +99,7 @@ import Testing
         for (change, action, fields) in cases {
             let params = ProposedWrite(board: board, admin: change).params
             #expect(params.board == "pow/commitcycle" && params.action == action, "\(change)")
-            #expect(String(decoding: (try? encoder.encode(params.fields)) ?? Data(), as: UTF8.self) == fields, "\(change)")
+            #expect(String(decoding: (try? encoder.encode(params.admin)) ?? Data(), as: UTF8.self) == fields, "\(change)")
             #expect(change.isMint == action.isMint, "\(change)")
         }
         #expect(ProposedWrite(board: board, admin: .mode(.memory)).request == nil)

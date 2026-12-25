@@ -82,7 +82,8 @@ function inProcessCore(signed: () => string | null) {
   const client = new BoardClient(runtime);
   const registry = new Registry(client, runtime);
   const session: PersonSession = () => signed();
-  const core = new Core(runtime, client, registry, undefined, undefined, undefined, new Writes(runtime, client, session), new AdminReads(runtime, client, session));
+  const writes = new Writes(runtime, client, session);
+  const core = new Core(runtime, client, registry, undefined, undefined, undefined, writes, undefined, new AdminReads(runtime, client, session));
   return { core, logged };
 }
 

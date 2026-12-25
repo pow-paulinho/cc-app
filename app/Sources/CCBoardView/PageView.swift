@@ -28,6 +28,8 @@ public enum PageView: Sendable {
         case owners
         /// The board's settings (CC-34).
         case settings
+        /// The board's GitHub page and its proof queue (CC-36).
+        case github
 
         enum CodingKeys: String, CodingKey {
             case kind, id
@@ -56,6 +58,7 @@ public enum PageView: Sendable {
             case "file": self = .file(try container.decode(String.self, forKey: .path))
             case "owners": self = .owners
             case "settings": self = .settings
+            case "github": self = .github
             case let kind:
                 throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "a page of \(kind)")
             }
@@ -88,6 +91,7 @@ public enum PageView: Sendable {
                 try container.encode(path, forKey: .path)
             case .owners: try container.encode("owners", forKey: .kind)
             case .settings: try container.encode("settings", forKey: .kind)
+            case .github: try container.encode("github", forKey: .kind)
             }
         }
     }
@@ -144,13 +148,15 @@ public enum PageView: Sendable {
         public var tasksRead: Bool?
         public var owners: Rows<Owner>?
         public var settings: Settings?
+        /// The board's GitHub page and its proof queue (CC-36).
+        public var github: GithubPage?
 
         public init(
             page: String, board: String, place: Place, state: State, updating: Bool = false, message: String? = nil,
             lastOkAt: String? = nil, task: TaskPage? = nil, requests: Rows<Request>? = nil, zones: Rows<Zone>? = nil,
             plans: Rows<PlanRow>? = nil, plan: Plan? = nil, audit: AuditPage? = nil, recentFiles: RecentFiles? = nil,
             file: FileHistory? = nil, zoneOwners: ZoneOwners? = nil, tasksRead: Bool? = nil, owners: Rows<Owner>? = nil,
-            settings: Settings? = nil
+            settings: Settings? = nil, github: GithubPage? = nil
         ) {
             self.page = page
             self.board = board
@@ -171,10 +177,11 @@ public enum PageView: Sendable {
             self.tasksRead = tasksRead
             self.owners = owners
             self.settings = settings
+            self.github = github
         }
 
         enum CodingKeys: String, CodingKey {
-            case page, board, place, state, updating, message, task, requests, zones, plans, plan
+            case page, board, place, state, updating, message, task, requests, zones, plans, plan, github
             case lastOkAt = "last_ok_at"
             // CC-33
             case audit, file
@@ -231,6 +238,8 @@ public enum PageView: Sendable {
         public var auditsReading: Bool?
         /// The page was cut to fit the core's line: its oldest history, then its oldest records (CC-33).
         public var cut: Bool?
+        /// CC-38: in Triage and Todo only, what the scoping form needs.
+        public var scope: TaskScope?
 
         public init(
             id: String, title: String, state: String, priority: BoardView.Priority, topics: Rows<String> = .init(rows: []),
@@ -243,7 +252,8 @@ public enum PageView: Sendable {
             triageDraft: Bool = false, suggestion: Suggestion? = nil, plan: TaskPlan? = nil, proof: Proof? = nil,
             attention: String? = nil, signals: [BoardView.Signal] = [], grantDetails: GrantDetails? = nil,
             related: Related = .unread,
-            audits: Rows<AuditRecord>? = nil, auditsReading: Bool? = nil, cut: Bool? = nil
+            audits: Rows<AuditRecord>? = nil, auditsReading: Bool? = nil, cut: Bool? = nil,
+            scope: TaskScope? = nil
         ) {
             self.id = id
             self.title = title
@@ -281,6 +291,7 @@ public enum PageView: Sendable {
             self.audits = audits
             self.auditsReading = auditsReading
             self.cut = cut
+            self.scope = scope
         }
 
         enum CodingKeys: String, CodingKey {
@@ -293,6 +304,7 @@ public enum PageView: Sendable {
             // CC-33
             case audits, cut
             case auditsReading = "audits_reading"
+            case scope  // CC-38
             case nonGoals = "non_goals"
             case qualityGate = "quality_gate"
             case requestedBy = "requested_by"
@@ -1139,6 +1151,7 @@ public struct PageAddress: Hashable, Sendable, CustomStringConvertible {
         case .file: "\(board) a file's history"
         case .owners: "\(board) owners"
         case .settings: "\(board) settings"
+        case .github: "\(board) github"
         }
     }
 }

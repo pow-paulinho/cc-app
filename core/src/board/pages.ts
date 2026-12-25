@@ -46,6 +46,7 @@ import {
   auditPageFrom,
   auditRecordsFrom,
   boardCursor,
+  dropDraftToFit,
   filePageFrom,
   grantDetails,
   historyNext,
@@ -71,6 +72,7 @@ import {
   zoneMapFrom,
   zonesPageWith,
 } from "./page-view.ts";
+import { githubPageFrom, GITHUB_READS } from "./github-view.ts";
 import { READER, type Reader, type ReaderChange } from "./reader.ts";
 import type { Registry } from "./registry.ts";
 import { grantView, line, type Rows } from "./view.ts";
@@ -114,7 +116,8 @@ export type PlaceParam =
   | { kind: "files"; cursor?: string }
   | { kind: "file"; path: string }
   | { kind: "owners" }
-  | { kind: "settings" };
+  | { kind: "settings" }
+  | { kind: "github" };
 
 /** The audit trail as the app asks for it (CC-33): what the board's GET audit takes, each left out for its default. */
 export type AuditPlace = {
@@ -301,6 +304,7 @@ export class Pages {
     const page = this.pages.get(id);
     if (!page) return undefined;
     this.partsDue(page);
+    this.githubDue(page);
     let state = page.state;
     let message = page.message;
     // Not paired any more: the board refused the key, or the core holds none for it now.
@@ -335,6 +339,18 @@ export class Pages {
     if (page.place.kind !== "task" || page.state !== "content" || page.reading || page.due || page.parts) return;
     if (page.readAt === undefined || this.runtime.monotonic() - page.readAt < PAGES.partsEveryMs) return;
     page.parts = true;
+    this.serve(page.board);
+  }
+
+  /**
+   * The GitHub page the app reads (CC-36): once its last read is a minute old, it is owed a
+   * read. What it shows, a pull request merged or a proof left, moves no task the reader
+   * reads, so nothing else calls for one: it is read on demand, while it is on screen.
+   */
+  private githubDue(page: Page): void {
+    if (page.place.kind !== "github" || page.state !== "content" || page.reading || page.due) return;
+    if (page.readAt === undefined || this.runtime.monotonic() - page.readAt < PAGES.partsEveryMs) return;
+    page.due = true;
     this.serve(page.board);
   }
 
@@ -400,6 +416,7 @@ export class Pages {
       task.audits = { rows: task.audits.rows.slice(0, -1), left_out: task.audits.left_out + 1 };
       task.cut = true;
     }
+    dropDraftToFit(view, most); // CC-38: last, a scope's draft.
     page.cut = task.cut === true;
     return view;
   }
@@ -436,21 +453,19 @@ export class Pages {
 
   /**
    * A write the board did (board.write): its access requests' page, and the page of the task
-   * it concerns, read again now, as the next read of the board would have them. A change to
-   * the board's settings rereads its Settings page, and one to its zone map that page (CC-41).
+   * it concerns, read again now, as the next read of the board would have them. CC-38: and
+   * the plan's page, and the plans', for a task filed on a plan's item. CC-41: a change to the
+   * board's settings rereads its Settings page, and one to its zone map that page.
    */
-  wrote(board: string, task?: string, action?: string): void {
+  wrote(board: string, task?: string, plan?: string, action?: string): void {
     let any = false;
     const settings = action?.startsWith("settings.") === true;
     const zones = action === "zones.edit";
     for (const page of this.pages.values()) {
       if (page.board !== board) continue;
-      if (
-        page.place.kind === "requests" ||
-        (page.place.kind === "task" && page.place.id === task) ||
-        (settings && page.place.kind === "settings") ||
-        (zones && page.place.kind === "zones")
-      ) {
+      const filed = plan !== undefined && (page.place.kind === "plans" || (page.place.kind === "plan" && page.place.id === plan));
+      const admin = (settings && page.place.kind === "settings") || (zones && page.place.kind === "zones");
+      if (filed || admin || page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
         page.due = true;
         any = true;
       }
@@ -932,6 +947,10 @@ export class Pages {
         const file = filePageFrom(bodies[0], place.path);
         return file && { facts: { file } };
       }
+      case "github": {
+        const github = githubPageFrom({ github: bodies[0], items: bodies[1], proofs: bodies[2] });
+        return github && { facts: { github } };
+      }
     }
   }
 
@@ -1060,6 +1079,8 @@ const PAGE_READS: Partial<Record<PlaceParam["kind"], string[]>> = {
   zones: ["zones", "zone-owners"],
   owners: ["zones", "zone-owners"],
   settings: ["mode", "failure-policy", "pr-policy", "proof-config"],
+  // The GitHub page and its proof queue (CC-36): GET github, github/items and proofs.
+  github: [...GITHUB_READS],
 };
 
 /**

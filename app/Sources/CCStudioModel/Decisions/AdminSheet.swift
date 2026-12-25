@@ -101,7 +101,10 @@ public enum AdminSheetPresenter {
             if let owner = edit.owner { facts.append(PageFact(label: "Owner", value: owner)) }
             if !edit.addPaths.isEmpty { facts.append(PageFact(label: "Paths added", value: edit.addPaths.joined(separator: ", "))) }
             if !edit.removePaths.isEmpty { facts.append(PageFact(label: "Paths removed", value: edit.removePaths.joined(separator: ", "))) }
-            facts.append(PageFact(label: "Changes", value: "The board's copy of the zone map, not the repository's .zones/zones.yml"))
+            facts.append(
+                PageFact(
+                    label: "Changes",
+                    value: "The board's copy of the zone map: the next cycle sync puts the repository's .zones/zones.yml back over it"))
             return ("Change \(edit.zone)?", "Change", "Change a zone of the board's copy of the zone map", facts)
         case .addMember(let email, let role):
             return (
@@ -205,7 +208,7 @@ public enum AdminSheetPresenter {
         case .ticket:
             return WriteSheetMade(
                 label: "Invite ticket", value: made.value,
-                note: "On the machine to pair, run cycle connect with it. It works once and expires in ten minutes; until then, anyone who has it can pair a machine with \(board).",
+                note: "On the machine to pair, paste it in CC's Pair a board, or run cycle connect with it. It works once and expires in ten minutes; until then, anyone who has it can pair a machine with \(board).",
                 copy: copied ? "Copied" : "Copy", voiceOver: "Invite ticket for \(board), shown once")
         case .connector:
             return WriteSheetMade(

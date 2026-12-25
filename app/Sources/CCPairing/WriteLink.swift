@@ -38,12 +38,15 @@ public struct CoreWriter: WriteSending {
             default:
                 return .failed(message: "\(answer.board) answered without what it made, so there is nothing to show.", sent: true)
             }
-        case .done where answer.action != .accessDecide:
+        case .done where answer.action.isAdmin:
             return .changed(note: answer.note)
         case .done:
-            return .done(recordedBy: answer.recordedBy)
+            // CC-38: what a task's write made, when its answer says it.
+            let made = WriteMade(task: answer.task, item: answer.item, request: answer.request, draft: answer.draft)
+            return .done(recordedBy: answer.recordedBy, made: made.isEmpty ? nil : made)
         case .refused:
-            return .refused(http: answer.http ?? 400, message: answer.message ?? "\(answer.board) refused it.")
+            return .refused(
+                http: answer.http ?? 400, message: answer.message ?? "\(answer.board) refused it.", failures: answer.failures ?? [])
         case .failed:
             return .failed(message: answer.message ?? "The core could not send it.", sent: answer.sent ?? true)
         }

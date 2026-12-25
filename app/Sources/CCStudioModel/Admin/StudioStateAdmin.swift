@@ -119,7 +119,7 @@ extension StudioState {
         case .made(let made):
             ending = .made(made.kind)
             readAgain = true
-        case .refused(let http, let message):
+        case .refused(let http, let message, _):
             ending = .refused(http: http, message: message)
         case .failed(let message, let sent):
             ending = .failed(message: message, sent: sent)

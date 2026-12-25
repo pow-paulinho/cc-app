@@ -44,7 +44,7 @@ import Testing
         state.select(other)
         #expect(state.page == nil)
         // The console is not a place in the window.
-        state.open(.console(.newTask(app)))
+        state.open(.console(.decide(app, .request("REQ-7"))))
         #expect(state.page == nil && state.shown == other)
     }
 

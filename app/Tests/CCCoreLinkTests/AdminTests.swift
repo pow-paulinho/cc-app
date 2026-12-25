@@ -43,7 +43,7 @@ import Testing
         }
         let mint = try #require(try CoreMessages.decode(CoreRequest<BoardMint>.self, from: ProtocolFiles.fixture("board.mint.request")).params)
         actions.insert(mint.action.rawValue)
-        #expect(actions == Set(BoardWrite.Action.allCases.map(\.rawValue)).subtracting(["access.decide"]))
+        #expect(actions == Set(BoardWrite.Action.allCases.filter(\.isAdmin).map(\.rawValue)))
     }
 
     @Test func theFixturesReadAsTheirTypes() throws {
@@ -60,14 +60,14 @@ import Testing
     @Test func theParamsCarryOnlyTheActionsFields() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var fields = BoardWrite.Fields()
+        var fields = BoardWrite.AdminFields()
         fields.member = "u-ana"
         fields.role = "owner"
         let params = BoardWrite.Params(board: "pow/cc-app", action: .memberRole, fields: fields)
         #expect(
             String(decoding: try encoder.encode(params), as: UTF8.self)
                 == #"{"action":"member.role","board":"pow/cc-app","fields":{"member":"u-ana","role":"owner"}}"#)
-        var proof = BoardWrite.Fields()
+        var proof = BoardWrite.AdminFields()
         proof.addUrl = BoardWrite.ProofURL(label: "Preview", url: "https://preview.example.com")
         proof.ciRequired = ["build"]
         #expect(
@@ -116,11 +116,11 @@ import Testing
             """#))
         try core.start()
         defer { core.forceStop() }
-        var invite = BoardWrite.Fields()
+        var invite = BoardWrite.AdminFields()
         invite.label = "A machine"
         let minted = try await core.sendWrite(BoardWrite.Params(board: "pow/cc-app", action: .pairInvite, fields: invite), timeout: .seconds(5))
         #expect(minted.ticket == "pair_stand_in")
-        var remove = BoardWrite.Fields()
+        var remove = BoardWrite.AdminFields()
         remove.member = "u-ana"
         let removed = try await core.sendWrite(BoardWrite.Params(board: "pow/cc-app", action: .memberRemove, fields: remove), timeout: .seconds(5))
         #expect(removed.note == "The board revoked the machine they paired with it.")

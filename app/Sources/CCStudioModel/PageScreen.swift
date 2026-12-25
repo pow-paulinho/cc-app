@@ -39,6 +39,9 @@ public struct PageScreen: Equatable, Sendable {
     /// The Board page's filter bar and stat chips, over its columns (CC-31): nil on every
     /// other page.
     public var board: BoardPageScreen? = nil
+    /// What can be written from the page inside the app (CC-38): a task's Scope it… and Move
+    /// to Todo, or Ask for access… Each opens a form or the confirmation sheet; none sends.
+    public var actions: [ActionButton] = []
 }
 
 /// A button of a task's page that puts text on the pasteboard, in the console's words (CC-35).
@@ -212,11 +215,18 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     /// The row's decisions: a pending request's Approve and Deny, where the app can decide it
     /// (CC-29). Each opens the confirmation sheet; none sends anything itself.
     public let decisions: [DecisionButton]
+    /// Buttons that open the row's pull requests and commits on github.com (CC-36), each a
+    /// ``Place/githubLink(_:)``, in the order the row names them.
+    public let links: [LinkRow]
+    /// The row's forms: an active plan's item's File a task… (CC-38). Each opens its form;
+    /// none sends anything itself.
+    public var actions: [ActionButton] = []
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
         mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil,
-        decisions: [DecisionButton] = []
+        decisions: [DecisionButton] = [],
+        links: [LinkRow] = []
     ) {
         self.id = id
         self.eyebrow = eyebrow
@@ -230,6 +240,7 @@ public struct PageRow: Equatable, Sendable, Identifiable {
         self.place = place
         self.console = console
         self.decisions = decisions
+        self.links = links
     }
 }
 
@@ -251,8 +262,9 @@ public struct DecisionButton: Equatable, Sendable, Identifiable {
     /// How the button looks (CC-41): Approve as the primary one, a change that takes
     /// something away as a destructive one, any other as an outline.
     public var prominence: DecisionProminence {
-        switch write.change {
+        switch write.kind {
         case .decide(_, let decision): decision == .approved ? .primary : .outline
+        case .task: .outline
         case .admin(let change): change.takesAway ? .danger : .outline
         }
     }

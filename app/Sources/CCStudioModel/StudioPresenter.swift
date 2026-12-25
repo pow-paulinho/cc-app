@@ -35,7 +35,7 @@ public enum StudioPresenter {
         let shownRoom = shown.map { board in
             Self.room(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
-                rows: state.rows[board] ?? BoardView.ListRows(), context: context)
+                rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
         }
         // The page over the room, if one is open: Back shows the page under it, or the room.
         let page = state.page.flatMap { place -> PageScreen? in
@@ -133,7 +133,7 @@ public enum StudioPresenter {
     /// room asked the core for.
     public static func room(
         _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
-        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext
+        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext, exporting: BoardExportStatus? = nil
     ) -> Room {
         let notPaired = held?.isNotPaired == true && !unheld
         let view = notPaired ? held.map(rowless) : held?.view
@@ -146,14 +146,16 @@ public enum StudioPresenter {
         }
         var room = Room(
             board: board, title: board.description, lastRead: lastRead(view, core: core, unheld: unheld, context: context),
-            newTask: newTask(board, context: context),
+            newTask: core.isRunning && !notPaired && !unheld ? newTask(board) : nil,
             notice: notice(board, held: held, core: core, unheld: unheld, asked: asked, context: context), loading: loading,
             counts: view.flatMap { counts($0, context: context) },
             inProgress: view.flatMap { inProgress($0, rows: rows.inProgress ?? StudioState.rowsAtFirst, context: context) },
             waiting: view.flatMap { waiting($0, rows: rows.inReview ?? StudioState.rowsAtFirst, context: context) },
             zones: view.flatMap { zones($0, context: context) },
             plans: view.flatMap { plans($0, context: context) },
-            audit: view.flatMap(auditLink), files: view.flatMap(filesLink))
+            audit: view.flatMap(auditLink), files: view.flatMap(filesLink),
+            github: notPaired ? nil : view.flatMap { github($0) },
+            export: export(board, status: exporting, core: core, held: !notPaired && !unheld))
         // The Board page's way in (CC-31).
         room.boardPage = BoardPagePresenter.roomLink(board, view: view, notPaired: notPaired, context: context)
         // The zones' owners and the board's settings (CC-34).
@@ -174,14 +176,6 @@ public enum StudioPresenter {
             return core.isRunning && !unheld && [nil, .unchecked, .ok].contains(view?.status) ? "Updating…" : "Not read yet"
         }
         return "Updated \(ago(read, context: context))"
-    }
-
-    /// New task in the console: the board's intake, in the browser, as intake writes. The
-    /// button says so.
-    public static func newTask(_ board: BoardName, context: StudioContext) -> LinkRow {
-        let link = ConsoleLink.newTask(board)
-        let opens = ConsoleLink.opens(context.links)
-        return LinkRow(text: link.label, voiceOver: "\(link.label). \(opens)", place: .console(link), hint: opens)
     }
 
     /// The counts of Triage, Todo, In Progress, In Review and Done. Canceled is not shown.

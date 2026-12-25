@@ -463,6 +463,10 @@ final class PairingCoreThatPairs: PairingCore {
         return PairStart.Result(status: .waiting, pairing: pairing, code: RecordingCore.code, expiresAt: expiry)
     }
 
+    func pairTicket(base: String, ticket: String, timeout: Duration) async throws -> PairTicket.Result {
+        PairTicket.Result(status: .failed, message: "This test pairs with codes only.")
+    }
+
     func pairWait(_ pairing: String, timeout: Duration) async throws -> PairWait.Result {
         while true {
             let (typed, over) = state.withLock { ($0.typed, $0.ended || $0.canceled.contains(pairing)) }

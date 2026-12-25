@@ -55,7 +55,7 @@ private let nb = "\u{00A0}"
 
     // MARK: - Links
 
-    @Test func everyRowOpensItsPageInTheAppAndNewTaskTheConsole() throws {
+    @Test func everyRowOpensItsPageInTheAppAndNewTaskItsForm() throws {
         let shown = room(view())
         let inProgress = try #require(shown.inProgress)
         let waiting = try #require(shown.waiting)
@@ -65,11 +65,12 @@ private let nb = "\u{00A0}"
         #expect(waiting.requests?.text == "2 access requests")
         #expect(waiting.review.map(\.place) == [.task(board, "CC-5")])
         #expect(shown.zones?.place == .zones(board))
-        // New task writes: it is the room's one console link, and says it opens the browser.
-        #expect(shown.newTask.place == .console(.newTask(board)))
-        #expect(shown.newTask.text == "New task in the console")
-        #expect(shown.newTask.hint == "Opens dash.commitcycle.com in your browser")
-        #expect(shown.newTask.voiceOver == "New task in the console. Opens dash.commitcycle.com in your browser")
+        // New task is the app's own form (CC-38): it opens no place, and sends nothing itself.
+        #expect(shown.newTask?.action == .compose(.newTask(board)))
+        #expect(shown.newTask?.text == "New task…")
+        #expect(shown.newTask?.voiceOver == "New task on pow/cc-app. Files it in Triage, after Touch ID or your Mac's password")
+        // While nothing could send it, it is not there: the core stopped, or the key stopped working.
+        #expect(room(view(), core: .stopped).newTask == nil)
         // The counts are read, not pressed.
         #expect(shown.counts?.voiceOver == "Triage 3, Todo 12, In Progress 2, In Review 1, Done 40")
 
@@ -118,7 +119,6 @@ private let nb = "\u{00A0}"
         let links = StudioLinks(base: Self.base)!
         let other = BoardName(tenant: "pow-paulinho", repo: "cc.app_2")!
         #expect(links.host == "dash.commitcycle.com")
-        #expect(links.url(.newTask(other)).absoluteString == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2#new")
         #expect(
             links.url(.decide(other, .task("P-1#10"))).absoluteString
                 == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2#P-1%2310")
@@ -490,14 +490,20 @@ private let nb = "\u{00A0}"
     }
 }
 
-/// The appearance store, and the actions value's eight members.
+/// The appearance store, and the actions value's ten members.
 @Suite @MainActor struct StudioActionsTests {
-    @Test func theActionsValueHasExactlyEightMembers() {
+    @Test func theActionsValueHasExactlyTenMembers() {
         let labels = Mirror(reflecting: StudioActions.none).children.compactMap(\.label)
         // The fifth, CC-7's: the Notifications window. The sixth, CC-29's: a decision, which
         // opens the confirmation sheet and sends nothing itself. The seventh, CC-33's: more of
         // a task's page, which reads and writes nothing. The eighth, CC-35's: the pasteboard.
-        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide", "showMore", "copy"])
+        // The ninth, CC-36's: Export. The tenth, CC-38's: a form, whose write goes through the
+        // same sheet.
+        #expect(
+            labels == [
+                "open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide", "showMore", "copy",
+                "exportBoard", "compose",
+            ])
     }
 
     @Test func theAppearanceIsKeptUnderOneKeyAndOnlyThere() throws {

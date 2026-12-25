@@ -32,7 +32,8 @@ public enum StudioTone: String, Sendable {
     case info, warning, danger
 }
 
-/// A row or a button that opens a place: a page inside the app, or the console.
+/// A row or a button that opens a place: a page inside the app, the console, or a pull request
+/// or a commit on github.com (CC-36).
 public struct LinkRow: Equatable, Sendable {
     public let text: String
     public let voiceOver: String
@@ -84,8 +85,9 @@ public struct Room: Equatable, Sendable {
     public let title: String
     /// 'Updated 12 s ago', 'Updating…' or 'Not read yet'.
     public let lastRead: String
-    /// New task in the console, which opens the board's intake in the browser.
-    public let newTask: LinkRow
+    /// New task…, the form inside the app (CC-38). Nil while nothing could send it: the core
+    /// is not running, or the board does not take the key, or nothing reads it.
+    public let newTask: ActionButton?
     /// One line at the top of the room, when the board or the core is not as it should be.
     public let notice: Notice?
     /// What the room says while nothing has been read of the board yet.
@@ -111,6 +113,10 @@ public struct Room: Equatable, Sendable {
     /// and machines (CC-41). Nil until the board's counts are read, and once its key stopped
     /// working.
     public var settings: LinkRow? = nil
+    /// The board's GitHub page and its proof queue (CC-36).
+    public let github: LinkRow?
+    /// Export: the board's export saved to a file the person chooses (CC-36).
+    public let export: RoomExport?
 }
 
 /// A room with nothing read yet: what it waits for, and whether a read is under way.

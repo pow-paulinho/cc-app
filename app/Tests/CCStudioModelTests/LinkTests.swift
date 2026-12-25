@@ -8,14 +8,17 @@ import Testing
 /// them, runs over every state the catalog draws, and every value it returns is walked to its leaves: each
 /// ``Place`` found is collected, and nothing else may lead anywhere. A place opens a page
 /// inside the app, or it is a ``ConsoleLink`` of one of the two named kinds, the things
-/// that write: deciding, and New task. Pairing's Connect a machine went once the app
-/// confirms a pairing code itself (CC-41). A URL anywhere in a screen, a third kind of
-/// console link, or a new kind of place fails the test, and so does a presenter that yields
-/// no place at all: the test cannot pass by seeing nothing.
+/// that write and the app does not: deciding (New task is the app's own form since CC-38, and
+/// pairing's Connect a machine went once the app confirms a pairing code itself, CC-41); or,
+/// since CC-36, a ``GitHubLink``: a pull request or a commit of the board's repository on
+/// github.com. A URL anywhere in a screen, a second kind of console link, a third kind of
+/// GitHub link, or a new kind of place fails the test, and so does a presenter that yields no
+/// place at all: the test cannot pass by seeing nothing.
 @Suite @MainActor struct LinkTests {
-    /// The console links the app keeps, by kind: exactly these two, until their server
-    /// tasks land (CC-1486).
-    static let consoleKinds: [ConsoleLink.Kind] = [.decide, .newTask]
+    /// The console links the app keeps, by kind: exactly this one, until its server task lands
+    /// (CC-1486). New task went when the app learned to file one itself (CC-38), and Connect a
+    /// machine when it learned to confirm a pairing code (CC-41).
+    static let consoleKinds: [ConsoleLink.Kind] = [.decide]
 
     @Test func theConsoleLinksAreExactlyTheTwoNamedKinds() {
         #expect(ConsoleLink.Kind.allCases == Self.consoleKinds)
@@ -28,7 +31,6 @@ import Testing
         switch link {
         case .decide(_, .request): ("/requests", nil)
         case .decide(_, .task(let id)): ("/board", id)
-        case .newTask: ("/board", "new")
         }
     }
 
@@ -38,7 +40,6 @@ import Testing
         let pinned: [(ConsoleLink, String, String)] = [
             (.decide(board, .request("REQ-7")), "https://dash.commitcycle.com/requests?board=pow/cc-app", "Decide in the console"),
             (.decide(board, .task("CC-14")), "https://dash.commitcycle.com/board?board=pow/cc-app#CC-14", "Decide in the console"),
-            (.newTask(board), "https://dash.commitcycle.com/board?board=pow/cc-app#new", "New task in the console"),
         ]
         for (link, url, label) in pinned {
             #expect(links.url(link).absoluteString == url, "\(link)")
@@ -186,16 +187,26 @@ import Testing
                 #expect(!path.isEmpty, "\(source): a file with no path")
             case .owners: kinds.insert("owners")
             case .settings: kinds.insert("settings")
+            case .github: kinds.insert("github")
+            case .githubLink(let link):
+                kinds.insert("github \(link.kind)")
+                #expect(GitHubLink.Kind.allCases.contains(link.kind), "\(source): \(link)")
+                // A pull request or a commit of the repository the board names, on github.com, and nothing else.
+                let url = URLComponents(url: link.url, resolvingAgainstBaseURL: false)
+                #expect(url?.scheme == "https" && url?.host == "github.com" && url?.query == nil && url?.fragment == nil, "\(source): \(link)")
+                #expect(GitHubLink(link.url, board: link.board, repository: link.repository) == link, "\(source): \(link)")
             // CC-41
             case .members: kinds.insert("members")
             case .machines: kinds.insert("machines")
             }
-            #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
+            #expect(place.isInApp == (place.console == nil && place.githubLink == nil), "\(source): \(place)")
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
         for kind in [
-            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console newTask",
-            "audit", "files", "file", "owners", "settings", "members", "machines",
+            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide",
+            "audit", "files", "file", "owners", "settings",
+            "github", "github pullRequest", "github commit",
+            "members", "machines",
         ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
@@ -292,6 +303,8 @@ import Testing
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             case .owners, .settings, .members, .machines:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
+            case .github, .githubLink:
+                Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             }
             #expect(place.isInApp && place.console == nil, "\(source): \(place)")
         }
@@ -364,6 +377,12 @@ extension Place {
     /// The console link, when the place is one.
     var console: ConsoleLink? {
         if case .console(let link) = self { return link }
+        return nil
+    }
+
+    /// The GitHub link, when the place is one.
+    var githubLink: GitHubLink? {
+        if case .githubLink(let link) = self { return link }
         return nil
     }
 }

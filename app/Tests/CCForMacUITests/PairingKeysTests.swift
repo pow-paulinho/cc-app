@@ -198,6 +198,10 @@ final class RecordingCore: PairingCore {
         return PairStart.Result(status: .waiting, pairing: pairing, code: Self.code, expiresAt: expiry)
     }
 
+    func pairTicket(base: String, ticket: String, timeout: Duration) async throws -> PairTicket.Result {
+        PairTicket.Result(status: .failed, message: "This test pairs with codes only.")
+    }
+
     func pairWait(_ pairing: String, timeout: Duration) async throws -> PairWait.Result {
         while !state.withLock({ $0.ended || $0.canceled.contains(pairing) }) {
             try await Task.sleep(for: .milliseconds(50))
@@ -264,7 +268,8 @@ struct PasteboardContents {
                 "empty", "not-a-board", "twenty-boards", "asking", "no-code", "no-code-offline", "code", "canceling",
                 "storing-the-key", "paired", "paired-core-did-not-take-it", "revoking-the-older-key", "older-key-still-live",
                 "code-gone", "answer-lost", "answer-maybe-lost", "key-lost-with-the-core", "key-not-stored", "pairing-stopped",
-                "unpair", "unpairing", "unpair-failed", "unpaired", "core-not-running",
+                "unpair", "unpairing", "unpair-failed", "unpaired", "core-not-running", "link-pasted", "link-not-whole",
+                "collecting-the-key", "link-used", "link-refused", "link-key-lost",
             ])
     }
 }

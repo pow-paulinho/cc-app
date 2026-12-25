@@ -1,0 +1,1 @@
+{"id":55,"method":"board.write","params":{"board":"pow/cc-app","action":"task.interview","fields":{"request":"Show the core state in the menu"}},"timeout_ms":20000}

@@ -95,10 +95,10 @@ export const VIEW_MOST_MAX_BYTES = 512 * 1024;
 
 /**
  * What a page is of: a task, the board's access requests, its zones, its plans, or a plan;
- * the audit trail, the recently changed files, or one file's history (CC-33); and the zones'
- * owners and the board's settings (CC-34).
+ * the audit trail, the recently changed files, or one file's history (CC-33); the zones'
+ * owners and the board's settings (CC-34); and its GitHub page (CC-36).
  */
-export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "audit", "files", "file", "owners", "settings"] as const;
+export const PAGE_KINDS = ["task", "requests", "zones", "plans", "plan", "audit", "files", "file", "owners", "settings", "github"] as const;
 /**
  * A page's state: loading until its first read ends; content; not_found, the board has no
  * such task or plan; unreachable, the last read met no answer, with the facts of the last
@@ -290,6 +290,57 @@ export const HISTORY_TEXT = {
   goal: 1_000,
 } as const;
 
+// --- The GitHub page and the proof queue (CC-36) --------------------------------------
+
+/**
+ * The statuses of the GitHub page's table, in the console's order (pow/commitcycle
+ * apps/api/src/github-items.ts, STATUSES; apps/dashboard/src/views/Github.vue).
+ */
+export const GITHUB_STATUSES = ["needs_you", "closed_on_merge", "paused", "waiting_pr", "unverified"] as const;
+/** Who can prove a task of the proof queue (pow/commitcycle apps/api/src/proofs.ts, ProofItem.who). */
+export const PROOF_WHO = ["verifier", "person"] as const;
+/** A proof's verdict (pow/commitcycle apps/api/src/store.ts, TaskProof). */
+export const PROOF_VERDICTS = ["pass", "fail", "unclear"] as const;
+/** The most rows each list of the GitHub page holds. */
+export const GITHUB_ROWS = {
+  /** The table's rows that need a person, as the console's first view of it: one page of 50. */
+  needs_you: 50,
+  /** The proof queue: the board's own page of 20. */
+  proofs: 20,
+  /** The merged pull requests of one task of the queue. */
+  proof_prs: 5,
+} as const;
+/** The most UTF-16 code units each text of the GitHub page holds that the page's own lengths do not set. */
+export const GITHUB_TEXT = {
+  /** The board's repository on GitHub, `owner/name`: GitHub's 39 and 100, and the slash. */
+  repo: 140,
+} as const;
+/**
+ * A repository on GitHub, `owner/name`: an owner of 1 to 39 letters, digits and hyphens that
+ * starts with a letter or digit, and a name of letters, digits, dots, hyphens and
+ * underscores, never `.` or `..`.
+ */
+export const GITHUB_REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
+
+// --- The board's export (CC-36) --------------------------------------------------------
+
+export const EXPORT = {
+  /** The largest export the core reads, in bytes of the board's answer: beyond it, it reads no more and says so. */
+  maxBytes: 64 * 1024 * 1024,
+  /**
+   * The most UTF-16 code units one part holds. JSON writes no code unit in more than six
+   * bytes (a control character as \u0000), so a part's answer stays under 768 KiB and its
+   * envelope: within the app's 1 MiB line, whatever the text.
+   */
+  partUnits: 131_072,
+  /** How long one try of the read may take, its body included. */
+  tryTimeoutMs: 25_000,
+  /** Tries at most: one retry, so that both fit in the 60 seconds a request may take. */
+  tries: 2,
+  /** How long the core keeps an export no export.close let go of, after its read ended. */
+  keepMs: 10 * 60_000,
+} as const;
+
 export const PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
 export const RISKS = ["high", "medium", "low"] as const;
 export const POLICIES = ["deny", "read-only", "open"] as const;
@@ -406,6 +457,46 @@ export const BOARD_LIST_ROWS = {
 } as const;
 /** The most bytes one board's lists may encode to: half of the app's 1 MiB line. */
 export const BOARD_LIST_MAX_BYTES = 512 * 1024;
+// --- New task, scoping and asking for access (CC-38) -------------------------------------
+
+/**
+ * The writes of a task before the gate, and of asking for access (CC-38), at the end of
+ * WRITE_ACTIONS: a new task, a task filed on a plan's item, the four answers and their
+ * properties, Triage to Todo, the board's interview draft, and an access request.
+ */
+export const TASK_WRITE_ACTIONS = ["task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request"] as const;
+/**
+ * The most UTF-16 code units each text these writes send holds: what a page shows whole
+ * (PAGE_TEXT), so that what the app sends back is never longer than what it showed.
+ */
+export const SPEC_TEXT = {
+  /** A task's title: the most the board's plan route keeps (routes/plans.ts, `text(body.title, 300)`). */
+  title: 300,
+  /** A goal and non-goals. */
+  long: 3_000,
+  /** A criterion, a reason and an alternative. */
+  line: 500,
+  /** A quality gate and a topic. */
+  name: 100,
+  /** Who asks: an address. */
+  person: 100,
+  /** What the interview drafts from: the board's own most (routes/http.ts, `MODEL_LIMITS.request`). */
+  request: 2_000,
+} as const;
+/** The most rows each list these writes send holds: what a task's page shows (PAGE_ROWS). */
+export const SPEC_ROWS = { criteria: 40, zones: 30, topics: 12 } as const;
+/**
+ * A draft of the four answers, the board's interview's or its auto-triage's: the most
+ * UTF-16 code units of each text, and the most rows of each list. Smaller than a page's:
+ * a draft is a suggestion to choose from, and a task's page carries one.
+ */
+export const DRAFT_TEXT = { long: 1_000, line: 300, notice: 500 } as const;
+export const DRAFT_ROWS = { criteria: 10, zones: 10, topics: 12, unknowns: 5 } as const;
+/** The most failures, field by field, a refusal of a task's write carries. */
+export const WRITE_FAILURES_MAX = 10;
+/** A spec's fields a page names when it could not show them whole (a task page's `scope.cut`). */
+export const SCOPE_FIELDS = ["goal", "non_goals", "acceptance_criteria", "affected_zones", "topics", "quality_gate"] as const;
+
 // --- The board's settings, members, machines and the pairing code (CC-41) -------------------
 
 /**
@@ -464,7 +555,7 @@ export const ADMIN_TEXT = {
  * which board.write names by action. Never a method or a path: the core maps each action to
  * its one request itself (board/writes.ts, WRITES).
  */
-export const WRITE_ACTIONS = ["access.decide", ...ADMIN_ACTIONS, ...MINT_ACTIONS] as const;
+export const WRITE_ACTIONS = ["access.decide", ...TASK_WRITE_ACTIONS, ...ADMIN_ACTIONS, ...MINT_ACTIONS] as const;
 /** What a decision on an access request says, as the board spells it (routes/access.ts:61). */
 export const DECISIONS = ["approved", "denied"] as const;
 /** How a write ended: the board did it, refused it in its own words, or no usable answer came. */
@@ -481,6 +572,7 @@ export const ERROR_CODES = [
   "unknown_pairing",
   "unknown_page",
   "over_budget",
+  "unknown_export",
   "timeout",
   "internal",
 ] as const;
@@ -667,6 +759,8 @@ const place = anyOf(
   object({ kind: literal("plan"), id: plainId }),
   object({ kind: str({ values: ["requests", "zones", "plans", "owners", "settings"] }) }),
   ...historyPlaces,
+  // The board's GitHub page and its proof queue (CC-36).
+  object({ kind: literal("github") }),
 );
 /** The core's own name for an open page. */
 const pageId = str({ max: 40, pattern: /^page-[0-9]{1,15}$/ });
@@ -683,6 +777,39 @@ const grantView = anyOf(
   ),
 );
 const planCounts = counts(PLAN_COUNTS);
+
+// --- New task, scoping and asking for access (CC-38) -------------------------------------
+
+/**
+ * A draft of the four answers and their properties: the board's interview's (task.interview)
+ * or its auto-triage's (a task page's `scope.draft`). Every text cut to DRAFT_TEXT, every
+ * list to DRAFT_ROWS. `refusal`: the drafter's sentence when it would not draft; `unknowns`:
+ * what it could not answer; `notice`: the board's own line to show with it.
+ */
+const specDraft = object(
+  {
+    refusal: pageText(DRAFT_TEXT.line),
+    goal: pageText(DRAFT_TEXT.long),
+    non_goals: pageText(DRAFT_TEXT.long),
+    acceptance_criteria: array(pageText(DRAFT_TEXT.line), DRAFT_ROWS.criteria),
+    affected_zones: array(object({ id: plainId, mode, why: pageText(DRAFT_TEXT.line) }, ["why"]), DRAFT_ROWS.zones),
+    quality_gate: pageText(PAGE_TEXT.name),
+    topics: array(pageText(PAGE_TEXT.name), DRAFT_ROWS.topics),
+    priority: str({ values: PRIORITIES }),
+    unknowns: array(pageText(DRAFT_TEXT.line), DRAFT_ROWS.unknowns),
+    notice: pageText(DRAFT_TEXT.notice),
+  },
+  ["refusal", "goal", "non_goals", "quality_gate", "priority", "notice"],
+);
+/**
+ * What a task's page adds while it is in Triage or Todo, for the scoping form: its mode,
+ * the fields it could not show whole (cut, redacted or past its rows), which the form does
+ * not offer to change, and the board's auto-triage draft when it holds one.
+ */
+const taskScope = object(
+  { mode: str({ values: TASK_MODES }), cut: array(str({ values: SCOPE_FIELDS }), SCOPE_FIELDS.length), draft: specDraft },
+  ["draft"],
+);
 
 /** A task's page: PROTOCOL.md, "A page". */
 // --- A task's page, complete (CC-35) ---------------------------------------------------
@@ -834,6 +961,8 @@ const taskPage = object(
     audits_reading: literal(true),
     cut: literal(true),
     ...taskPageComplete,
+    // CC-38: in Triage and Todo only.
+    scope: taskScope,
   },
   [
     "goal",
@@ -851,6 +980,7 @@ const taskPage = object(
     "audits_reading",
     "cut",
     ...TASK_PAGE_OPTIONAL,
+    "scope",
   ],
 );
 
@@ -1145,6 +1275,77 @@ const filePage = object({
   ),
 });
 
+// --- The GitHub page and the proof queue (CC-36) --------------------------------------
+
+/** A pull request a row names: its number, whether GitHub confirmed its merge, and whether its URL is that number's on the board's repository. */
+const githubPr = object({ number: int({ min: 1, max: Number.MAX_SAFE_INTEGER }), verified: bool(), linked: bool() }, ["verified"]);
+
+/** The board's GitHub page: PROTOCOL.md, "The GitHub page". */
+const githubPage = object(
+  {
+    repo: str({ max: GITHUB_TEXT.repo, pattern: GITHUB_REPO }),
+    app: object({ configured: bool(), installed: bool(), account: pageText(PAGE_TEXT.person) }, ["installed", "account"]),
+    last_delivery_at: isoTime,
+    counts: counts(GITHUB_STATUSES),
+    needs_you: object({
+      rows: array(
+        object(
+          {
+            task_id: viewText(VIEW_TEXT.id),
+            title: pageText(PAGE_TEXT.title),
+            state: pageText(PAGE_TEXT.name),
+            at: isoTime,
+            reason: pageText(PAGE_TEXT.line),
+            refusal: pageText(PAGE_TEXT.line),
+            pr: githubPr,
+          },
+          ["at", "refusal", "pr"],
+        ),
+        GITHUB_ROWS.needs_you,
+      ),
+      more: bool(),
+    }),
+    proofs: object({
+      rows: array(
+        object(
+          {
+            task_id: viewText(VIEW_TEXT.id),
+            title: pageText(PAGE_TEXT.title),
+            quality_gate: pageText(PAGE_TEXT.name),
+            who: str({ values: PROOF_WHO }),
+            criteria: count,
+            prs: rows(
+              object(
+                {
+                  number: int({ min: 1, max: Number.MAX_SAFE_INTEGER }),
+                  linked: bool(),
+                  sha: str({ max: 40, pattern: /^[0-9a-f]{7,40}$/ }),
+                  merged_at: isoTime,
+                },
+                ["sha", "merged_at"],
+              ),
+              GITHUB_ROWS.proof_prs,
+            ),
+            last_proof: object(
+              {
+                verdict: str({ values: PROOF_VERDICTS }),
+                at: isoTime,
+                by: pageText(PAGE_TEXT.person),
+                verifier: pageText(PAGE_TEXT.person),
+              },
+              ["at", "by", "verifier"],
+            ),
+          },
+          ["last_proof"],
+        ),
+        GITHUB_ROWS.proofs,
+      ),
+      more: bool(),
+    }),
+  },
+  ["repo", "last_delivery_at"],
+);
+
 /** What one page holds: PROTOCOL.md, "A page". */
 const pageView = object(
   {
@@ -1168,10 +1369,12 @@ const pageView = object(
     tasks_read: bool(),
     owners: rows(ownerPageRow, PAGE_ROWS.owners),
     settings: settingsPage,
+    // The board's GitHub page and its proof queue (CC-36).
+    github: githubPage,
   },
   [
     "message", "last_ok_at", "task", "requests", "zones", "plans", "plan", "audit", "recent_files", "file", "zone_owners",
-    "tasks_read", "owners", "settings",
+    "tasks_read", "owners", "settings", "github",
   ],
 );
 
@@ -1243,6 +1446,12 @@ const boardList = object(
 const machineKey = str({ max: 200, pattern: /^ccm_[A-Za-z0-9_-]{8,}$/ });
 /** The core's own name for a pairing: never the poll token, which stays in the core. */
 const pairingId = str({ max: 64, pattern: /^[a-z0-9-]{1,64}$/ });
+/** An invite ticket the console made: a pairing's poll token, `pair_` and 32 hex digits (CC-36). */
+const pollToken = str({ max: 205, pattern: /^pair_[A-Za-z0-9_-]{8,200}$/ });
+/** The core's own name for an export it holds (CC-36). */
+const exportId = str({ max: 40, pattern: /^export-[0-9]{1,15}$/ });
+/** The name the board suggests for its export's file, as the core keeps it: a plain file name ending in .md. */
+export const EXPORT_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,96}\.md$/;
 /** A tenant or repository name, as the board writes them. */
 const boardName = str({ max: 63, pattern: /^[a-z0-9][a-z0-9._-]{0,62}$/ });
 
@@ -1363,14 +1572,88 @@ export const params = {
       action: literal("access.decide"),
       fields: object({ request: plainId, decision: str({ values: DECISIONS }) }),
     }),
+    // CC-38: a task before the gate, and asking for access.
+    ...taskWriteParams(),
     // CC-41: the board's settings, members, machines and the pairing code.
     ...ADMIN_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: adminFields[action] })),
   ),
   "page.more": object({ page: pageId, part: str({ values: MORE_PARTS }) }, ["part"]),
+  // Pairing with an invite ticket, and the board's export (CC-36).
+  "pair.ticket": object({ base: baseUrl, ticket: pollToken }),
+  "export.start": object({ board: boardId }),
+  "export.part": object({ export: exportId, part: int({ min: 0, max: Number.MAX_SAFE_INTEGER }) }),
+  "export.close": object({ export: exportId }),
   // CC-41
   "board.mint": anyOf(...MINT_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: mintFields }))),
   "admin.read": object({ board: boardId, list: adminList }),
 } satisfies Record<string, Schema>;
+
+/**
+ * board.write's options for the writes of a task before the gate and of asking for access
+ * (CC-38), one per action of TASK_WRITE_ACTIONS, with its fields. Every text is trimmed and
+ * not empty; task.scope sends only the fields a person changed, at least one.
+ */
+function taskWriteParams(): Schema[] {
+  const said = (max: number) => str({ max, pattern: /\S/ });
+  const write = (action: (typeof TASK_WRITE_ACTIONS)[number], fields: Schema) => object({ board: boardId, action: literal(action), fields });
+  const spec = {
+    task: plainId,
+    goal: said(SPEC_TEXT.long),
+    non_goals: str({ max: SPEC_TEXT.long }),
+    acceptance_criteria: array(said(SPEC_TEXT.line), SPEC_ROWS.criteria),
+    affected_zones: array(object({ id: plainId, mode }), SPEC_ROWS.zones),
+    quality_gate: said(SPEC_TEXT.name),
+    mode: str({ values: TASK_MODES }),
+    topics: array(said(SPEC_TEXT.name), SPEC_ROWS.topics),
+    priority: str({ values: PRIORITIES }),
+  };
+  return [
+    write("task.create", object({ title: said(SPEC_TEXT.title), requested_by: said(SPEC_TEXT.person) }, ["requested_by"])),
+    write("task.file", object({ plan: plainId, item: plainId, title: said(SPEC_TEXT.title) }, ["title"])),
+    write("task.scope", object(spec, Object.keys(spec).filter((key) => key !== "task"))),
+    write("task.todo", object({ task: plainId })),
+    write("task.interview", object({ request: said(SPEC_TEXT.request) })),
+    write(
+      "access.request",
+      object({ task: plainId, zone: plainId, mode, reason: said(SPEC_TEXT.line), alternative: said(SPEC_TEXT.line) }),
+    ),
+  ];
+}
+
+/**
+ * board.write's answers to those writes (CC-38), beside CC-29's: done with what the board
+ * made, and refused with its failures field by field, which the app puts under its fields.
+ * The interview writes nothing, so its refusal may be a 5xx with the board's words.
+ */
+function taskWriteResults(): Schema[] {
+  const action = str({ values: TASK_WRITE_ACTIONS });
+  return [
+    object(
+      {
+        board: boardId,
+        action,
+        status: literal("done"),
+        recorded_by: pageText(PAGE_TEXT.person),
+        task: plainId,
+        item: viewText(VIEW_TEXT.id),
+        request: plainId,
+        draft: specDraft,
+      },
+      ["recorded_by", "task", "item", "request", "draft"],
+    ),
+    object(
+      {
+        board: boardId,
+        action,
+        status: literal("refused"),
+        http: int({ min: 400, max: 599 }),
+        message: str({ max: WRITE_REFUSAL_MAX }),
+        failures: array(object({ field: viewText(VIEW_TEXT.id), message: str({ max: WRITE_REFUSAL_MAX }) }), WRITE_FAILURES_MAX),
+      },
+      ["failures"],
+    ),
+  ];
+}
 
 export type Method = keyof typeof params;
 /** Methods whose request may leave params out. */
@@ -1476,8 +1759,23 @@ export const results = {
       message: str({ max: WRITE_REFUSAL_MAX }),
     }),
     object({ board: boardId, action: str({ values: WRITE_ACTIONS }), status: literal("failed"), sent: bool(), message }),
+    // CC-38: what a task's write adds to its answer.
+    ...taskWriteResults(),
   ),
   "page.more": object({ page: pageId, outcome: str({ values: MORE_OUTCOMES }) }),
+  "pair.ticket": anyOf(object({ status: literal("waiting"), pairing: pairingId }), object({ status: literal("failed"), message })),
+  "export.start": anyOf(
+    object({
+      export: exportId,
+      status: literal("ready"),
+      filename: str({ max: 100, pattern: EXPORT_FILENAME }),
+      bytes: int({ min: 0, max: EXPORT.maxBytes }),
+      parts: int({ min: 1, max: EXPORT.maxBytes }),
+    }),
+    object({ status: literal("failed"), message }),
+  ),
+  "export.part": object({ export: exportId, part: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), text: str({ max: EXPORT.partUnits }) }),
+  "export.close": object({ export: exportId, closed: bool() }),
   // CC-41
   "board.mint": anyOf(
     object({
@@ -1513,10 +1811,18 @@ export const results = {
 
 /**
  * Messages that carry a key or a poll token, in the order of PROTOCOL.md's table. Never
- * logged, by either side. No message carries a pairing's poll token, which never leaves the
- * core; board.mint's answer carries an invite ticket, a poll token made to be handed on (CC-41).
+ * logged, by either side. No answer carries a pairing's poll token; the one request that does
+ * is pair.ticket, with the invite ticket the person pasted, which is one (CC-36). board.mint's
+ * answer carries an invite ticket the board made, a poll token made to be handed on, or a
+ * connector, a key in its address (CC-41).
  */
-export const SECRET_TYPES = new Set(["boards.set.request", "pair.wait.result", "pair.revoke.request", "board.mint.result"]);
+export const SECRET_TYPES = new Set([
+  "boards.set.request",
+  "pair.wait.result",
+  "pair.revoke.request",
+  "pair.ticket.request",
+  "board.mint.result",
+]);
 
 /**
  * Every message type, by the name its fixture and its row in PROTOCOL.md use:

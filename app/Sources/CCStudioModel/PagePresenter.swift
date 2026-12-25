@@ -62,7 +62,7 @@ public enum PagePresenter {
                 text: reading ? "Reading \(header.what) from \(board)…" : "Nothing has been read of \(header.what) yet.",
                 isBusy: reading)
         }
-        return PageScreen(
+        let page = PageScreen(
             place: place, back: back(to: around.under), eyebrow: header.eyebrow, title: header.title,
             voiceOver: "\(header.eyebrow). \(header.title)",
             lastRead: lastRead(read, holdsNothing: notPaired || unheld, core: around.core, context: context),
@@ -79,6 +79,7 @@ public enum PagePresenter {
                         board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil,
                         admin: around.admin) : [],
             copies: hasFacts ? copies(place, facts: facts) : [])
+        return withTaskWrites(page, read: facts, around: around)  // CC-38
     }
 
     // MARK: - The head of a page
@@ -112,6 +113,10 @@ public enum PagePresenter {
             return (board.description, "Owners", "the owners")
         case .settings(let board):
             return (board.description, "Settings", "the board's settings")
+        case .github(let board):
+            return (board.description, "GitHub", "the GitHub page")
+        case .githubLink(let link):
+            return (link.board.description, link.label, link.label)
         case .members(let board):
             return (board.description, "Members", "the members")
         case .machines(let board):
@@ -124,6 +129,7 @@ public enum PagePresenter {
         return read.task != nil || read.requests != nil || read.zones != nil || read.plans != nil || read.plan != nil
             || read.audit != nil || read.recentFiles != nil || read.file != nil
             || read.owners != nil || read.settings != nil
+            || read.github != nil
     }
 
     /// Back, named by what it shows: the room's board, or the page under this one.
@@ -142,6 +148,8 @@ public enum PagePresenter {
         case .file(_, let path): name = path
         case .owners: name = "Owners"
         case .settings: name = "Settings"
+        case .github: name = "GitHub"
+        case .githubLink(let link): name = link.label
         case .members: name = "Members"
         case .machines: name = "Machines"
         }
@@ -341,6 +349,7 @@ public enum PagePresenter {
         // The zones' owners and the board's settings (CC-34): PagePresenterOwners.swift.
         if let facts, let owners = facts.owners { return ownerSections(owners, read: facts, board: board, context: context) }
         if let settings = facts?.settings { return settingsSections(settings, board: board, context: context, admin: admin) }
+        if let github = facts?.github { return githubSections(github, board: board, context: context) }
         return []
     }
 

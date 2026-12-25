@@ -2,11 +2,13 @@ import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
 /// open the pairing window, set the appearance, open the Notifications window, propose a
-/// decision, read more of a task's page (CC-33), and copy a task's prompt or branch (CC-35).
-/// The Studio's views get one of these from their model, and every control calls one of its
-/// eight members. The window sends nothing to a board itself: a decision it proposes opens
-/// the confirmation sheet, which sends it only once the person confirmed it behind Touch ID
-/// or the Mac's password (CC-29), and every other decision is the console's.
+/// decision, read more of a task's page (CC-33), copy a task's prompt or branch (CC-35), and
+/// save a board's export (CC-36), and open a form that writes a task before the gate or asks
+/// for access (CC-38). The Studio's views get one of these from their model, and every control
+/// calls one of its ten members. The window sends nothing to a board itself: a decision it
+/// proposes, and a form's write, open the confirmation sheet, which sends it only once the
+/// person confirmed it behind Touch ID or the Mac's password (CC-29), and every other decision
+/// is the console's.
 public struct StudioActions: Sendable {
     /// Opens a place: a page inside the app, or, for what writes, the console in the default
     /// browser. The one route every row and button of the Studio, the menu and the pages
@@ -29,6 +31,13 @@ public struct StudioActions: Sendable {
     /// Puts text on the pasteboard, as a task's Copy prompt and Copy branch do (CC-35): the
     /// app's ``Pasteboard``, the Mac's general one.
     public var copy: @MainActor @Sendable (String) -> Void
+    /// Reads a board's export through the core and saves it to a file the person chooses, as
+    /// the room's Export does (CC-36). The one file the app writes from a board.
+    public var exportBoard: @MainActor @Sendable (BoardName) -> Void
+    /// Opens a form that writes a task before the gate, or asks for access, as New task…,
+    /// Scope it… and Ask for access… do (CC-38): what it proposes goes through the same
+    /// confirmation sheet, and it sends nothing itself.
+    public var compose: @MainActor @Sendable (TaskFormKind) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
@@ -38,7 +47,9 @@ public struct StudioActions: Sendable {
         showNotifications: @escaping @MainActor @Sendable () -> Void = {},
         decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
         showMore: @escaping @MainActor @Sendable (Place, MoreOfPage) -> Void = { _, _ in },
-        copy: @escaping @MainActor @Sendable (String) -> Void = { _ in }
+        copy: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in },
+        compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
@@ -48,6 +59,8 @@ public struct StudioActions: Sendable {
         self.decide = decide
         self.showMore = showMore
         self.copy = copy
+        self.exportBoard = exportBoard
+        self.compose = compose
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -64,11 +77,13 @@ public struct StudioActions: Sendable {
         case .decide(let write): decide(write)
         case .showMore(let place, let part): showMore(place, part)
         case .copy(let text): copy(text)
+        case .exportBoard(let board): exportBoard(board)
+        case .compose(let kind): compose(kind)
         }
     }
 }
 
-/// What one control of the Studio does: one of the eight members of ``StudioActions``.
+/// What one control of the Studio does: one of the ten members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
@@ -80,6 +95,10 @@ public enum StudioAction: Hashable, Sendable {
     case showMore(Place, MoreOfPage)
     /// Puts the text on the pasteboard (CC-35).
     case copy(String)
+    /// Export: the board's export, saved to a file the person chooses (CC-36).
+    case exportBoard(BoardName)
+    /// A form of CC-38's: New task…, File a task…, Scope it…, Ask for access…
+    case compose(TaskFormKind)
 }
 
 /// Where a task's Copy prompt and Copy branch put their text (CC-35): the Mac's general

@@ -327,8 +327,8 @@ import Testing
         flow.perform(.confirmCode)
         #expect(proposed == [ProposedWrite(board: board, admin: .approveCode(code, base: "https://dash.commitcycle.com"))])
         #expect(proposed.first?.params.action == .pairApprove)
-        #expect(proposed.first?.params.fields.code == code)
-        #expect(proposed.first?.params.fields.base == "https://dash.commitcycle.com")
+        #expect(proposed.first?.params.admin?.code == code)
+        #expect(proposed.first?.params.admin?.base == "https://dash.commitcycle.com")
         // The code stays shown: the key comes as the board hands it over.
         #expect(flow.screen.code?.code == code)
     }
