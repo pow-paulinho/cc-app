@@ -1,5 +1,6 @@
 import AppKit
 import CCTokens
+import QuartzCore
 import SwiftUI
 
 // The motion helper: the one place the app animates. Every animation takes its curve and
@@ -138,6 +139,30 @@ extension CCMotion {
         _ change: () throws -> Result
     ) rethrows -> Result {
         try withTransaction(transaction(easing, duration, trigger: trigger, settings: settings), change)
+    }
+}
+
+extension CCMotion {
+    /// Moves or resizes a window to `frame` with the motion it should have: AppKit's own
+    /// animation of the frame, on the easing token's curve over the duration token's time, or
+    /// at once, when Reduce Motion is on or the keyboard asked for the change. The Island grows
+    /// and shrinks with it (CC-28).
+    @MainActor
+    public static func setFrame(
+        _ frame: CGRect, of window: NSWindow, _ easing: CCEasingToken, _ duration: CCDurationToken, trigger: CCMotionTrigger,
+        settings: CCMotionSettings
+    ) {
+        guard let motion = spec(easing, duration, trigger: trigger, settings: settings) else {
+            window.setFrame(frame, display: true)
+            return
+        }
+        let curve = motion.curve
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = motion.duration
+            context.timingFunction = CAMediaTimingFunction(
+                controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2))
+            window.animator().setFrame(frame, display: true)
+        }
     }
 }
 
