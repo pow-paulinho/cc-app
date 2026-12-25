@@ -97,6 +97,10 @@ public struct Room: Equatable, Sendable {
     public let zones: LinkRow?
     /// '2 plans · Plans', or 'No plans yet': the plans page.
     public let plans: LinkRow?
+    /// 'Audit trail': its page (CC-33).
+    public var audit: LinkRow? = nil
+    /// 'File history': the files changed most recently, and any file's history (CC-33).
+    public var files: LinkRow? = nil
 }
 
 /// A room with nothing read yet: what it waits for, and whether a read is under way.

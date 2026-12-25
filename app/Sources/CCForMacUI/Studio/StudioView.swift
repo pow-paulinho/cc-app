@@ -717,7 +717,7 @@ struct StudioRoom: View {
                             }
                         }
                     }
-                    if room.zones != nil || room.plans != nil {
+                    if room.zones != nil || room.plans != nil || room.audit != nil || room.files != nil {
                         StudioCard {
                             if let zones = room.zones {
                                 StudioLinkButton(
@@ -736,6 +736,25 @@ struct StudioRoom: View {
                                     actions.open(plans.place)
                                 }
                                 .focused($focus, equals: .row(plans.place))
+                            }
+                            // CC-33: the audit trail and the files' history.
+                            if let audit = room.audit {
+                                StudioLinkButton(
+                                    row: audit, icon: .note01, isFirst: room.zones == nil && room.plans == nil,
+                                    isFocused: focus == .row(audit.place), anchor: anchor(for: audit.place)
+                                ) {
+                                    actions.open(audit.place)
+                                }
+                                .focused($focus, equals: .row(audit.place))
+                            }
+                            if let files = room.files {
+                                StudioLinkButton(
+                                    row: files, icon: .legalDocument01, isFirst: room.zones == nil && room.plans == nil && room.audit == nil,
+                                    isFocused: focus == .row(files.place), anchor: anchor(for: files.place)
+                                ) {
+                                    actions.open(files.place)
+                                }
+                                .focused($focus, equals: .row(files.place))
                             }
                         }
                     }

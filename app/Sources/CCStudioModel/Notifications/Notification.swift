@@ -73,7 +73,7 @@ public enum NotificationPayload {
         case .room(let board): [boardKey: board.description, kindKey: "room"]
         case .task(let board, let id): [boardKey: board.description, kindKey: "task", idKey: id]
         case .requests(let board): [boardKey: board.description, kindKey: "requests"]
-        case .zones, .plans, .plan, .console: nil
+        case .zones, .plans, .plan, .console, .audit, .files, .file: nil
         }
     }
 

@@ -274,7 +274,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its five actions, a board's room asked for,
+/// What one press in the Studio did: one of its actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -290,6 +290,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.showPairing): "open the pairing window"
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
         case .action(.showNotifications): "open the Notifications window"
+        case .action(.showMore(let place, let part)): "read more of \(place): \(part.rawValue)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -297,7 +298,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The five actions, each recording its call and doing nothing else.
+/// The actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -308,7 +309,8 @@ final class RecordedActions {
             readAgain: { [weak self] in self?.presses.append(.action(.readAgain($0))) },
             showPairing: { [weak self] in self?.presses.append(.action(.showPairing)) },
             setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) },
-            showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) })
+            showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) },
+            showMore: { [weak self] place, part in self?.presses.append(.action(.showMore(place, part))) })
     }
 }
 
@@ -380,6 +382,13 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
         }
         if let plans = room.plans {
             stops.append(.action(.open(plans.place)))
+        }
+        // CC-33: the audit trail and the files' history.
+        if let audit = room.audit {
+            stops.append(.action(.open(audit.place)))
+        }
+        if let files = room.files {
+            stops.append(.action(.open(files.place)))
         }
     } else if screen.empty != nil {
         stops.append(.action(.showPairing))

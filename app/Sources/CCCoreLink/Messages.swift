@@ -378,6 +378,8 @@ public enum CoreMessages {
         PageOpen.self, PageView.self, PageClose.self,
         PairStart.self, PairWait.self, PairCancel.self, PairRevoke.self,
         Find.self,
+        // CC-33
+        PageMore.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with
