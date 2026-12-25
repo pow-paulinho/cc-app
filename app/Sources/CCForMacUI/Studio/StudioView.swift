@@ -773,8 +773,8 @@ struct StudioRoom: View {
         }
     }
 
-    /// The board's name and its last read, and New task in the console, with the line that
-    /// says it opens the browser.
+    /// The board's name and its last read, and New task…, the form inside the app (CC-38),
+    /// while something could send it.
     private var topBar: some View {
         HStack(spacing: CCSpace.space3) {
             Text(room.title)
@@ -788,29 +788,20 @@ struct StudioRoom: View {
                 .lineLimit(1)
                 .fixedSize()
             Spacer(minLength: CCSpace.space4)
-            if let hint = room.newTask.hint {
-                // Whole where it fits, shorter where it does not, and gone at the narrowest:
-                // the button's own words still say it goes to the console.
-                ViewThatFits(in: .horizontal) {
-                    Text(hint).fixedSize()
-                    Text(ConsoleLink.opensShort).fixedSize()
-                    EmptyView()
+            if let newTask = room.newTask {
+                Button {
+                    actions.perform(newTask.action)
+                } label: {
+                    HStack(spacing: CCSpace.space2) {
+                        CCIconView(.plusSign).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                        Text(newTask.text)
+                    }
                 }
-                .ccTextStyle(.small, color: CCColor.textSecondary)
-                .lineLimit(1)
-                .accessibilityHidden(true)
+                .buttonStyle(.cc(.outline))
+                .fixedSize()
+                .keyboardShortcut("n")
+                .accessibilityLabel(newTask.voiceOver)
             }
-            Button {
-                actions.open(room.newTask.place)
-            } label: {
-                HStack(spacing: CCSpace.space2) {
-                    CCIconView(.plusSign).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
-                    Text(room.newTask.text)
-                }
-            }
-            .buttonStyle(.cc(.outline))
-            .fixedSize()
-            .accessibilityLabel(room.newTask.voiceOver)
         }
         .padding(.horizontal, CCSpace.space6)
         .frame(height: CCStudioPage.topBarHeight)

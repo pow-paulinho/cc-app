@@ -58,7 +58,7 @@ public enum PagePresenter {
                 text: reading ? "Reading \(header.what) from \(board)…" : "Nothing has been read of \(header.what) yet.",
                 isBusy: reading)
         }
-        return PageScreen(
+        let page = PageScreen(
             place: place, back: back(to: around.under), eyebrow: header.eyebrow, title: header.title,
             voiceOver: "\(header.eyebrow). \(header.title)",
             lastRead: lastRead(read, holdsNothing: notPaired || unheld, core: around.core, context: context),
@@ -68,6 +68,7 @@ public enum PagePresenter {
             console: hasFacts ? console(place, facts: facts, context: context) : nil,
             sections: hasFacts
                 ? sections(board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil) : [])
+        return withTaskWrites(page, read: facts, around: around)  // CC-38
     }
 
     // MARK: - The head of a page

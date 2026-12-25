@@ -16,7 +16,8 @@ import CCStudioModel
 ///
 /// A pending request's Approve or Deny opens the confirmation sheet over the window (CC-29):
 /// one at a time, sent by the core once Touch ID or the Mac's password passed, and never
-/// before.
+/// before. New task…, File a task…, Scope it… and Ask for access… open a form over the window
+/// (CC-38), whose write goes through the same sheet, which hangs from the form.
 @MainActor
 final class AppStudio {
     let model: StudioModel
@@ -25,6 +26,8 @@ final class AppStudio {
     private let findPanel: CCFindPanel
     private let desk: WriteDesk
     private let sheet: CCWriteSheet
+    private let forms: TaskFormDesk
+    private let formSheet: CCTaskFormSheet
 
     /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`, whose
     /// This Mac card's Notifications… calls `showNotifications`, and whose appearance is the
@@ -43,6 +46,8 @@ final class AppStudio {
         let inApp = InAppPlaces()
         // Approve and Deny propose here: the desk, once it exists, which needs the model.
         let decisions = Decisions()
+        // New task… and the other forms open here: the forms' desk, once it exists (CC-38).
+        let composer = Composer()
         let actions = link.actions(
             open: { place in
                 if case .console(let console) = place {
@@ -54,7 +59,8 @@ final class AppStudio {
             showPairing: showPairing,
             setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) },
             showNotifications: showNotifications,
-            decide: { decisions.propose?($0) })
+            decide: { decisions.propose?($0) },
+            compose: { composer.open?($0) })
         let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
@@ -77,12 +83,26 @@ final class AppStudio {
         // Decisions: one confirmation at a time, its sheet over the window, Touch ID before the
         // core sends it. The sheet goes as the confirmation closes: Cancel, Escape or Close.
         let desk = WriteLink.desk(core: core.supervisor, studio: model, authenticator: TouchIDAuthenticator())
-        let sheet = CCWriteSheet(over: { [weak window] in window?.window })
+        // A form's write hangs its sheet from the form, which waits under it (CC-38).
+        let formSheet = CCTaskFormSheet(over: { [weak window] in window?.window })
+        let sheet = CCWriteSheet(over: { [weak window, weak formSheet] in formSheet?.window ?? window?.window })
         desk.onOpen = { [weak sheet] in sheet?.present($0) }
         desk.onClose = { [weak sheet] _ in sheet?.dismiss() }
         decisions.propose = { [weak desk] in _ = desk?.propose($0) }
         self.desk = desk
         self.sheet = sheet
+
+        // The forms (CC-38): one at a time, its sheet over the window. Each proposes its write
+        // to the desk above, and learns how it ended as the confirmation closes.
+        let forms = TaskFormDesk(studio: model, propose: { [weak desk] write, closed in desk?.propose(write, closed: closed) != nil })
+        forms.onOpen = { [weak formSheet] in formSheet?.present($0) }
+        forms.onClose = { [weak formSheet] _ in formSheet?.dismiss() }
+        composer.open = { [weak forms, weak window] kind in
+            window?.show()
+            forms?.open(kind)
+        }
+        self.forms = forms
+        self.formSheet = formSheet
 
         // The boards with a key in use: those the core is handed, and reads.
         model.paired(core.boardsInUse)
@@ -114,6 +134,12 @@ final class AppStudio {
         model.actions.open(place)
     }
 
+    /// Opens a form of CC-38's over the Studio, as the menu's New task… does: the Studio comes
+    /// forward first.
+    func compose(_ kind: TaskFormKind) {
+        model.actions.compose(kind)
+    }
+
     /// Opens the window, or brings it forward.
     func show() {
         window.show()
@@ -130,6 +156,12 @@ private final class InAppPlaces {
 @MainActor
 private final class Decisions {
     var propose: ((ProposedWrite) -> Void)?
+}
+
+/// Where the Studio's New task… and the other forms open: the forms' desk, set once it exists.
+@MainActor
+private final class Composer {
+    var open: ((TaskFormKind) -> Void)?
 }
 
 /// The find panel, for its model's close: set once the panel exists, which needs the model.

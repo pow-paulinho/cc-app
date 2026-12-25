@@ -20,7 +20,11 @@ import Testing
         #expect(
             String(decoding: try encoder.encode(params), as: UTF8.self)
                 == #"{"action":"access.decide","board":"pow/cc-app","fields":{"decision":"denied","request":"REQ-7"}}"#)
-        #expect(BoardWrite.Action.allCases.map(\.rawValue) == ["access.decide"])
+        // CC-38's follow CC-29's one, in the core's order.
+        #expect(
+            BoardWrite.Action.allCases.map(\.rawValue) == [
+                "access.decide", "task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request",
+            ])
         #expect(BoardWrite.Decision.allCases.map(\.rawValue) == ["approved", "denied"])
     }
 
@@ -38,9 +42,111 @@ import Testing
         #expect(try ProtocolFiles.canonical(again) == ProtocolFiles.canonical(Data(line.utf8)))
     }
 
+    /// CC-38's fixtures, core/protocol/fixtures/board.write/: each request reads as its typed
+    /// fields and encodes again to the same JSON, and each result reads as its answer.
+    @Test func theTaskWritesFixturesReadAsTheirTypes() throws {
+        let expected: [(String, BoardWrite.Fields)] = [
+            (
+                "task.create",
+                .taskCreate(BoardWrite.TaskCreate(title: "Add a dismissable discount banner to the pricing page", requestedBy: "owner@example.com"))
+            ),
+            ("task.file", .taskFile(BoardWrite.TaskFile(plan: "P-1", item: "2"))),
+            ("task.todo", .taskTodo(BoardWrite.TaskTodo(task: "CC-3"))),
+            ("access.request", .accessRequest(BoardWrite.AccessRequest(
+                task: "CC-4", zone: "core", mode: .write, reason: "It reads the core state to show it in the menu.",
+                alternative: "The menu shows the board only, without the core state."))),
+        ]
+        for (name, fields) in expected {
+            let request = try CoreMessages.decode(CoreRequest<BoardWrite>.self, from: ProtocolFiles.fixture("board.write/\(name).request"))
+            #expect(request.params == BoardWrite.Params(board: "pow/cc-app", fields: fields), "\(name)")
+        }
+        for name in ["task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request"] {
+            let line = try ProtocolFiles.fixture("board.write/\(name).request")
+            let params = try #require(try CoreMessages.decode(CoreRequest<BoardWrite>.self, from: line).params)
+            #expect(params.action.rawValue == name)
+            let again = try JSONEncoder().encode(params)
+            let message = try JSONSerialization.jsonObject(with: line) as? [String: Any]
+            let original = try JSONSerialization.data(withJSONObject: message?["params"] ?? [:], options: [.sortedKeys])
+            #expect(try ProtocolFiles.canonical(again) == ProtocolFiles.canonical(original), "\(name)")
+            let decode = try #require(CoreMessages.types["board.write.result"])
+            let result = try ProtocolFiles.fixture("board.write/\(name).result")
+            #expect(try ProtocolFiles.canonical(try decode(result)) == ProtocolFiles.canonical(result), "\(name)")
+        }
+        let scope = try CoreMessages.result(of: BoardWrite.self, from: ProtocolFiles.fixture("board.write/task.scope.result"))
+        #expect(scope.status == .refused && scope.http == 422)
+        #expect(scope.failures?.map(\.field) == ["affected_zones"])
+        #expect(scope.failures?.first?.message == scope.message)
+        let filed = try CoreMessages.result(of: BoardWrite.self, from: ProtocolFiles.fixture("board.write/task.file.result"))
+        #expect(filed == BoardWrite.Answer(
+            board: "pow/cc-app", action: .taskFile, status: .done, recordedBy: "owner@example.com", task: "CC-6", item: "P-1#2"))
+        let drafted = try CoreMessages.result(of: BoardWrite.self, from: ProtocolFiles.fixture("board.write/task.interview.result"))
+        #expect(drafted.draft?.unknowns.count == 4)
+        #expect(drafted.recordedBy == nil && drafted.task == nil)
+    }
+
     @Test func anActionTheAppDoesNotKnowFailsTheMessage() {
         let line = Data(#"{"id":1,"result":{"board":"pow/cc-app","action":"task.close","status":"done"}}"#.utf8)
         #expect(throws: (any Error).self) { try CoreMessages.result(of: BoardWrite.self, from: line) }
+    }
+}
+
+/// CC-38's writes through the real core: a new task, a scope the board refuses under its field
+/// and one it takes, an access request, and a draft with no model to draft it, each sent once
+/// to the stub board and answered in its words.
+@Suite(.serialized) struct TaskWritesThroughTheRealCoreTests {
+    @Test(
+        .enabled(
+            if: Fixtures.realCore != nil && StubBoard.executable != nil,
+            "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func theCoreSendsEachWriteOnceAndHandsBackTheBoardsWords() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let board = stub.credential
+        let executable = try #require(Fixtures.realCore)
+        let supervisor = CoreSupervisor(
+            policy: CoreSupervisor.Policy(startTimeout: .seconds(20)), boards: { [board] }, now: { ContinuousClock.now }
+        ) { CoreProcess(executable: executable) }
+        await supervisor.start()
+        func send(_ fields: BoardWrite.Fields) async throws -> BoardWrite.Answer {
+            try await supervisor.sendWrite(BoardWrite.Params(board: stub.board, fields: fields))
+        }
+
+        // A new task with no address: the board records it as asked by "unknown".
+        let created = try await send(.taskCreate(BoardWrite.TaskCreate(title: "The forms")))
+        #expect(created == BoardWrite.Answer(board: "pow/cc-app", action: .taskCreate, status: .done, recordedBy: "unknown", task: "CC-6"))
+
+        // A zone the board does not hold: refused in its words, under the field.
+        let refused = try await send(.taskScope(BoardWrite.TaskScope(task: "CC-5", affectedZones: [BoardWrite.Zone(id: "billing", mode: .write)])))
+        #expect(refused.status == .refused && refused.http == 422)
+        #expect(refused.failures?.map(\.field) == ["affected_zones"])
+        #expect(refused.message?.hasPrefix("This board has no zone called \"billing\". It holds: core.") == true)
+
+        let scoped = try await send(.taskScope(BoardWrite.TaskScope(task: "CC-5", goal: "The menu lists each board.", topics: ["frontend"])))
+        #expect(scoped == BoardWrite.Answer(board: "pow/cc-app", action: .taskScope, status: .done, task: "CC-5"))
+
+        // An access request, in the name of whoever paired the key.
+        let asked = try await send(
+            .accessRequest(
+                BoardWrite.AccessRequest(
+                    task: "CC-5", zone: "core", mode: .read, reason: "The menu reads the core's answers.",
+                    alternative: "The menu waits until the core settles.")))
+        #expect(asked.status == .done && asked.task == "CC-5" && asked.recordedBy == "owner@example.com")
+        #expect(asked.request?.hasPrefix("REQ-") == true)
+
+        // No model to draft with: the board's sentence, word for word.
+        let drafted = try await send(.taskInterview(BoardWrite.TaskInterview(request: "The forms")))
+        #expect(drafted.status == .refused && drafted.http == 501)
+        #expect(drafted.message == "No model is configured for this deployment. Fill in the four fields directly.")
+
+        // Each sent once, to the route of its action, and nothing else written.
+        let writes = try JSONDecoder().decode(WriteThroughTheRealCoreTests.Writes.self, from: try await stub.send(#"{"writes":true}"#)).writes
+        #expect(writes.map { "\($0.method) \($0.path)" } == [
+            "POST /v1/pow/cc-app/tasks", "PUT /v1/pow/cc-app/tasks/CC-5", "PUT /v1/pow/cc-app/tasks/CC-5",
+            "POST /v1/pow/cc-app/access-requests", "POST /v1/pow/cc-app/interview",
+        ])
+        #expect(writes.first?.body == #"{"title":"The forms"}"#)
+        #expect(writes[2].body == #"{"goal":"The menu lists each board.","topics":["frontend"]}"#)
+        _ = supervisor.stopAndWait(timeout: .seconds(1))
     }
 }
 

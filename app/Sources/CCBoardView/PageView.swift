@@ -141,6 +141,8 @@ public enum PageView: Sendable {
         public var note: Note?
         public var prs: Rows<PullRequest>
         public var history: History
+        /// CC-38: in Triage and Todo only, what the scoping form needs.
+        public var scope: TaskScope?
 
         public init(
             id: String, title: String, state: String, priority: BoardView.Priority, topics: Rows<String> = .init(rows: []),
@@ -148,7 +150,8 @@ public enum PageView: Sendable {
             owner: String? = nil, requestedBy: String? = nil, planId: String? = nil, planItem: String? = nil,
             createdAt: String? = nil, updatedAt: String? = nil, criteria: Rows<Criterion> = .init(rows: []),
             zones: Rows<TaskZone> = .init(rows: []), grant: BoardView.Grant = .noGrant, files: Rows<File> = .init(rows: []),
-            note: Note? = nil, prs: Rows<PullRequest> = .init(rows: []), history: History = .init(rows: [], more: false)
+            note: Note? = nil, prs: Rows<PullRequest> = .init(rows: []), history: History = .init(rows: [], more: false),
+            scope: TaskScope? = nil
         ) {
             self.id = id
             self.title = title
@@ -172,10 +175,12 @@ public enum PageView: Sendable {
             self.note = note
             self.prs = prs
             self.history = history
+            self.scope = scope
         }
 
         enum CodingKeys: String, CodingKey {
             case id, title, state, priority, topics, goal, branch, owner, criteria, zones, grant, files, note, prs, history
+            case scope
             case nonGoals = "non_goals"
             case qualityGate = "quality_gate"
             case requestedBy = "requested_by"

@@ -36,6 +36,9 @@ public struct PageScreen: Equatable, Sendable {
     /// The Board page's filter bar and stat chips, over its columns (CC-31): nil on every
     /// other page.
     public var board: BoardPageScreen? = nil
+    /// What can be written from the page inside the app (CC-38): a task's Scope it… and Move
+    /// to Todo, or Ask for access… Each opens a form or the confirmation sheet; none sends.
+    public var actions: [ActionButton] = []
 }
 
 /// Back: to the page under this one, or to the room.
@@ -176,6 +179,9 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     /// The row's decisions: a pending request's Approve and Deny, where the app can decide it
     /// (CC-29). Each opens the confirmation sheet; none sends anything itself.
     public let decisions: [DecisionButton]
+    /// The row's forms: an active plan's item's File a task… (CC-38). Each opens its form;
+    /// none sends anything itself.
+    public var actions: [ActionButton] = []
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
