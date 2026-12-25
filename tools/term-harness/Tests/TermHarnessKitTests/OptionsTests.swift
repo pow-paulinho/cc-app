@@ -27,7 +27,7 @@ import Testing
         }
         #expect(options.speed == .recorded)
         #expect(options.maxGap == 1.0)
-        #expect(options.scrollback == 200_000)
+        #expect(options.scrollback == 250_000)
         #expect(options.cols == nil && options.rows == nil && options.renderer == nil && options.minLines == nil)
     }
 

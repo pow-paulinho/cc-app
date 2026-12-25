@@ -17,9 +17,10 @@ public struct ReplayOptions: Equatable, Sendable {
     public var maxGap: Double = 1.0
     public var cols: Int?
     public var rows: Int?
-    /// Lines the scrollback keeps. Enough for the memory criterion's 100,000 lines and the
-    /// screen, with room to spare.
-    public var scrollback: Int = 200_000
+    /// Lines the scrollback keeps. A run with --min-lines 100000 stops after the pass that
+    /// reaches them, so a recording of fewer than 100,000 lines writes fewer than 200,000,
+    /// and this keeps them all.
+    public var scrollback: Int = 250_000
     public var renderer: ClaudeRenderer?
     /// Feed the recording again until the terminal holds this many lines.
     public var minLines: Int?
