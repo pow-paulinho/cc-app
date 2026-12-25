@@ -21,8 +21,8 @@ import Testing
         #expect(PageFixtures.stateNames == [
             "loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired",
         ])
-        // CC-35: the task page's own states, after those every page has.
-        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage"])
+        // CC-35: the task page's own states, after those every page has; and CC-40's review page.
+        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage", "review"])
         for kind in PageFixtures.Kind.allCases {
             let entry = try #require(CCCatalog.entries.first { $0.screen.id == "studio-\(kind.rawValue)" })
             // A plan's page is drawn as a draft and closed besides (CC-30), a task's with its own (CC-35).
@@ -76,6 +76,16 @@ import Testing
         #expect(entry.screen.minimumSize.width < CCStudioPage.screen.minimumSize.width)
     }
 
+    /// CC-40: each move's sheet, the decisions' sheet with the fields the move asks for.
+    @Test func eachMovesSheetIsDrawnReadyDoneRefusedAndWaitingForAPerson() throws {
+        let entry = try #require(CCCatalog.entry(CCMoveSheetPage.screen.id))
+        #expect(entry.states.map(\.name) == MoveFixtures.all.map(\.name))
+        #expect(["start", "start-done", "send-back-illegal", "check", "close"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCWriteSheetPage.size)
+        #expect(entry.screen.title == "Confirm a move")
+    }
+
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
         let ids = CCCatalog.entries.map(\.screen.id)
         #expect(Set(ids).count == ids.count)
@@ -101,7 +111,7 @@ import Testing
         // confirmation sheet's, at that size only.
         let resizable = CCCatalog.entries.filter(\.screen.isResizable).reduce(0) { $0 + $1.states.count }
         let fixed = CCCatalog.entries.filter { !$0.screen.isResizable }.reduce(0) { $0 + $1.states.count }
-        #expect(CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == ["onboarding", "find", "island", "write-sheet"])
+        #expect(CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == ["onboarding", "find", "island", "write-sheet", "move-sheet"])
         #expect(pictures.count == resizable * 2 * 2 + fixed * 2)
         for entry in CCCatalog.entries {
             let sizes = CCCatalog.sizes(of: entry.screen).map(\.name)
