@@ -71,8 +71,9 @@ async function readPlan(id: string) {
 }
 
 describe("the table's plan rows", () => {
-  test("follow access.decide in the protocol's list, in the table's order, and each names its credential", () => {
-    expect([...WRITE_ACTIONS].filter((action) => action.startsWith("plan."))).toEqual([
+  test("follow CC-38's rows at the end of the protocol's list, in the table's order, and each names its credential", () => {
+    const after = WRITE_ACTIONS.indexOf("access.request") + 1;
+    expect([...WRITE_ACTIONS].slice(after)).toEqual([
       "plan.create",
       "plan.change",
       "plan.propose",
@@ -87,8 +88,8 @@ describe("the table's plan rows", () => {
       "plan.link.person",
       "plan.unlink.person",
     ]);
-    expect(Object.keys(PLAN_WRITES)).toEqual([...WRITE_ACTIONS].filter((action) => action.startsWith("plan.")));
-    expect(Object.keys(WRITES).slice(1)).toEqual(Object.keys(PLAN_WRITES));
+    expect(Object.keys(PLAN_WRITES)).toEqual([...WRITE_ACTIONS].slice(after));
+    expect(Object.keys(WRITES).slice(after)).toEqual(Object.keys(PLAN_WRITES));
   });
 
   test("each maps its fields to exactly one request, pinned whole", () => {

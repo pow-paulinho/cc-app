@@ -82,6 +82,10 @@ public enum StudioFixtures {
         ),
         ("core-not-running", coreStopped()),
         ("stale-after-restart", coreStartedAgain()),
+        // Export (CC-36): under way, failed, and saved.
+        ("exporting", exported(.exporting)),
+        ("export-failed", exported(.failed("pow/commitcycle predates the export. Update it."))),
+        ("export-saved", exported(.saved("commitcycle-board.md"))),
     ]
 
     /// The app's model in a fixture state, at the fixtures' clock, locale and time zone,
@@ -150,9 +154,12 @@ public enum StudioFixtures {
                 BoardView.InProgressTask(id: "CC-1440", title: "The gate's refusal names the field it checked", grant: .noGrant),
             ]),
             inReview: BoardView.Rows(rows: [
-                BoardView.ReviewTask(id: "CC-1419", title: "Keep the board's filters in the address", updatedAt: iso(min(read, -2 * 3600))),
+                // CC-35: the board's signals from its task facts.
                 BoardView.ReviewTask(
-                    id: "CC-1425", title: "Hand-in notes keep their headings in review", updatedAt: iso(min(read, -26 * 60))),
+                    id: "CC-1419", title: "Keep the board's filters in the address", updatedAt: iso(min(read, -2 * 3600)), signals: [.merged]),
+                BoardView.ReviewTask(
+                    id: "CC-1425", title: "Hand-in notes keep their headings in review", updatedAt: iso(min(read, -26 * 60)),
+                    signals: [.attention]),
             ]),
             requests: BoardView.Rows(rows: [
                 request("REQ-88", task: "CC-1431", zone: "schema"), request("REQ-91", task: "CC-1428", zone: "contracts"),

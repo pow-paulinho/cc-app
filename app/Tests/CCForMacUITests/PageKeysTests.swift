@@ -298,7 +298,8 @@ func tabAtOnce(_ keys: WindowKeys) async -> QuickTab {
 /// the title, which takes focus and does nothing: the sidebar, then the page's top bar,
 /// Back and its console button, the title, the line's button, the plans' steps (CC-39), and
 /// each part's links, rows, console buttons, a pending request's Approve and Deny and a plan
-/// row's steps from the top.
+/// row's steps from the top. A page's own buttons (CC-38) come after the title, and an item's
+/// File a task… after its row, before the row's plan steps.
 @MainActor
 func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     var stops: [StudioPress?] = screen.boards.map { StudioPress.select($0.board) }
@@ -309,6 +310,10 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     stops.append(.back)
     if let console = page.console { stops.append(.action(.open(console.place))) }
     stops.append(nil)
+    // CC-35: a task's Copy prompt and Copy branch, after its chips.
+    stops += page.copies.map { StudioPress.action($0.action) }
+    // What the page writes inside the app (CC-38), under its title.
+    stops += page.actions.map { StudioPress.action($0.action) }
     if let button = page.notice?.button { stops.append(.action(button.action)) }
     stops += (page.plan?.steps ?? []).map { StudioPress.action(.plan($0.step)) }
     for section in page.sections {
@@ -322,9 +327,28 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                     if let console = row.console { stops.append(.action(.open(console.place))) }
                     // A pending request's Approve and Deny (CC-29), which open the confirmation sheet.
                     stops += row.decisions.map { StudioPress.action(.decide($0.write)) }
+                    // Its pull requests and commits on github.com (CC-36).
+                    stops += row.links.map { StudioPress.action(.open($0.place)) }
+                    // An active plan's item's File a task… (CC-38).
+                    stops += row.actions.map { StudioPress.action($0.action) }
                     // A plan row's steps (CC-39).
                     stops += (page.plan?.steps(section: section.id, row: row.id) ?? []).map { StudioPress.action(.plan($0.step)) }
                 }
+            // CC-33: a search field takes focus and presses nothing, as the title does; its
+            // button, a choice, Previous and Next, and a button that reads more, each while on.
+            case .search(let search):
+                stops.append(nil)
+                if search.button != nil, let place = search.place(for: search.text) { stops.append(.action(.open(place))) }
+            case .choices(let choices):
+                for choice in choices {
+                    if let place = choice.place { stops.append(.action(.open(place))) }
+                }
+            case .pager(let pager):
+                for step in [pager.previous, pager.next] {
+                    if let place = step { stops.append(.action(.open(place))) }
+                }
+            case .button(let button):
+                if !button.isBusy { stops.append(.action(button.action)) }
             default:
                 break
             }
@@ -356,6 +380,17 @@ func pageTexts(in state: StudioState) -> [String] {
         texts += page.plans?.rows.map(\.title) ?? []
         if let plan = page.plan {
             texts += [plan.title] + plan.phases.rows.flatMap { $0.items.rows.map(\.text) }
+        }
+        // CC-33: the audit trail's tasks, the files, why each task changed them, and the records.
+        texts += page.audit?.rows.rows.map(\.title) ?? []
+        texts += page.recentFiles?.rows.rows.map(\.path) ?? []
+        texts += page.file?.tasks.rows.compactMap(\.goal) ?? []
+        texts += page.task?.audits?.rows.map(\.text) ?? []
+        // The zones' owners and the board's settings (CC-34).
+        texts += page.owners?.rows.flatMap { $0.waiting.rows.compactMap(\.taskTitle) } ?? []
+        texts += [page.settings?.proof.value?.notes].compactMap { $0 }
+        if let github = page.github {
+            texts += github.needsYou.rows.flatMap { [$0.title] + [$0.refusal].compactMap { $0 } } + github.proofs.rows.map(\.title)
         }
         // Long enough to be the board's own words, not a word the app writes anyway.
         return texts.filter { $0.count >= 12 }
@@ -389,7 +424,9 @@ final class NavigatingStudio: StudioViewModel {
                 readAgain: { recorded.studio?.presses.append(.action(.readAgain($0))) },
                 showPairing: { recorded.studio?.presses.append(.action(.showPairing)) },
                 setAppearance: { recorded.studio?.presses.append(.action(.setAppearance($0))) },
-                showNotifications: { recorded.studio?.presses.append(.action(.showNotifications)) }))
+                showNotifications: { recorded.studio?.presses.append(.action(.showNotifications)) },
+                showMore: { recorded.studio?.presses.append(.action(.showMore($0, $1))) },
+                copy: { recorded.studio?.presses.append(.action(.copy($0))) }))
         box.model = model
         recorded.studio = self
     }

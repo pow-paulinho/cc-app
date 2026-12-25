@@ -7,9 +7,9 @@ import SwiftUI
 
 /// A page of the Studio, in the room's place on the panel: a task, the board's access
 /// requests, its zones, its plans or a plan. The top bar holds Back, the page's
-/// last read and, on a task in review or under way, Decide in the console with the line that
-/// says it opens the browser; under it the page's eyebrow, its title, its chips, its line
-/// about its state, and its parts.
+/// last read and, on a task in review, Decide in the console with the line that says it
+/// opens the browser; under it the page's eyebrow, its title, its chips, a task's Copy
+/// prompt and Copy branch (CC-35), its line about its state, and its parts.
 ///
 /// With keyboard navigation on, focus lands on the title as the page opens, and again as
 /// another page takes its place: the title is the page's first heading, which VoiceOver
@@ -31,6 +31,9 @@ struct StudioPage: View {
     var filter: @MainActor (BoardList.Filters) -> Void = { _ in }
     /// Where the title lies, to give it focus where SwiftUI does not (``StudioFocusAnchor``).
     @State private var titleAnchor = StudioFocusAnchor("the title")
+    /// The copy button pressed last on this page, which says 'Copied' until the page changes
+    /// or another is pressed (CC-35).
+    @State private var copied: String?
     /// The page's focus scope, whose default focus is the title: SwiftUI is asked to give
     /// focus to it again where setting `focus` does not move it.
     @Namespace private var scope
@@ -55,6 +58,7 @@ struct StudioPage: View {
             }
         }
         .focusScope(scope)
+        .onChange(of: page.place) { _ in copied = nil }
         .task(id: page.place) {
             // The control that had focus, the row pressed or Back, leaves the window as the
             // page opens, and AppKit gives focus out again as it goes, maybe after this.
@@ -170,7 +174,52 @@ struct StudioPage: View {
                 .padding(.top, CCSpace.space1)
                 .accessibilityElement(children: .combine)
             }
+            if !page.copies.isEmpty {
+                copies
+            }
+            // What the page can write inside the app (CC-38): each opens a form or the
+            // confirmation sheet.
+            if !page.actions.isEmpty {
+                CCTaskActionButtons(buttons: page.actions, actions: actions, size: .regular)
+                    .padding(.top, CCSpace.space2)
+            }
         }
+    }
+
+    /// A task's Copy prompt for Claude Code and Copy branch, after its chips (CC-35).
+    private var copies: some View {
+        StudioFlow(spacing: CCSpace.space2) {
+            ForEach(page.copies) { copy in
+                StudioCopyButton(copy: copy, isCopied: copied == copy.id) {
+                    actions.perform(copy.action)
+                    copied = copy.id
+                }
+            }
+        }
+        .padding(.top, CCSpace.space2)
+    }
+}
+
+/// A button that puts a task's prompt or branch on the pasteboard, and says 'Copied' once it
+/// has, as the console's does (CC-35).
+struct StudioCopyButton: View {
+    let copy: PageCopy
+    let isCopied: Bool
+    let press: () -> Void
+
+    var body: some View {
+        Button(action: press) {
+            HStack(spacing: CCSpace.space2) {
+                if isCopied {
+                    CCIconView(.tick02).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                }
+                Text(isCopied ? copy.copied : copy.label)
+            }
+        }
+        .buttonStyle(.cc(.outline, size: .small))
+        .fixedSize()
+        .help(copy.voiceOver)
+        .accessibilityLabel(isCopied ? "\(copy.copied). \(copy.voiceOver)" : copy.voiceOver)
     }
 }
 
@@ -319,6 +368,15 @@ struct StudioPageBlock: View {
                 .padding(.horizontal, CCSpace.space4)
                 .padding(.vertical, CCSpace.space2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        // CC-33
+        case .search(let search):
+            StudioPageSearch(search: search, actions: actions)
+        case .choices(let choices):
+            StudioChoices(choices: choices, isFirst: isFirst, actions: actions)
+        case .pager(let pager):
+            StudioPager(pager: pager, isFirst: isFirst, actions: actions)
+        case .button(let button):
+            StudioPageButton(button: button, isFirst: isFirst, actions: actions)
         }
     }
 }
@@ -399,6 +457,19 @@ struct StudioPageRow: View {
             }
             if !row.decisions.isEmpty {
                 StudioDecisionButtons(decisions: row.decisions, actions: actions)
+                    .padding(.horizontal, CCSpace.space4)
+                    .padding(.bottom, CCSpace.space3)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            // CC-36: its pull requests and commits on github.com.
+            if !row.links.isEmpty {
+                StudioRowLinks(links: row.links, actions: actions)
+                    .padding(.horizontal, CCSpace.space4)
+                    .padding(.bottom, CCSpace.space3)
+            }
+            // An active plan's item's File a task… (CC-38).
+            if !row.actions.isEmpty {
+                CCTaskActionButtons(buttons: row.actions, actions: actions, size: .small)
                     .padding(.horizontal, CCSpace.space4)
                     .padding(.bottom, CCSpace.space3)
                     .frame(maxWidth: .infinity, alignment: .trailing)

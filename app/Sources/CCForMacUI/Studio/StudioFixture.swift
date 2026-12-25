@@ -39,9 +39,9 @@ public enum CCStudioStates {
 }
 
 /// The Studio's pages in each state the task names, a catalog entry for each kind of page:
-/// a task, the board's access requests, its zones, its plans and a plan, each loading, read,
-/// read with long content, empty, not found, unreachable, refused by the core and not paired
-/// any more. Each is the Studio's window with the page open over its board's room, through
+/// a task, the board's access requests, its zones, its plans, a plan, its owners and its
+/// settings (CC-34), each loading, read, read with long content, empty, not found,
+/// unreachable, refused by the core and not paired any more. Each is the Studio's window with the page open over its board's room, through
 /// the app's own model and presenters. The data is ``PageFixtures``', which the tests on
 /// Linux read too.
 public enum CCStudioPages {

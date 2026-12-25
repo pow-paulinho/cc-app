@@ -8,9 +8,10 @@
 // request states has passed; the core never sends anything unasked.
 
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
+import { Exports } from "../board/export.ts";
 import { find } from "../board/find.ts";
 import type { ListFilters } from "../board/list.ts";
-import { Pages, type PlaceParam, validPlace } from "../board/pages.ts";
+import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
 import { type WriteAction, Writes } from "../board/writes.ts";
@@ -76,6 +77,7 @@ export class Core {
     private readonly pairings: Pairings = new Pairings(runtime),
     private readonly pages: Pages = new Pages(runtime, client, registry, reader),
     private readonly writes: Writes = new Writes(runtime, client),
+    private readonly exports: Exports = new Exports(runtime, client, registry),
   ) {
     this.handlers = {
       hello: (params) => this.hello(params),
@@ -97,6 +99,12 @@ export class Core {
       find: (params) => this.find(params),
       "board.list": (params) => this.boardList(params),
       "board.write": (params, signal) => this.write(params, signal),
+      "page.more": (params) => this.morePage(params),
+      // Pairing with an invite ticket, and the board's export (CC-36).
+      "pair.ticket": (params) => this.ticketPairing(params),
+      "export.start": (params, signal) => this.startExport(params, signal),
+      "export.part": (params) => this.exportPart(params),
+      "export.close": (params) => this.closeExport(params),
       // CC-39.
       "board.preview": (params, signal) => this.preview(params, signal),
       "plan.body": (params, signal) => this.planBody(params, signal),
@@ -108,6 +116,7 @@ export class Core {
     this.reader.stop();
     this.pages.closeAll();
     this.pairings.stop();
+    this.exports.release();
     for (const controller of this.inFlight) controller.abort();
   }
 
@@ -286,7 +295,8 @@ export class Core {
   private openPage(params: Record<string, unknown>) {
     const id = params.board as string;
     const place = params.place as PlaceParam;
-    if (!validPlace(place)) throw new Refusal("invalid_params", "$.params.place.id is not an id the core can read.");
+    const problem = placeProblem(place);
+    if (problem) throw new Refusal("invalid_params", problem);
     const page = this.pages.open(id, place);
     if (!page) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     return { page };
@@ -303,6 +313,14 @@ export class Core {
   private closePage(params: Record<string, unknown>) {
     const id = params.page as string;
     return { page: id, closed: this.pages.close(id) };
+  }
+
+  /** page.more (CC-33): the next older page of a task's history, or a Done task's records, owed a read in the board's line. */
+  private morePage(params: Record<string, unknown>) {
+    const id = params.page as string;
+    const outcome = this.pages.more(id, (params.part as "history" | "audits" | undefined) ?? "history");
+    if (!outcome) throw new Refusal("unknown_page", `This core holds no page ${id}: it was closed.`);
+    return { page: id, outcome };
   }
 
   /**
@@ -372,25 +390,25 @@ export class Core {
         case "over_budget":
           throw new Refusal("over_budget", outcome.message);
         case "done": {
-          this.reader.wrote(id);
-          // CC-39: a plan write reads the board's plans' pages again too.
-          this.pages.wrote(id, outcome.task, action.startsWith("plan."));
-          const { status: _status, task, plan, rev, proposal, failed, ...rest } = outcome;
-          return {
-            board: id,
-            action,
-            status: "done",
-            ...rest,
-            ...(plan === undefined ? {} : { plan }),
-            ...(rev === undefined ? {} : { rev }),
-            ...(proposal === undefined ? {} : { proposal }),
-            // The task a decision concerns stays the core's; a plan write's link names it.
-            ...(task === undefined || !action.startsWith("plan.") ? {} : { task }),
-            ...(failed === undefined ? {} : { failed }),
-          };
+          // CC-38: the interview writes nothing on the board, so nothing is read again for it.
+          if (action !== "task.interview") {
+            this.reader.wrote(id);
+            const plan = action === "task.file" ? (params.fields as { plan?: string }).plan : undefined;
+            // CC-39: a plan's write reads the board's plans' pages again too.
+            this.pages.wrote(id, outcome.task, plan, action.startsWith("plan."));
+          }
+          if (action === "access.decide") {
+            return outcome.recorded_by === undefined
+              ? { board: id, action, status: "done" }
+              : { board: id, action, status: "done", recorded_by: outcome.recorded_by };
+          }
+          const { status: _, ...made } = outcome;
+          return { board: id, action, status: "done", ...made };
         }
         case "refused":
-          return { board: id, action, status: "refused", http: outcome.http, message: outcome.message };
+          return outcome.failures === undefined
+            ? { board: id, action, status: "refused", http: outcome.http, message: outcome.message }
+            : { board: id, action, status: "refused", http: outcome.http, message: outcome.message, failures: outcome.failures };
         case "failed":
           return { board: id, action, status: "failed", sent: outcome.sent, message: outcome.message };
       }
@@ -508,6 +526,34 @@ export class Core {
     const base = params.base as string;
     if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
     return this.pairings.revoke(base, params.key as string, signal);
+  }
+
+  // --- Pairing with an invite ticket, and the board's export (CC-36) ---------------------
+
+  /** Collects the key of an invite ticket the console made: pair.wait takes how it ends. */
+  private ticketPairing(params: Record<string, unknown>) {
+    const base = params.base as string;
+    if (!isBase(base)) throw new Refusal("invalid_params", "$.params.base must be https, or http on this machine.");
+    return this.pairings.ticketPairing(base, params.ticket as string);
+  }
+
+  private async startExport(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.board as string;
+    const started = await this.exports.start(id, signal);
+    if (!started) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    return started;
+  }
+
+  private exportPart(params: Record<string, unknown>) {
+    const id = params.export as string;
+    const part = this.exports.part(id, params.part as number);
+    if (!part) throw new Refusal("unknown_export", `This core holds no export ${id} with a part ${params.part as number}.`);
+    return part;
+  }
+
+  private closeExport(params: Record<string, unknown>) {
+    const id = params.export as string;
+    return { export: id, closed: this.exports.close(id) };
   }
 
   private async health(params: Record<string, unknown>, signal: AbortSignal) {

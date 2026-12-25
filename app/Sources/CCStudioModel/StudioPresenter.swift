@@ -35,7 +35,7 @@ public enum StudioPresenter {
         let shownRoom = shown.map { board in
             Self.room(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
-                rows: state.rows[board] ?? BoardView.ListRows(), context: context)
+                rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
         }
         // The page over the room, if one is open: Back shows the page under it, or the room.
         let page = state.page.flatMap { place -> PageScreen? in
@@ -130,7 +130,7 @@ public enum StudioPresenter {
     /// room asked the core for.
     public static func room(
         _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
-        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext
+        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext, exporting: BoardExportStatus? = nil
     ) -> Room {
         let notPaired = held?.isNotPaired == true && !unheld
         let view = notPaired ? held.map(rowless) : held?.view
@@ -143,15 +143,21 @@ public enum StudioPresenter {
         }
         var room = Room(
             board: board, title: board.description, lastRead: lastRead(view, core: core, unheld: unheld, context: context),
-            newTask: newTask(board, context: context),
+            newTask: core.isRunning && !notPaired && !unheld ? newTask(board) : nil,
             notice: notice(board, held: held, core: core, unheld: unheld, asked: asked, context: context), loading: loading,
             counts: view.flatMap { counts($0, context: context) },
             inProgress: view.flatMap { inProgress($0, rows: rows.inProgress ?? StudioState.rowsAtFirst, context: context) },
             waiting: view.flatMap { waiting($0, rows: rows.inReview ?? StudioState.rowsAtFirst, context: context) },
             zones: view.flatMap { zones($0, context: context) },
-            plans: view.flatMap { plans($0, context: context) })
+            plans: view.flatMap { plans($0, context: context) },
+            audit: view.flatMap(auditLink), files: view.flatMap(filesLink),
+            github: notPaired ? nil : view.flatMap { github($0) },
+            export: export(board, status: exporting, core: core, held: !notPaired && !unheld))
         // The Board page's way in (CC-31).
         room.boardPage = BoardPagePresenter.roomLink(board, view: view, notPaired: notPaired, context: context)
+        // The zones' owners and the board's settings (CC-34).
+        room.owners = view.flatMap { owners($0, context: context) }
+        room.settings = view.flatMap { settings($0) }
         return room
     }
 
@@ -167,14 +173,6 @@ public enum StudioPresenter {
             return core.isRunning && !unheld && [nil, .unchecked, .ok].contains(view?.status) ? "Updating…" : "Not read yet"
         }
         return "Updated \(ago(read, context: context))"
-    }
-
-    /// New task in the console: the board's intake, in the browser, as intake writes. The
-    /// button says so.
-    public static func newTask(_ board: BoardName, context: StudioContext) -> LinkRow {
-        let link = ConsoleLink.newTask(board)
-        let opens = ConsoleLink.opens(context.links)
-        return LinkRow(text: link.label, voiceOver: "\(link.label). \(opens)", place: .console(link), hint: opens)
     }
 
     /// The counts of Triage, Todo, In Progress, In Review and Done. Canceled is not shown.
@@ -245,10 +243,12 @@ public enum StudioPresenter {
     /// Review, Updated 2 h ago', as the row shows it.
     public static func reviewRow(_ task: BoardView.ReviewTask, board: BoardName, context: StudioContext) -> TaskRow {
         let updated = task.updatedAt.flatMap(PairingPresenter.date).map { "Updated \(ago($0, context: context))" }
+        // CC-35: the signals of GET task-facts, after its state, as the console flags its card.
+        let signals = (task.signals ?? []).map(PagePresenter.signalText)
         return TaskRow(
             id: task.id, title: task.title, plan: nil, detail: updated ?? "In Review", detailTone: nil,
-            voiceOver: [task.id, task.title, "In Review", updated].compactMap { $0 }.joined(separator: ", "),
-            place: .task(board, task.id))
+            voiceOver: ([task.id, task.title, "In Review"] + signals + [updated].compactMap { $0 }).joined(separator: ", "),
+            place: .task(board, task.id), flags: (task.signals ?? []).map(PagePresenter.signalChip))
     }
 
     /// The zones, in one line: '4 zones · Zone map', or 'No zones agreed yet'. Both open the
@@ -260,6 +260,27 @@ public enum StudioPresenter {
         }
         let count = "\(number(zones.total, context)) \(zones.total == 1 ? "zone" : "zones")"
         return LinkRow(text: "\(count) · Zone map", voiceOver: "\(count). Zone map", place: .zones(board))
+    }
+
+    /// The people who own the board's zones, in one line: '2 owners · Owners', 'Owners' when
+    /// the view lists only some of the zones, or 'No owners yet'. Each opens the owners' page
+    /// (CC-34). Nil until the board's zones are read.
+    public static func owners(_ view: BoardView.Snapshot, context: StudioContext) -> LinkRow? {
+        guard let zones = view.zones, let board = BoardName(view.board) else { return nil }
+        guard zones.total > 0 else {
+            return LinkRow(text: "No owners yet", voiceOver: "No owners yet. Owners", place: .owners(board))
+        }
+        guard zones.leftOut == 0 else { return LinkRow(text: "Owners", voiceOver: "Owners", place: .owners(board)) }
+        let people = Set(zones.rows.map(\.owner)).count
+        let count = "\(number(people, context)) \(people == 1 ? "owner" : "owners")"
+        return LinkRow(text: "\(count) · Owners", voiceOver: "\(count). Owners", place: .owners(board))
+    }
+
+    /// The board's settings, in one line, read-only: the settings page (CC-34). Nil while the
+    /// room shows none of the board's rows: nothing read yet, or its key stopped working.
+    public static func settings(_ view: BoardView.Snapshot) -> LinkRow? {
+        guard view.counts != nil, let board = BoardName(view.board) else { return nil }
+        return LinkRow(text: "Settings · Read-only", voiceOver: "Settings, read-only", place: .settings(board))
     }
 
     /// The plans, in one line: '2 plans · 1 active', or 'No plans yet'. Both open the plans page.

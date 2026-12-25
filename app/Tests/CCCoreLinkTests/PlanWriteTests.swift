@@ -22,7 +22,7 @@ import Testing
             #expect(try ProtocolFiles.canonical(CoreMessages.encode(request)) == ProtocolFiles.canonical(line))
         }
         // Every plan action, in the order of the core's list, each at least once.
-        let plans = BoardWrite.Action.allCases.filter { $0 != .accessDecide }
+        let plans = BoardWrite.Action.allCases.filter { $0.rawValue.hasPrefix("plan.") }
         #expect(Set(actions) == Set(plans))
         let results = try Self.messages("board.write/plan.results")
         for line in results {
@@ -37,7 +37,7 @@ import Testing
 
     @Test func theActionsAreTheCoresListInItsOrder() {
         #expect(BoardWrite.Action.allCases.map(\.rawValue) == [
-            "access.decide", "plan.create", "plan.change", "plan.propose", "plan.link", "plan.unlink", "plan.change.person",
+            "access.decide", "task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request", "plan.create", "plan.change", "plan.propose", "plan.link", "plan.unlink", "plan.change.person",
             "plan.activate", "plan.close", "plan.exit", "plan.decide", "plan.confirm", "plan.link.person", "plan.unlink.person",
         ])
         #expect(BoardPreview.Action.allCases.map(\.rawValue) == ["plan.change", "plan.change.person"])

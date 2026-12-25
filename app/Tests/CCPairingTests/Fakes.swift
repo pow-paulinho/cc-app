@@ -116,6 +116,8 @@ final class ScriptedPairingCore: PairingCore, @unchecked Sendable {
     private var cancelBrings: PairWait.Result?
     private var held: Set<String> = []
     private var boardsRefusal: (any Error)?
+    private var ticket: Result<PairTicket.Result, any Error> = .success(PairTicket.Result(status: .waiting, pairing: "pairing-1"))
+    private var ticketsHanded: [String] = []
 
     /// What pair.start answers next.
     func answerStart(_ answer: Result<PairStart.Result, any Error>) {
@@ -175,6 +177,25 @@ final class ScriptedPairingCore: PairingCore, @unchecked Sendable {
     func pairStart(base: String, label: String, timeout: Duration) async throws -> PairStart.Result {
         note("pair.start \(label)")
         return try lock.locked { start }.get()
+    }
+
+    /// What pair.ticket answers next: the core takes the link, as pairing-1, unless the test
+    /// says otherwise. The call is noted without the ticket, which nothing records.
+    func answerTicket(_ answer: Result<PairTicket.Result, any Error>) {
+        lock.locked { ticket = answer }
+    }
+
+    /// The tickets pair.ticket was handed, in order: kept apart from ``calls``, so that a test
+    /// can check the one place it went.
+    var tickets: [String] {
+        lock.locked { ticketsHanded }
+    }
+
+    func pairTicket(base: String, ticket: String, timeout: Duration) async throws -> PairTicket.Result {
+        note("pair.ticket \(base)")
+        lock.locked { ticketsHanded.append(ticket) }
+        try await waitWhileHeld("pair.ticket")
+        return try lock.locked { self.ticket }.get()
     }
 
     func pairWait(_ pairing: String, timeout: Duration) async throws -> PairWait.Result {

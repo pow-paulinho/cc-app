@@ -75,30 +75,6 @@ public struct PlanWrite: Hashable, Sendable {
     }
 }
 
-/// What a write made or changed, from the board's answer: since CC-39, a plan's write.
-public struct WriteMade: Hashable, Sendable {
-    /// The task it linked, took out or confirmed.
-    public var task: String?
-    /// The plan it made or changed, as `P-3`.
-    public var plan: String?
-    /// The plan's revision now.
-    public var rev: Int?
-    /// The proposal it made or decided.
-    public var proposal: Int?
-    /// Each task whose consequence of a change could not land, in the board's words.
-    public var failed: [PlanFailure]
-
-    public init(task: String? = nil, plan: String? = nil, rev: Int? = nil, proposal: Int? = nil, failed: [PlanFailure] = []) {
-        self.task = task
-        self.plan = plan
-        self.rev = rev
-        self.proposal = proposal
-        self.failed = failed
-    }
-
-    public var isEmpty: Bool { task == nil && plan == nil && rev == nil && proposal == nil && failed.isEmpty }
-}
-
 /// An item a task can be put on, as the plan's page read it.
 public struct PlanItemChoice: Hashable, Sendable {
     public var key: String

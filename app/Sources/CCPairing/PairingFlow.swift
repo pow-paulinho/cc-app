@@ -7,7 +7,9 @@ import Foundation
 /// onboarding will host.
 ///
 /// It asks the core for a code, waits for the key, stores it, hands the core the boards
-/// again, and only then says Paired. A board that already had a key keeps the older one
+/// again, and only then says Paired. A one-time link from the console's From the board,
+/// pasted in the board's field, takes the same way from the key on (CC-36): the core
+/// collects it, and the key goes from the core's answer into the Keychain. A board that already had a key keeps the older one
 /// until the board revokes it. Unpair deletes a key only once the board answered 200 or
 /// 401 to its revoke. One piece of work at a time touches the store: while one is under
 /// way (``PairingPhase/isUnderWay``), or while the view shows a key the person still has to
@@ -108,12 +110,14 @@ public final class PairingFlow: PairingViewModel {
             phase = .empty
             close?()
         case .close: close?()
+        case .pairWithLink: pairWithLink()
         }
     }
 
-    /// Return in the board's field: asks for a code when that is what the view offers.
+    /// Return in the board's field: asks for a code, or pairs with the one-time link pasted
+    /// there, when that is what the view offers.
     public func submit() {
-        perform(.askForCode)
+        perform(screen.actions.contains { $0.operation == .pairWithLink } ? .pairWithLink : .askForCode)
     }
 
     /// The menu's Pair a board…: ready for a board's name, unless the view stays as it stands.
@@ -132,7 +136,7 @@ public final class PairingFlow: PairingViewModel {
     /// or lost, which only the view's own buttons take away.
     private var staysAsItStands: Bool {
         switch phase {
-        case .oldKeyLive, .lost: true
+        case .oldKeyLive, .lost, .ticketLost: true
         default: phase.isUnderWay
         }
     }
@@ -176,8 +180,43 @@ public final class PairingFlow: PairingViewModel {
         }
     }
 
+    /// Hands the core the one-time link pasted in the field, and waits for its key. The field
+    /// is emptied at once: the link opens the board until it is used or expires, and it is
+    /// kept nowhere but in the one request that hands it to the core.
+    private func pairWithLink() {
+        guard let ticket = InviteTicket(boardText) else {
+            phase = .invalidBoard(boardText)
+            return
+        }
+        boardText = ""
+        phase = .collecting(pairing: nil)
+        Task {
+            do {
+                let started = try await pairing.pairTicket(base: base, ticket: ticket.value, timeout: .seconds(15))
+                guard started.status == .waiting, let id = started.pairing else {
+                    phase = .ticketRefused(message: started.message ?? "The core did not take the link.", used: false)
+                    return
+                }
+                phase = .collecting(pairing: id)
+                await wait(for: id, typed: nil, label: PairingPhase.linkedMachine)
+            } catch {
+                phase = .ticketRefused(message: CoreTrouble.describe(error), used: false)
+            }
+        }
+    }
+
+    /// How a pairing that went wrong ends: for a board named, or for a link's (nil).
+    private func lost(_ typed: BoardName?, _ loss: KeyLoss, label: String) -> PairingPhase {
+        typed.map { .lost($0, loss, label: label) } ?? .ticketLost(loss)
+    }
+
+    private func failed(_ typed: BoardName?, _ message: String) -> PairingPhase {
+        typed.map { .failed($0, message: message) } ?? .ticketRefused(message: message, used: false)
+    }
+
     /// Asks the core how the pairing ended, again each time its wait runs out, until it has.
-    private func wait(for id: String, typed: BoardName, label: String) async {
+    /// `typed`: the board the person named; nil for a one-time link's.
+    private func wait(for id: String, typed: BoardName?, label: String) async {
         while true {
             do {
                 let outcome = try await pairing.pairWait(id, timeout: .seconds(30))
@@ -191,13 +230,13 @@ public final class PairingFlow: PairingViewModel {
                 continue
             } catch CoreProcess.Failure.refused(let refusal) where refusal.code == .unknownPairing {
                 // A core started again since: the one that held the pairing is gone.
-                show(.lost(typed, .coreStopped, label: label), whileWaitingOn: id)
+                show(lost(typed, .coreStopped, label: label), whileWaitingOn: id)
                 return
             } catch where CoreTrouble.coreEnded(error) {
-                show(.lost(typed, .coreStopped, label: label), whileWaitingOn: id)
+                show(lost(typed, .coreStopped, label: label), whileWaitingOn: id)
                 return
             } catch {
-                show(.failed(typed, message: CoreTrouble.describe(error)), whileWaitingOn: id)
+                show(failed(typed, CoreTrouble.describe(error)), whileWaitingOn: id)
                 return
             }
         }
@@ -207,6 +246,8 @@ public final class PairingFlow: PairingViewModel {
     private func show(_ next: PairingPhase, whileWaitingOn id: String) {
         switch phase {
         case .waiting(_, _, _, let shown, _), .canceling(_, _, _, let shown, _):
+            if shown == id { phase = next }
+        case .collecting(let shown):
             if shown == id { phase = next }
         default:
             break
@@ -221,25 +262,31 @@ public final class PairingFlow: PairingViewModel {
         if phase != loss, !phase.isUnderWay { phase = loss }
     }
 
-    private func ended(_ outcome: PairWait.Result, typed: BoardName, label: String) async {
+    private func ended(_ outcome: PairWait.Result, typed: BoardName?, label: String) async {
         switch outcome.status {
         case .paired:
             guard let key = outcome.key, let tenant = outcome.tenant, let repo = outcome.repo,
                 let board = BoardName(tenant: tenant, repo: repo)
             else {
-                show(.failed(typed, message: "The core's answer held no key."), whileWaitingOn: outcome.pairing)
+                show(failed(typed, "The core's answer held no key."), whileWaitingOn: outcome.pairing)
                 return
             }
-            // A key in hand is always stored and shown, whatever the view moved on to.
-            await keep(key, for: board, typed: typed, label: label)
+            // A key in hand is always stored and shown, whatever the view moved on to. A
+            // link's board is the one it was made for.
+            await keep(key, for: board, typed: typed ?? board, label: label)
         case .gone:
-            show(.gone(typed, message: outcome.message ?? "The board no longer knows this code."), whileWaitingOn: outcome.pairing)
+            if let typed {
+                show(.gone(typed, message: outcome.message ?? "The board no longer knows this code."), whileWaitingOn: outcome.pairing)
+            } else {
+                let message = outcome.message ?? "That link has already been used or has expired."
+                show(.ticketRefused(message: message, used: true), whileWaitingOn: outcome.pairing)
+            }
         case .lost:
             let message = outcome.message ?? ""
             let loss: KeyLoss = outcome.unconfirmed == true ? .unconfirmed(message) : .answerLost(message)
-            showLoss(.lost(typed, loss, label: label), of: outcome.pairing)
+            showLoss(lost(typed, loss, label: label), of: outcome.pairing)
         case .failed:
-            show(.failed(typed, message: outcome.message ?? "The pairing stopped."), whileWaitingOn: outcome.pairing)
+            show(failed(typed, outcome.message ?? "The pairing stopped."), whileWaitingOn: outcome.pairing)
         case .canceled:
             show(.empty, whileWaitingOn: outcome.pairing)
         }

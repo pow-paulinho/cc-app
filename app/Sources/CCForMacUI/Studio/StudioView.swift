@@ -726,7 +726,7 @@ struct StudioRoom: View {
                             }
                         }
                     }
-                    if room.boardPage != nil || room.zones != nil || room.plans != nil {
+                    if room.boardPage != nil || room.zones != nil || room.plans != nil || room.audit != nil || room.files != nil {
                         StudioCard {
                             // The Board page, every column of the board with the console's
                             // filters (CC-31).
@@ -758,8 +758,54 @@ struct StudioRoom: View {
                                 }
                                 .focused($focus, equals: .row(plans.place))
                             }
+                            // CC-33: the audit trail and the files' history.
+                            if let audit = room.audit {
+                                StudioLinkButton(
+                                    row: audit, icon: .note01, isFirst: room.boardPage == nil && room.zones == nil && room.plans == nil,
+                                    isFocused: focus == .row(audit.place), anchor: anchor(for: audit.place)
+                                ) {
+                                    actions.open(audit.place)
+                                }
+                                .focused($focus, equals: .row(audit.place))
+                            }
+                            if let files = room.files {
+                                StudioLinkButton(
+                                    row: files, icon: .legalDocument01,
+                                    isFirst: room.boardPage == nil && room.zones == nil && room.plans == nil && room.audit == nil,
+                                    isFocused: focus == .row(files.place), anchor: anchor(for: files.place)
+                                ) {
+                                    actions.open(files.place)
+                                }
+                                .focused($focus, equals: .row(files.place))
+                            }
                         }
                     }
+                    // The zones' owners and the board's settings (CC-34).
+                    if room.owners != nil || room.settings != nil {
+                        StudioCard {
+                            if let owners = room.owners {
+                                StudioLinkButton(
+                                    row: owners, icon: .userGroup, isFirst: true, isFocused: focus == .row(owners.place),
+                                    anchor: anchor(for: owners.place)
+                                ) {
+                                    actions.open(owners.place)
+                                }
+                                .focused($focus, equals: .row(owners.place))
+                            }
+                            if let settings = room.settings {
+                                StudioLinkButton(
+                                    row: settings, icon: .settings01, isFirst: room.owners == nil, isFocused: focus == .row(settings.place),
+                                    anchor: anchor(for: settings.place)
+                                ) {
+                                    actions.open(settings.place)
+                                }
+                                .focused($focus, equals: .row(settings.place))
+                            }
+                        }
+                    }
+                    // CC-36: the board's GitHub page, and Export.
+                    StudioRoomGithubExport(
+                        room: room, actions: actions, focus: $focus, anchor: room.github.flatMap { anchor(for: $0.place) })
                 }
                 .padding(CCSpace.space6)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -773,8 +819,8 @@ struct StudioRoom: View {
         }
     }
 
-    /// The board's name and its last read, and New task in the console, with the line that
-    /// says it opens the browser.
+    /// The board's name and its last read, and New task…, the form inside the app (CC-38),
+    /// while something could send it.
     private var topBar: some View {
         HStack(spacing: CCSpace.space3) {
             Text(room.title)
@@ -788,29 +834,20 @@ struct StudioRoom: View {
                 .lineLimit(1)
                 .fixedSize()
             Spacer(minLength: CCSpace.space4)
-            if let hint = room.newTask.hint {
-                // Whole where it fits, shorter where it does not, and gone at the narrowest:
-                // the button's own words still say it goes to the console.
-                ViewThatFits(in: .horizontal) {
-                    Text(hint).fixedSize()
-                    Text(ConsoleLink.opensShort).fixedSize()
-                    EmptyView()
+            if let newTask = room.newTask {
+                Button {
+                    actions.perform(newTask.action)
+                } label: {
+                    HStack(spacing: CCSpace.space2) {
+                        CCIconView(.plusSign).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                        Text(newTask.text)
+                    }
                 }
-                .ccTextStyle(.small, color: CCColor.textSecondary)
-                .lineLimit(1)
-                .accessibilityHidden(true)
+                .buttonStyle(.cc(.outline))
+                .fixedSize()
+                .keyboardShortcut("n")
+                .accessibilityLabel(newTask.voiceOver)
             }
-            Button {
-                actions.open(room.newTask.place)
-            } label: {
-                HStack(spacing: CCSpace.space2) {
-                    CCIconView(.plusSign).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
-                    Text(room.newTask.text)
-                }
-            }
-            .buttonStyle(.cc(.outline))
-            .fixedSize()
-            .accessibilityLabel(room.newTask.voiceOver)
         }
         .padding(.horizontal, CCSpace.space6)
         .frame(height: CCStudioPage.topBarHeight)
@@ -974,6 +1011,10 @@ struct StudioTaskButton: View {
                                 .lineLimit(1)
                                 .padding(.horizontal, CCSpace.space2)
                                 .background(CCColor.primarySoft, in: Capsule())
+                        }
+                        // CC-35: a task In Review's review signals, as the console flags its card.
+                        ForEach(row.flags) { flag in
+                            StudioChip(chip: flag)
                         }
                     }
                     Text(row.title)

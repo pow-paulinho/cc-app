@@ -203,8 +203,9 @@ extension WindowTests {
                     CCScreenRenderer.nested { model.actions.setAppearance(appearance) }
                     await CCScreenRenderer.settle(for: .milliseconds(100))
                 }
-                if let place = model.screen.room?.newTask.place {
-                    model.actions.open(place)
+                // The console, as Connect a machine opens it: New task is a form in the app (CC-38).
+                if let board = model.screen.room?.board {
+                    model.actions.open(.console(.connectMachine(board)))
                 }
                 await keys.press(.w, modifiers: .command)
             }
@@ -250,7 +251,7 @@ extension WindowTests {
             CCStudioPage.entry.states.map(\.name) == [
                 "no-board-paired", "loading", "counts", "long-titles", "1500-tasks", "no-zones-no-requests",
                 "cannot-be-reached", "not-paired", "paused", "wrong-board", "too-old", "outside-perimeter",
-                "core-not-running", "stale-after-restart",
+                "core-not-running", "stale-after-restart", "exporting", "export-failed", "export-saved",
             ])
         // The console's frame: a 250-point sidebar, in a window wider than 880 points.
         #expect(CCStudioPage.screen.minimumSize.width > 880)
@@ -274,7 +275,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its six actions, a board's room asked for,
+/// What one press in the Studio did: one of its eleven actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -296,6 +297,10 @@ enum StudioPress: Equatable, CustomStringConvertible {
             } else {
                 "confirm \(write.authenticationReason)"
             }
+        case .action(.showMore(let place, let part)): "read more of \(place): \(part.rawValue)"
+        case .action(.copy(let text)): "copy \(text)"
+        case .action(.exportBoard(let board)): "export \(board)"
+        case .action(.compose(let kind)): "open the form \(kind)"
         case .action(.plan(let step)): "open the plan step \(step)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
@@ -304,7 +309,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The six actions, each recording its call and doing nothing else.
+/// The eleven actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -317,6 +322,10 @@ final class RecordedActions {
             setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) },
             showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) },
             decide: { [weak self] in self?.presses.append(.action(.decide($0))) },
+            showMore: { [weak self] place, part in self?.presses.append(.action(.showMore(place, part))) },
+            copy: { [weak self] in self?.presses.append(.action(.copy($0))) },
+            exportBoard: { [weak self] in self?.presses.append(.action(.exportBoard($0))) },
+            compose: { [weak self] in self?.presses.append(.action(.compose($0))) },
             plan: { [weak self] in self?.presses.append(.action(.plan($0))) })
     }
 }
@@ -365,7 +374,9 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
     stops.append(.action(.showNotifications))
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     if let room = screen.room {
-        stops.append(.action(.open(room.newTask.place)))
+        if let newTask = room.newTask {
+            stops.append(.action(newTask.action))
+        }
         if let button = room.notice?.button {
             stops.append(.action(button.action))
         }
@@ -393,6 +404,27 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
         }
         if let plans = room.plans {
             stops.append(.action(.open(plans.place)))
+        }
+        // CC-33: the audit trail and the files' history.
+        if let audit = room.audit {
+            stops.append(.action(.open(audit.place)))
+        }
+        if let files = room.files {
+            stops.append(.action(.open(files.place)))
+        }
+        // The zones' owners and the board's settings (CC-34).
+        if let owners = room.owners {
+            stops.append(.action(.open(owners.place)))
+        }
+        if let settings = room.settings {
+            stops.append(.action(.open(settings.place)))
+        }
+        // CC-36: the GitHub page, then Export while it can be pressed.
+        if let github = room.github {
+            stops.append(.action(.open(github.place)))
+        }
+        if let export = room.export, export.isEnabled, !export.isBusy {
+            stops.append(.action(export.action))
         }
     } else if screen.empty != nil {
         stops.append(.action(.showPairing))

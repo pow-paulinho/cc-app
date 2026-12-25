@@ -33,11 +33,33 @@ public struct PageScreen: Equatable, Sendable {
     public let console: LinkRow?
     /// The page's parts, in reading order.
     public let sections: [PageSection]
+    /// A task's Copy prompt for Claude Code and Copy branch, as the console's menu has them
+    /// (CC-35): they put text on the pasteboard, and nothing else.
+    public var copies: [PageCopy] = []
     /// The Board page's filter bar and stat chips, over its columns (CC-31): nil on every
     /// other page.
     public var board: BoardPageScreen? = nil
+    /// What can be written from the page inside the app (CC-38): a task's Scope it… and Move
+    /// to Todo, or Ask for access… Each opens a form or the confirmation sheet; none sends.
+    public var actions: [ActionButton] = []
     /// The plans' page's and a plan's steps (CC-39): nil on every other page.
     public var plan: PlanControls? = nil
+}
+
+/// A button of a task's page that puts text on the pasteboard, in the console's words (CC-35).
+public struct PageCopy: Equatable, Sendable, Identifiable {
+    /// `prompt` or `branch`.
+    public let id: String
+    /// 'Copy prompt for Claude Code', 'Copy branch'.
+    public let label: String
+    /// What the button says once pressed, as the console's does: 'Copied'.
+    public let copied: String
+    /// What goes on the pasteboard.
+    public let text: String
+    public let voiceOver: String
+
+    /// What pressing it does.
+    public var action: StudioAction { .copy(text) }
 }
 
 /// Back: to the page under this one, or to the room.
@@ -132,6 +154,16 @@ public enum PageBlock: Equatable, Sendable {
     case empty(String)
     /// A quiet line after a list: '12 more not listed here'.
     case more(String)
+    // CC-33: the controls of the audit trail, the files' history and a task's whole history.
+    /// A search field, with its button when it has one: the audit trail's, the files'.
+    case search(PageSearch)
+    /// Choices side by side, each opening the list as it asks: the totals by kind, All
+    /// history or Notable only, Most notable or Most recent.
+    case choices([PageChoice])
+    /// Where a list's page is, and Previous and Next: '1–25 of 120 tasks'.
+    case pager(PagePager)
+    /// A button that reads more of the page: Show earlier events, Show the audit record.
+    case button(PageButton)
 }
 
 /// One label and its value.
@@ -178,11 +210,18 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     /// The row's decisions: a pending request's Approve and Deny, where the app can decide it
     /// (CC-29). Each opens the confirmation sheet; none sends anything itself.
     public let decisions: [DecisionButton]
+    /// Buttons that open the row's pull requests and commits on github.com (CC-36), each a
+    /// ``Place/githubLink(_:)``, in the order the row names them.
+    public let links: [LinkRow]
+    /// The row's forms: an active plan's item's File a task… (CC-38). Each opens its form;
+    /// none sends anything itself.
+    public var actions: [ActionButton] = []
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
         mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil,
-        decisions: [DecisionButton] = []
+        decisions: [DecisionButton] = [],
+        links: [LinkRow] = []
     ) {
         self.id = id
         self.eyebrow = eyebrow
@@ -196,6 +235,7 @@ public struct PageRow: Equatable, Sendable, Identifiable {
         self.place = place
         self.console = console
         self.decisions = decisions
+        self.links = links
     }
 }
 

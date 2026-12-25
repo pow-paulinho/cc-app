@@ -106,8 +106,12 @@ public enum PairingPresenter {
         }
         let typed = boardText.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        /// Ask for a code, or, for a one-time link pasted in the field, Pair with the link (CC-36).
         func ask(_ label: String, busy: Bool = false, role: PairingScreen.Role = .primary) -> PairingScreen.Action {
-            .init(operation: .askForCode, label: label, role: role, enabled: coreRuns && !typed.isEmpty, busy: busy)
+            if !busy, InviteTicket.looksLikeOne(typed) {
+                return .init(operation: .pairWithLink, label: pairWithLink, role: role, enabled: coreRuns, busy: false)
+            }
+            return .init(operation: .askForCode, label: label, role: role, enabled: coreRuns && !typed.isEmpty, busy: busy)
         }
         /// Open Connect a machine: the console, for the board, with the line that says so.
         func openConsole(_ board: BoardName) -> PairingScreen.Action {
@@ -119,7 +123,8 @@ public enum PairingPresenter {
         func field(error: String? = nil, enabled: Bool = true) -> PairingScreen.Field {
             .init(
                 label: "Board", placeholder: "tenant/repo",
-                hint: "Its tenant and repository, with a slash between them, as the console shows the board.",
+                hint: "Its tenant and repository, with a slash between them, as the console shows the board, "
+                    + "or the one-time link From the board gives.",
                 error: error, isEnabled: enabled)
         }
         func pairing(
@@ -309,8 +314,59 @@ public enum PairingPresenter {
 
         case .unpaired(let board):
             return unpairing(board, done: true)
+
+        case .collecting:
+            return pairing(
+                lede: "CC collects the key the one-time link holds, and keeps it in the Keychain.",
+                progress: "Collecting the key the link holds…",
+                actions: [.init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false)],
+                announcement: "Collecting the key the link holds.")
+
+        case .ticketRefused(let message, let used):
+            let title = used ? "That link can no longer be used." : "The link gave no key."
+            return pairing(
+                notice: .init(tone: used ? .info : .danger, title: title, detail: "\(sentence(message)) \(newLink)"),
+                field: field(), actions: [ask("Ask for a code")])
+
+        case .ticketLost(let loss):
+            let revoke =
+                "If the console lists “\(PairingPhase.linkedMachine)” in Settings › Connect a machine for the board the link was for, "
+                + "revoke it there, then get a new link."
+            let detail: String =
+                switch loss {
+                case .answerLost(let message):
+                    "The board made a key for this Mac, and the answer carrying it was lost."
+                        + (message.isEmpty ? "" : " The board says: “\(sentence(message))”") + " That key still opens the board. \(revoke)"
+                case .coreStopped:
+                    "CC's core stopped while it collected the key, and anything the board handed it went with it. \(revoke)"
+                case .notStored(let message):
+                    "\(sentence(message)) The key still opens the board. \(revoke)"
+                case .unconfirmed(let message):
+                    "\(sentence(message)) \(revoke)"
+                }
+            let title =
+                switch loss {
+                case .answerLost, .coreStopped: "The key never reached this Mac."
+                case .notStored: "This Mac did not keep the key."
+                case .unconfirmed: "The key may never have reached this Mac."
+                }
+            return pairing(
+                notice: .init(tone: .danger, title: title, detail: detail),
+                actions: [
+                    .init(
+                        operation: .openConsole, label: ConsoleLink.connectMachine(nil).label, role: .primary, enabled: true,
+                        busy: false, place: .console(.connectMachine(nil)),
+                        hint: console.map(ConsoleLink.opens) ?? "Opens the console in your browser"),
+                    .init(operation: .pairAnother, label: "Pair a board", role: .secondary, enabled: true, busy: false),
+                ])
         }
     }
+
+    /// The button that pairs with a one-time link pasted in the field (CC-36).
+    static let pairWithLink = "Pair with the link"
+
+    /// Where a new one-time link comes from, in the console's words.
+    static let newLink = "Get a new link in the console: Settings › Connect a machine, From the board."
 
     /// Where a paired board's key is: in the Keychain, and with the core, unless the core did
     /// not take the boards again, as its words say.
@@ -348,9 +404,13 @@ public enum PairingPresenter {
         }
     }
 
-    /// What is wrong with a name that is not a board's, and how to write one.
+    /// What is wrong with a name that is not a board's, and how to write one. A one-time link
+    /// that is not whole is never shown back: it opens the board for ten minutes.
     static func invalidBoard(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if InviteTicket.looksLikeOne(trimmed) {
+            return "That is not the whole one-time link. Copy the line the console gives again: cycle connect, then the link."
+        }
         let fix = "Type its tenant and repository with a slash between them, as in pow/cc-app."
         guard !trimmed.isEmpty else { return "Name the board first. \(fix)" }
         let shown = trimmed.count > 40 ? "\(trimmed.prefix(40))…" : trimmed

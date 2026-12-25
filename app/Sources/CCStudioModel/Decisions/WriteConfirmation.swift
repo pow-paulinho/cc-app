@@ -12,7 +12,8 @@ import Foundation
 // authentication passed. A test reads every source file of the app to hold it so.
 
 /// A write a person proposed from a page, before anything is sent: approve or deny one
-/// access request on one board; or, since CC-39, one of a plan's writes (``PlanWrite``).
+/// access request on one board; or, since CC-38, one of a task's writes before the gate, or
+/// an access request (``TaskWrite``); or, since CC-39, one of a plan's writes (``PlanWrite``).
 public struct ProposedWrite: Hashable, Sendable {
     /// The access request, as the page read it.
     public struct Request: Hashable, Sendable {
@@ -54,6 +55,8 @@ public struct ProposedWrite: Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
         /// Approve or deny an access request (CC-29).
         case decide(Request, BoardWrite.Decision)
+        /// A task's write before the gate, or an access request (CC-38).
+        case task(TaskWrite)
         /// One of a plan's writes (CC-39).
         case plan(PlanWrite)
     }
@@ -66,19 +69,25 @@ public struct ProposedWrite: Hashable, Sendable {
         self.kind = .decide(request, decision)
     }
 
+    /// A task's write before the gate, or an access request (CC-38).
+    public init(board: BoardName, task: TaskWrite) {
+        self.board = board
+        self.kind = .task(task)
+    }
+
     /// One of a plan's writes (CC-39).
     public init(board: BoardName, plan: PlanWrite) {
         self.board = board
         self.kind = .plan(plan)
     }
 
-    /// The access request a decision is of; nil for a plan's write.
+    /// The access request a decision is of; nil for a task's write or a plan's.
     public var request: Request? {
         guard case .decide(let request, _) = kind else { return nil }
         return request
     }
 
-    /// The decision; nil for a plan's write.
+    /// The decision; nil for a task's write or a plan's.
     public var decision: BoardWrite.Decision? {
         guard case .decide(_, let decision) = kind else { return nil }
         return decision
@@ -95,6 +104,7 @@ public struct ProposedWrite: Hashable, Sendable {
     public var params: BoardWrite.Params {
         switch kind {
         case .decide(let request, let decision): .decide(board: board.description, request: request.id, decision: decision)
+        case .task(let task): task.params(board: board)
         case .plan(let plan): .plan(board: board.description, plan.fields)
         }
     }
@@ -103,6 +113,7 @@ public struct ProposedWrite: Hashable, Sendable {
     public var authenticationReason: String {
         switch kind {
         case .decide(let request, let decision): "\(decision == .approved ? "approve" : "deny") access request \(request.id) on \(board)"
+        case .task(let task): task.authenticationReason(board: board)
         case .plan(let plan): plan.authenticationReason(board: board)
         }
     }
@@ -142,10 +153,11 @@ public struct ConfirmedWrite: Sendable, Equatable {
 /// How a write ended, as the app shows it.
 public enum WriteOutcome: Sendable, Equatable {
     /// The board did it. `recordedBy`: the name it recorded, when it said one. `made`: what a
-    /// plan's write made or changed (CC-39).
+    /// task's write made (CC-38), or what a plan's write made or changed (CC-39).
     case done(recordedBy: String?, made: WriteMade? = nil)
-    /// The board refused it, with its HTTP status and its own words, whole.
-    case refused(http: Int, message: String)
+    /// The board refused it, with its HTTP status and its own words, whole. `failures`: its
+    /// words field by field, when it gave them so (CC-38).
+    case refused(http: Int, message: String, failures: [BoardWrite.Failure] = [])
     /// No usable answer, in the core's words or the app's. `sent`: whether it left the Mac,
     /// so that the board may have done it.
     case failed(message: String, sent: Bool)
@@ -166,7 +178,8 @@ public enum WriteConfirmationState: Sendable, Equatable {
     case authenticating
     /// The write is on its way: it cannot be called back.
     case sending
-    /// The board did it. `made`: what a plan's write made or changed (CC-39).
+    /// The board did it. `made`: what a task's write made (CC-38), or what a plan's write made
+    /// or changed (CC-39).
     case done(recordedBy: String?, made: WriteMade? = nil)
     /// The board refused it, in its own words.
     case refused(http: Int, message: String)
@@ -269,7 +282,7 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             self.outcome = outcome
             switch outcome {
             case .done(let recordedBy, let made): state = .done(recordedBy: recordedBy, made: made)
-            case .refused(let http, let message): state = .refused(http: http, message: message)
+            case .refused(let http, let message, _): state = .refused(http: http, message: message)
             case .failed(let message, let sent): state = .failed(message: message, sent: sent)
             }
             onOutcome?(outcome)
@@ -325,7 +338,7 @@ public final class WriteDesk {
 
     /// Opens a confirmation of `write`; nil, and nothing opened, while another is open.
     /// `closed`: called once as the sheet closes, with the write's outcome, or nil when
-    /// nothing was sent (CC-39: the form that proposed it, which stays open until then).
+    /// nothing was sent (CC-38, CC-39: the form that proposed it, which stays open until then).
     @discardableResult
     public func propose(_ write: ProposedWrite, closed: (@MainActor (WriteOutcome?) -> Void)? = nil) -> WriteConfirmation? {
         guard current == nil else { return nil }

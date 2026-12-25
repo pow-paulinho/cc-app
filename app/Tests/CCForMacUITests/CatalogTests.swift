@@ -21,9 +21,11 @@ import Testing
         #expect(PageFixtures.stateNames == [
             "loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired",
         ])
+        // CC-35: the task page's own states, after those every page has.
+        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage"])
         for kind in PageFixtures.Kind.allCases {
             let entry = try #require(CCCatalog.entries.first { $0.screen.id == "studio-\(kind.rawValue)" })
-            // A plan's page is drawn as a draft and closed besides (CC-30).
+            // A plan's page is drawn as a draft and closed besides (CC-30), a task's with its own (CC-35).
             #expect(entry.states.map(\.name) == PageFixtures.names(kind), "\(kind)")
             #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.isResizable, "\(kind)")
             #expect(entry.showsFocus, "\(kind)")
@@ -64,14 +66,27 @@ import Testing
 
     @Test func theConfirmationSheetIsDrawnReadySendingAndRefused() throws {
         let entry = try #require(CCCatalog.entry(CCWriteSheetPage.screen.id))
-        #expect(entry.states.map(\.name) == WriteFixtures.all.map(\.name))
-        #expect(["ready", "sending", "refused"].allSatisfy { entry.state(named: $0) != nil })
+        // CC-38's sheets follow CC-29's.
+        #expect(entry.states.map(\.name) == (WriteFixtures.all + TaskFormFixtures.sheets).map(\.name))
+        #expect(["ready", "sending", "refused", "task-new", "task-scope", "task-access"].allSatisfy { entry.state(named: $0) != nil })
         #expect(entry.showsFocus && !entry.screen.isResizable)
         #expect(entry.screen.minimumSize == CCWriteSheetPage.size)
         #expect(entry.screen.title == "Confirm a decision")
         // It fits under the Studio's title bar at the Studio's smallest.
         #expect(entry.screen.minimumSize.height < CCStudioPage.screen.minimumSize.height)
         #expect(entry.screen.minimumSize.width < CCStudioPage.screen.minimumSize.width)
+    }
+
+    @Test func theTaskFormsAreDrawnInEveryStateAndThePagesThatOpenThem() throws {
+        let entry = try #require(CCCatalog.entry(CCTaskFormPage.screen.id))
+        #expect(entry.states.map(\.name) == TaskFormFixtures.names)
+        #expect(entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCWriteSheetPage.size)
+        // It fits under the Studio's title bar at the Studio's smallest, as the confirmation sheet does.
+        #expect(entry.screen.minimumSize.height < CCStudioPage.screen.minimumSize.height)
+        let pages = try #require(CCCatalog.entry(CCTaskFormPage.pagesScreen.id))
+        #expect(pages.states.map(\.name) == TaskFormFixtures.pageStates.map(\.name))
+        #expect(pages.showsFocus && pages.screen.isResizable)
     }
 
     /// A plan's forms and editor, and the confirmation of each of its writes (CC-39).
@@ -107,13 +122,13 @@ import Testing
     @Test func everyStateIsDrawnInBothThemesAtBothSizes() {
         let pictures = CCCatalog.pictures
         // A window a person can resize is drawn at its minimum size and at 1440x960; the one
-        // that keeps one size, the onboarding's, the find panel's, the Island's or the
-        // confirmation sheet's, at that size only.
+        // that keeps one size, the onboarding's, the find panel's, the Island's, the
+        // confirmation sheet's, a task's form's or a plan's sheets', at that size only.
         let resizable = CCCatalog.entries.filter(\.screen.isResizable).reduce(0) { $0 + $1.states.count }
         let fixed = CCCatalog.entries.filter { !$0.screen.isResizable }.reduce(0) { $0 + $1.states.count }
         #expect(
             CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == [
-                "onboarding", "find", "island", "write-sheet",
+                "onboarding", "find", "island", "write-sheet", "task-form",
                 // CC-39.
                 "plan-sheet", "plan-write-sheet",
             ])

@@ -99,6 +99,10 @@ public struct StudioState: Equatable, Sendable {
     /// board's Board page, and never written anywhere.
     public private(set) var lists: [BoardName: BoardList.Snapshot] = [:]
 
+    /// Each board's export under way, failed or saved (CC-36): what its room's Export says.
+    /// Kept in memory only, and never the export itself.
+    public internal(set) var exports: [BoardName: BoardExportStatus] = [:]
+
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
 
@@ -279,6 +283,9 @@ public struct StudioState: Equatable, Sendable {
         }
         if let at = stack.firstIndex(of: place) {
             stack.removeSubrange(stack.index(after: at)...)
+        } else if let top = stack.last, top.isSameList(as: place) {
+            // Another search, filter or page of the list on top takes its place (CC-33).
+            stack[stack.count - 1] = place
         } else {
             stack.append(place)
             if stack.count > Self.stackAtMost { stack.removeFirst(stack.count - Self.stackAtMost) }
@@ -290,7 +297,7 @@ public struct StudioState: Equatable, Sendable {
     public mutating func back() {
         guard page != nil else { return }
         let closed = stack.removeLast()
-        closedToRoom = stack.isEmpty ? closed : nil
+        closedToRoom = stack.isEmpty ? closed.roomRow : nil
         forgetClosedPages()
     }
 
@@ -406,13 +413,18 @@ public struct StudioState: Equatable, Sendable {
     /// take this Mac's decisions, as on a board with more than one member: its pages send its
     /// pending requests to the console again, with the board's words.
     public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+        // CC-38: a task's write says nothing of decisions; it may name whoever paired the Mac.
+        if case .task(let task) = write.kind {
+            if let pairer = task.pairer(in: outcome) { decisions[write.board, default: BoardDecisions()].recordedBy = pairer }
+            return
+        }
         // What a board said of a plan's write is not what it says of decisions (CC-39).
         guard case .decide = write.kind else { return }
         var said = decisions[write.board] ?? BoardDecisions()
         switch outcome {
         case .done(let recordedBy, _):
             if let recordedBy { said.recordedBy = recordedBy }
-        case .refused(let http, let message):
+        case .refused(let http, let message, _):
             if http == 403 { said.refusal = message }
         case .failed:
             return

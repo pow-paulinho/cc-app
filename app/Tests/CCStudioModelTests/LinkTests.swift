@@ -7,16 +7,20 @@ import Testing
 /// Every link the presenters make (CC-21, criterion 1). Each presenter, the pages' among
 /// them, runs over every state the catalog draws, and every value it returns is walked to its leaves: each
 /// ``Place`` found is collected, and nothing else may lead anywhere. A place opens a page
-/// inside the app, or it is a ``ConsoleLink`` of one of the three named kinds, the things
-/// that write: deciding, pairing's Connect a machine, and New task. A URL anywhere in a
-/// screen, a fourth kind of console link, or a new kind of place fails the test, and so
-/// does a presenter that yields no place at all: the test cannot pass by seeing nothing.
+/// inside the app, or it is a ``ConsoleLink`` of one of the two named kinds, the things
+/// that write and the app does not: deciding, and pairing's Connect a machine (New task is
+/// the app's own form since CC-38, and its console link is gone); or, since CC-36, a
+/// ``GitHubLink``: a pull request or a commit of the board's repository on github.com. A
+/// URL anywhere in a screen, a third kind of console link, a third kind of GitHub link, or
+/// a new kind of place fails the test, and so does a presenter that yields no place at all:
+/// the test cannot pass by seeing nothing.
 @Suite @MainActor struct LinkTests {
-    /// The console links the app keeps, by kind: exactly these three, until their server
-    /// tasks land (CC-1486, CC-1487).
-    static let consoleKinds: [ConsoleLink.Kind] = [.decide, .connectMachine, .newTask]
+    /// The console links the app keeps, by kind: exactly these two, until their server
+    /// tasks land (CC-1486, CC-1487). New task went when the app learned to file one
+    /// itself (CC-38).
+    static let consoleKinds: [ConsoleLink.Kind] = [.decide, .connectMachine]
 
-    @Test func theConsoleLinksAreExactlyTheThreeNamedKinds() {
+    @Test func theConsoleLinksAreExactlyTheTwoNamedKinds() {
         #expect(ConsoleLink.Kind.allCases == Self.consoleKinds)
     }
 
@@ -28,7 +32,6 @@ import Testing
         case .decide(_, .request): ("/requests", nil)
         case .decide(_, .task(let id)): ("/board", id)
         case .connectMachine: ("/settings", "connect")
-        case .newTask: ("/board", "new")
         }
     }
 
@@ -40,7 +43,6 @@ import Testing
             (.decide(board, .task("CC-14")), "https://dash.commitcycle.com/board?board=pow/cc-app#CC-14", "Decide in the console"),
             (.connectMachine(board), "https://dash.commitcycle.com/settings?board=pow/cc-app#connect", "Open Connect a machine"),
             (.connectMachine(nil), "https://dash.commitcycle.com/settings#connect", "Open Connect a machine"),
-            (.newTask(board), "https://dash.commitcycle.com/board?board=pow/cc-app#new", "New task in the console"),
         ]
         for (link, url, label) in pinned {
             #expect(links.url(link).absoluteString == url, "\(link)")
@@ -170,12 +172,30 @@ import Testing
                     #expect(url?.host == links.host && url?.path == page.path && url?.fragment == page.fragment, "\(source): \(link)")
                     #expect(url?.queryItems?.first { $0.name == "board" }?.value == link.board?.description, "\(source): \(link)")
                 }
+            // CC-33: the audit trail, the recent files and a file's history.
+            case .audit: kinds.insert("audit")
+            case .files: kinds.insert("files")
+            case .file(_, let path):
+                kinds.insert("file")
+                #expect(!path.isEmpty, "\(source): a file with no path")
+            case .owners: kinds.insert("owners")
+            case .settings: kinds.insert("settings")
+            case .github: kinds.insert("github")
+            case .githubLink(let link):
+                kinds.insert("github \(link.kind)")
+                #expect(GitHubLink.Kind.allCases.contains(link.kind), "\(source): \(link)")
+                // A pull request or a commit of the repository the board names, on github.com, and nothing else.
+                let url = URLComponents(url: link.url, resolvingAgainstBaseURL: false)
+                #expect(url?.scheme == "https" && url?.host == "github.com" && url?.query == nil && url?.fragment == nil, "\(source): \(link)")
+                #expect(GitHubLink(link.url, board: link.board, repository: link.repository) == link, "\(source): \(link)")
             }
-            #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
+            #expect(place.isInApp == (place.console == nil && place.githubLink == nil), "\(source): \(place)")
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
         for kind in [
-            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console newTask", "console connectMachine",
+            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console connectMachine",
+            "audit", "files", "file", "owners", "settings",
+            "github", "github pullRequest", "github commit",
         ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
@@ -268,7 +288,11 @@ import Testing
                 kinds.insert("task")
                 #expect(!id.isEmpty, "\(source): a task with no id")
             case .requests: kinds.insert("requests")
-            case .zones, .plans, .plan, .board, .console:
+            case .zones, .plans, .plan, .board, .console, .audit, .files, .file:
+                Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
+            case .owners, .settings:
+                Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
+            case .github, .githubLink:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             }
             #expect(place.isInApp && place.console == nil, "\(source): \(place)")
@@ -284,6 +308,45 @@ import Testing
         for notification in notifications {
             #expect(NotificationPayload.place(notification.payload) == notification.place, "\(notification.id)")
         }
+    }
+
+    /// The false renew link is gone (CC-35, criterion 3): the console offers no renew, so a
+    /// task's page links to it only to close or send back a task in review. A task in any
+    /// other state, under way among them, has no console link at all, and nothing on its page
+    /// offers to renew its grant. Every state of the task page is walked, and the content
+    /// task in each state the board has.
+    @Test func onlyATaskInReviewLinksToTheConsoleAndNoTaskOffersToRenewItsGrant() async throws {
+        let context = StudioFixtures.model(StudioState()).context
+        let board = StudioFixtures.ccApp
+        let address = try #require(PageFixtures.place(.task).page)
+        var states = PageFixtures.named(.task).map { (name: "task \($0.name)", state: $0.state) }
+        for taskState in ["Triage", "Todo", "In Progress", "In Review", "Done", "Canceled"] {
+            var state = PageFixtures.state(.task, "content")
+            var read = PageView.Snapshot(page: "page-1", board: address.board, place: address.place, state: .content, lastOkAt: StudioFixtures.iso(-9))
+            var task = PageFixtures.task()
+            task.state = taskState
+            read.task = task
+            state.receive(read)
+            states.append(("a task \(taskState)", state))
+        }
+        var reviewed = 0
+        for (name, state) in states {
+            let screen = StudioPresenter.screen(state, appearance: .system, context: context)
+            var found = Found()
+            found.walk(screen.page as Any, from: name)
+            let consoles = found.places.compactMap(\.place.console)
+            let inReview = screen.page?.chips.first?.text == "In Review"
+            if inReview {
+                reviewed += 1
+                #expect(consoles == [.decide(board, .task("CC-14"))], "\(name): \(consoles)")
+                #expect(screen.page?.console?.voiceOver.contains("close or send back") == true, "\(name)")
+            } else {
+                #expect(consoles.isEmpty, "\(name): \(consoles)")
+            }
+            #expect(!String(describing: screen.page as Any).contains("renew the grant"), "\(name)")
+            await Task.yield()
+        }
+        #expect(reviewed >= 2, "only \(reviewed) pages of a task in review were walked")
     }
 
     @Test func aWalkThatFindsAURLOrAnAddressFailsIt() {
@@ -303,6 +366,12 @@ extension Place {
     /// The console link, when the place is one.
     var console: ConsoleLink? {
         if case .console(let link) = self { return link }
+        return nil
+    }
+
+    /// The GitHub link, when the place is one.
+    var githubLink: GitHubLink? {
+        if case .githubLink(let link) = self { return link }
         return nil
     }
 }

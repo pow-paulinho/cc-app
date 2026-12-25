@@ -50,9 +50,11 @@ public enum WriteSheetPresenter {
     /// The sheet for a write in a state. `recorder`: the name the board recorded for this
     /// board's last decision from this Mac, when the app has learned it.
     public static func sheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
-        // CC-39: a plan's write has its own facts and words (Plans/PlanWriteSheet.swift).
+        // CC-38: a task's write has its own facts and words (TaskWriteSheet.swift); CC-39: so
+        // has a plan's (Plans/PlanWriteSheet.swift).
         guard case .decide(let request, let decision) = write.kind else {
-            return planSheet(write, recorder: recorder, state: state)
+            if case .plan = write.kind { return planSheet(write, recorder: recorder, state: state) }
+            return taskSheet(write, recorder: recorder, state: state)
         }
         let approve = decision == .approved
         let verb = approve ? "Approve" : "Deny"
@@ -78,7 +80,7 @@ public enum WriteSheetPresenter {
         facts.append(PageFact(label: "Recorded as", value: recorded(recorder, board: write.board)))
 
         let lede = "CC sends this to \(write.board) once, after \(confirmation). Nothing is sent before."
-        let status = status(write, request: request.id, approve: approve, state: state)
+        let status = status(write, state: state)
         let isOver = [.done, .refused, .failed].contains(state.kind)
         return WriteSheet(
             title: "\(verb) \(request.id)?", lede: lede, facts: facts, status: status, confirm: isOver ? nil : verb,
@@ -95,8 +97,9 @@ public enum WriteSheetPresenter {
         return "\(recorder), via mac: who paired this Mac with \(board)"
     }
 
-    static func status(_ write: ProposedWrite, request id: String, approve: Bool, state: WriteConfirmationState) -> WriteSheetStatus? {
+    static func status(_ write: ProposedWrite, state: WriteConfirmationState) -> WriteSheetStatus? {
         let board = write.board.description
+        let id = write.request?.id ?? ""
         switch state {
         case .ready(let note):
             return note.map { WriteSheetStatus(tone: .warning, text: $0, detail: nil) }
@@ -105,7 +108,7 @@ public enum WriteSheetPresenter {
         case .sending:
             return WriteSheetStatus(tone: .busy, text: "Sending to \(board)…", detail: nil)
         case .done(let recordedBy, _):
-            let did = approve ? "approved" : "denied"
+            let did = write.decision == .approved ? "approved" : "denied"
             let by = recordedBy.map { ", recorded as \($0)" } ?? ""
             return WriteSheetStatus(
                 tone: .success, text: "\(board) \(did) \(id)\(by).", detail: "The page shows it after the board's next read.")

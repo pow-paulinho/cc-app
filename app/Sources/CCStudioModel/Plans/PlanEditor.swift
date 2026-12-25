@@ -364,7 +364,7 @@ public final class PlanEditor: PlanSheetViewModel {
         case nil:
             // Cancelled: back to what the change does.
             stage = .preview(preview)
-        case .refused(_, let message):
+        case .refused(_, let message, _):
             status = WriteSheetStatus(tone: .danger, text: "\(board) refused it, in its words:", detail: message)
             stage = .editing
         case .failed(let message, let sent):

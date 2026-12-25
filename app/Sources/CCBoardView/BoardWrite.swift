@@ -12,6 +12,19 @@ public enum BoardWrite: Sendable {
     public enum Action: String, Codable, Sendable, CaseIterable, Hashable {
         /// Approve or deny a pending access request, recorded "via mac".
         case accessDecide = "access.decide"
+        // CC-38: a task before the gate, and asking for access (TaskWrites.swift).
+        /// A new task, in Triage.
+        case taskCreate = "task.create"
+        /// A task filed on an active plan's item.
+        case taskFile = "task.file"
+        /// The four answers and their properties, before the gate.
+        case taskScope = "task.scope"
+        /// Triage to Todo.
+        case taskTodo = "task.todo"
+        /// The board's draft of the four answers from one line: it writes nothing on the board.
+        case taskInterview = "task.interview"
+        /// An access request for a task.
+        case accessRequest = "access.request"
         // CC-39: plans (PlanWrites.swift). With the machine key:
         /// A new plan from Markdown, a draft until a person activates it.
         case planCreate = "plan.create"
@@ -62,6 +75,13 @@ public enum BoardWrite: Sendable {
     /// An action's typed fields, one case for each action: the action is the case's.
     public enum Fields: Sendable, Hashable {
         case accessDecide(DecideFields)
+        // CC-38.
+        case taskCreate(TaskCreate)
+        case taskFile(TaskFile)
+        case taskScope(TaskScope)
+        case taskTodo(TaskTodo)
+        case taskInterview(TaskInterview)
+        case accessRequest(AccessRequest)
         // CC-39.
         case plan(PlanFields)
 
@@ -69,6 +89,12 @@ public enum BoardWrite: Sendable {
         public var action: Action {
             switch self {
             case .accessDecide: .accessDecide
+            case .taskCreate: .taskCreate
+            case .taskFile: .taskFile
+            case .taskScope: .taskScope
+            case .taskTodo: .taskTodo
+            case .taskInterview: .taskInterview
+            case .accessRequest: .accessRequest
             case .plan(let fields): fields.action
             }
         }
@@ -101,6 +127,12 @@ public enum BoardWrite: Sendable {
             board = try container.decode(String.self, forKey: .board)
             switch try container.decode(Action.self, forKey: .action) {
             case .accessDecide: fields = .accessDecide(try container.decode(DecideFields.self, forKey: .fields))
+            case .taskCreate: fields = .taskCreate(try container.decode(TaskCreate.self, forKey: .fields))
+            case .taskFile: fields = .taskFile(try container.decode(TaskFile.self, forKey: .fields))
+            case .taskScope: fields = .taskScope(try container.decode(TaskScope.self, forKey: .fields))
+            case .taskTodo: fields = .taskTodo(try container.decode(TaskTodo.self, forKey: .fields))
+            case .taskInterview: fields = .taskInterview(try container.decode(TaskInterview.self, forKey: .fields))
+            case .accessRequest: fields = .accessRequest(try container.decode(AccessRequest.self, forKey: .fields))
             case let action: fields = .plan(try PlanFields.decode(action, from: container.superDecoder(forKey: .fields)))
             }
         }
@@ -111,6 +143,12 @@ public enum BoardWrite: Sendable {
             try container.encode(action, forKey: .action)
             switch fields {
             case .accessDecide(let fields): try container.encode(fields, forKey: .fields)
+            case .taskCreate(let fields): try container.encode(fields, forKey: .fields)
+            case .taskFile(let fields): try container.encode(fields, forKey: .fields)
+            case .taskScope(let fields): try container.encode(fields, forKey: .fields)
+            case .taskTodo(let fields): try container.encode(fields, forKey: .fields)
+            case .taskInterview(let fields): try container.encode(fields, forKey: .fields)
+            case .accessRequest(let fields): try container.encode(fields, forKey: .fields)
             case .plan(let fields): try fields.encode(to: container.superEncoder(forKey: .fields))
             }
         }
@@ -138,9 +176,18 @@ public enum BoardWrite: Sendable {
         public var message: String?
         /// Failed: whether the request left the Mac, so that the board may have done it.
         public var sent: Bool?
-        // CC-39: what a plan write made or changed.
-        /// Done: the task a plan write linked, took out or confirmed.
+        // CC-38: what a task's write made, and a refusal's words field by field.
+        /// Done: the task it made or concerns; a plan write's, the task it linked, took out or confirmed.
         public var task: String?
+        /// Done: the plan item a task was filed on, as `P-1#2`.
+        public var item: String?
+        /// Done: the access request it made, or the one already pending.
+        public var request: String?
+        /// Done: the interview's draft.
+        public var draft: Draft?
+        /// Refused: the board's words field by field, when it gave them so.
+        public var failures: [Failure]?
+        // CC-39: what a plan write made or changed.
         /// Done: the plan it made or changed, as `P-3`.
         public var plan: String?
         /// Done: the plan's revision now.
@@ -152,8 +199,8 @@ public enum BoardWrite: Sendable {
 
         public init(
             board: String, action: Action, status: Status, recordedBy: String? = nil, http: Int? = nil, message: String? = nil,
-            sent: Bool? = nil, task: String? = nil, plan: String? = nil, rev: Int? = nil, proposal: Int? = nil,
-            failed: [PlanFailure]? = nil
+            sent: Bool? = nil, task: String? = nil, item: String? = nil, request: String? = nil, draft: Draft? = nil,
+            failures: [Failure]? = nil, plan: String? = nil, rev: Int? = nil, proposal: Int? = nil, failed: [PlanFailure]? = nil
         ) {
             self.board = board
             self.action = action
@@ -163,6 +210,10 @@ public enum BoardWrite: Sendable {
             self.message = message
             self.sent = sent
             self.task = task
+            self.item = item
+            self.request = request
+            self.draft = draft
+            self.failures = failures
             self.plan = plan
             self.rev = rev
             self.proposal = proposal
@@ -172,7 +223,8 @@ public enum BoardWrite: Sendable {
         enum CodingKeys: String, CodingKey {
             case board, action, status, http, message, sent
             case recordedBy = "recorded_by"
-            case task, plan, rev, proposal, failed
+            case task, item, request, draft, failures
+            case plan, rev, proposal, failed
         }
     }
 
