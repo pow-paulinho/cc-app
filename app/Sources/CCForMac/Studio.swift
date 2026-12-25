@@ -43,10 +43,14 @@ final class AppStudio {
         let inApp = InAppPlaces()
         // Approve and Deny propose here: the desk, once it exists, which needs the model.
         let decisions = Decisions()
+        let exports = Exports()
         let actions = link.actions(
             open: { place in
                 if case .console(let console) = place {
                     ConsolePage.open(console, on: links)
+                } else if case .githubLink(let github) = place {
+                    // CC-36: a pull request or a commit of the board's repository, on github.com.
+                    GitHubPage.open(github)
                 } else {
                     inApp.show?(place)
                 }
@@ -55,13 +59,19 @@ final class AppStudio {
             setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) },
             showNotifications: showNotifications,
             decide: { decisions.propose?($0) },
-            pasteboard: SystemPasteboard())
+            pasteboard: SystemPasteboard(),
+            exportBoard: { exports.exporter?.export($0) })
         let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
         // The window's events go to the reader one at a time, in the order they came.
         let window = CCStudioWindow(model: model, windows: windows, events: link.events)
         self.window = window
+        // Export (CC-36): the core reads the board's export, and the save panel, over the
+        // window, writes it where the person chooses.
+        exports.exporter = BoardExporter(core: core.supervisor, model: model) { [weak window] export in
+            await ExportPanel.save(export, over: window?.window)
+        }
         // A room, or a page over its board's room: the window comes forward at it.
         inApp.show = { [weak model, weak window] place in
             model?.open(place)
@@ -131,6 +141,12 @@ private final class InAppPlaces {
 @MainActor
 private final class Decisions {
     var propose: ((ProposedWrite) -> Void)?
+}
+
+/// Export's exporter, for the Studio's action: set once the model exists, which it tells.
+@MainActor
+private final class Exports {
+    var exporter: BoardExporter?
 }
 
 /// The find panel, for its model's close: set once the panel exists, which needs the model.

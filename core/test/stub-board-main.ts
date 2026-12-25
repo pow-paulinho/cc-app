@@ -53,9 +53,29 @@
 //   {"live": {"key"}}                      → {"live": true|false}: whether the key opens a board
 //   {"next": {"path", "method"?, "status", "body"?}} → {"ok": true}; answers the next such request
 //
+// And what CC-36 reads: the GitHub page and the proof queue of pow/cc-app, its export, and
+// an invite ticket as the console mints one:
+//
+//   {"invite": {"board"}}                  → {"ticket": "pair_…"}: a pairing approved into
+//                                            that board, which GET /v1/pair/<ticket> collects
+//   {"export": {"text"}}                   → {"ok": true}; GET export answers this Markdown
+//
 // It exits when its stdin closes.
 
-import { type StubGrant, startStubBoard, stubEvent, stubGrant, stubNote, stubPlan, stubPr, stubRequest, stubTask, stubZone } from "./stub-board.ts";
+import {
+  type StubGrant,
+  startStubBoard,
+  stubEvent,
+  stubGithubItem,
+  stubGrant,
+  stubNote,
+  stubPlan,
+  stubPr,
+  stubQueuedProof,
+  stubRequest,
+  stubTask,
+  stubZone,
+} from "./stub-board.ts";
 
 const BOARD = "pow/cc-app";
 const KEY = "ccm_stubboard0123456789abcdef";
@@ -155,6 +175,46 @@ facts.planRevisions.set("P-1", [
   { rev: 1, author: "owner@example.com", at: at(-9e5), note: null, impact: [] },
   { rev: 2, author: "owner@example.com", at: at(-6e5), note: "The window is its own item.", impact: [{ task_id: "CC-4", why: "changed", default: "rebind", chosen: "rebind", move_to: null }] },
 ]);
+
+// The GitHub page and the proof queue (CC-36): the board wired to its repository, one task
+// whose merge the closing gate refused, and one waiting for proof.
+facts.github = {
+  repo: "pow/cc-app",
+  app: {
+    configured: true,
+    slug: "commitcycle",
+    install_url: "https://github.com/apps/commitcycle/installations/new",
+    installed: true,
+    installation_id: 4242,
+    account: "pow",
+    manage_url: "https://github.com/settings/installations/4242",
+  },
+  webhook: { last_received_at: at(-9e4) },
+  counts: { needs_you: 1, closed_on_merge: 3, paused: 0, waiting_pr: 0, unverified: 0 },
+};
+facts.githubItems.push(
+  stubGithubItem({
+    task_id: "CC-4",
+    title: "The window",
+    state: "In Review",
+    at: at(-6e4),
+    reason: 'merged, and the closing gate refused it: the quality gate is "tests" and nothing has been attached as evidence.',
+    pr_number: 4,
+    pr_url: "https://github.com/pow/cc-app/pull/4",
+    pr_verified: true,
+  }),
+);
+facts.proofQueue.push(
+  stubQueuedProof({
+    id: "CC-1",
+    title: "The zones",
+    acceptance_criteria: ["The zones are agreed."],
+    quality_gate: "manual",
+    who: "person",
+    prs: [{ number: 1, url: "https://github.com/pow/cc-app/pull/1", head_sha: "0123456789abcdef0123456789abcdef01234567", merged_at: at(-8e6) }],
+  }),
+);
+facts.exportText = "# pow/cc-app\n\n## CC-1 · The zones\n\nDone\n";
 
 const write = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
 write({ base: stub.base, board: BOARD, key: KEY });
@@ -310,6 +370,17 @@ const answer = (line: string) => {
       }
       return;
     }
+  }
+  const invite = named("invite");
+  if (invite && typeof invite.board === "string") {
+    write({ ticket: stub.invite(invite.board) });
+    return;
+  }
+  const exported = named("export");
+  if (exported && typeof exported.text === "string") {
+    facts.exportText = exported.text;
+    write({ ok: true });
+    return;
   }
   const live = named("live");
   if (live && typeof live.key === "string") {

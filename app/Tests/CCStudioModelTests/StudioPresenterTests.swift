@@ -492,14 +492,19 @@ private let nb = "\u{00A0}"
     }
 }
 
-/// The appearance store, and the actions value's eight members.
+/// The appearance store, and the actions value's nine members.
 @Suite @MainActor struct StudioActionsTests {
-    @Test func theActionsValueHasExactlyEightMembers() {
+    @Test func theActionsValueHasExactlyNineMembers() {
         let labels = Mirror(reflecting: StudioActions.none).children.compactMap(\.label)
         // The fifth, CC-7's: the Notifications window. The sixth, CC-29's: a decision, which
         // opens the confirmation sheet and sends nothing itself. The seventh, CC-33's: more of
         // a task's page, which reads and writes nothing. The eighth, CC-35's: the pasteboard.
-        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide", "showMore", "copy"])
+        // The ninth, CC-36's: Export.
+        #expect(
+            labels == [
+                "open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide", "showMore", "copy",
+                "exportBoard",
+            ])
     }
 
     @Test func theAppearanceIsKeptUnderOneKeyAndOnlyThere() throws {

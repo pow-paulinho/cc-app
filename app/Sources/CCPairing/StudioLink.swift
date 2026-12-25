@@ -50,22 +50,23 @@ public final class StudioLink {
             closed: { await reader?.windowClosed() })
     }
 
-    /// The Studio's eight actions: places, the pairing window, the appearance, the
-    /// Notifications window, the confirmation of a decision and the pasteboard (CC-35) as the
-    /// app gives them, and reading a board again and more of a task's page (CC-33) through
-    /// this link.
+    /// The Studio's nine actions: places, the pairing window, the appearance, the
+    /// Notifications window, the confirmation of a decision, the pasteboard (CC-35) and saving
+    /// an export (CC-36) as the app gives them, and reading a board again and more of a task's
+    /// page (CC-33) through this link.
     public func actions(
         open: @escaping @MainActor @Sendable (Place) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
         showNotifications: @escaping @MainActor @Sendable () -> Void = {},
         decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
-        pasteboard: (any Pasteboard)? = nil
+        pasteboard: (any Pasteboard)? = nil,
+        exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in }
     ) -> StudioActions {
         StudioActions(
             open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
             setAppearance: setAppearance, showNotifications: showNotifications, decide: decide,
             showMore: { [weak self] place, part in self?.showMore(of: place, part) },
-            copy: { text in pasteboard?.copy(text) })
+            copy: { text in pasteboard?.copy(text) }, exportBoard: exportBoard)
     }
 
     // MARK: - More of a page (CC-33)

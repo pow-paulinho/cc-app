@@ -4,6 +4,7 @@
 // ISO 8601, and every list is sorted, capped and says how many rows it left out, so that
 // a page encodes to well under PAGE_MAX_BYTES whatever the board holds.
 
+import type { GithubPage } from "./github-view.ts";
 import {
   ACCESS_MODES,
   AUDIT_KINDS,
@@ -195,7 +196,8 @@ export type PageFacts =
   | { audit: AuditPage }
   | { recent_files: RecentFilesPage }
   | { file: FilePage }
-  | { settings: SettingsRead };
+  | { settings: SettingsRead }
+  | { github: GithubPage };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

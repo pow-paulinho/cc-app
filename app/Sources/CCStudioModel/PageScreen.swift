@@ -205,11 +205,15 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     /// The row's decisions: a pending request's Approve and Deny, where the app can decide it
     /// (CC-29). Each opens the confirmation sheet; none sends anything itself.
     public let decisions: [DecisionButton]
+    /// Buttons that open the row's pull requests and commits on github.com (CC-36), each a
+    /// ``Place/githubLink(_:)``, in the order the row names them.
+    public let links: [LinkRow]
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
         mark: PageMark? = nil, isIndented: Bool = false, voiceOver: String, place: Place? = nil, console: LinkRow? = nil,
-        decisions: [DecisionButton] = []
+        decisions: [DecisionButton] = [],
+        links: [LinkRow] = []
     ) {
         self.id = id
         self.eyebrow = eyebrow
@@ -223,6 +227,7 @@ public struct PageRow: Equatable, Sendable, Identifiable {
         self.place = place
         self.console = console
         self.decisions = decisions
+        self.links = links
     }
 }
 

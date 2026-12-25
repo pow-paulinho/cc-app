@@ -1,11 +1,13 @@
 import CCCoreLink
 import Foundation
 
-/// What pairing needs of the core: its four pairing methods, and boards.set again once a
-/// key is stored or deleted. The app's ``CCCoreLink/CoreSupervisor`` is one; the tests have
-/// a fake, and the real core.
+/// What pairing needs of the core: its pairing methods, a one-time link's among them
+/// (CC-36), and boards.set again once a key is stored or deleted. The app's
+/// ``CCCoreLink/CoreSupervisor`` is one; the tests have a fake, and the real core.
 public protocol PairingCore: Sendable {
     func pairStart(base: String, label: String, timeout: Duration) async throws -> PairStart.Result
+    /// Hands the core a one-time link to collect: pair.wait answers how it ends.
+    func pairTicket(base: String, ticket: String, timeout: Duration) async throws -> PairTicket.Result
     func pairWait(_ pairing: String, timeout: Duration) async throws -> PairWait.Result
     func pairCancel(_ pairing: String, timeout: Duration) async throws -> PairCancel.Result
     func pairRevoke(base: String, key: String, timeout: Duration) async throws -> PairRevoke.Result

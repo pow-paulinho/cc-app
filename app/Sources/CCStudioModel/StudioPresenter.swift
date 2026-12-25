@@ -35,7 +35,7 @@ public enum StudioPresenter {
         let shownRoom = shown.map { board in
             Self.room(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
-                rows: state.rows[board] ?? BoardView.ListRows(), context: context)
+                rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
         }
         // The page over the room, if one is open: Back shows the page under it, or the room.
         let page = state.page.flatMap { place -> PageScreen? in
@@ -130,7 +130,7 @@ public enum StudioPresenter {
     /// room asked the core for.
     public static func room(
         _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
-        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext
+        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext, exporting: BoardExportStatus? = nil
     ) -> Room {
         let notPaired = held?.isNotPaired == true && !unheld
         let view = notPaired ? held.map(rowless) : held?.view
@@ -150,7 +150,9 @@ public enum StudioPresenter {
             waiting: view.flatMap { waiting($0, rows: rows.inReview ?? StudioState.rowsAtFirst, context: context) },
             zones: view.flatMap { zones($0, context: context) },
             plans: view.flatMap { plans($0, context: context) },
-            audit: view.flatMap(auditLink), files: view.flatMap(filesLink))
+            audit: view.flatMap(auditLink), files: view.flatMap(filesLink),
+            github: notPaired ? nil : view.flatMap { github($0) },
+            export: export(board, status: exporting, core: core, held: !notPaired && !unheld))
         // The Board page's way in (CC-31).
         room.boardPage = BoardPagePresenter.roomLink(board, view: view, notPaired: notPaired, context: context)
         // The zones' owners and the board's settings (CC-34).
