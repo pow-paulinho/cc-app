@@ -29,7 +29,7 @@ let package = Package(
     ],
     dependencies: [
         // One exact version, so every run measures the same SwiftTerm. pty-bench.sh builds
-        // SwiftTerm's own PTY benchmark at this tag too; PinTests keeps the two in step.
+        // SwiftTerm's own PTY benchmark at this tag too; RepositoryTests keeps them in step.
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.6"),
     ],
     targets: [
