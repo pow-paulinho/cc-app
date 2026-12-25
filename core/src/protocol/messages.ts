@@ -373,10 +373,20 @@ export const BOARD_LIST_MAX_BYTES = 512 * 1024;
 // --- Moving a task (CC-40) ----------------------------------------------------------------
 
 /**
- * The moves of a task the core can send with the board's machine key (CC-40), at the end of
- * WRITE_ACTIONS: start, pause, cancel, hand in, renew the grant, and send back.
+ * The moves of a task the core can send (CC-40), at the end of WRITE_ACTIONS: with the board's
+ * machine key, start, pause, cancel, hand in, renew the grant, and send back; and a reviewer's,
+ * with the session of the person signed in on this Mac, check a criterion and close.
  */
-export const MOVE_ACTIONS = ["task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back"] as const;
+export const MOVE_ACTIONS = [
+  "task.start",
+  "task.pause",
+  "task.cancel",
+  "task.hand_in",
+  "task.renew",
+  "task.send_back",
+  "task.check",
+  "task.close",
+] as const;
 /** The most UTF-16 code units of each text a move sends. */
 export const MOVE_TEXT = {
   /** Why a task pauses, is canceled or is sent back: one line. */
@@ -387,7 +397,15 @@ export const MOVE_TEXT = {
   branch: 200,
   /** The folder the session works in, which the grant names as its holder. */
   checkout: 1_000,
+  /** A link a close gives as evidence: the most the board keeps of one (routes/tasks.ts, closeFromConsole). */
+  evidence: 500,
+  /** An override's reason: the most the board keeps. */
+  override: 1_000,
 } as const;
+/** The most links a close gives as evidence: the most the board keeps. */
+export const CLOSE_EVIDENCE_MAX = 20;
+/** The most criteria a task's page shows, and so the highest one a check names (PAGE_ROWS.criteria). */
+export const CRITERIA_MAX = PAGE_ROWS.criteria;
 
 /**
  * The writes the core can send a board (CC-29): a closed list, each with its typed fields,
@@ -1255,8 +1273,9 @@ export const results = {
 
 /**
  * board.write's options for the moves of a task (CC-40), one per action of MOVE_ACTIONS, with
- * its fields. A reason and a note say something: trimmed, they are not empty. A start's branch
- * holds no space or control character, and its checkout is a path from the root: the board
+ * its fields. A reason, a note and an override say something: trimmed, they are not empty. A
+ * start's branch holds no space or control character, and its checkout is a path from the
+ * root; a check names a criterion by its place, from 1; a close's evidence is links. The board
  * judges the rest, and its refusal is answered word for word.
  */
 function moveWriteParams(): Schema[] {
@@ -1280,6 +1299,18 @@ function moveWriteParams(): Schema[] {
     write("task.hand_in", object({ task: plainId, note: said(MOVE_TEXT.note) })),
     write("task.renew", object({ task: plainId })),
     write("task.send_back", because),
+    write("task.check", object({ task: plainId, criterion: int({ min: 1, max: CRITERIA_MAX }), checked: bool() })),
+    write(
+      "task.close",
+      object(
+        {
+          task: plainId,
+          evidence: array(str({ max: MOVE_TEXT.evidence, pattern: /^https?:\/\/\S+$/ }), CLOSE_EVIDENCE_MAX),
+          override: said(MOVE_TEXT.override),
+        },
+        ["override"],
+      ),
+    ),
   ];
 }
 

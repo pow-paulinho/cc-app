@@ -1,0 +1,1 @@
+{"id":68,"method":"board.write","params":{"board":"pow/cc-app","action":"task.close","fields":{"task":"CC-5","evidence":["https://github.com/pow/cc-app/pull/5"],"override":"The two files were moved by the rename script, not by hand."}},"timeout_ms":20000}

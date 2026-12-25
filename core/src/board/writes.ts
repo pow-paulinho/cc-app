@@ -30,7 +30,9 @@
 // and never the board's words.
 //
 // CC-40 adds the moves of a task, at the end of WRITES (move-writes.ts): start, pause,
-// cancel, hand in, renew the grant and send back, each sent as the decision is.
+// cancel, hand in, renew the grant and send back with the machine key, each sent as the
+// decision is; and a reviewer's check of a criterion and close, which carry the session of
+// the person signed in on this Mac and are not sent while this core holds none.
 
 import { WRITE_ACTIONS } from "../protocol/messages.ts";
 import { isMoveWrite, MOVE_WRITES, moveDone, moveRequest } from "./move-writes.ts";
@@ -49,8 +51,12 @@ export const WRITE = {
   refusalMax: 2_000,
 } as const;
 
-/** One write as the board takes it: the method, the path under the board, and the body. */
-export type WriteRequest = { method: "POST"; path: string; body: Record<string, unknown> };
+/**
+ * One write as the board takes it: the method, the path under the board, and the body. CC-40:
+ * and the credential it carries, the board's machine key or the session of the person signed
+ * in on this Mac (CC-37); none named is the machine key.
+ */
+export type WriteRequest = { method: "POST" | "PUT"; path: string; body: Record<string, unknown>; credential?: "machine" | "person" };
 
 type DecideFields = { request: string; decision: "approved" | "denied" };
 
@@ -124,6 +130,11 @@ export class Writes {
       throw new Error("not a path under the board");
     }
     const host = new URL(url).host;
+    // CC-40: a reviewer's write carries the session of the person signed in on this Mac, which
+    // this core does not hold yet (CC-37): nothing goes, and never with the machine key.
+    if (write.credential === "person") {
+      return { status: "failed", sent: false, message: `This Mac is not signed in at ${host}, so nothing was sent.` };
+    }
     const blocked = this.client.blocked(id);
     if (blocked?.kind === "not_paired") {
       return { status: "failed", sent: false, message: `${id} no longer accepts this Mac's key, so nothing was sent.` };
@@ -141,6 +152,8 @@ export class Writes {
 
     const started = this.runtime.monotonic();
     const outcome = await this.once(url, host, board, write, signal, action);
+    // CC-40: a move concerns the task it names, when its answer does not say it (a check's).
+    if (outcome.status === "done" && isMoveWrite(action) && outcome.task === undefined) outcome.task = (fields as { task: string }).task;
     const ms = Math.round(this.runtime.monotonic() - started);
     const how = outcome.status === "refused" ? `refused (${outcome.http})` : outcome.status;
     this.runtime.log(`write ${id}: ${action}, ${how}, ${ms} ms`);

@@ -930,10 +930,11 @@ or a body: the core maps each action to its one request from one table
 ### Moving a task (CC-40)
 
 The moves of a task are rows of their own at the end of `WRITES`
-(`core/src/board/move-writes.ts`, `MOVE_WRITES`), sent with the board's machine key as the
-decision is: once, within the budget, one at a time, never again. Each is a person's
-decision, confirmed in the app's sheet behind Touch ID or the Mac's password; the core
-sends no move on its own, and none of them starts a session.
+(`core/src/board/move-writes.ts`, `MOVE_WRITES`), sent as the decision is: once, within the
+budget, one at a time, never again. Six go with the board's machine key; a reviewer's two,
+which the board refuses to a machine key, go with the session of the person signed in on
+this Mac. Each is a person's decision, confirmed in the app's sheet behind Touch ID or the
+Mac's password; the core sends no move on its own, and none of them starts a session.
 
 | Action | Fields | The request | What the board does |
 | --- | --- | --- | --- |
@@ -943,6 +944,8 @@ sends no move on its own, and none of them starts a session.
 | Hand in, `task.hand_in` | `task`; `note`, the final report, up to 20,000 characters | `… /transition` with `{"to": "In Review", "note"}` | Moves work In Progress to In Review, takes the grant back, and keeps the note on the ticket. |
 | Renew the grant, `task.renew` | `task` | `POST /v1/<tenant>/<repo>/tasks/<task>/grant/renew` with `{}` | Gives the grant of work In Progress the gate's time again, re-asking the owner's approvals. Only on a board with one member: on any other it refuses (`apps/api/src/routes/tasks.ts:506-546`). |
 | Send back, `task.send_back` | `task`; `reason`, what has to change | `… /transition` with `{"to": "In Progress", "reason"}` | Moves work In Review back to In Progress through the gate again, on the task's branch, with a new grant. |
+| Check a criterion, `task.check`: a person's | `task`; `criterion`, its place, from 1; `checked`, true or false | `PUT /v1/<tenant>/<repo>/tasks/<task>/criteria/<criterion>` with `{"checked"}`, and the person's session | Checks the criterion, or checks it no more, in the person's name, bound to its words: a re-scope in between refuses it with 409 (`apps/api/src/routes/tasks.ts:663-690`). |
+| Close, `task.close`: a person's | `task`; `evidence`, at most 20 `http(s)` links; `override`, when given, why the closing gate's refusal does not stand, at least four words | `POST /v1/<tenant>/<repo>/tasks/<task>/close` with `{"evidence"}`, and `"override": {"reason"}` when given, and the person's session | Closes work In Review through the closing gate, against the hand-in's recorded diff and a merge GitHub confirmed, with the reviewer's evidence. An override is recorded as one, signed with the person's address by the board (`routes/tasks.ts:124-260`). |
 
 - **The fields.** A reason and a note say something: the core sends them trimmed, and
   refuses one that is empty, with `invalid_params`, before anything is sent. A move never
@@ -959,9 +962,12 @@ sends no move on its own, and none of them starts a session.
   board recorded as issuing the grant; for a hand-in, `note_kept`, whether the board kept
   the note (the move stands when it did not). The board's next full read comes soon, and
   the task's page reads again.
-- **What waits for a person.** Checking a criterion, closing with evidence and a signed
-  override are a reviewer's acts that the board refuses to a machine key; they are not
-  in this list until the app holds a signed-in person's session (CC-37).
+- **A reviewer's two.** The board refuses a check and a close to a machine key ("Checking
+  a criterion is a reviewer’s act — sign in to do it."), so they carry the session of the
+  person signed in on this Mac. While the core holds none, they are not sent: `failed`,
+  `sent: false`, `This Mac is not signed in at <host>, so nothing was sent.` The machine
+  key never goes in a session's place.
 
 `core/protocol/fixtures/moves/` holds a request and its answer for each move, in an
-order the stub board answers them in, and an illegal move with the board's refusal.
+order the stub board answers them in, and an illegal move with the board's refusal. A
+reviewer's two answer as they do without a person's session.

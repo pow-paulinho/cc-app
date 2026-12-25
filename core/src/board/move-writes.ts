@@ -11,7 +11,16 @@
 //
 // (pow/commitcycle apps/api/src/routes/tasks.ts:376-483 and 506-546, gate.ts:528-760 and
 // 963-1072). The board takes each from a machine key and records it in the name of whoever
-// paired the key. Which moves a state allows, which need a reason, and what a start's branch
+// paired the key. And a reviewer's two, which the board refuses to a machine key, so they
+// carry the session of the person signed in on this Mac and are not sent without one:
+//
+//   task.check      PUT tasks/<task>/criteria/<n>  {"checked"}
+//   task.close      POST tasks/<task>/close        {"evidence": [links], "override"?: {"reason"}}
+//
+// (routes/tasks.ts:663-690 and 124-260): a criterion checked or unchecked, by its place from
+// 1, in the person's name; the close through the closing gate, against the hand-in's recorded
+// diff, with the reviewer's evidence and, when the gate asks for one, an override the board
+// signs with the person's address. Which moves a state allows, which need a reason, and what a start's branch
 // may be are the gate's rules, not these: a move the gate refuses, an illegal one included,
 // is answered in its words. A start names the branch the session will use, or none, and the
 // gate derives it from the task; and the folder the session works in, when the person gives
@@ -19,7 +28,7 @@
 //
 // A move carries no `actor`: the board names who moved it from the key.
 
-import { MOVE_ACTIONS, MOVE_TEXT } from "../protocol/messages.ts";
+import { CLOSE_EVIDENCE_MAX, CRITERIA_MAX, MOVE_ACTIONS, MOVE_TEXT } from "../protocol/messages.ts";
 import { cut } from "../protocol/schema.ts";
 import { redact } from "../runtime/index.ts";
 import { plainId } from "./page-view.ts";
@@ -31,6 +40,8 @@ type TaskFields = { task: string };
 type StartFields = TaskFields & { branch?: string; checkout?: string };
 type BecauseFields = TaskFields & { reason: string };
 type HandInFields = TaskFields & { note: string };
+type CheckFields = TaskFields & { criterion: number; checked: boolean };
+type CloseFields = TaskFields & { evidence: string[]; override?: string };
 
 const transition = (task: string, body: Record<string, unknown>): WriteRequest => ({
   method: "POST",
@@ -60,6 +71,20 @@ export const MOVE_WRITES = {
   "task.renew": (fields: TaskFields): WriteRequest => ({ method: "POST", path: `tasks/${fields.task}/grant/renew`, body: {} }),
   /** In Review back to In Progress, through the gate again, with what has to change. */
   "task.send_back": (fields: BecauseFields): WriteRequest => transition(fields.task, { to: "In Progress", reason: fields.reason }),
+  /** A criterion checked, or checked no more, by its place from 1: a reviewer's act. */
+  "task.check": (fields: CheckFields): WriteRequest => ({
+    method: "PUT",
+    path: `tasks/${fields.task}/criteria/${fields.criterion}`,
+    body: { checked: fields.checked },
+    credential: "person",
+  }),
+  /** In Review to Done through the closing gate, with the reviewer's evidence: a reviewer's act. */
+  "task.close": (fields: CloseFields): WriteRequest => ({
+    method: "POST",
+    path: `tasks/${fields.task}/close`,
+    body: { evidence: fields.evidence, ...(fields.override === undefined ? {} : { override: { reason: fields.override } }) },
+    credential: "person",
+  }),
 } as const satisfies Record<MoveAction, (fields: never) => WriteRequest>;
 
 export function isMoveWrite(action: string): action is MoveAction {
@@ -103,6 +128,21 @@ export function moveRequest(action: MoveAction, fields: Record<string, unknown>)
     }
     case "task.renew":
       return MOVE_WRITES["task.renew"]({ task });
+    case "task.check": {
+      const { criterion, checked } = fields;
+      if (typeof criterion !== "number" || !Number.isInteger(criterion) || criterion < 1 || criterion > CRITERIA_MAX) return null;
+      if (typeof checked !== "boolean") return null;
+      return MOVE_WRITES["task.check"]({ task, criterion, checked });
+    }
+    case "task.close": {
+      const { evidence } = fields;
+      if (!Array.isArray(evidence) || evidence.length > CLOSE_EVIDENCE_MAX) return null;
+      const links = evidence.map((link) => (typeof link === "string" ? link.trim() : ""));
+      if (links.some((link) => link.length > MOVE_TEXT.evidence || !/^https?:\/\/\S+$/.test(link))) return null;
+      if (fields.override === undefined) return MOVE_WRITES["task.close"]({ task, evidence: links });
+      const override = said(fields.override, MOVE_TEXT.override);
+      return override === null ? null : MOVE_WRITES["task.close"]({ task, evidence: links, override });
+    }
   }
 }
 

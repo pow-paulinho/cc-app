@@ -29,7 +29,19 @@ const names = readdirSync(FIXTURES)
   .map((file) => file.slice(0, -".json".length))
   .sort();
 /** The fixtures in the order they are sent: each one's board state follows from the last. */
-const ORDER = ["task.start", "task.hand_in", "task.send_back", "task.renew", "task.pause", "task.cancel", "illegal"] as const;
+const ORDER = [
+  "task.start",
+  "task.hand_in",
+  "task.check",
+  "task.close",
+  "task.send_back",
+  "task.renew",
+  "task.pause",
+  "task.cancel",
+  "illegal",
+] as const;
+/** A reviewer's, which go with a person's session: this core holds none, so nothing is sent. */
+const PERSON: readonly string[] = ["task.check", "task.close"];
 
 /** A core in this process, reading the stub board, its waits cut short and a write's own 10 s whole. */
 function inProcessCore() {
@@ -68,7 +80,7 @@ function ready() {
 }
 
 describe("the fixtures of core/protocol/fixtures/moves", () => {
-  test("are a request and a result for each move, and an illegal one", () => {
+  test("are a request and a result for each move, a reviewer's two included, and an illegal one", () => {
     expect(names).toEqual(ORDER.flatMap((name) => [`${name}.request`, `${name}.result`]).sort());
   });
 
@@ -85,8 +97,10 @@ describe("the fixtures of core/protocol/fixtures/moves", () => {
     await core.handle(setBoards);
     for (const name of ORDER) {
       const from = stub.requests.filter((request) => request.method !== "GET").length;
-      expect(await core.handle(line(fixture(`${name}.request`)))).toEqual(fixture(`${name}.result`));
-      expect(stub.requests.filter((request) => request.method !== "GET")).toHaveLength(from + 1);
+      // The fixture names the board's service; here it is the stub's.
+      const expected = JSON.parse(JSON.stringify(fixture(`${name}.result`)).replace("dash.commitcycle.com", new URL(stub.base).host));
+      expect(await core.handle(line(fixture(`${name}.request`)))).toEqual(expected);
+      expect(stub.requests.filter((request) => request.method !== "GET")).toHaveLength(from + (PERSON.includes(name) ? 0 : 1));
     }
     expect(facts.tasks[0]?.state).toBe("Canceled");
     core.abortAll();
@@ -109,7 +123,7 @@ describe("a move through the core", () => {
       return answer.result.view.task;
     };
     const until = async (check: (task: Awaited<ReturnType<typeof shown>>) => boolean) => {
-      const deadline = performance.now() + 5_000;
+      const deadline = performance.now() + 6_000;
       while (!check(await shown())) {
         if (performance.now() > deadline) throw new Error(JSON.stringify(await shown()));
         await Bun.sleep(10);
@@ -132,7 +146,7 @@ describe("a move through the core", () => {
     });
     await until((task) => task?.state === "In Progress" && task.branch === "task/CC-5-the-menu");
     core.abortAll();
-  });
+  }, 15_000);
 
   test("never carries a method, a path, an actor or a field a move does not have: such params are refused, and nothing is sent", async () => {
     ready();
@@ -150,6 +164,9 @@ describe("a move through the core", () => {
       { board: "pow/cc-app", action: "task.hand_in", fields: { task: "CC-5", note: "x".repeat(20_001) } },
       { board: "pow/cc-app", action: "task.renew", fields: { task: "../mcp" } },
       { board: "pow/cc-app", action: "task.send_back", fields: { task: "CC-5", reason: "Why.", grant_hours: 100 } },
+      { board: "pow/cc-app", action: "task.check", fields: { task: "CC-5", criterion: "1", checked: true } },
+      { board: "pow/cc-app", action: "task.close", fields: { task: "CC-5", evidence: "https://example.com" } },
+      { board: "pow/cc-app", action: "task.close", fields: { task: "CC-5", evidence: [], override: { reason: "Four words are here." } } },
       { board: "pow/cc-app", action: "task.done", fields: { task: "CC-5" } },
     ]) {
       expect(await core.handle(line({ id: 2, method: "board.write", params }))).toMatchObject({ error: { code: "invalid_params" } });

@@ -72,7 +72,16 @@ const task = (id: string) => facts.tasks.find((candidate) => candidate.id === id
 
 describe("the moves' rows", () => {
   test("are the listed actions, at the end of the action table, each one request under the board", () => {
-    expect([...MOVE_ACTIONS]).toEqual(["task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back"]);
+    expect([...MOVE_ACTIONS]).toEqual([
+      "task.start",
+      "task.pause",
+      "task.cancel",
+      "task.hand_in",
+      "task.renew",
+      "task.send_back",
+      "task.check",
+      "task.close",
+    ]);
     expect(Object.keys(MOVE_WRITES)).toEqual([...MOVE_ACTIONS]);
     expect(Object.keys(WRITES).slice(-MOVE_ACTIONS.length)).toEqual([...MOVE_ACTIONS]);
     // Pinned whole: a request changed, or one added, fails here.
@@ -103,6 +112,26 @@ describe("the moves' rows", () => {
       path: "tasks/CC-4/transition",
       body: { to: "In Progress", reason: "The banner does not dismiss." },
     });
+    // A reviewer's two carry the person's session, never the machine key.
+    expect(MOVE_WRITES["task.check"]({ task: "CC-4", criterion: 2, checked: true })).toEqual({
+      method: "PUT",
+      path: "tasks/CC-4/criteria/2",
+      body: { checked: true },
+      credential: "person",
+    });
+    expect(MOVE_WRITES["task.close"]({ task: "CC-4", evidence: ["https://example.com/capture"] })).toEqual({
+      method: "POST",
+      path: "tasks/CC-4/close",
+      body: { evidence: ["https://example.com/capture"] },
+      credential: "person",
+    });
+    expect(MOVE_WRITES["task.close"]({ task: "CC-4", evidence: [], override: "The files were moved by a rename script." })).toEqual({
+      method: "POST",
+      path: "tasks/CC-4/close",
+      body: { evidence: [], override: { reason: "The files were moved by a rename script." } },
+      credential: "person",
+    });
+    for (const action of MOVE_ACTIONS.slice(0, 6)) expect(MOVE_WRITES[action]({ task: "CC-2", reason: "r", note: "n" } as never)).not.toHaveProperty("credential");
   });
 
   test("fields that are not a move's are not sent: nothing reaches the board", async () => {
@@ -123,6 +152,15 @@ describe("the moves' rows", () => {
       ["task.send_back", { task: "CC-4", reason: 7 }],
       ["task.renew", { task: 2 }],
       ["task.renew", null],
+      ["task.check", { task: "CC-4", criterion: 0, checked: true }],
+      ["task.check", { task: "CC-4", criterion: 41, checked: true }],
+      ["task.check", { task: "CC-4", criterion: 1.5, checked: true }],
+      ["task.check", { task: "CC-4", criterion: 1 }],
+      ["task.close", { task: "CC-4" }],
+      ["task.close", { task: "CC-4", evidence: ["file:///etc/passwd"] }],
+      ["task.close", { task: "CC-4", evidence: ["https://a b"] }],
+      ["task.close", { task: "CC-4", evidence: Array.from({ length: 21 }, (_, i) => `https://example.com/${i}`) }],
+      ["task.close", { task: "CC-4", evidence: [], override: " " }],
     ] as const) {
       // The test sends what the types refuse.
       await expect(writes.send(board, action as never, fields, signal())).rejects.toThrow();
@@ -330,6 +368,25 @@ describe("send back", () => {
         'A send-back reason may not quote the grant line ("grant sha256=" or "grant issued for"). It is recorded on the same line ' +
         "as the grant this re-issues, and the enforcing gate reads the first one it finds. Say what has to change in other words.",
     });
+    expect(task("CC-4")?.state).toBe("In Review");
+  });
+});
+
+describe("a reviewer's check and close", () => {
+  test("are not sent while this core holds no person's session, and never with the machine key", async () => {
+    const from = stub.requests.length;
+    const host = new URL(stub.base).host;
+    for (const [action, fields] of [
+      ["task.check", { task: "CC-4", criterion: 1, checked: true }],
+      ["task.close", { task: "CC-4", evidence: ["https://example.com/capture"], override: "The files were moved by a rename script." }],
+    ] as const) {
+      expect(await writes.send(board, action, fields, signal())).toEqual({
+        status: "failed",
+        sent: false,
+        message: `This Mac is not signed in at ${host}, so nothing was sent.`,
+      });
+    }
+    expect(stub.requests.length).toBe(from);
     expect(task("CC-4")?.state).toBe("In Review");
   });
 });
