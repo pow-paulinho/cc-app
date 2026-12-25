@@ -4,8 +4,9 @@
 #   app/scripts/make-app.sh <cc-core for darwin-arm64> [output directory]
 #
 # Apple silicon only. An ad hoc signature is no Developer ID: macOS will not open
-# the app from a download until the owner allows it (see the README). Signing with
-# a Developer ID and notarizing are CC-3's.
+# the app from a download until the owner allows it (see the README). To sign a copy
+# with a Developer ID, notarize and staple it: app/scripts/sign-and-notarize.sh, on
+# the owner's Mac (docs/proofs/signing.md).
 set -euo pipefail
 
 package="$(cd "$(dirname "$0")/.." && pwd)"
