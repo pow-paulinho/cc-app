@@ -384,7 +384,7 @@ In the pairing view, with the app's own flow and a core that records what it is
 asked, ⌘V pastes a board's name, Return asks for a code, Escape takes the code back,
 and Tab moves through the view in order. In the Studio, in each of its catalog states,
 Tab reaches every control in reading order, and Space or Return on each calls one of
-its six actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
+its nine actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
 window through the main menu's Close, and the menu bar item and the core carry on; and
 a session with its fixtures leaves only the app's own defaults, and no task title in
 the app's Application Support or Caches. On its pages, Return on a row opens the row's
