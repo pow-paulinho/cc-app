@@ -222,6 +222,8 @@ export type BoardFacts = {
   files: StubFile[];
   /** A plan's computed view as GET plans/<id> gives it (plans.ts:316-324, `viewOf`), by plan id. */
   planViews: Map<string, Record<string, unknown>>;
+  /** A plan's revisions as GET plans/<id> gives them beside its view (routes/plans.ts:322), by plan id. */
+  planRevisions: Map<string, unknown[]>;
   /**
    * The board's humans, as `humanCount` counts its organization's members (solo.ts:46): one
    * is a board a paired machine may decide on; more is a team board, which refuses it.
@@ -384,6 +386,7 @@ const emptyFacts = (): BoardFacts => ({
   prs: [],
   files: [],
   planViews: new Map(),
+  planRevisions: new Map(),
   members: 1,
   pairer: "owner@example.com",
 });
@@ -632,7 +635,9 @@ export function startStubBoard(
     // plans.ts:42, a 404 for a plan the board has not.
     if (first === "plans" && second && rest.length === 2) {
       const plan = facts.planViews.get(second);
-      return plan ? { body: { plan, revisions: [] } } : { status: 404, body: { error: `no plan ${second} on this board` } };
+      return plan
+        ? { body: { plan, revisions: facts.planRevisions.get(second) ?? [] } }
+        : { status: 404, body: { error: `no plan ${second} on this board` } };
     }
     // Any other path: routes.ts:629, `bad('not found', 404)`.
     return { status: 404, body: { error: "not found" } };

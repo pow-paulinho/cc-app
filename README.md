@@ -18,9 +18,10 @@ Every other decision, Connect a machine and New task still open the console, and
 says so before it does.
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
-(CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in and a
-grant about to end post a macOS notification, whose click opens its page in the Studio
-(CC-7, [Notifications](#notifications)). Everything else is on the board `pow/cc-app`, in the
+(CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
+grant about to end, and what happened on the board (a request decided, a task closed,
+sent back, paused or canceled, a grant expired) post a macOS notification, whose click
+opens its page in the Studio (CC-7, CC-32, [Notifications](#notifications)). Everything else is on the board `pow/cc-app`, in the
 plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
@@ -721,7 +722,8 @@ the `screens` artifact under `menu/`.
 
 ## Notifications
 
-CC posts a macOS notification for three things on each paired board (CC-7):
+CC posts a macOS notification for nine things on each paired board, in two groups: what
+needs you (CC-7) and what happened (CC-32):
 
 - **Access requests**: a new pending access request, 'Access request on pow/cc-app ·
   REQ-12: write to schema'. A click opens the board's access requests in the Studio.
@@ -735,6 +737,20 @@ CC posts a macOS notification for three things on each paired board (CC-7):
   moves it; once a zone's end has passed, the grant's own end has a notification of its
   own; a task that leaves In Progress or holds no grant any more takes it back. A click
   opens the task's page.
+- **Access decisions**: 'Access approved on pow/cc-app · CC-12: write on The core', or
+  denied. A click opens the board's access requests.
+- **Tasks closed, sent back, paused, canceled**: 'CC-12 was closed · <its title>', under the
+  board's name. A click opens the task's page.
+- **Grants expired**: 'Grant expired · CC-12 · <its title>', scheduled on this Mac at the
+  grant's own end, because the board writes no event when a grant ends. A renewal moves it;
+  a task that leaves In Progress takes it back.
+
+What happened comes from the board's own events, which the reader reads only while it
+follows the feed with no window open. Each is announced once, across restarts, and never if
+the board wrote it before CC first read the board (its pairing) or more than 30 minutes ago.
+Events count with requests and hand-ins in the five a refresh notifies; grants expired are
+not counted. A kind turned off records what it sees as seen and takes back what it
+scheduled, so turning it on again announces nothing from meanwhile.
 
 Each notifies once, across restarts. What is pending or In Review at a board's first read
 is seen, and notifies nothing. A hand-in is a stay In Review, keyed by the task and the
@@ -757,7 +773,7 @@ events feed and reads a task's grant only when an event names it, as the gate is
 or an approval renews it: a grant issued before CC started is read once the Studio has
 been opened.
 
-- **Where it is kept**: what CC notified, by id and time only, never a title or a note, in
+- **Where it is kept**: what CC notified, by id and time only (for events: the kind, task and time the board wrote), never a title or a note, in
   one file, `~/Library/Application Support/com.commitcycle.mac/notifications.json`; the
   kinds turned off, per board, in the app's defaults under `notifications`, written only
   once one is off. The core writes nothing.

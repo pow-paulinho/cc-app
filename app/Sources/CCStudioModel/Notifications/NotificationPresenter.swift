@@ -27,6 +27,21 @@ import Foundation
 /// The lists are capped, but each carries the ids of up to 100 more rows it left out: a new
 /// item there notifies too, and an item missing from a list that names every row is gone.
 /// One missing from a list that does not is kept, for 30 days from when it was first seen.
+///
+/// What happened (CC-32):
+///
+/// - Each of the board's events the view lists, a request decided or a task closed, sent
+///   back, paused or canceled, is announced once, keyed by its kind, its task and the time the
+///   board wrote on it; never when the board wrote it before the app first read the board,
+///   which stands for its pairing, or more than ``catchUp`` before now. They count with the
+///   requests and hand-ins in the five a read notifies, after them, newest first.
+/// - A grant expired is announced once per end: the grant's own `expires`, as the view gives
+///   it, as the board writes no event when a grant ends. Scheduled at that end while it is
+///   ahead; at once when it passed within ``catchUp`` and after the first read; a renewal moves
+///   the one scheduled, and a task that leaves In Progress, or holds no grant, takes it back.
+///   Not counted in the five: each shows.
+/// - A kind turned off records what it sees as seen, and takes back what it scheduled, so that
+///   turning it on again announces nothing that happened while it was off.
 public enum NotificationPresenter {
     /// The most requests and hand-ins of one board that notify from one read; the rest are one
     /// summary.
@@ -36,6 +51,12 @@ public enum NotificationPresenter {
     /// How long an item missing from a list that does not name every row is kept: 30 days
     /// from when it was first seen.
     public static let keptWhileUnnamed: TimeInterval = 30 * 24 * 60 * 60
+    /// How long ago something may have happened on a board and still be announced (CC-32): 30
+    /// minutes. CC-7's catch-up announces, at a launch, what came while CC was closed, as far as
+    /// the reader reaches: for the board's events, the 15 minutes its feed reads back at a
+    /// launch, and as much again for the board's own writes that land late, its janitor's
+    /// pauses among them, and for a window that kept the feed from being read.
+    public static let catchUp: TimeInterval = 30 * 60
 
     /// A notification to show at a time.
     public struct Scheduled: Equatable, Sendable {
@@ -78,9 +99,9 @@ public enum NotificationPresenter {
         let now = wholeSeconds(now)
         var decision = Decision(ledger: ledger)
         for board in views.keys.sorted() {
-            guard let view = views[board], view.requests != nil || view.inReview != nil || view.inProgress != nil else {
-                continue
-            }
+            guard let view = views[board],
+                view.requests != nil || view.inReview != nil || view.inProgress != nil || view.events != nil
+            else { continue }
             var part = BoardDecision(
                 board: board, record: ledger.boards[board.description] ?? NotificationLedger.Board(), settings: settings,
                 launching: launching.contains(board), registered: registered, now: now)
@@ -117,6 +138,65 @@ public enum NotificationPresenter {
             id: grantID(board, id), kind: .grants, board: board,
             title: minutes == 1 ? "Grant ends in 1 minute" : "Grant ends in \(minutes) minutes", subtitle: board.description,
             body: title.isEmpty ? id : "\(id) · \(title)", place: .task(board, id))
+    }
+
+    /// What happened, in one line, in the board's words (CC-32). A decision: 'Access approved on
+    /// pow/cc-app · CC-12: write on The core', which opens the board's access requests, where
+    /// the request decided is listed. A task: 'CC-12 was closed · Its title', under the board's
+    /// name, which opens the task's page.
+    public static func event(_ board: BoardName, _ event: BoardView.Event) -> CCNotification {
+        let id = "event|\(board)|\(eventKey(event))"
+        let kind = kind(of: event.kind)
+        func decision(_ word: String) -> CCNotification {
+            var what = event.taskId
+            if let mode = event.mode, let zone = event.zoneName { what += ": \(mode.rawValue) on \(zone)" }
+            return CCNotification(
+                id: id, kind: kind, board: board, title: "Access \(word) on \(board)", body: what, place: .requests(board))
+        }
+        func task(_ words: String) -> CCNotification {
+            CCNotification(
+                id: id, kind: kind, board: board, title: "\(event.taskId) \(words)", subtitle: board.description,
+                body: event.taskTitle ?? "", place: .task(board, event.taskId))
+        }
+        switch event.kind {
+        case .approved: return decision("approved")
+        case .denied: return decision("denied")
+        case .closed: return task("was closed")
+        case .sentBack: return task("was sent back")
+        case .paused: return task("was paused")
+        case .canceled: return task("was canceled")
+        }
+    }
+
+    /// 'Grant expired · CC-123 · Its title', under the board's name (CC-32). It opens the task's
+    /// page.
+    public static func expired(_ board: BoardName, id: String, title: String) -> CCNotification {
+        CCNotification(
+            id: expiredID(board, id), kind: .expired, board: board, title: "Grant expired", subtitle: board.description,
+            body: title.isEmpty ? id : "\(id) · \(title)", place: .task(board, id))
+    }
+
+    /// The kind of notification that announces what an event says happened.
+    public static func kind(of event: BoardView.EventKind) -> NotificationKind {
+        switch event {
+        case .approved, .denied: .decided
+        case .closed: .closed
+        case .sentBack: .sentBack
+        case .paused: .paused
+        case .canceled: .canceled
+        }
+    }
+
+    /// What tells one of the board's events from another: what happened, the task and the time
+    /// the board wrote on it, as it wrote it. Ids and a time only.
+    public static func eventKey(_ event: BoardView.Event) -> String {
+        "\(event.kind.rawValue)|\(event.taskId)|\(event.t)"
+    }
+
+    /// The identifier of a task's grant expired: the same for every end, so that a renewal
+    /// moves the one scheduled, and a cancel finds it.
+    public static func expiredID(_ board: BoardName, _ task: String) -> String {
+        "expired|\(board)|\(task)"
     }
 
     /// '4 more on pow/cc-app since you last opened CC', at a launch, or '4 more on pow/cc-app'.
@@ -183,14 +263,40 @@ private struct BoardDecision {
     }
 
     mutating func read(_ view: BoardView.Snapshot) {
+        // The board's first read stands for its pairing: nothing that happened before it is
+        // announced (CC-32).
+        if record.since == nil { record.since = now }
         if let list = view.requests { readRequests(list) }
         if let list = view.inReview { readInReview(list) }
+        if let list = view.events { readEvents(list) }
         let most = NotificationPresenter.atMostPerRead
         post += fresh.prefix(most)
         if fresh.count > most {
             post.append(NotificationPresenter.summary(board, count: fresh.count - most, launch: launching, now: now))
         }
-        if let list = view.inProgress { readGrants(list) }
+        if let list = view.inProgress {
+            readGrants(list)
+            readEnds(list)
+        }
+    }
+
+    /// Each of the board's events not seen before is announced, when the board wrote it after
+    /// the app first read the board, within the catch-up window, and its kind is on; each is
+    /// recorded as seen either way, and kept while it is within the window (CC-32).
+    private mutating func readEvents(_ list: BoardView.Rows<BoardView.Event>) {
+        let since = record.since ?? now
+        let window = NotificationPresenter.catchUp
+        var seen = record.events ?? [:]
+        for row in list.rows {
+            let key = NotificationPresenter.eventKey(row)
+            guard seen[key] == nil, let at = PairingPresenter.date(row.t) else { continue }
+            seen[key] = at
+            guard at >= since, now.timeIntervalSince(at) <= window,
+                settings.isOn(NotificationPresenter.kind(of: row.kind), for: board)
+            else { continue }
+            fresh.append(NotificationPresenter.event(board, row))
+        }
+        record.events = seen.filter { now.timeIntervalSince($0.value) <= window }
     }
 
     /// Each pending request not seen before notifies, unless this is the first read of the
@@ -297,6 +403,82 @@ private struct BoardDecision {
                 drop(task)
             }
         }
+    }
+
+    /// Each listed task's grant expired (CC-32), at the grant's own `expires`: scheduled while it
+    /// is ahead, shown at once when it passed within the catch-up window and after the board's
+    /// first read, never when it passed before; moved by a renewal, taken back when the task
+    /// holds no grant or leaves In Progress. Off, an end is recorded all the same, and what was
+    /// scheduled is taken back: turned on again, one still ahead is scheduled, and one that
+    /// passed meanwhile shows nothing.
+    private mutating func readEnds(_ list: BoardView.Rows<BoardView.InProgressTask>) {
+        let on = settings.isOn(.expired, for: board)
+        let since = record.since ?? now
+        let named = Set(list.rows.map(\.id)).union(list.leftOutIds ?? [])
+        for row in list.rows {
+            let id = NotificationPresenter.expiredID(board, row.id)
+            let held = record.ends[row.id]
+            let end: (key: String, date: Date)
+            switch row.grant {
+            case .unread:
+                // Not read yet: what was decided stands.
+                continue
+            case .noGrant:
+                dropEnd(row.id, on: on)
+                continue
+            case .granted(let expires, _):
+                guard let expires, let date = PairingPresenter.date(expires) else {
+                    dropEnd(row.id, on: on)
+                    continue
+                }
+                end = (expires, date)
+            }
+            let ahead = end.date > now
+            if let held, PairingPresenter.date(held.expires) == end.date {
+                // Decided already for this end. Off, one handed to the center is taken back. On,
+                // one still ahead and not handed since the app started is handed again: at a
+                // launch, or as the kind is turned on.
+                if !on {
+                    if ahead, registered.contains(id) { cancel.append(id) }
+                } else if ahead, !registered.contains(id) {
+                    schedule.append(.init(expiredNotice(row), at: held.fires))
+                }
+                continue
+            }
+            // Another end: the first seen, or a renewal.
+            record.ends[row.id] = NotificationLedger.Grant(expires: end.key, fires: NotificationPresenter.wholeSeconds(end.date))
+            guard on else {
+                if let held, held.fires > now, registered.contains(id) { cancel.append(id) }
+                continue
+            }
+            if ahead {
+                // In place of the one scheduled under the task's identifier, if any.
+                schedule.append(.init(expiredNotice(row), at: NotificationPresenter.wholeSeconds(end.date)))
+            } else {
+                if let held, held.fires > now { cancel.append(id) }
+                if end.date >= since, now.timeIntervalSince(end.date) <= NotificationPresenter.catchUp {
+                    post.append(expiredNotice(row))
+                }
+            }
+        }
+        // A task no longer listed: as for the grants about to end.
+        for (task, held) in record.ends where !named.contains(task) {
+            if list.namesEveryRow || now.timeIntervalSince(held.fires) > NotificationPresenter.keptWhileUnnamed {
+                dropEnd(task, on: on)
+            }
+        }
+    }
+
+    private func expiredNotice(_ row: BoardView.InProgressTask) -> CCNotification {
+        NotificationPresenter.expired(board, id: row.id, title: row.title)
+    }
+
+    /// Forgets a task's grant expired, and takes back its notification if it is still to show
+    /// and was handed to the center: while the kind is on, or since the app started.
+    private mutating func dropEnd(_ task: String, on: Bool) {
+        guard let held = record.ends.removeValue(forKey: task) else { return }
+        let id = NotificationPresenter.expiredID(board, task)
+        if held.fires > now, on || registered.contains(id) { cancel.append(id) }
     }
 
     private func notice(_ row: BoardView.InProgressTask, minutes: Int) -> CCNotification {

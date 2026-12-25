@@ -27,6 +27,8 @@ struct StudioPage: View {
     @FocusState.Binding var focus: StudioFocus?
     /// Raised as a board of the sidebar takes focus: the page goes back to its top.
     var toTop = 0
+    /// Narrows the Board page to the filters its bar sets (CC-31): the model's.
+    var filter: @MainActor (BoardList.Filters) -> Void = { _ in }
     /// Where the title lies, to give it focus where SwiftUI does not (``StudioFocusAnchor``).
     @State private var titleAnchor = StudioFocusAnchor("the title")
     /// The page's focus scope, whose default focus is the title: SwiftUI is asked to give
@@ -89,6 +91,10 @@ struct StudioPage: View {
                 }
                 if let empty = page.empty {
                     StudioPageEmpty(empty: empty, icon: empty.isNotFound ? .search01 : .inbox)
+                }
+                // The Board page's filters and stat chips, over its columns (CC-31).
+                if let bar = page.board {
+                    StudioBoardBar(bar: bar, filter: filter)
                 }
                 ForEach(page.sections) { section in
                     StudioPageSection(section: section, actions: actions)

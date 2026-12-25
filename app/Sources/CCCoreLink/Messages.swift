@@ -378,6 +378,7 @@ public enum CoreMessages {
         PageOpen.self, PageView.self, PageClose.self,
         PairStart.self, PairWait.self, PairCancel.self, PairRevoke.self,
         Find.self,
+        BoardList.self,
         BoardWrite.self,
     ]
 

@@ -9,6 +9,7 @@
 
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { find } from "../board/find.ts";
+import type { ListFilters } from "../board/list.ts";
 import { Pages, type PlaceParam, validPlace } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
@@ -92,6 +93,7 @@ export class Core {
       "pair.cancel": (params, signal) => this.cancelPairing(params, signal),
       "pair.revoke": (params, signal) => this.revokeKey(params, signal),
       find: (params) => this.find(params),
+      "board.list": (params) => this.boardList(params),
       "board.write": (params, signal) => this.write(params, signal),
     };
   }
@@ -317,6 +319,23 @@ export class Core {
       `find: ${result.matches.length} of ${found} matches, ${boards.length - result.unread.length} of ${boards.length} boards searched, ${result.stale.length} stale, ${ms.toFixed(1)} ms`,
     );
     return result;
+  }
+
+  /**
+   * The board's lists (CC-31): every column's rows and counts, narrowed to the filters, from
+   * what the reader holds of the board. It reads nothing and writes nothing, as find does,
+   * and logs nothing: the app asks for it every two seconds while the Board page shows.
+   */
+  private boardList(params: Record<string, unknown>) {
+    const id = params.board as string;
+    const filters = (params.filters ?? {}) as ListFilters;
+    if (filters.no_zone === true && filters.zone !== undefined) {
+      throw new Refusal("invalid_params", "$.params.filters names a zone and no_zone: a task cannot both declare one and none.");
+    }
+    const held = this.reader.boardList(id, filters);
+    if (!held) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    if (params.revision === held.revision) return { board: id, revision: held.revision, unchanged: true };
+    return { board: id, revision: held.revision, list: held.list };
   }
 
   /**

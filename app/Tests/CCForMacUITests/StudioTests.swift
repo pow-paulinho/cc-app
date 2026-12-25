@@ -377,6 +377,10 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
                 stops.append(.showMore(more.board, more.list))
             }
         }
+        // The Board page (CC-31), first in the card of the board's pages.
+        if let board = room.boardPage {
+            stops.append(.action(.open(board.place)))
+        }
         if let zones = room.zones {
             stops.append(.action(.open(zones.place)))
         }

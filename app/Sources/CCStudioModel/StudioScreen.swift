@@ -97,6 +97,9 @@ public struct Room: Equatable, Sendable {
     public let zones: LinkRow?
     /// '2 plans · Plans', or 'No plans yet': the plans page.
     public let plans: LinkRow?
+    /// '12 tasks · Board', or 'Board' until the counts are read: the Board page (CC-31). Nil
+    /// once the board's key stopped working.
+    public var boardPage: LinkRow? = nil
 }
 
 /// A room with nothing read yet: what it waits for, and whether a read is under way.

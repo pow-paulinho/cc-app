@@ -33,6 +33,9 @@ public struct PageScreen: Equatable, Sendable {
     public let console: LinkRow?
     /// The page's parts, in reading order.
     public let sections: [PageSection]
+    /// The Board page's filter bar and stat chips, over its columns (CC-31): nil on every
+    /// other page.
+    public var board: BoardPageScreen? = nil
 }
 
 /// Back: to the page under this one, or to the room.
