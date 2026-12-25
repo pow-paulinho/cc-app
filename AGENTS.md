@@ -117,6 +117,13 @@ otherwise.
 shellcheck tools/mac-check.sh tools/mac-check/*.sh && tools/mac-check.sh --dry-run && tools/mac-check/test.sh && bun test ./tools/mac-check/drift.test.ts
 ```
 
+A change to `app/scripts/sign-and-notarize.sh`, `app/scripts/signing/` or
+`app/entitlements/` also passes the signing script's Linux checks:
+
+```bash
+shellcheck app/scripts/sign-and-notarize.sh app/scripts/signing/*.sh && app/scripts/signing/test.sh
+```
+
 The app itself builds only on macOS, and no CI builds it any more. After the merge
 the owner runs `tools/mac-check.sh --app-steps` from a clean clone on their Mac, in a
 Mac user of its own that is an Administrator, with bun 1.4.4 and Xcode 26 or 27, and leaves
