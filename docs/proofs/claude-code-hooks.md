@@ -303,7 +303,9 @@ It takes about 45 minutes: a minute for the self-test, 15 to 30 for the 30 autom
 runs, which need nothing from the owner, and about 15 for the owner's five runs. Before
 each owner's run it prints what to do and waits for Enter (`s` skips the run, `q` skips
 the rest). The first interactive session asks to trust the scratch folder: the owner
-accepts it.
+accepts it. The owner's own hooks run in every one of these sessions too, since
+`--settings` merges with their settings: a hook of theirs that notifies or logs does so
+for each run.
 
 It writes `build/hooks-proof/<UTC time>/` (ignored by git; `build/hooks-proof/latest`
 names the newest) with `report.md`, `runs.jsonl`, `events.jsonl`, `marks.jsonl`,
