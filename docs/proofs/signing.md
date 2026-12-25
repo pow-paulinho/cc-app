@@ -406,7 +406,9 @@ Each part is filled from the run's folder, and each line says where it came from
 - `app/scripts/sign-and-notarize.sh --dry-run`, with no Mac command on the machine:
   exit 0, every command in the order above.
 - `app/scripts/signing/test.sh`: every check passed, against stand-ins for Apple's
-  tools written for it. It also failed, as it should, on copies of the script that
+  tools written for it, with the script in bash 5.2 and again in GNU bash 3.2.57
+  (`SIGN_TEST_BASH`), the version macOS runs it in; macOS's own sed, grep and awk were not
+  part of it. It also failed, as it should, on copies of the script that
   signed with `--deep`, signed the app before its core, dropped `--timestamp` or
   `-o runtime`, dropped the core's identifier, or wrote its environment into the log.
 - The bun measurements under [the JIT column](#the-entitlement-walk).

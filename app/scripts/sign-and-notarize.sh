@@ -199,16 +199,18 @@ redact() {
 # tidy: the home folder as ~, then redact. A path quoted from the home folder becomes ~/'…', which
 # a shell still reads as the same path.
 tidy() {
-  local text tilde='~' quoted="'" home="${HOME:-}"
+  local text tilde='~' home="${HOME:-}" quoted_home tilde_quoted
   text="$(
     cat
     printf x
   )"
   text="${text%x}"
   home="${home%/}"
-  # bash 3.2, macOS's own, takes a pattern in quotes only as a plain variable.
+  # bash 3.2, macOS's own, takes a pattern in quotes only as a plain variable: each is one.
   if [ -n "$home" ]; then
-    text="${text//"$quoted$home/"/$tilde/$quoted}"
+    quoted_home="'$home/"
+    tilde_quoted="$tilde/'"
+    text="${text//"$quoted_home"/$tilde_quoted}"
     text="${text//"$home"/$tilde}"
   fi
   case "$text" in "" | *$'\n') ;; *) text="$text"$'\n' ;; esac

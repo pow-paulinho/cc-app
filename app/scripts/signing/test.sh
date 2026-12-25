@@ -15,6 +15,9 @@
 # entitlement set parses; and that the checks below fail on a run that broke the rules.
 #
 #   app/scripts/signing/test.sh
+#
+# SIGN_TEST_BASH names the bash the script runs in, bash on PATH by default: macOS runs it in its own
+# bash 3.2, and SIGN_TEST_BASH=<a bash 3.2> checks it there. The test and the stand-ins keep theirs.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
@@ -35,6 +38,14 @@ bin="$work/standins"
 state="$work/state"
 out="$work/out"
 python="$(command -v python3 || true)"
+script_bash="$(command -v "${SIGN_TEST_BASH:-bash}" || true)"
+if [ -z "$script_bash" ]; then
+  echo "not ok - no bash at ${SIGN_TEST_BASH:-bash}"
+  exit 1
+fi
+# The version the script will see, from that bash itself.
+# shellcheck disable=SC2016
+echo "# The script runs in bash $("$script_bash" -c 'echo "$BASH_VERSION"')"
 failures=0
 
 cleanup() { if [ -f "$work/$mark" ]; then rm -rf "$work"; fi; }
@@ -136,7 +147,7 @@ sign() {
   done
   [ $# -eq 0 ] || shift
   (cd "$tree" && env -i PATH="$bin:/usr/bin:/bin" HOME="$home" STANDIN_STATE="$state" STANDIN_PYTHON="$python" \
-    ${vars[@]+"${vars[@]}"} bash app/scripts/sign-and-notarize.sh "$@") >"$out" 2>&1
+    ${vars[@]+"${vars[@]}"} "$script_bash" app/scripts/sign-and-notarize.sh "$@") >"$out" 2>&1
   status=$?
 }
 run_folder() { find "$tree/build/signing" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1; }
@@ -226,7 +237,7 @@ check "the walk starts from none, then allow-jit" walk_order
 # --- A dry run ---
 
 echo "# A dry run, on Linux, with no Mac command at all"
-dry() { (cd "$repo" && env -i PATH=/usr/bin:/bin HOME="$home" bash app/scripts/sign-and-notarize.sh --dry-run "$@") >"$out" 2>&1; }
+dry() { (cd "$repo" && env -i PATH=/usr/bin:/bin HOME="$home" "$script_bash" app/scripts/sign-and-notarize.sh --dry-run "$@") >"$out" 2>&1; }
 dry
 status=$?
 check "it exits 0" [ "$status" = 0 ]
