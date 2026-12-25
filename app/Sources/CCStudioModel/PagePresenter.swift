@@ -83,6 +83,8 @@ public enum PagePresenter {
             return (board.description, board.description, board.description)
         case .console(let link):
             return (link.label, link.label, link.label)
+        case .board(let board):
+            return (board.description, BoardPagePresenter.title, "the board")
         }
     }
 
@@ -101,6 +103,7 @@ public enum PagePresenter {
         case .zones: name = "Zone map"
         case .plans: name = "Plans"
         case .console(let link): name = link.label
+        case .board: name = BoardPagePresenter.title
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }

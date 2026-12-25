@@ -20,12 +20,15 @@ public enum Place: Hashable, Sendable {
     case plan(BoardName, String)
     /// The console, for one of the few things that write.
     case console(ConsoleLink)
+    /// The board's lists (CC-31): every task by its state, with the console's filters. The
+    /// board's own page, which the core answers from what it holds: no page of its reads.
+    case board(BoardName)
 
     /// The board the place belongs to. Nil only for Connect a machine with no board named.
     public var board: BoardName? {
         switch self {
         case .room(let board), .task(let board, _), .requests(let board), .zones(let board), .plans(let board),
-            .plan(let board, _):
+            .plan(let board, _), .board(let board):
             board
         case .console(let link): link.board
         }
@@ -38,10 +41,10 @@ public enum Place: Hashable, Sendable {
     }
 
     /// The page the core reads for the place: nil for a room, which the board's view draws,
-    /// and for the console.
+    /// for the Board page, which the board's lists draw, and for the console.
     public var page: PageAddress? {
         switch self {
-        case .room, .console: nil
+        case .room, .console, .board: nil
         case .task(let board, let id): PageAddress(board: board.description, place: .task(id))
         case .requests(let board): PageAddress(board: board.description, place: .requests)
         case .zones(let board): PageAddress(board: board.description, place: .zones)
