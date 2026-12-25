@@ -26,7 +26,7 @@ public enum PageFixtures {
 
     /// The names of a kind of page's states, in the order the catalog draws them.
     public static func names(_ kind: Kind) -> [String] {
-        kind == .plan ? stateNames + planStateNames : stateNames
+        kind == .plan ? stateNames + planStateNames : stateNames + historyStateNames(kind)
     }
 
     /// Every state of a kind of page, by name, in the order the catalog draws them.
@@ -56,6 +56,7 @@ public enum PageFixtures {
 
     /// A page of a kind in a named state.
     public static func state(_ kind: Kind, _ name: String) -> StudioState {
+        if let state = historyState(kind, name) { return state }
         let place = place(kind, notFound: name == "not-found")
         var state = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: place.board ?? board)
         state.open(place)

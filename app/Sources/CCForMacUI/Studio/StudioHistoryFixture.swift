@@ -4,25 +4,19 @@ import CCStudioModel
 import CCTokens
 import SwiftUI
 
-/// The states of CC-33's pages beyond the eight every page is drawn in
-/// (``PageFixtures/historyStateNames``): the audit trail filtered on its second page and
-/// matching nothing, and a path the core would not send, each the Studio's window; and a Done
-/// task's audit record and earlier events, shown, being read and read, each those two parts
-/// of its page alone, as they lie below the fold of the window. The data is
-/// ``PageFixtures``', which the tests on Linux read too.
+/// A Done task's audit record and earlier events (CC-33), which lie below the fold of its
+/// page in the Studio's window, drawn alone on its canvas: shown with their buttons, being
+/// read, and read with as much as the page holds (``PageFixtures/taskPartsStateNames``).
+/// The whole page is the studio-task-history entry's. The data is ``PageFixtures``', which
+/// the tests on Linux read too.
 public enum CCStudioHistoryPage {
-    public static let screen = CCScreen(id: "studio-history", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
+    public static let screen = CCScreen(
+        id: "studio-task-history-parts", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
 
     public static let entry = CCCatalogEntry(
         screen: screen,
-        states: PageFixtures.historyStateNames.map { name in
-            CCCatalogState(name) {
-                if name.hasPrefix("task-") {
-                    CCStudioTaskParts(model: CCStudioStates.model(PageFixtures.historyState(name)))
-                } else {
-                    CCStudioView(model: CCStudioStates.model(PageFixtures.historyState(name)))
-                }
-            }
+        states: PageFixtures.taskPartsStateNames.map { name in
+            CCCatalogState(name) { CCStudioTaskParts(model: CCStudioStates.model(PageFixtures.taskPartsState(name))) }
         },
         showsFocus: true)
 }

@@ -35,26 +35,27 @@ extension PageFixtures {
 
     // MARK: - The states beyond the eight
 
-    /// The states of CC-33's pages the eight every page is drawn in do not show: a task's
-    /// earlier events and audit record shown, being read and read; the audit trail filtered
-    /// on its second page, and matching nothing; and a path the core would not send.
-    public static let historyStateNames = ["task-earlier", "task-reading", "task-full", "audit-filtered", "audit-no-match", "file-refused"]
+    /// The states a page of CC-33 is drawn in besides, after the eight (as a plan's are,
+    /// CC-30): the audit trail filtered on its second page, and matching nothing; a path the
+    /// core would not send; and a Done task while both of its reads are under way.
+    public static func historyStateNames(_ kind: Kind) -> [String] {
+        switch kind {
+        case .audit: ["filtered", "no-match"]
+        case .file: ["refused"]
+        case .taskHistory: ["reading"]
+        default: []
+        }
+    }
 
-    /// The search, filters and page the audit-filtered state shows: blocks, notable only,
-    /// the most recent first, the second page.
+    /// The search, filters and page the audit trail's filtered state shows: blocks, notable
+    /// only, the most recent first, the second page.
     public static let filteredQuery = AuditQuery(
         search: "drawer", kind: .block, notableOnly: true, sort: .recent, cursor: "WzEsMzQsIjIwMjYtMTItMjAiLCJDQy0xNDAwIl0", earlier: [nil])
 
-    /// A state of ``historyStateNames``, by name.
-    public static func historyState(_ name: String) -> StudioState {
-        switch name {
-        case "task-earlier":
-            return state(.taskHistory, "content")
-        case "task-reading":
-            return opened(.task(board, doneTask)) { $0.task = readingDoneTaskPage() }
-        case "task-full":
-            return state(.taskHistory, "long")
-        case "audit-filtered":
+    /// A state of ``historyStateNames(_:)``; nil for any other.
+    static func historyState(_ kind: Kind, _ name: String) -> StudioState? {
+        switch (kind, name) {
+        case (.audit, "filtered"):
             return opened(.audit(lists, filteredQuery)) { page in
                 page.audit = PageView.AuditPage(
                     totals: audit().totals, count: 27,
@@ -63,11 +64,11 @@ extension PageFixtures {
                         .init(id: "CC-1371", title: "Keep the drawer open across a board read", total: 6, notable: 1, lastAt: iso(-11 * 86_400)),
                     ]))
             }
-        case "audit-no-match":
+        case (.audit, "no-match"):
             return opened(.audit(lists, AuditQuery(search: "nothing like this", kind: .accessDenied))) { page in
                 page.audit = PageView.AuditPage(totals: audit().totals, count: 0, rows: .init(rows: []))
             }
-        case "file-refused":
+        case (.file, "refused"):
             // What the window shows of a page the core would not open: not found, in no
             // words of the board's.
             var state = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: lists)
@@ -77,8 +78,23 @@ extension PageFixtures {
                 state.receive(PageView.Snapshot(page: "", board: address.board, place: address.place, state: .notFound))
             }
             return state
+        case (.taskHistory, "reading"):
+            return opened(.task(board, doneTask)) { $0.task = readingDoneTaskPage() }
         default:
-            preconditionFailure("no history state \(name)")
+            return nil
+        }
+    }
+
+    /// A Done task's audit record and history, which lie below the fold of its page, drawn
+    /// alone: shown with their buttons, being read, and read with as much as the page holds.
+    public static let taskPartsStateNames = ["earlier", "reading", "full"]
+
+    /// A state of ``taskPartsStateNames``: the task-history page's content, reading or long.
+    public static func taskPartsState(_ name: String) -> StudioState {
+        switch name {
+        case "reading": state(.taskHistory, "reading")
+        case "full": state(.taskHistory, "long")
+        default: state(.taskHistory, "content")
         }
     }
 

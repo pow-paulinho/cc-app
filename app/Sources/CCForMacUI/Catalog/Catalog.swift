@@ -13,8 +13,7 @@ public enum CCCatalog {
     public static let entries: [CCCatalogEntry] =
         [CCSpecimen.entry, CCCanary.entry, CCPairingPage.entry, CCStudioPage.entry]
         + CCStudioPages.entries + [CCOnboardingPage.entry, CCNotificationsPage.entry, CCFindPage.entry, CCIslandPage.entry]
-        // CC-33: the states of the audit trail, the files' history and a task's whole
-        // history beyond the eight every page is drawn in.
+        // CC-33: a Done task's audit record and earlier events, below the fold of its page.
         + [CCStudioHistoryPage.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's

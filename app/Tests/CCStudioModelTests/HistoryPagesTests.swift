@@ -66,6 +66,19 @@ import Testing
         }.first
     }
 
+    @Test func eachPageOfCC33IsDrawnInTheEightStatesAndItsOwnAfterThem() {
+        #expect(PageFixtures.names(.audit) == PageFixtures.stateNames + ["filtered", "no-match"])
+        #expect(PageFixtures.names(.files) == PageFixtures.stateNames)
+        #expect(PageFixtures.names(.file) == PageFixtures.stateNames + ["refused"])
+        #expect(PageFixtures.names(.taskHistory) == PageFixtures.stateNames + ["reading"])
+        #expect(PageFixtures.names(.plan) == PageFixtures.stateNames + PageFixtures.planStateNames)
+        #expect(PageFixtures.taskPartsStateNames == ["earlier", "reading", "full"])
+        for name in PageFixtures.taskPartsStateNames {
+            let page = StudioPresenter.screen(PageFixtures.taskPartsState(name), appearance: .system, context: Self.context).page
+            #expect(page?.sections.contains { $0.id == "audits" } == true && page?.sections.last?.id == "history", "\(name)")
+        }
+    }
+
     // MARK: - Places
 
     @Test func aQueryLeavesOutEachPartAtItsDefaultSoThatOneQueryHasOneForm() {
@@ -192,7 +205,7 @@ import Testing
     }
 
     @Test func aFilteredSecondPageKeepsItsFiltersAndAChangeOfThemStartsAgain() throws {
-        let page = try page(PageFixtures.historyState("audit-filtered"))
+        let page = try page(PageFixtures.state(.audit, "filtered"))
         let query = PageFixtures.filteredQuery
         let totals = try #require(choices(try section(page, "totals")).first)
         #expect(totals.filter(\.isSelected).map(\.label) == ["blocks"])
@@ -214,7 +227,7 @@ import Testing
         #expect(empty.empty?.title == "Nothing recorded yet")
         #expect(empty.empty?.text.hasPrefix("The trail fills itself the first time the gate runs") == true)
         #expect(empty.sections.isEmpty)
-        let none = try page(PageFixtures.historyState("audit-no-match"))
+        let none = try page(PageFixtures.state(.audit, "no-match"))
         #expect(none.empty == nil)
         let tasks = try section(none, "tasks")
         #expect(tasks.blocks.contains(.empty("No task matches")))
@@ -299,7 +312,7 @@ import Testing
     }
 
     @Test func aPathOrASearchTheCoreWouldNotSendSaysSoNotThatTheBoardIsGone() throws {
-        let refused = try page(PageFixtures.historyState("file-refused"))
+        let refused = try page(PageFixtures.state(.file, "refused"))
         #expect(refused.empty?.title == "CC cannot ask about this path" && refused.empty?.isNotFound == true)
         #expect(refused.sections.isEmpty)
         var state = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: lists)
@@ -325,7 +338,7 @@ import Testing
         let idle = try section(try page(.taskHistory, "content"), "history")
         #expect(buttons(idle) == [PageButton(label: "Show earlier events", action: .showMore(place, .history))])
         #expect(mores(idle).isEmpty)
-        let reading = try section(try page(PageFixtures.historyState("task-reading")), "history")
+        let reading = try section(try page(PageFixtures.state(.taskHistory, "reading")), "history")
         #expect(buttons(reading).map(\.label) == ["Loading…"] && buttons(reading).allSatisfy(\.isBusy))
         #expect(buttons(reading).first?.voiceOver == "Loading earlier events")
         // Full: no button, and the console shows the rest.
@@ -343,7 +356,7 @@ import Testing
         var task = PageFixtures.doneTaskPage()
         task.history = PageView.History(rows: task.history.rows, more: false, full: true)
         task.cut = true
-        let state = PageFixtures.historyState("task-earlier")
+        let state = PageFixtures.state(.taskHistory, "content")
         var cut = state
         let address = try #require(Place.task(app, PageFixtures.doneTask).page)
         cut.receive(
@@ -359,7 +372,7 @@ import Testing
         #expect(content.sections.map(\.id).suffix(2) == ["audits", "history"])
         let ask = try section(content, "audits")
         #expect(ask.title == "Audit record" && buttons(ask) == [PageButton(label: "Show the audit record", action: .showMore(place, .audits))])
-        let reading = try section(try page(PageFixtures.historyState("task-reading")), "audits")
+        let reading = try section(try page(PageFixtures.state(.taskHistory, "reading")), "audits")
         #expect(buttons(reading).map(\.label) == ["Loading…"] && buttons(reading).first?.isBusy == true)
         let read = try section(try page(.taskHistory, "long"), "audits")
         #expect(read.title == "Audit records" && read.count == "3")
