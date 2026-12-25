@@ -16,10 +16,12 @@ import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
 import { type WriteAction, Writes } from "../board/writes.ts";
+import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
 import pkg from "../../package.json" with { type: "json" };
 import {
+  PLAN_BODY_MAX_BYTES,
   DEFAULT_TIMEOUT_MS,
   ENVELOPE_FIELDS,
   type ErrorCode,
@@ -111,6 +113,9 @@ export class Core {
       "session.list": (params, signal) => this.listSessions(params, signal),
       "session.revoke": (params, signal) => this.revokeSession(params, signal),
       "auth.logout": (params, signal) => this.signOut(params, signal),
+      // CC-39.
+      "board.preview": (params, signal) => this.preview(params, signal),
+      "plan.body": (params, signal) => this.planBody(params, signal),
     };
   }
 
@@ -382,9 +387,17 @@ export class Core {
     try {
       // The person's session at the board's service, for an action whose row names it (CC-37).
       const person = this.sessions.token(credential.base);
-      const outcome = await this.writes.send(credential, action, params.fields, signal, person, (session) =>
-        this.sessions.forget(credential.base, session),
-      );
+      let outcome: Awaited<ReturnType<Writes["send"]>>;
+      try {
+        outcome = await this.writes.send(credential, action, params.fields, signal, person, (session) =>
+          this.sessions.forget(credential.base, session),
+        );
+      } catch (error) {
+        // CC-39: fields the schema lets through and the table does not take, such as a plan's
+        // title of spaces, or a move to no item. Nothing was sent.
+        if (signal.aborted) throw error;
+        throw new Refusal("invalid_params", "$.params.fields is not a write the board takes.");
+      }
       switch (outcome.status) {
         case "over_budget":
           throw new Refusal("over_budget", outcome.message);
@@ -393,7 +406,8 @@ export class Core {
           if (action !== "task.interview") {
             this.reader.wrote(id);
             const plan = action === "task.file" ? (params.fields as { plan?: string }).plan : undefined;
-            this.pages.wrote(id, outcome.task, plan);
+            // CC-39: a plan's write reads the board's plans' pages again too.
+            this.pages.wrote(id, outcome.task, plan, action.startsWith("plan."));
           }
           // A decision, as the paired Mac or as the signed-in person (CC-37), names only who the board recorded.
           if (action === "access.decide" || action === "access.decide.person") {
@@ -458,6 +472,94 @@ export class Core {
 
   private signOut(params: Record<string, unknown>, signal: AbortSignal) {
     return this.sessions.signOut(this.serviceBase(params), signal);
+  }
+
+  /**
+   * CC-39: what a change to a plan would do, which the board answers and writes nothing for
+   * (board/plan-writes.ts, PREVIEWS). It goes as a write does: once, one at a time with the
+   * writes, within the budget.
+   */
+  private async preview(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.board as string;
+    const action = params.action;
+    if (!isPreviewAction(action)) throw new Refusal("invalid_params", "$.params.action is not a change the board previews.");
+    const credential = this.registry.credential(id);
+    if (!credential) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    if (this.writing) {
+      return { board: id, action, status: "failed", sent: false, message: "Another decision is on its way to a board, so nothing was sent." };
+    }
+    this.writing = true;
+    try {
+      let outcome: Awaited<ReturnType<Writes["preview"]>>;
+      try {
+        // A person's change carries the person's session at the board's service (CC-37).
+        outcome = await this.writes.preview(credential, action, params.fields, signal, this.sessions.token(credential.base), (session) =>
+          this.sessions.forget(credential.base, session),
+        );
+      } catch (error) {
+        if (signal.aborted) throw error;
+        throw new Refusal("invalid_params", "$.params.fields is not a change the board takes.");
+      }
+      switch (outcome.status) {
+        case "over_budget":
+          throw new Refusal("over_budget", outcome.message);
+        case "preview":
+          return { board: id, action, status: "preview", rev: outcome.rev, changes: outcome.changes, impact: outcome.impact };
+        case "unchanged":
+          return { board: id, action, status: "unchanged" };
+        case "refused":
+          return { board: id, action, status: "refused", http: outcome.http, message: outcome.message };
+        case "failed":
+          return { board: id, action, status: "failed", sent: outcome.sent, message: outcome.message };
+      }
+    } finally {
+      this.writing = false;
+    }
+  }
+
+  /**
+   * CC-39: a plan's body whole, as the board holds it, for a person to change: one GET
+   * plans/<id> within the pages' budget, held nowhere once answered.
+   */
+  private async planBody(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.board as string;
+    const plan = params.plan as string;
+    if (!this.registry.credential(id)) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    const started = this.runtime.monotonic();
+    const result = await this.pages.readOnce(id, `plans/${plan}`, signal);
+    const answer = ((): Record<string, unknown> => {
+      if (result === null) return { status: "not_paired", message: `This core holds no key it can use for ${id} now.` };
+      switch (result.kind) {
+        case "ok": {
+          const body = planBodyOf(result.body, plan);
+          if (body === "refused") {
+            return { status: "refused", message: `${plan} holds text this app cannot change as it is. Change it in the console.` };
+          }
+          if (!body) return { status: "refused", message: `${id} answered in a shape this app cannot read.` };
+          const content = { board: id, plan, status: "content", ...body };
+          if (new TextEncoder().encode(JSON.stringify(content)).length > PLAN_BODY_MAX_BYTES) {
+            return { status: "refused", message: `${plan} is too large to change from this Mac. Change it in the console.` };
+          }
+          return content;
+        }
+        case "not_found":
+          return { status: "not_found", message: `${id} has no plan ${plan}.` };
+        case "wrong_board":
+          return { status: "not_found", message: result.message };
+        case "not_paired":
+          return { status: "not_paired", message: result.message };
+        case "unreachable":
+        case "outside_perimeter":
+        case "paused":
+        case "over_budget":
+          return { status: "unreachable", message: result.message };
+        case "rejected":
+        case "too_old":
+          return { status: "refused", message: result.message };
+      }
+    })();
+    this.runtime.log(`plan body ${id}: ${answer.status}, ${Math.round(this.runtime.monotonic() - started)} ms`);
+    return answer.board === undefined ? { board: id, plan, ...answer } : answer;
   }
 
   private async startPairing(params: Record<string, unknown>, signal: AbortSignal) {

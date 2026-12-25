@@ -91,6 +91,10 @@ extension BoardWrite {
                 guard let evidence = wire.evidence else { throw missing }
                 self = .close(task: wire.task, evidence: evidence, override: wire.override)
             case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest, .accessDecidePerson: throw missing
+            // CC-39: a plan's writes are not moves.
+            case .planCreate, .planChange, .planPropose, .planLink, .planUnlink, .planChangePerson, .planActivate, .planClose, .planExit,
+                .planDecide, .planConfirm, .planLinkPerson, .planUnlinkPerson:
+                throw missing
             }
         }
 

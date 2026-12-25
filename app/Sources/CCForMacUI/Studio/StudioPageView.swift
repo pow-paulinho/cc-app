@@ -84,6 +84,10 @@ struct StudioPage: View {
                 if let notice = page.notice {
                     StudioNotice(notice: notice, actions: actions)
                 }
+                // The plans' steps (CC-39): the page's own here, each row's under it.
+                if let plan = page.plan {
+                    StudioPlanSteps(controls: plan, actions: actions)
+                }
                 if let loading = page.loading {
                     HStack(spacing: CCSpace.space2) {
                         if loading.isBusy {
@@ -106,6 +110,7 @@ struct StudioPage: View {
             }
             .padding(CCSpace.space6)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.studioPlanControls, page.plan)
             .id(Self.top)
         }
         // Tab takes focus to rows below the fold: the page scrolls to show where it went.
@@ -288,6 +293,7 @@ struct StudioPageSection: View {
                         StudioPageBlock(block: block, isFirst: index == 0, actions: actions)
                     }
                 }
+                .environment(\.studioPlanSection, section.id)
             }
         }
     }
@@ -468,6 +474,8 @@ struct StudioPageRow: View {
                     .padding(.bottom, CCSpace.space3)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
+            // A plan's row steps (CC-39), as the page says them.
+            StudioPlanRowSteps(row: row, actions: actions)
         }
         .padding(.leading, row.isIndented ? CCSpace.space8 : 0)
         .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }

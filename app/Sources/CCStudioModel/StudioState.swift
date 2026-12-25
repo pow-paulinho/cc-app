@@ -445,6 +445,8 @@ public struct StudioState: Equatable, Sendable {
             }
             return
         }
+        // What a board said of a plan's write is not what it says of decisions (CC-39).
+        guard case .decide = write.kind else { return }
         guard write.decider == .pairedMac else { return }
         var said = decisions[write.board] ?? BoardDecisions()
         switch outcome {

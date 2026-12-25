@@ -275,7 +275,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its ten actions, a board's room asked for,
+/// What one press in the Studio did: one of its eleven actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -301,6 +301,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.copy(let text)): "copy \(text)"
         case .action(.exportBoard(let board)): "export \(board)"
         case .action(.compose(let kind)): "open the form \(kind)"
+        case .action(.plan(let step)): "open the plan step \(step)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -308,7 +309,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The ten actions, each recording its call and doing nothing else.
+/// The eleven actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -324,7 +325,8 @@ final class RecordedActions {
             showMore: { [weak self] place, part in self?.presses.append(.action(.showMore(place, part))) },
             copy: { [weak self] in self?.presses.append(.action(.copy($0))) },
             exportBoard: { [weak self] in self?.presses.append(.action(.exportBoard($0))) },
-            compose: { [weak self] in self?.presses.append(.action(.compose($0))) })
+            compose: { [weak self] in self?.presses.append(.action(.compose($0))) },
+            plan: { [weak self] in self?.presses.append(.action(.plan($0))) })
     }
 }
 

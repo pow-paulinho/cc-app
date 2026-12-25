@@ -23,6 +23,8 @@ public enum CCCatalog {
         + [CCTaskFormPage.entry, CCTaskFormPage.pages]
         // CC-40: the confirmation sheet of each move of a task.
         + [CCMoveSheetPage.entry]
+        // A plan's forms and editor, and the confirmation of each of its writes (CC-39).
+        + [CCPlanSheetPage.entry, CCPlanSheetPage.writes]
         // Signing in (CC-37): the Account window.
         + [CCAccountPage.entry]
 

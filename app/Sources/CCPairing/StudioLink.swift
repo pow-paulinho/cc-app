@@ -61,13 +61,14 @@ public final class StudioLink {
         decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
         pasteboard: (any Pasteboard)? = nil,
         exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in },
-        compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in }
+        compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in },
+        plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in }
     ) -> StudioActions {
         StudioActions(
             open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
             setAppearance: setAppearance, showNotifications: showNotifications, decide: decide,
             showMore: { [weak self] place, part in self?.showMore(of: place, part) },
-            copy: { text in pasteboard?.copy(text) }, exportBoard: exportBoard, compose: compose)
+            copy: { text in pasteboard?.copy(text) }, exportBoard: exportBoard, compose: compose, plan: plan)
     }
 
     // MARK: - More of a page (CC-33)

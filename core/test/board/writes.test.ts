@@ -5,7 +5,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { BoardClient, type BoardCredential } from "../../src/board/client.ts";
 import { credentialOf, request, WRITE, WRITES, Writes } from "../../src/board/writes.ts";
-import { DECISIONS, MOVE_ACTIONS, TIME_BOXES, WRITE_ACTIONS } from "../../src/protocol/messages.ts";
+import { DECISIONS, MOVE_ACTIONS, PLAN_WRITE_ACTIONS, TIME_BOXES, WRITE_ACTIONS } from "../../src/protocol/messages.ts";
 import { type Runtime, sleep } from "../../src/runtime/index.ts";
 import { notSolo, startStubBoard, stubRequest, stubZone } from "../stub-board.ts";
 
@@ -52,6 +52,24 @@ beforeEach(() => {
   );
 });
 
+/** Fields that fit each of CC-39's plan actions. */
+const PLAN_BODY = { stage_gate: "advise", not_yet: [], phases: [{ key: "f1", title: "One", exit: [], not_yet: [], items: [{ key: "1", text: "An item" }] }] };
+const PLAN_FIELDS = {
+  "plan.create": { markdown: "## One\n- An item" },
+  "plan.change": { plan: "P-2", base_rev: 1, title: "A plan", body: PLAN_BODY },
+  "plan.propose": { plan: "P-1", text: "Split the first item." },
+  "plan.link": { task: "CC-3", plan: "P-1", item: "1" },
+  "plan.unlink": { task: "CC-3" },
+  "plan.change.person": { plan: "P-1", base_rev: 1, title: "A plan", body: PLAN_BODY },
+  "plan.activate": { plan: "P-2", base_rev: 1 },
+  "plan.close": { plan: "P-1", outcome: "achieved" },
+  "plan.exit": { plan: "P-1", phase: "f1", hash: "0123456789abcdef0123456789abcdef", checked: true },
+  "plan.decide": { plan: "P-1", proposal: 1, decision: "accept" },
+  "plan.confirm": { task: "CC-3" },
+  "plan.link.person": { task: "CC-3", plan: "P-1", item: "1" },
+  "plan.unlink.person": { task: "CC-3" },
+};
+
 /** Fields that fit each action, for the tests that go through every row. */
 const FIELDS: Record<(typeof WRITE_ACTIONS)[number], Record<string, unknown>> = {
   "access.decide": { request: "REQ-1", decision: "approved" },
@@ -71,6 +89,8 @@ const FIELDS: Record<(typeof WRITE_ACTIONS)[number], Record<string, unknown>> = 
   "task.send_back": { task: "CC-2", reason: "Name the board." },
   "task.check": { task: "CC-2", criterion: 1, checked: true },
   "task.close": { task: "CC-2", evidence: ["https://example.com/pr/1"] },
+  // CC-39: plans (plan-writes.test.ts pins each request).
+  ...PLAN_FIELDS,
 };
 const fieldsFor = (action: (typeof WRITE_ACTIONS)[number]) => FIELDS[action];
 
@@ -79,7 +99,8 @@ const writesSince = (from: number) => stub.requests.slice(from).filter((request)
 
 describe("the action table", () => {
   test("holds exactly the listed actions, each mapped to one request under the board", () => {
-    // CC-40: and the moves of a task, after CC-37's, which move-writes.test.ts pins.
+    // CC-40: and the moves of a task, after CC-37's, which move-writes.test.ts pins; CC-39's
+    // writes of plans after them, pinned in plan-writes.test.ts.
     expect([...WRITE_ACTIONS]).toEqual([
       "access.decide",
       "task.create",
@@ -90,6 +111,7 @@ describe("the action table", () => {
       "access.request",
       "access.decide.person",
       ...MOVE_ACTIONS,
+      ...PLAN_WRITE_ACTIONS,
     ]);
     expect(Object.keys(WRITES)).toEqual([...WRITE_ACTIONS]);
     expect([...DECISIONS]).toEqual(["approved", "denied"]);
@@ -128,6 +150,20 @@ describe("the action table", () => {
       "task.send_back": "machine",
       "task.check": "person",
       "task.close": "person",
+      // CC-39: a machine key's plan writes, then a person's.
+      "plan.create": "machine",
+      "plan.change": "machine",
+      "plan.propose": "machine",
+      "plan.link": "machine",
+      "plan.unlink": "machine",
+      "plan.change.person": "person",
+      "plan.activate": "person",
+      "plan.close": "person",
+      "plan.exit": "person",
+      "plan.decide": "person",
+      "plan.confirm": "person",
+      "plan.link.person": "person",
+      "plan.unlink.person": "person",
     });
     expect([...TIME_BOXES]).toEqual(["1h", "4h", "8h", "close"]);
     for (const [box, hours] of [

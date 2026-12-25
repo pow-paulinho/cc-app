@@ -516,7 +516,14 @@ describe("a plan's page, complete (CC-30)", () => {
     expect(page.summary).toBeUndefined();
     expect(page.not_yet).toEqual({ rows: ["Writing to a plan from the app", "Plans on more than one board at once"], left_out: 0 });
     const [first, second] = page.phases.rows;
-    expect(first!.exit).toEqual({ rows: [{ text: "The owner read the plan page on the Mac" }, { text: "VoiceOver reads every row" }], left_out: 0 });
+    // CC-39: each with the hash of its whole text, which names it when a person checks it.
+    expect(first!.exit).toEqual({
+      rows: [
+        { text: "The owner read the plan page on the Mac", hash: "d6b31981cfde84929db7a773f1f1c847" },
+        { text: "VoiceOver reads every row", hash: "44497b6922dcef0ebd107ec52b9d4286" },
+      ],
+      left_out: 0,
+    });
     expect(first!.not_yet).toEqual({ rows: ["Exit criteria checked from the app"], left_out: 0 });
     expect(second!.exit).toEqual({ rows: [], left_out: 0 });
     // The import put the work on its items: nobody confirmed it there yet.
@@ -542,9 +549,14 @@ describe("a plan's page, complete (CC-30)", () => {
     const [reader, studio] = page.phases.rows;
     expect(reader).toMatchObject({ heading: "Phase 1 — The reader", complete: true });
     expect(studio!.exit.rows).toEqual([
-      { text: "Every page is drawn light and dark, at both sizes", checked_by: "owner@example.com", checked_at: "2026-12-21T11:00:00.000Z" },
-      { text: "VoiceOver reads every row of every page" },
-      { text: "The owner opened each page from the menu" },
+      {
+        text: "Every page is drawn light and dark, at both sizes",
+        checked_by: "owner@example.com",
+        checked_at: "2026-12-21T11:00:00.000Z",
+        hash: "90d07cc7334749e6e829cdfb9684076b",
+      },
+      { text: "VoiceOver reads every row of every page", hash: "207438e12ed2bc5603321594840e253d" },
+      { text: "The owner opened each page from the menu", hash: "8a4302195bb14078739fdc3dd4b0b161" },
     ]);
     expect(studio!.not_yet.rows).toEqual(["Deciding from the app", "A queue of tasks to start"]);
     // A canceled task stands for no item: the console lists none, and neither does the page.
@@ -602,7 +614,12 @@ describe("a plan's page, complete (CC-30)", () => {
     expect(page.current_phase).toBeUndefined();
     expect(page.summary).toBe("Shipped to the first two boards.\nThe grant's renewal moved to P-3.");
     expect(page.phases.rows[0]!.exit.rows).toEqual([
-      { text: "A task without four answers cannot start", checked_by: "owner@example.com", checked_at: "2026-11-29T15:00:00.000Z" },
+      {
+        text: "A task without four answers cannot start",
+        checked_by: "owner@example.com",
+        checked_at: "2026-11-29T15:00:00.000Z",
+        hash: "fdf2e0af11ae6a7abf3c038fd738f99d",
+      },
     ]);
     expect(page.phases.rows[0]!.items.rows.map((item) => [item.state, item.why])).toEqual([
       ["proved", "CC-2 closed through the gate; #2 merged, verified by GitHub."],
@@ -728,7 +745,7 @@ describe("a plan's page, complete (CC-30)", () => {
         goal: wide(PAGE_TEXT.long + 5),
         complete: false,
         items: many(PAGE_ROWS.items + 1, () => ({ key: wide(50), ref: wide(50), text: wide(PAGE_TEXT.title + 5), state: "in_review", why: wide(PAGE_TEXT.line + 5), tasks: many(PAGE_ROWS.item_tasks + 1, card) })),
-        exit: many(PLAN_PAGE_ROWS.exit + 1, () => ({ text: wide(PLAN_PAGE_TEXT.line + 5), hash: "h", checked_by: wide(PAGE_TEXT.person + 5), checked_at: at })),
+        exit: many(PLAN_PAGE_ROWS.exit + 1, () => ({ text: wide(PLAN_PAGE_TEXT.line + 5), hash: "0123456789abcdef0123456789abcdef", checked_by: wide(PAGE_TEXT.person + 5), checked_at: at })),
         not_yet: many(PLAN_PAGE_ROWS.phase_not_yet + 1, () => wide(PLAN_PAGE_TEXT.line + 5)),
       })),
       unplanned: many(PAGE_ROWS.unplanned + 1, card),
@@ -2159,4 +2176,4 @@ const LARGEST_CC34_PAGES_BYTES: Record<"zones" | "owners" | "settings", number> 
 const LARGEST_TASK_PAGE_BYTES = 513_657;
 
 /** The largest page.view answer of a plan, every part full, in bytes, as PROTOCOL.md states it (CC-30). */
-const LARGEST_PLAN_PAGE_BYTES = 508_055;
+const LARGEST_PLAN_PAGE_BYTES = 508_895;

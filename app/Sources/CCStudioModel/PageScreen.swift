@@ -42,6 +42,8 @@ public struct PageScreen: Equatable, Sendable {
     /// What can be written from the page inside the app (CC-38): a task's Scope it… and Move
     /// to Todo, or Ask for access… Each opens a form or the confirmation sheet; none sends.
     public var actions: [ActionButton] = []
+    /// The plans' page's and a plan's steps (CC-39): nil on every other page.
+    public var plan: PlanControls? = nil
 }
 
 /// A button of a task's page that puts text on the pasteboard, in the console's words (CC-35).

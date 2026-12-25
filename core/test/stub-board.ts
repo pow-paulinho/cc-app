@@ -32,8 +32,12 @@
 // accounts. On a board with one member it decides a pending request in the name of whoever
 // paired the key, and writes the event, "via <channel>"; on a board a test gives more
 // members (`members`) it refuses with the board's own 403 sentence, as it does when nobody
-// it knows paired the key (`pairer: null`) or the zone's owner is somebody else. Every other
-// write is refused with 405: the core sends none.
+// it knows paired the key (`pairer: null`) or the zone's owner is somebody else.
+//
+// And the writes of plans (CC-39, stub-plans.ts) a paired machine makes: a draft from
+// Markdown, a change or its preview, a proposal, a task linked or taken out; a person's
+// route answers a machine's key with the board's 403. Every other write is refused with
+// 405: the core sends none.
 //
 // And CC-38's: POST tasks, POST plans/<id>/items/<key>/tasks, PUT tasks/<id>, POST
 // tasks/<id>/transition to Todo, POST interview and POST access-requests, as routes/tasks.ts,
@@ -59,6 +63,7 @@
 // move a clock of their own and must know when every answer is in.
 
 import { stubMove, stubReview } from "./stub-board-moves.ts";
+import { planWrite } from "./stub-plans.ts";
 
 export type Recorded = {
   method: string;
@@ -1304,7 +1309,7 @@ export function startStubBoard(
     if (opens !== board) return reply({ status: 404, body: { error: "No such board." } });
     if (request.method !== "GET") {
       const rest = (match[3] ?? "").split("/");
-      // The one write the core sends. The board answers other writes on these paths; the core sends none.
+      // The writes the core sends. The board answers other writes on these paths; the core sends none.
       if (request.method === "POST" && rest.length === 3 && rest[0] === "access-requests" && rest[2] === "resolve") {
         return reply(resolve(board, rest[1] ?? "", body, person ? userOf(person.email) : undefined));
       }
@@ -1317,6 +1322,11 @@ export function startStubBoard(
       // CC-38: a task's writes before the gate, and asking for access.
       const taskWrite = taskWriteAnswer(board, request.method, rest, body);
       if (taskWrite) return reply(taskWrite);
+      // CC-39: the writes of plans (stub-plans.ts), recorded in the name of whoever paired the key,
+      // or of the person whose session it carries, who may take a person's steps (CC-37).
+      const actor = person ? person.email : (facts(board).pairer ?? "a machine");
+      const planned = planWrite(facts(board), request.method, rest, body, new Date(now()).toISOString(), actor, person !== null);
+      if (planned) return reply(planned);
       return reply({ status: 405, body: { error: "method not allowed" } });
     }
     return reply(answerFor(board, (match[3] ?? "").split("/"), url.searchParams));

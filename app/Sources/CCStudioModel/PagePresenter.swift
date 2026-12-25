@@ -26,7 +26,7 @@ public enum PagePresenter {
         /// What the board said of the decisions sent from this Mac (CC-29).
         public var decisions: BoardDecisions
         /// The person signed in on this Mac (CC-37): a pending request on a board of their
-        /// organizations is decided as them.
+        /// organizations is decided as them, and a plan's person steps go with their session (CC-39).
         public var signedIn: SignedInPerson?
 
         public init(
@@ -81,7 +81,10 @@ public enum PagePresenter {
                         board, facts: facts, context: context, decisions: around.core.isRunning ? around.decisions : nil,
                         signedIn: around.signedIn) : [],
             copies: hasFacts ? copies(place, facts: facts) : [])
-        return withTaskWrites(page, read: facts, around: around)  // CC-38
+        var screen = withTaskWrites(page, read: facts, around: around)  // CC-38
+        // The plans' steps (CC-39), on what was read of them.
+        screen.plan = hasFacts ? PlanStepsPresenter.controls(place, facts: facts, signedIn: around.signedIn, running: around.core.isRunning) : nil
+        return screen
     }
 
     // MARK: - The head of a page

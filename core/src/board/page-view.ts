@@ -164,7 +164,7 @@ export type PlanPageRow = {
 type ItemTask = { task_id: string; title: string; state: string; current: boolean; unbound: boolean };
 
 /** An exit criterion of a phase, and the person who checked it, when. */
-export type ExitCriterion = { text: string; checked_by?: string; checked_at?: string };
+export type ExitCriterion = { text: string; checked_by?: string; checked_at?: string; hash?: string };
 /** A proposal a hand-in (or a note) opened, waiting for a person: its task, and the item that task is on. */
 export type OpenProposal = { n: number; kind: (typeof PROPOSAL_KINDS)[number]; task_id?: string; item_ref?: string; text: string; author?: string };
 /** A proposal a person decided, why, and the revision it became. */
@@ -931,7 +931,9 @@ export function planPageFrom(body: unknown, id: string): PlanPage | null {
         .map((exit) => {
           // Checked is a person and a time together, as the board writes a check.
           const by = some(exit.checked_by, TEXT.person);
-          return { text: line(exit.text, PLAN_TEXT.line) ?? "", checked_by: by, checked_at: by ? iso(exit.checked_at) : undefined };
+          // CC-39: the hash of the criterion's whole text names it when a person checks it (plan.exit).
+          const hash = typeof exit.hash === "string" && /^[0-9a-f]{32}$/.test(exit.hash) ? exit.hash : undefined;
+          return { text: line(exit.text, PLAN_TEXT.line) ?? "", checked_by: by, checked_at: by ? iso(exit.checked_at) : undefined, hash };
         }),
     ),
     not_yet: notYets(lines(phase.not_yet, PLAN_TEXT.line)),

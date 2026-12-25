@@ -38,6 +38,9 @@ public struct StudioActions: Sendable {
     /// Scope it… and Ask for access… do (CC-38): what it proposes goes through the same
     /// confirmation sheet, and it sends nothing itself.
     public var compose: @MainActor @Sendable (TaskFormKind) -> Void
+    /// Opens one of a plan's steps, as the plans' and a plan's pages offer them (CC-39): a form
+    /// or the plan's editor, or straight the confirmation sheet. It sends nothing itself.
+    public var plan: @MainActor @Sendable (PlanStep) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
@@ -49,7 +52,8 @@ public struct StudioActions: Sendable {
         showMore: @escaping @MainActor @Sendable (Place, MoreOfPage) -> Void = { _, _ in },
         copy: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in },
-        compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in }
+        compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in },
+        plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
@@ -61,6 +65,7 @@ public struct StudioActions: Sendable {
         self.copy = copy
         self.exportBoard = exportBoard
         self.compose = compose
+        self.plan = plan
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -79,11 +84,12 @@ public struct StudioActions: Sendable {
         case .copy(let text): copy(text)
         case .exportBoard(let board): exportBoard(board)
         case .compose(let kind): compose(kind)
+        case .plan(let step): plan(step)
         }
     }
 }
 
-/// What one control of the Studio does: one of the ten members of ``StudioActions``.
+/// What one control of the Studio does: one of the eleven members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
@@ -99,6 +105,8 @@ public enum StudioAction: Hashable, Sendable {
     case exportBoard(BoardName)
     /// A form of CC-38's: New task…, File a task…, Scope it…, Ask for access…
     case compose(TaskFormKind)
+    /// One of a plan's steps (CC-39).
+    case plan(PlanStep)
 }
 
 /// Where a task's Copy prompt and Copy branch put their text (CC-35): the Mac's general
