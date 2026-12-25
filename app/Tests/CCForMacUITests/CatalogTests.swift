@@ -46,6 +46,21 @@ import Testing
         #expect(entry.screen.title == "Find")
     }
 
+    @Test func theIslandIsDrawnCollapsedAndOpenedWithOneBoardThreeBoardsAndNothingWaiting() throws {
+        let entry = try #require(CCCatalog.entry(CCIslandPage.screen.id))
+        #expect(entry.states.map(\.name) == IslandFixtures.all.map(\.name))
+        for size in ["one-board", "three-boards", "nothing-waiting"] {
+            #expect(entry.state(named: "collapsed-\(size)") != nil, "\(size)")
+            #expect(entry.state(named: "opened-\(size)") != nil, "\(size)")
+        }
+        #expect(!entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.title == "Island")
+        // The page has room for the opened Island with its most rows, and canvas round it.
+        let tallest = IslandFixtures.all.map { CCIslandPage.height(of: IslandFixtures.screen($0), isOpen: true) }.max() ?? 0
+        #expect(tallest < entry.screen.minimumSize.height)
+        #expect(CCIslandPage.openedWidth < entry.screen.minimumSize.width)
+    }
+
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
         let ids = CCCatalog.entries.map(\.screen.id)
         #expect(Set(ids).count == ids.count)
@@ -67,10 +82,10 @@ import Testing
     @Test func everyStateIsDrawnInBothThemesAtBothSizes() {
         let pictures = CCCatalog.pictures
         // A window a person can resize is drawn at its minimum size and at 1440x960; the one
-        // that keeps one size, the onboarding's or the find panel's, at that size only.
+        // that keeps one size, the onboarding's, the find panel's or the Island's, at that size only.
         let resizable = CCCatalog.entries.filter(\.screen.isResizable).reduce(0) { $0 + $1.states.count }
         let fixed = CCCatalog.entries.filter { !$0.screen.isResizable }.reduce(0) { $0 + $1.states.count }
-        #expect(CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == ["onboarding", "find"])
+        #expect(CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == ["onboarding", "find", "island"])
         #expect(pictures.count == resizable * 2 * 2 + fixed * 2)
         for entry in CCCatalog.entries {
             let sizes = CCCatalog.sizes(of: entry.screen).map(\.name)
