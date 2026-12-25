@@ -16,7 +16,7 @@ const board: BoardCredential = { tenant: "pow", repo: "cc-app", base: stub.base,
 const facts = stub.facts();
 const signal = () => new AbortController().signal;
 
-/** A runtime on the stub's loopback, with a clock the test moves, waits of 5 ms at most, and its log. */
+/** A runtime on the stub's loopback, with a clock the test moves, real waits, and its log. */
 function testRuntime() {
   let now = Date.parse("2026-12-25T10:00:00Z");
   const logged: string[] = [];
@@ -24,7 +24,7 @@ function testRuntime() {
     fetch: (url, init) => fetch(url, init),
     now: () => now,
     monotonic: () => now,
-    sleep: (ms, signal) => sleep(Math.min(ms, 5), signal),
+    sleep,
     log: (message) => logged.push(message),
   };
   return { runtime, logged, advance: (ms: number) => (now += ms) };
@@ -247,7 +247,8 @@ describe("no usable answer", () => {
     const from = stub.requests.length;
     meant++;
     stub.next("/v1/pow/cc-app/access-requests/REQ-1/resolve", { delayMs: 500, body: { ok: true } });
-    // The runtime's waits last 5 ms: the write's own 10 s runs out at once.
+    // Here the runtime's waits last 5 ms: the write's own 10 s runs out at once.
+    writes = new Writes({ ...clock.runtime, sleep: (ms, signal) => sleep(Math.min(ms, 5), signal) }, client);
     const outcome = await send();
     expect(outcome).toMatchObject({ status: "failed", sent: true });
     expect(outcome.status === "failed" && outcome.message).toContain(
@@ -287,8 +288,7 @@ describe("no usable answer", () => {
     const from = stub.requests.length;
     meant++;
     stub.next("/v1/pow/cc-app/access-requests/REQ-1/resolve", { delayMs: 300, body: { ok: true } });
-    // The write's own time is the real 10 s here: the abort comes first.
-    writes = new Writes({ ...clock.runtime, sleep }, client);
+    // The write's own time is the real 10 s: the abort comes first.
     const controller = new AbortController();
     const pending = writes.send(board, "access.decide", { request: "REQ-1", decision: "approved" }, controller.signal);
     await Bun.sleep(30);

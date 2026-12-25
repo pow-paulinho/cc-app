@@ -411,7 +411,9 @@ Asked for 150 rows, it is 505,630 bytes: under 512 KiB, half the line. Tests bui
 ## Pages
 
 The app shows a task, a board's access requests, its zones, its plans and a plan as pages
-of its own, read-only: what the console shows of them, read through the core. A page reads
+of its own: what the console shows of them, read through the core. Reading a page writes
+nothing: a pending request's Approve and Deny go to the board as `board.write`, once a
+person confirmed them ([Writes](#writes)). A page reads
 the board with the board's key, through the same client and the same budget as the
 reader, with `GET` only, and keeps what it read in memory while it is open, and only
 there: nothing goes to disk, and per page read stderr gets one line with the board, the

@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { Registry } from "../../src/board/registry.ts";
+import { Writes } from "../../src/board/writes.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
 import { MESSAGE_TYPES, SECRET_TYPES } from "../../src/protocol/messages.ts";
 import { problems, rebuild } from "../../src/protocol/schema.ts";
@@ -80,7 +81,11 @@ function inProcessCore(waits: "short" | "whole" = "short") {
     log: (message) => logged.push(message),
   };
   const client = new BoardClient(runtime);
-  return { core: new Core(runtime, client, new Registry(client, runtime)), logged };
+  const registry = new Registry(client, runtime);
+  // A write keeps its own 10 s whatever the other waits: cut short, a slow first answer would
+  // fail it.
+  const writes = new Writes({ ...runtime, sleep }, client);
+  return { core: new Core(runtime, client, registry, undefined, undefined, undefined, writes), logged };
 }
 
 const line = (value: unknown) => JSON.stringify(value);
