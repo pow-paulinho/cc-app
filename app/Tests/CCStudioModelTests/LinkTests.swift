@@ -104,6 +104,18 @@ import Testing
             await Task.yield()
         }
 
+        // The Board page (CC-31): every state the catalog draws, and each with the core stopped.
+        for (name, state) in BoardPageFixtures.named {
+            var stopped = state
+            stopped.coreChanged(.stopped)
+            for (shown, label) in [(state, ""), (stopped, ", the core stopped")] {
+                let screen = StudioPresenter.screen(shown, appearance: .system, context: context)
+                #expect(screen.page?.place == .board(BoardPageFixtures.board), "board page \(name) shows no Board page")
+                found.walk(screen, from: "board page, \(name)\(label)")
+                await Task.yield()
+            }
+        }
+
         // Pairing: every phase the catalog draws.
         for state in PairingFixtures.all {
             let screen = PairingPresenter.screen(
@@ -114,7 +126,7 @@ import Testing
         }
 
         // Each presenter yielded places: a presenter the test did not reach would yield none.
-        for source in ["Studio", "page", "menu", "find", "island", "pairing"] {
+        for source in ["Studio", "page", "menu", "find", "island", "board page", "pairing"] {
             #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
         }
         // Find and the Island open pages in the app, and never the console: nothing in them
@@ -140,6 +152,7 @@ import Testing
             case .plan(_, let id):
                 kinds.insert("plan")
                 #expect(!id.isEmpty, "\(source): a plan with no id")
+            case .board: kinds.insert("board")
             case .console(let link):
                 kinds.insert("console \(link.kind)")
                 #expect(Self.consoleKinds.contains(link.kind), "\(source): \(link) is not a named console link")
@@ -154,7 +167,9 @@ import Testing
             #expect(place.isInApp == !(place.console != nil), "\(source): \(place)")
         }
         // Every kind of place is reached from somewhere, and every named console link is used.
-        for kind in ["room", "task", "requests", "zones", "plans", "plan", "console decide", "console newTask", "console connectMachine"] {
+        for kind in [
+            "room", "task", "requests", "zones", "plans", "plan", "board", "console decide", "console newTask", "console connectMachine",
+        ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
     }
@@ -217,7 +232,7 @@ import Testing
                 kinds.insert("task")
                 #expect(!id.isEmpty, "\(source): a task with no id")
             case .requests: kinds.insert("requests")
-            case .zones, .plans, .plan, .console:
+            case .zones, .plans, .plan, .board, .console:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             }
             #expect(place.isInApp && place.console == nil, "\(source): \(place)")
