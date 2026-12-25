@@ -6,10 +6,10 @@ import CCTokens
 import SwiftUI
 
 /// A page of the Studio, in the room's place on the panel: a task, the board's access
-/// requests, its zones, its plans or a plan. The top bar holds Back, the page's
-/// last read and, on a task in review, Decide in the console with the line that says it
-/// opens the browser; under it the page's eyebrow, its title, its chips, a task's Copy
-/// prompt and Copy branch (CC-35), its line about its state, and its parts.
+/// requests, its zones, its plans or a plan. The top bar holds Back and the page's last
+/// read (a console button too, where a page has one: none since CC-40); under it the page's
+/// eyebrow, its title, its chips, a task's Copy prompt and Copy branch (CC-35), its line about
+/// its state, and its parts, a task's moves among them (CC-40).
 ///
 /// With keyboard navigation on, focus lands on the title as the page opens, and again as
 /// another page takes its place: the title is the page's first heading, which VoiceOver
@@ -516,9 +516,10 @@ struct StudioPageRow: View {
     }
 }
 
-/// A pending request's Approve and Deny (CC-29). Each opens the confirmation sheet, through
-/// the Studio's one action for it, ``StudioActions/decide``: nothing is sent from here, and
-/// nothing before Touch ID or the Mac's password passed in the sheet.
+/// A pending request's Approve and Deny (CC-29), and a task's moves (CC-40). Each opens the
+/// confirmation sheet, through the Studio's one action for it, ``StudioActions/decide``:
+/// nothing is sent from here, and nothing before Touch ID or the Mac's password passed in the
+/// sheet.
 struct StudioDecisionButtons: View {
     let decisions: [DecisionButton]
     let actions: StudioActions
@@ -531,10 +532,19 @@ struct StudioDecisionButtons: View {
                 } label: {
                     Text(decision.text)
                 }
-                .buttonStyle(.cc(decision.write.decision == BoardWrite.Decision.approved ? .primary : .outline, size: .small))
+                .buttonStyle(.cc(Self.variant(decision.emphasis), size: .small))
                 .fixedSize()
                 .accessibilityLabel(decision.voiceOver)
             }
+        }
+    }
+
+    /// The design system's button for a decision's emphasis (CC-40).
+    static func variant(_ emphasis: DecisionEmphasis) -> CCButtonStyle.Variant {
+        switch emphasis {
+        case .primary: .primary
+        case .outline: .outline
+        case .danger: .danger
         }
     }
 }

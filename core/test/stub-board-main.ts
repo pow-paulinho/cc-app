@@ -62,6 +62,12 @@
 //   {"sessions": true}                     → {"sessions": [{"email", "label"}, …]}: every live
 //                                            session, never its token
 //
+// And the moves of a task the core sends (CC-40), POST tasks/<id>/transition and POST
+// tasks/<id>/grant/renew, as the gate answers them (stub-board-moves.ts): CC-5 in Todo has
+// no spec, so the gate refuses to start it in its own words; CC-2 is In Progress, with a grant.
+// A reviewer's two, PUT tasks/<id>/criteria/<n> and POST tasks/<id>/close, answer only a
+// person's session: CC-4 is In Review, with two criteria and a pull request still open.
+//
 // And pairing's, which do what the person and the network do (stub-board.ts):
 //
 //   {"pairings": true}                     → {"pairings": [{"code", "label", "board", "collected"}, …]},

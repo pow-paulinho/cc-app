@@ -28,8 +28,11 @@ public struct CoreWriter: WriteSending {
     static func outcome(_ answer: BoardWrite.Answer) -> WriteOutcome {
         switch answer.status {
         case .done:
-            // CC-38: what a task's write made, when its answer says it.
-            let made = WriteMade(task: answer.task, item: answer.item, request: answer.request, draft: answer.draft)
+            // CC-38: what a task's write made, when its answer says it; CC-40: what a move moved,
+            // the branch its grant binds and when the grant ends.
+            let made = WriteMade(
+                task: answer.task, item: answer.item, request: answer.request, draft: answer.draft, branch: answer.branch,
+                expires: answer.expires, noteKept: answer.noteKept)
             return .done(recordedBy: answer.recordedBy, made: made.isEmpty ? nil : made)
         case .refused:
             return .refused(

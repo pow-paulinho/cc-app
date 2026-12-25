@@ -290,9 +290,10 @@ import Testing
         #expect(page.voiceOver == "CC-14 · Task. The Studio window: a room for each paired board, read-only")
         #expect(page.chips.map(\.text) == ["In Progress", "High priority", "swiftui", "design-system"])
         // CC-35: the console's order, history last.
+        // CC-40: the moves its state allows, after its details.
         #expect(page.sections.map(\.title) == [
-            "Details", "Plan", "Pull requests", "Files touched", "Files expected", "Criteria", "Last reply", "Goal", "Non-goals",
-            "Grant and zones", "Related tasks", "History",
+            "Details", "Move this task", "Plan", "Pull requests", "Files touched", "Files expected", "Criteria", "Last reply", "Goal",
+            "Non-goals", "Grant and zones", "Related tasks", "History",
         ])
         let details = try #require(page.sections.first)
         guard case .facts(let facts) = details.blocks.first else { Issue.record("no facts"); return }
@@ -306,7 +307,7 @@ import Testing
         let grant = try #require(page.sections.first { $0.id == "grant" })
         guard case .facts(let grantFacts) = grant.blocks.first else { Issue.record("no grant facts"); return }
         #expect(grantFacts.first == PageFact(label: "Grant", value: "2h 40m left"))
-        // CC-35: no console button while the task is under way: the console offers no renew.
+        // No console button: none under way (CC-35), and none in review since CC-40.
         #expect(page.console == nil)
         let history = try #require(page.sections.last)
         guard case .rows(let events) = history.blocks.first else { Issue.record("no history"); return }
@@ -317,8 +318,8 @@ import Testing
     @Test func aLongTaskSaysWhatItLeavesOutAndAHandInIsShownByItsHeadings() throws {
         let page = try screen(.task, "long")
         #expect(page.chips.last?.text == "+3")
-        #expect(page.console?.voiceOver == "Decide in the console, to close or send back. Opens dash.commitcycle.com in your browser")
-        #expect(page.console?.hint == "Opens dash.commitcycle.com in your browser")
+        // In review, and no console button (CC-40): the review is the app's own.
+        #expect(page.console == nil)
         let note = try #require(page.sections.first { $0.id == "note" })
         #expect(note.title == "Hand-in")
         let headings = note.blocks.compactMap { block -> String? in

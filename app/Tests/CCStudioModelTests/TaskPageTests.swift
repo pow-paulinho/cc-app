@@ -53,11 +53,12 @@ import Testing
 
     @Test func theTaskPageShowsEveryPartInTheConsolesOrderWithTheHistoryLast() throws {
         let content = try screen("content")
+        // CC-40: the moves its state allows come after its details.
         #expect(content.sections.map(\.id) == [
-            "details", "plan", "prs", "files", "expected-files", "criteria", "note", "goal", "non-goals", "grant", "related", "history",
+            "details", "moves", "plan", "prs", "files", "expected-files", "criteria", "note", "goal", "non-goals", "grant", "related", "history",
         ])
         // A task in Triage shows what auto-triage drafted after its plan, where the console's notice is.
-        #expect(try screen("triage").sections.map(\.id).prefix(3) == ["details", "suggestion", "prs"])
+        #expect(try screen("triage").sections.map(\.id).prefix(4) == ["details", "moves", "suggestion", "prs"])
         // Every state of the task page ends with its history, whatever it holds.
         for name in ["content", "long", "empty"] + PageFixtures.taskStateNames {
             #expect(try screen(name).sections.last?.id == "history", "\(name)")
@@ -176,8 +177,8 @@ import Testing
         #expect(shown[1].voiceOver == "Pull request 44, CC-14: Tab order on the room, Open, Not verified: GitHub has not confirmed it")
         #expect(shown[2].title == "The closing gate refused the merge: a criterion failed its proof.")
         #expect(shown[2].chip == Chip(text: "Needs attention", tone: .warning))
-        // In review: the console's one button, to close or send back.
-        #expect(page.console?.place == .console(.decide(board, .task("CC-14"))))
+        // In review: no console button any more, as the app closes and sends back (CC-40).
+        #expect(page.console == nil)
         // Attention is said only while the task is in review.
         var done = PageFixtures.completeTask("failed-proofs")
         done.state = "Done"

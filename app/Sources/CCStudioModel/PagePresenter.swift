@@ -6,10 +6,10 @@ import Foundation
 /// it. Every row that leads somewhere opens another page inside the app. A pending access
 /// request carries Approve and Deny, which open the confirmation sheet: the one decision the
 /// app makes, each confirmed behind Touch ID or the Mac's password (CC-29), as the paired Mac
-/// or as the person signed in on this Mac (CC-37). The only button that leaves the app is
-/// Decide in the console, on a task in review (CC-35: none under way, as the console has no
-/// renew). It says where it goes before it goes there. A task's Copy prompt and Copy branch
-/// put text on the pasteboard (CC-35).
+/// or as the person signed in on this Mac (CC-37). A task's page moves it through the same
+/// sheet (CC-40), so no button of a page leaves the app for the console any more: Decide in
+/// the console went once close and send back worked here. A task's Copy prompt and Copy
+/// branch put text on the pasteboard (CC-35).
 public enum PagePresenter {
     /// What the page needs to know besides what the core read of it.
     public struct Around: Sendable {
@@ -73,7 +73,8 @@ public enum PagePresenter {
             empty: notFound
                 ? self.notFound(place, message: read?.message)
                 : hasFacts ? historyEmpty(place, facts: facts) ?? empty(facts, board: board) : nil,
-            console: hasFacts ? console(place, facts: facts, context: context) : nil,
+            // CC-40: no page links to the console: a task in review is closed or sent back here.
+            console: nil,
             sections: hasFacts
                 ? historySections(place, facts: facts, context: context)
                     ?? sections(
@@ -308,21 +309,6 @@ public enum PagePresenter {
         return nil
     }
 
-    /// Decide in the console, on a task in review (close or send back): the one button of a
-    /// task's page that leaves the app. None under way: the console has no renew to offer
-    /// (CC-35), and a grant is renewed from the agent's own session.
-    static func console(_ place: Place, facts: PageView.Snapshot?, context: StudioContext) -> LinkRow? {
-        guard case .task(let board, let id) = place, let task = facts?.task, task.state == "In Review" else { return nil }
-        return decide(board, .task(id), what: "close or send back", context: context)
-    }
-
-    /// A console button for a decision, with the line that says where it goes.
-    static func decide(_ board: BoardName, _ decision: ConsoleLink.Decision, what: String, context: StudioContext) -> LinkRow {
-        let link = ConsoleLink.decide(board, decision)
-        let opens = ConsoleLink.opens(context.links)
-        return LinkRow(text: link.label, voiceOver: "\(link.label), to \(what). \(opens)", place: .console(link), hint: opens)
-    }
-
     // MARK: - The parts of a page
 
     /// `decisions`: what the board said of this Mac's decisions, while the app can send one;
@@ -331,7 +317,9 @@ public enum PagePresenter {
         _ board: BoardName, facts: PageView.Snapshot?, context: StudioContext, decisions: BoardDecisions? = nil,
         signedIn: SignedInPerson? = nil
     ) -> [PageSection] {
-        if let task = facts?.task { return taskSections(task, board: board, context: context) }
+        if let task = facts?.task {
+            return taskSections(task, board: board, context: context, canMove: decisions != nil, signedIn: signedIn)
+        }
         if let requests = facts?.requests {
             return requestSections(requests, board: board, context: context, decisions: decisions, signedIn: signedIn)
         }
@@ -351,14 +339,21 @@ public enum PagePresenter {
     /// auto-triage drafted; its code; how we know it is done; the hand-in; the scope; the
     /// risky areas; the tasks related to it; a Done task's audit records (CC-33); and its
     /// history.
-    static func taskSections(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> [PageSection] {
+    /// `canMove`: the app can send a move now, the core running (CC-40). `signedIn`: the person
+    /// signed in (CC-37), whose session a reviewer's move goes with.
+    static func taskSections(
+        _ task: PageView.TaskPage, board: BoardName, context: StudioContext, canMove: Bool = false, signedIn: SignedInPerson? = nil
+    ) -> [PageSection] {
         var sections = [details(task, board: board, context: context)]
+        // CC-40: the moves the task's state allows, after its facts.
+        let reviewer = decider(board, signedIn: signedIn)
+        if canMove, let moves = moves(task, board: board, context: context, reviewer: reviewer) { sections.append(moves) }
         if let plan = planContext(task, board: board, context: context) { sections.append(plan) }
         if let suggestion = suggestion(task, context: context) { sections.append(suggestion) }
         sections.append(pullRequests(task, context: context))
         sections.append(files(task, board: board, context: context))
         sections.append(expectedFiles(task, context: context))
-        sections.append(criteria(task, context: context))
+        sections.append(criteria(task, context: context, checks: canMove ? board : nil, reviewer: reviewer))
         sections.append(note(task, context: context))
         sections.append(
             PageSection(id: "goal", title: "Goal", blocks: [task.goal.map(PageBlock.text) ?? .empty("The task has no goal written yet.")]))
@@ -398,8 +393,11 @@ public enum PagePresenter {
     }
 
     /// The criteria, each with the person's check, what the hand-in said of it and the
-    /// verifier's verdict (CC-35); then the proof's whole.
-    static func criteria(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
+    /// verifier's verdict (CC-35); then the proof's whole. `checks`: the board, while the app
+    /// can send a move: a task in review then offers Check on each (CC-40).
+    static func criteria(
+        _ task: PageView.TaskPage, context: StudioContext, checks board: BoardName? = nil, reviewer: ProposedWrite.Decider = .pairedMac
+    ) -> PageSection {
         let rows = task.criteria.rows
         let total = rows.count + task.criteria.leftOut
         let checked = rows.filter { $0.checkedBy != nil }.count
@@ -413,7 +411,9 @@ public enum PagePresenter {
             return PageRow(
                 id: "criterion-\(index)", title: criterion.text, lines: lines, chip: proof?.chip, mark: criterion.checkedBy == nil ? .open : .checked,
                 voiceOver: "Criterion \(index + 1) of \(total), \(check?.lowercasedFirst ?? "not checked yet"): \(criterion.text)"
-                    + (criterion.evidence.map { ". Hand-in: \($0)" } ?? "") + (proof.map { ". \($0.line)" } ?? ""))
+                    + (criterion.evidence.map { ". Hand-in: \($0)" } ?? "") + (proof.map { ". \($0.line)" } ?? ""),
+                decisions: board.map { criterionChecks(task, criterion: criterion, at: index, board: $0, context: context, reviewer: reviewer) }
+                    ?? [])
         }
         var blocks: [PageBlock] = [shown.isEmpty ? .empty("The task has no criteria yet.") : .rows(shown)]
         if task.criteria.leftOut > 0 {

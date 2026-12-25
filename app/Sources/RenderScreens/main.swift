@@ -475,7 +475,7 @@ enum RenderScreens {
         // The three appearance cards, Back and Open CC.
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "appearance-system"),
         // A task's page from its title, where focus lands as it opens: the sidebar, Back,
-        // Decide in the console, and the link to its plan (CC-21).
+        // and the link to its plan (CC-21); no console button since CC-40.
         FocusWalk(screen: CCStudioPages.screen(.task).id, state: "content"),
         // The access requests: each row that opens its task, and Approve and Deny beside
         // each request that waits on a decision (CC-29; no console button since CC-37).
