@@ -132,7 +132,7 @@ The message is plain English, fit to show a person.
 | `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them. `revision`, when given, is the one the app holds. |
 | `board.list.result` | core → app | no | The lists' `revision` and the `list`, every column's rows and counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
 | `board.write.request` | app → core | no | Send a board one write a person confirmed in the app: the `board`, an `action` from the closed list and its typed `fields`, never a method or a path (see "Writes"). |
-| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one; `refused`, with the board's `http` status and its own `message`, whole; or `failed`, with the `message` and whether it was `sent`. |
+| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one, and what a task's write made (CC-38); `refused`, with the board's `http` status and its own `message`, whole, and its `failures` field by field when it gave them; or `failed`, with the `message` and whether it was `sent`. |
 | `pair.ticket.request` | app → core | **yes** | Collect the key of an invite `ticket` the console made, at `base` (`GET /v1/pair/<ticket>`). |
 | `pair.ticket.result` | core → app | no | `waiting`, with the core's name for the `pairing`, which `pair.wait` and `pair.cancel` take as a code's; or `failed`, with the `message`. |
 | `export.start.request` | app → core | no | Read a `board`'s export (`GET /v1/<tenant>/<repo>/export`). |
@@ -685,12 +685,25 @@ people 100; names, topics and states 100. A plan's exit criteria, its lines of n
 why a task is on hold, a proposal, why a proposal was decided and a revision's note 300; a
 closed plan's summary 2,000. Goals, non-goals, reasons, alternatives, a note shown whole, a
 proposal and a plan's summary keep their line breaks. The largest task page, every list
-full and every text at its length in three-byte characters, is 513,539 bytes with its
-newest 25 lines of history and none of its records (more of either is cut to fit, as "The
-audit trail and the files' history" says), and the largest plan page, every part full,
-508,055: both under 512 KiB, half the app's 1 MiB line. Tests build them, and the largest
-list of requests; and the largest zone map, 481,544 bytes, its owners' page, 130,064, and
-the settings, 27,788 (CC-34).
+full and every text at its length in three-byte characters, its `scope` too but for its
+draft, is 513,657 bytes with its newest 25 lines of history and none of its records (more
+of either is cut to fit, as "The audit trail and the files' history" says, and then the
+scope's draft, CC-38), and the largest plan page, every part full, 508,055: both under
+512 KiB, half the app's 1 MiB line. Tests build them, and the largest list of requests;
+and the largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings,
+27,788 (CC-34).
+
+A task's page in Triage or Todo also carries `scope` (CC-38), what the app's scoping form
+needs: `mode` (`standard` or `spike`); `cut`, the fields of the spec the page could not show
+whole (`goal`, `non_goals`, `acceptance_criteria`, `affected_zones`, `topics`,
+`quality_gate`: cut to its length, redacted, or past its rows), which the form leaves as
+they are rather than send back what it could not show; and `draft?`, the board's
+auto-triage draft of the four answers when the task holds one (`triage_draft`, routes/tasks.ts),
+in the shape of the interview's draft ("Writes", below). The page offers it as choices;
+nothing of it is applied unless a person chooses it and the scope is sent. The draft is the
+last thing a page gives up to fit its line, after its history and its records; `cut` does
+not say so, for nothing of the task's own is missing, and `triage_draft` still says the
+board holds one.
 
 A plan's page shows all of `GET plans/<id>` that the console's Plans page shows, from that
 one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/plans.ts,
@@ -1084,6 +1097,12 @@ it with the table:
 | Action | Credential |
 | --- | --- |
 | Decide an access request, `access.decide` | The board's machine key, from `boards.set`. |
+| A new task, `task.create` | The board's machine key (CC-38). |
+| File a task on a plan's item, `task.file` | The board's machine key (CC-38). |
+| Scope a task, `task.scope` | The board's machine key (CC-38). |
+| Triage to Todo, `task.todo` | The board's machine key (CC-38). |
+| Draft the four answers, `task.interview` | The board's machine key (CC-38). |
+| Ask for access, `access.request` | The board's machine key (CC-38). |
 | Decide as the signed-in person, `access.decide.person` | The session of the person signed in at the board's service, from `session.set` (CC-37). |
 
 A write that names the person's session is not sent when the core holds none for the
@@ -1125,6 +1144,53 @@ answer carries has the session taken out of it.
   to the next read, as `failed` with `sent: true` does.
 - **The log** says which board, which action, how it ended and how long it took: never
   the key, the fields or the board's words.
+
+### A task before the gate, and asking for access (CC-38)
+
+The table's rows after `access.decide`, each sent as it is: once, on its own connection,
+within the board's routes and budget, one write at a time, and never again. The app's
+confirmation sheet, behind Touch ID or the Mac's password, sends each.
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| A new task, `task.create` | `title` (300); `requested_by?`, an address (100) | `POST tasks` with `{"title", "requested_by"?}` | Files a task in Triage, unscoped, and drafts its four answers later by itself when the deployment has a model (auto-triage). It records `requested_by` as sent, or "unknown": the app sends the address of whoever paired the Mac only when it knows it (routes/tasks.ts:255-299). |
+| File a task on a plan's item, `task.file` | `plan`, `item`, ids; `title?` (300) | `POST plans/<plan>/items/<item>/tasks` with `{"title"?}` | Files a task in Triage on an active plan's item, named after the item without a title, asked by whoever paired the key; refuses a draft plan (409) and an item it has not (404) (routes/plans.ts:458-463, plans.ts:190-222). |
+| Scope a task, `task.scope` | `task`; and only the fields a person changed, at least one: `goal` (3,000), `non_goals` (3,000, empty to clear), `acceptance_criteria` (40 × 500), `affected_zones` (30 `{id, mode}`), `quality_gate` (100), `mode` (`standard` or `spike`), `topics` (12 × 100), `priority` | `PUT tasks/<task>` with those fields | Writes the four answers and their properties. It refuses a zone it does not hold, criteria that are not sentences, and, after the gate, a change to what the gate checked or to what the task was started to do (routes/tasks.ts:318-373). |
+| Triage to Todo, `task.todo` | `task` | `POST tasks/<task>/transition` with `{"to": "Todo"}` | Moves the task, or refuses with the moves it allows (gate.ts:526-542). |
+| Draft the four answers, `task.interview` | `request`, one line (2,000) | `POST interview` with `{"request"}` | Drafts the four answers from the line, and writes nothing on the board. Without a model it answers 501 with its sentence; with one that does not answer, 503 (routes/drafting.ts:23-48). |
+| Ask for access, `access.request` | `task`, `zone`, ids; `mode`, `read` or `write`; `reason`, `alternative` (500 each) | `POST access-requests` with `{"task_id", "zone_id", "mode", "reason", "alternative"}` | Makes a pending access request in the name of whoever paired the key, or answers the one already pending for that task, zone and mode; refuses a task or zone it has not, and a reason or an alternative under four words (routes/access.ts:21-51, escalation.ts:53-149). |
+
+What the core checks of the fields is what the request is built from: ids that a path can
+hold, texts that are not empty and not past their length, the closed lists. It never
+checks what the board's rules are about (a zone's risk, whether a task may move, how many
+words a reason has): the board says, in its own words.
+
+- **`done`** carries what the board made, each from its own answer, which for most of
+  these has no `ok: true`: `task`, the task's id (all but the interview and an access
+  request's; there, the request's task); `item`, the plan item a task was filed on, as
+  `P-1#2`; `request`, the access request's id; `recorded_by`, who the board recorded as
+  asking (a new task's `requested_by`, a filed task's, an access request's); `draft`, the
+  interview's draft. After a write the board's next full read comes soon, and the page of
+  the task, the access requests' page and, for a filed task, the plan's page and the plans'
+  read again. The interview writes nothing, so nothing is read again for it.
+- **`draft`** is `{refusal?, goal?, non_goals?, acceptance_criteria, affected_zones,
+  quality_gate?, topics, priority?, unknowns, notice?}`: the drafter's sentence when it would
+  not draft, the four answers and their properties, what it could not answer, and the
+  board's own line to show with it (the rules' draft says no model wrote it). Goals and
+  non-goals 1,000, criteria, reasons why a zone is suggested and unknowns 300, the notice
+  500; 10 criteria, 10 zones, 12 topics, 5 unknowns. Only zones whose ids a path can hold.
+- **`refused`** carries `failures?` beside `message`: the board's words field by field
+  (10), as its `failures`, or the interview's `problems`, have them, for the app to put
+  under its fields. `message` joins them as the console does; without them it is the
+  board's `error`, else its `message`. The interview's 5xx with the board's words (501,
+  no model) is its refusal too, `http` up to 599: it wrote nothing, so no answer from it
+  never means the board may have done something, and its `failed` says so.
+
+Beside `board.write`'s one fixture, `core/protocol/fixtures/board.write/` holds a request and
+its result for each of these actions, which both sides decode: sent in order to a core
+reading the stub board, each is answered as its result says (a new task, a task filed on
+P-1#2, a scope the board refuses for a zone it does not hold, Triage to Todo, the rules'
+draft, and an access request).
 
 ## Signing in
 

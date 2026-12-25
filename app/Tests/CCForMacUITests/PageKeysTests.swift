@@ -297,7 +297,8 @@ func tabAtOnce(_ keys: WindowKeys) async -> QuickTab {
 /// Every control of a page's screen, in reading order, by what pressing it does, and nil for
 /// the title, which takes focus and does nothing: the sidebar, then the page's top bar,
 /// Back and its console button, the title, the line's button, and each part's links, rows,
-/// console buttons and a pending request's Approve and Deny from the top.
+/// console buttons and a pending request's Approve and Deny from the top. A page's own
+/// buttons (CC-38) come after the title, and an item's File a task… after its row.
 @MainActor
 func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     var stops: [StudioPress?] = screen.boards.map { StudioPress.select($0.board) }
@@ -310,6 +311,8 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     stops.append(nil)
     // CC-35: a task's Copy prompt and Copy branch, after its chips.
     stops += page.copies.map { StudioPress.action($0.action) }
+    // What the page writes inside the app (CC-38), under its title.
+    stops += page.actions.map { StudioPress.action($0.action) }
     if let button = page.notice?.button { stops.append(.action(button.action)) }
     for section in page.sections {
         for block in section.blocks {
@@ -324,6 +327,8 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                     stops += row.decisions.map { StudioPress.action(.decide($0.write)) }
                     // Its pull requests and commits on github.com (CC-36).
                     stops += row.links.map { StudioPress.action(.open($0.place)) }
+                    // An active plan's item's File a task… (CC-38).
+                    stops += row.actions.map { StudioPress.action($0.action) }
                 }
             // CC-33: a search field takes focus and presses nothing, as the title does; its
             // button, a choice, Previous and Next, and a button that reads more, each while on.

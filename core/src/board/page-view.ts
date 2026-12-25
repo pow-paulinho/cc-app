@@ -8,6 +8,8 @@ import type { GithubPage } from "./github-view.ts";
 import {
   ACCESS_MODES,
   AUDIT_KINDS,
+  DRAFT_ROWS,
+  DRAFT_TEXT,
   FAILURE_POLICIES,
   HISTORY_ROWS,
   HISTORY_TEXT,
@@ -30,6 +32,7 @@ import {
   REPO_MODES,
   REQUEST_STATES,
   RISKS,
+  SCOPE_FIELDS,
   STAGE_GATES,
   TASK_MODES,
   TASK_PAGE_ROWS,
@@ -91,6 +94,28 @@ export type TaskPage = TaskSpec & TaskReview & {
   audits_reading?: true;
   /** The page was cut to fit PAGE_MAX_BYTES: its oldest history, then its oldest records (CC-33). */
   cut?: true;
+  /** CC-38: in Triage and Todo only, what the scoping form needs (scopeFrom). */
+  scope?: TaskScope;
+};
+
+/** A draft of the four answers (PROTOCOL.md, "Writes"): the interview's or auto-triage's. */
+export type SpecDraft = {
+  refusal?: string;
+  goal?: string;
+  non_goals?: string;
+  acceptance_criteria: string[];
+  affected_zones: { id: string; mode: Mode; why?: string }[];
+  quality_gate?: string;
+  topics: string[];
+  priority?: (typeof PRIORITIES)[number];
+  unknowns: string[];
+  notice?: string;
+};
+
+export type TaskScope = {
+  mode: (typeof TASK_MODES)[number];
+  cut: (typeof SCOPE_FIELDS)[number][];
+  draft?: SpecDraft;
 };
 
 /** One line of a task's history, as the console's drawer words it. */
@@ -323,10 +348,11 @@ export function taskBaseFrom(id: string, answers: { task: unknown; files: unknow
     .map((topic) => line(topic, TEXT.name))
     .filter((topic): topic is string => !!topic);
 
+  const state = line(task.state, TEXT.name) ?? "";
   return {
     id,
     title: line(task.title, TEXT.title) ?? "",
-    state: line(task.state, TEXT.name) ?? "",
+    state,
     priority: oneOf(PRIORITIES, task.priority) ? task.priority : "none",
     topics: capped(topics, ROWS.topics),
     goal: somePara(task.goal, TEXT.long),
@@ -343,6 +369,7 @@ export function taskBaseFrom(id: string, answers: { task: unknown; files: unknow
     zones: capped(zones, ROWS.task_zones),
     files: capped(files, ROWS.files),
     ...taskSpecFrom(body),
+    scope: state === "Triage" || state === "Todo" ? scopeFrom(task) : undefined,
   };
 }
 
@@ -438,6 +465,7 @@ export function taskPageWith(base: TaskBase, answers: { dossier: unknown; events
     history: { rows: history, more },
     ...specOf(base),
     ...taskReviewFrom(base, dossier, state === "In Progress" ? grant : undefined),
+    scope: base.scope,
   };
 }
 
@@ -646,6 +674,89 @@ export function relatedFrom(body: unknown, id: string): Related | null {
     });
   }
   return { state: "read", rows: capped(rows, TASK_PAGE_ROWS.related) };
+}
+
+// --- New task, scoping and asking for access (CC-38) -------------------------------------
+
+/**
+ * The last thing a task's page gives up to fit its line (CC-38): its scope's draft, which the
+ * scoping form offers as choices and does without. Its history and its records go first
+ * (Pages.fit, CC-33). The page is not marked cut: nothing of the task's own is missing, and
+ * `triage_draft` still says the board holds a draft. True when it dropped one.
+ */
+export function dropDraftToFit(view: Record<string, unknown>, most: number): boolean {
+  const task = view.task as { scope?: { draft?: unknown } } | undefined;
+  if (task?.scope?.draft === undefined || Buffer.byteLength(JSON.stringify(view), "utf8") <= most) return false;
+  delete task.scope.draft;
+  return true;
+}
+
+/** Whether a page shows a text whole: not cut to `max`, and not redacted. */
+const shownWhole = (value: unknown, max: number) => typeof value !== "string" || (value.trim().length <= max && redact(value) === value);
+
+/**
+ * What a task's page in Triage or Todo adds for the scoping form: its mode, the fields the
+ * page could not show whole, which the form leaves as they are, and the board's auto-triage
+ * draft, a JSON string on the task (routes/tasks.ts, `triage_draft`), when it holds one.
+ */
+function scopeFrom(task: Record<string, unknown>): TaskScope {
+  const criteria = listOf(task.acceptance_criteria);
+  const zones = listOf(task.affected_zones);
+  const topics = listOf(task.topics);
+  const cut: TaskScope["cut"] = [];
+  if (!shownWhole(task.goal, TEXT.long)) cut.push("goal");
+  if (!shownWhole(task.non_goals, TEXT.long)) cut.push("non_goals");
+  if (criteria.length > ROWS.criteria || criteria.some((text) => typeof text !== "string" || !shownWhole(text, TEXT.line))) {
+    cut.push("acceptance_criteria");
+  }
+  const shownZone = (zone: unknown) =>
+    isObject(zone) && typeof zone.id === "string" && plainId(zone.id) && oneOf(ACCESS_MODES, zone.mode);
+  if (zones.length > ROWS.task_zones || !zones.every(shownZone)) cut.push("affected_zones");
+  if (topics.length > ROWS.topics || topics.some((topic) => typeof topic !== "string" || !shownWhole(topic, TEXT.name))) cut.push("topics");
+  if (!shownWhole(task.quality_gate, TEXT.name)) cut.push("quality_gate");
+  let draft: SpecDraft | undefined;
+  if (typeof task.triage_draft === "string" && task.triage_draft.length <= 200_000) {
+    try {
+      draft = draftFrom(JSON.parse(task.triage_draft));
+    } catch {
+      draft = undefined;
+    }
+  }
+  return { mode: oneOf(TASK_MODES, task.mode) ? task.mode : "standard", cut, draft };
+}
+
+/**
+ * A draft of the four answers, cleaned and cut to DRAFT_TEXT and DRAFT_ROWS: the interview's
+ * answer (POST interview) or auto-triage's. Undefined when it is not a draft's object, or
+ * holds nothing to choose from.
+ */
+export function draftFrom(value: unknown): SpecDraft | undefined {
+  if (!isObject(value)) return undefined;
+  const texts = (list: unknown, max: number, rows: number) =>
+    listOf(list)
+      .map((text) => line(text, max))
+      .filter((text): text is string => !!text)
+      .slice(0, rows);
+  const zones = listOf(value.affected_zones)
+    .filter((zone): zone is Record<string, unknown> => isObject(zone) && typeof zone.id === "string" && plainId(zone.id) && oneOf(ACCESS_MODES, zone.mode))
+    .slice(0, DRAFT_ROWS.zones)
+    .map((zone) => ({ id: zone.id as string, mode: zone.mode as Mode, why: some(zone.why, DRAFT_TEXT.line) }));
+  const draft: SpecDraft = {
+    refusal: some(value.refusal, DRAFT_TEXT.line),
+    goal: somePara(value.goal, DRAFT_TEXT.long),
+    non_goals: somePara(value.non_goals, DRAFT_TEXT.long),
+    acceptance_criteria: texts(value.acceptance_criteria, DRAFT_TEXT.line, DRAFT_ROWS.criteria),
+    affected_zones: zones,
+    quality_gate: some(value.quality_gate, TEXT.name),
+    topics: texts(value.topics, TEXT.name, DRAFT_ROWS.topics),
+    priority: oneOf(PRIORITIES, value.priority) ? value.priority : undefined,
+    unknowns: texts(value.unknowns, DRAFT_TEXT.line, DRAFT_ROWS.unknowns),
+    notice: some(value.notice, DRAFT_TEXT.notice),
+  };
+  const empty =
+    !draft.refusal && !draft.goal && !draft.non_goals && !draft.quality_gate && !draft.priority &&
+    draft.acceptance_criteria.length + draft.affected_zones.length + draft.topics.length + draft.unknowns.length === 0;
+  return empty ? undefined : draft;
 }
 
 // --- The board's lists -------------------------------------------------------------------

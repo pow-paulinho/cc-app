@@ -86,7 +86,8 @@ extension WriteRealCoreTests {
         #expect(confirmation.state == .done(recordedBy: "owner@example.com"))
         confirmation.cancel()
         // Kept as this Mac's own, so that its event is not announced back.
-        #expect(studio.state.sent.map(\.key) == ["approved|\(approve.request.taskId)"])
+        let taskId = try #require(approve.request).taskId
+        #expect(studio.state.sent.map(\.key) == ["approved|\(taskId)"])
         // The paired Mac's record is the paired Mac's: a person's decision leaves it alone.
         #expect(studio.state.decisions[board] == nil)
 

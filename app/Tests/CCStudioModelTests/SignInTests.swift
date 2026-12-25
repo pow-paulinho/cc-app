@@ -255,12 +255,10 @@ import Testing
         #expect(WriteFixtures.placeholderFails.checks.map(\.result) == [.passed, .failed])
         #expect(WriteFixtures.placeholderFails.failedCheck?.text.hasPrefix("An owner of pow answers its requests, and you are not one") == true)
 
-        var unread = WriteFixtures.personApprove
-        unread.request.zoneOwner = nil
+        let unread = WriteFixtures.personApprove.changingRequest { $0.zoneOwner = nil }
         #expect(unread.checks.map(\.result) == [.unknown] && unread.failedCheck == nil)
         // The owner's address is matched as the board matches it: case aside.
-        var shouting = WriteFixtures.personApprove
-        shouting.request.zoneOwner = "Owner@Example.com"
+        let shouting = WriteFixtures.personApprove.changingRequest { $0.zoneOwner = "Owner@Example.com" }
         #expect(shouting.checks.map(\.result) == [.passed])
         #expect(DecisionCheck.isPlaceholder(" TODO@example.com") && !DecisionCheck.isPlaceholder("owner@todo.example.com"))
     }
@@ -462,14 +460,14 @@ import Testing
         #expect(second.ledger.boards[board.description]?.mine.isEmpty == true)
     }
 
-    @Test func onlyADecisionTheBoardDidOrMayHaveDoneIsKept() {
+    @Test func onlyADecisionTheBoardDidOrMayHaveDoneIsKept() throws {
         #expect(WriteOutcome.done(recordedBy: nil).mayHaveHappened)
         #expect(WriteOutcome.failed(message: "no answer", sent: true).mayHaveHappened)
         #expect(!WriteOutcome.failed(message: "not sent", sent: false).mayHaveHappened)
         #expect(!WriteOutcome.refused(http: 403, message: "no").mayHaveHappened)
-        let write = SentWrite(WriteFixtures.approve, at: now)
+        let write = try #require(SentWrite(WriteFixtures.approve, at: now))
         #expect(write.board == StudioFixtures.commitcycle && write.kind == .approved && write.taskId == "CC-1431" && write.key == "approved|CC-1431")
-        #expect(SentWrite(WriteFixtures.personDeny, at: now).kind == .denied)
+        #expect(SentWrite(WriteFixtures.personDeny, at: now)?.kind == .denied)
 
         var state = StudioState()
         for index in 0..<(StudioState.sentAtMost + 5) {
@@ -505,9 +503,8 @@ import Testing
         await receive([])
 
         clock = now + 60
-        var write = WriteFixtures.approve
+        var write = WriteFixtures.approve.changingRequest { $0.taskId = "CC-3" }
         write.board = board
-        write.request.taskId = "CC-3"
         model.wrote(write, .done(recordedBy: "owner@example.com"))
         clock = now + 70
         await receive([event(.approved, "CC-3", at: now + 61), event(.denied, "CC-4", at: now + 65)])
@@ -558,5 +555,16 @@ import Testing
         try store.delete(base: StudioFixtures.base)
         #expect(try store.people().isEmpty && store.kept(base: StudioFixtures.base) == nil)
         try store.delete(base: StudioFixtures.base)
+    }
+}
+
+extension ProposedWrite {
+    /// The same decision, of the request as `change` leaves it; a task's write as it is (CC-38).
+    fileprivate func changingRequest(_ change: (inout Request) -> Void) -> ProposedWrite {
+        guard case .decide(var request, let decision) = kind else { return self }
+        change(&request)
+        var write = self
+        write.kind = .decide(request, decision)
+        return write
     }
 }

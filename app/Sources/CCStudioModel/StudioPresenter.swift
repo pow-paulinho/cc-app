@@ -143,7 +143,7 @@ public enum StudioPresenter {
         }
         var room = Room(
             board: board, title: board.description, lastRead: lastRead(view, core: core, unheld: unheld, context: context),
-            newTask: newTask(board, context: context),
+            newTask: core.isRunning && !notPaired && !unheld ? newTask(board) : nil,
             notice: notice(board, held: held, core: core, unheld: unheld, asked: asked, context: context), loading: loading,
             counts: view.flatMap { counts($0, context: context) },
             inProgress: view.flatMap { inProgress($0, rows: rows.inProgress ?? StudioState.rowsAtFirst, context: context) },
@@ -173,14 +173,6 @@ public enum StudioPresenter {
             return core.isRunning && !unheld && [nil, .unchecked, .ok].contains(view?.status) ? "Updating…" : "Not read yet"
         }
         return "Updated \(ago(read, context: context))"
-    }
-
-    /// New task in the console: the board's intake, in the browser, as intake writes. The
-    /// button says so.
-    public static func newTask(_ board: BoardName, context: StudioContext) -> LinkRow {
-        let link = ConsoleLink.newTask(board)
-        let opens = ConsoleLink.opens(context.links)
-        return LinkRow(text: link.label, voiceOver: "\(link.label). \(opens)", place: .console(link), hint: opens)
     }
 
     /// The counts of Triage, Todo, In Progress, In Review and Done. Canceled is not shown.

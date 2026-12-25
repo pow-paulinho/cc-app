@@ -22,9 +22,11 @@ public struct SentWrite: Hashable, Sendable {
         self.at = at
     }
 
-    /// The decision `write` sends, sent at `at`.
-    public init(_ write: ProposedWrite, at: Date) {
-        self.init(board: write.board, kind: write.decision == .approved ? .approved : .denied, taskId: write.request.taskId, at: at)
+    /// The decision `write` sends, sent at `at`; nil for a task's write (CC-38), which is no
+    /// decision.
+    public init?(_ write: ProposedWrite, at: Date) {
+        guard case .decide(let request, let decision) = write.kind else { return nil }
+        self.init(board: write.board, kind: decision == .approved ? .approved : .denied, taskId: request.taskId, at: at)
     }
 
     /// Its key in the ledger: the kind and the task, as an event of the board's names them.

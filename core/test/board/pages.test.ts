@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { buildView, type GrantFacts, type PlanFacts, revisionOf, type TaskFacts } from "../../src/board/view.ts";
 import { PAGES, Pages } from "../../src/board/pages.ts";
-import { type PlanPage, planPageFrom, relatedFrom, requestsPageFrom, type TaskPage, taskPageFrom } from "../../src/board/page-view.ts";
+import { dropDraftToFit, type PlanPage, planPageFrom, relatedFrom, requestsPageFrom, type TaskPage, taskPageFrom } from "../../src/board/page-view.ts";
 import { READER, Reader } from "../../src/board/reader.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
@@ -19,6 +19,10 @@ import {
   PAGE_MAX_BYTES,
   PAGE_ROWS,
   PAGE_TEXT,
+  // CC-38.
+  DRAFT_ROWS,
+  DRAFT_TEXT,
+  SCOPE_FIELDS,
   PLAN_COUNTS,
   PLAN_PAGE_ROWS,
   PLAN_PAGE_TEXT,
@@ -1709,6 +1713,24 @@ describe("size", () => {
     expect(page.related.state === "read" && page.related.rows.rows).toHaveLength(TASK_PAGE_ROWS.related);
     expect(page.criteria.rows.every((row) => row.proof?.note?.length === TASK_PAGE_TEXT.proof_note)).toBe(true);
     expect(page.plan?.hold?.length).toBe(TASK_PAGE_TEXT.item);
+    // CC-38: a task in Triage or Todo carries its scope, every part of its draft full, on this
+    // one page all the same. The draft is the last thing the page gives up to fit (below).
+    page.scope = {
+      mode: "standard",
+      cut: [...SCOPE_FIELDS],
+      draft: {
+        refusal: wide(DRAFT_TEXT.line),
+        goal: wide(DRAFT_TEXT.long),
+        non_goals: wide(DRAFT_TEXT.long),
+        acceptance_criteria: many(DRAFT_ROWS.criteria, () => wide(DRAFT_TEXT.line)) as string[],
+        affected_zones: Array.from({ length: DRAFT_ROWS.zones }, (_, i) => ({ id: `z${"0".repeat(38)}${i % 10}`, mode: "write" as const, why: wide(DRAFT_TEXT.line) })),
+        quality_gate: wide(PAGE_TEXT.name),
+        topics: many(DRAFT_ROWS.topics, () => wide(PAGE_TEXT.name)) as string[],
+        priority: "urgent",
+        unknowns: many(DRAFT_ROWS.unknowns, () => wide(DRAFT_TEXT.line)) as string[],
+        notice: wide(DRAFT_TEXT.notice),
+      },
+    };
     const view = {
       page: "page-999999999999999",
       board: `${"a".repeat(63)}/${"b".repeat(63)}`,
@@ -1722,6 +1744,12 @@ describe("size", () => {
     const answer = { id: Number.MAX_SAFE_INTEGER, result: { page: view.page, revision: "0123456789abcdef", view } };
     expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
     expect(page.note?.parts.map((part) => part.part)).toEqual([...NOTE_PARTS]);
+    // With its scope's draft too, it would pass its line: the page drops the draft, and keeps
+    // the rest of its scope (CC-38, Pages.fit).
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeGreaterThan(PAGE_MAX_BYTES);
+    expect(dropDraftToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(true);
+    expect(page.scope).toEqual({ mode: "standard", cut: [...SCOPE_FIELDS] });
+    expect(dropDraftToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(false);
     const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
     expect(bytes).toBeLessThan(PAGE_MAX_BYTES);
     // PROTOCOL.md states this figure; it moves only when the caps do.
@@ -2128,7 +2156,7 @@ describe("the zones' owners and the board's settings", () => {
 const LARGEST_CC34_PAGES_BYTES: Record<"zones" | "owners" | "settings", number> = { zones: 481_544, owners: 130_064, settings: 27_788 };
 
 /** The largest page.view answer of a task, in bytes, as PROTOCOL.md states it. */
-const LARGEST_TASK_PAGE_BYTES = 513_539;
+const LARGEST_TASK_PAGE_BYTES = 513_657;
 
 /** The largest page.view answer of a plan, every part full, in bytes, as PROTOCOL.md states it (CC-30). */
 const LARGEST_PLAN_PAGE_BYTES = 508_055;

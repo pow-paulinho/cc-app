@@ -203,8 +203,9 @@ extension WindowTests {
                     CCScreenRenderer.nested { model.actions.setAppearance(appearance) }
                     await CCScreenRenderer.settle(for: .milliseconds(100))
                 }
-                if let place = model.screen.room?.newTask.place {
-                    model.actions.open(place)
+                // The console, as Connect a machine opens it: New task is a form in the app (CC-38).
+                if let board = model.screen.room?.board {
+                    model.actions.open(.console(.connectMachine(board)))
                 }
                 await keys.press(.w, modifiers: .command)
             }
@@ -274,7 +275,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its nine actions, a board's room asked for,
+/// What one press in the Studio did: one of its ten actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -290,10 +291,16 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.showPairing): "open the pairing window"
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
         case .action(.showNotifications): "open the Notifications window"
-        case .action(.decide(let write)): "confirm \(write.decision.rawValue) \(write.request.id) on \(write.board)"
+        case .action(.decide(let write)):
+            if let decision = write.decision, let request = write.request {
+                "confirm \(decision.rawValue) \(request.id) on \(write.board)"
+            } else {
+                "confirm \(write.authenticationReason)"
+            }
         case .action(.showMore(let place, let part)): "read more of \(place): \(part.rawValue)"
         case .action(.copy(let text)): "copy \(text)"
         case .action(.exportBoard(let board)): "export \(board)"
+        case .action(.compose(let kind)): "open the form \(kind)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -301,7 +308,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The nine actions, each recording its call and doing nothing else.
+/// The ten actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -316,7 +323,8 @@ final class RecordedActions {
             decide: { [weak self] in self?.presses.append(.action(.decide($0))) },
             showMore: { [weak self] place, part in self?.presses.append(.action(.showMore(place, part))) },
             copy: { [weak self] in self?.presses.append(.action(.copy($0))) },
-            exportBoard: { [weak self] in self?.presses.append(.action(.exportBoard($0))) })
+            exportBoard: { [weak self] in self?.presses.append(.action(.exportBoard($0))) },
+            compose: { [weak self] in self?.presses.append(.action(.compose($0))) })
     }
 }
 
@@ -364,7 +372,9 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
     stops.append(.action(.showNotifications))
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     if let room = screen.room {
-        stops.append(.action(.open(room.newTask.place)))
+        if let newTask = room.newTask {
+            stops.append(.action(newTask.action))
+        }
         if let button = room.notice?.button {
             stops.append(.action(button.action))
         }

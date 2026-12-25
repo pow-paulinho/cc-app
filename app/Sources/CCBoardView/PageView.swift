@@ -238,6 +238,8 @@ public enum PageView: Sendable {
         public var auditsReading: Bool?
         /// The page was cut to fit the core's line: its oldest history, then its oldest records (CC-33).
         public var cut: Bool?
+        /// CC-38: in Triage and Todo only, what the scoping form needs.
+        public var scope: TaskScope?
 
         public init(
             id: String, title: String, state: String, priority: BoardView.Priority, topics: Rows<String> = .init(rows: []),
@@ -250,7 +252,8 @@ public enum PageView: Sendable {
             triageDraft: Bool = false, suggestion: Suggestion? = nil, plan: TaskPlan? = nil, proof: Proof? = nil,
             attention: String? = nil, signals: [BoardView.Signal] = [], grantDetails: GrantDetails? = nil,
             related: Related = .unread,
-            audits: Rows<AuditRecord>? = nil, auditsReading: Bool? = nil, cut: Bool? = nil
+            audits: Rows<AuditRecord>? = nil, auditsReading: Bool? = nil, cut: Bool? = nil,
+            scope: TaskScope? = nil
         ) {
             self.id = id
             self.title = title
@@ -288,6 +291,7 @@ public enum PageView: Sendable {
             self.audits = audits
             self.auditsReading = auditsReading
             self.cut = cut
+            self.scope = scope
         }
 
         enum CodingKeys: String, CodingKey {
@@ -300,6 +304,7 @@ public enum PageView: Sendable {
             // CC-33
             case audits, cut
             case auditsReading = "audits_reading"
+            case scope  // CC-38
             case nonGoals = "non_goals"
             case qualityGate = "quality_gate"
             case requestedBy = "requested_by"

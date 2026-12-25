@@ -46,6 +46,7 @@ import {
   auditPageFrom,
   auditRecordsFrom,
   boardCursor,
+  dropDraftToFit,
   filePageFrom,
   grantDetails,
   historyNext,
@@ -415,6 +416,7 @@ export class Pages {
       task.audits = { rows: task.audits.rows.slice(0, -1), left_out: task.audits.left_out + 1 };
       task.cut = true;
     }
+    dropDraftToFit(view, most); // CC-38: last, a scope's draft.
     page.cut = task.cut === true;
     return view;
   }
@@ -451,13 +453,15 @@ export class Pages {
 
   /**
    * A write the board did (board.write): its access requests' page, and the page of the task
-   * it concerns, read again now, as the next read of the board would have them.
+   * it concerns, read again now, as the next read of the board would have them. CC-38: and
+   * the plan's page, and the plans', for a task filed on a plan's item.
    */
-  wrote(board: string, task?: string): void {
+  wrote(board: string, task?: string, plan?: string): void {
     let any = false;
     for (const page of this.pages.values()) {
       if (page.board !== board) continue;
-      if (page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
+      const filed = plan !== undefined && (page.place.kind === "plans" || (page.place.kind === "plan" && page.place.id === plan));
+      if (filed || page.place.kind === "requests" || (page.place.kind === "task" && page.place.id === task)) {
         page.due = true;
         any = true;
       }

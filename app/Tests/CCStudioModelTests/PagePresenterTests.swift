@@ -44,7 +44,7 @@ import Testing
         state.select(other)
         #expect(state.page == nil)
         // The console is not a place in the window.
-        state.open(.console(.newTask(app)))
+        state.open(.console(.connectMachine(app)))
         #expect(state.page == nil && state.shown == other)
     }
 
@@ -429,7 +429,7 @@ import Testing
         let approve = try #require(pending.first?.decisions.first)
         #expect(approve.write.decider == .person(email: "owner@example.com", ownsOrganization: true))
         #expect(approve.write.params.action == .accessDecidePerson)
-        #expect(approve.write.request.zoneOwner == "owner@example.com")
+        #expect(approve.write.request?.zoneOwner == "owner@example.com")
 
         var outsider = WriteFixtures.teamBoardRequests()
         outsider.signedIn = SignedInPerson(

@@ -11,12 +11,15 @@ page in the Studio (CC-6, CC-21, [The menu](#the-menu)); Pair a board… pairs a
 Unpair… unpairs one (CC-5, [Pair a board](#pair-a-board)). Open CC, the menu's first
 item, opens the Studio: a room for each paired board, where every row opens its page
 inside the app: a task, the access requests, the zone map, the plans and a plan (CC-14,
-CC-21, [The Studio](#the-studio)). The app makes one decision itself: it approves or denies
-an access request, each confirmed behind Touch ID or the Mac's password before it is sent,
-as the paired Mac on a board with one member (CC-29), or as the zone's owner, signed in on
-the Mac with a code CC mails them, on any board of their organizations (CC-37,
-[Decisions from the Mac](#decisions-from-the-mac)). Every other decision, Connect a machine
-and New task still open the console, and each says so before it does.
+CC-21, [The Studio](#the-studio)). The app makes the decisions its tasks name itself, each
+confirmed behind Touch ID or the Mac's password before it is sent: it approves or denies an
+access request, as the paired Mac on a board with one member (CC-29), or as the zone's
+owner, signed in on the Mac with a code CC mails them, on any board of their organizations
+(CC-37, [Decisions from the Mac](#decisions-from-the-mac)). From a page it also files a new
+task, files one on a plan's item, answers a task's four questions before the gate, moves a
+task from Triage to Todo, and asks for access, each through the same sheet (CC-38). Every
+other decision and Connect a machine still open the console, and each says so before it
+does.
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
 (CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
@@ -385,7 +388,7 @@ In the pairing view, with the app's own flow and a core that records what it is
 asked, ⌘V pastes a board's name, Return asks for a code, Escape takes the code back,
 and Tab moves through the view in order. In the Studio, in each of its catalog states,
 Tab reaches every control in reading order, and Space or Return on each calls one of
-its nine actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
+its ten actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
 window through the main menu's Close, and the menu bar item and the core carry on; and
 a session with its fixtures leaves only the app's own defaults, and no task title in
 the app's Application Support or Caches. On its pages, Return on a row opens the row's
@@ -572,25 +575,26 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   does; a page of a board nothing reads, or not paired any more, shows nothing of what was
   read, and no time. A task's goal and non-goals are prose on the page's ground, the rest
   of each page's parts in cards.
-- Only three things open the console, each for something that writes, until the board
+- Only two things open the console, each for something that writes, until the board
   has a way for this app to do it (`ConsoleLink`, a closed list the link test pins):
-  **Decide in the console** on a task In Review (close or send back; the console offers no
-  renew, CC-35), at `<base>/board?board=<t>/<r>#<id>`; **New task in the console**, at
-  `<base>/board?board=<t>/<r>#new`; and the pairing view's **Open Connect a machine**, at
-  `<base>/settings?board=<t>/<r>#connect`, which its flow hands the app as a console link
-  too. No access request is decided in the console: where the app cannot decide one (its
-  core is not running, or its board refused a decision from this Mac and nobody who may
-  decide it is signed in), the page says why, and how to sign in (CC-37). Only
-  `ConsolePage` opens the console, and only for a console link; the one other web address
-  the app opens in the browser is a pull request or a commit of the board's repository on
-  github.com, through `GitHubPage` (CC-36). Each button says on its line what it does
-  before it does it: 'Opens dash.commitcycle.com in your browser', or 'Opens github.com in
-  your browser'. The window's one decision is a pending request's **Approve** or **Deny**,
-  which opens the confirmation sheet
-  ([Decisions from the Mac](#decisions-from-the-mac)); its other controls open a page in
-  the app, read a board again, list more rows, show a task's earlier events or its audit
-  record (CC-33), copy a task's prompt for Claude Code or its branch (CC-35), open the
-  pairing window, set the appearance, open the Notifications window or save the board's
+  **Decide in the console** on a task In Review (close or send back: no task offers to
+  renew in the console, CC-35), at `<base>/board?board=<t>/<r>#<id>`; and the pairing
+  view's **Open Connect a machine**, at `<base>/settings?board=<t>/<r>#connect`, which its
+  flow hands the app as a console link too. No access request is decided in the console:
+  where the app cannot decide one (its core is not running, or its board refused a decision
+  from this Mac and nobody who may decide it is signed in), the page says why, and how to
+  sign in (CC-37). Only `ConsolePage` opens the console, and only for a console link; the
+  one other web address the app opens in the browser is a pull request or a commit of the
+  board's repository on github.com, through `GitHubPage` (CC-36). Each button says on its
+  line what it does before it does it: 'Opens dash.commitcycle.com in your browser', or
+  'Opens github.com in your browser'. The window's decisions are a pending request's
+  **Approve** or **Deny**, which open the confirmation sheet ([Decisions from the
+  Mac](#decisions-from-the-mac)), and, since CC-38, its forms' writes, which open it too:
+  **New task…**, **Scope it…**, **Edit the spec…**, **Move to Todo**, **Ask for access…**
+  and **File a task…**; its other controls open a page in the app, read a board again, list
+  more rows, show a task's earlier events or its audit record (CC-33), copy a task's prompt
+  for Claude Code or its branch (CC-35), open the pairing window, set the appearance, open
+  the Notifications window or save the board's
   export, to the file the person chooses in a save panel (CC-36).
 - Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
   its boards, the This Mac card's two buttons and the appearance control, then through the room's
@@ -975,9 +979,10 @@ the board has, so its input stays open a moment):
 ## Decisions from the Mac
 
 The app reads, and makes the decisions its tasks name, each confirmed by the person
-behind Touch ID or the Mac's password (CC-29). Today that is one: approve or deny an
-access request, as the paired Mac on a board with one member (CC-29), or as the zone's
-owner, signed in, on any board of their organizations (CC-37, [Signing in](#signing-in)).
+behind Touch ID or the Mac's password (CC-29): approve or deny an access request, as the
+paired Mac on a board with one member (CC-29), or as the zone's owner, signed in, on any
+board of their organizations (CC-37, [Signing in](#signing-in)); and, since CC-38, a task's
+writes before the gate and an access request.
 
 - On the board's access requests' page, a pending request carries **Approve** and
   **Deny**. Each opens one confirmation sheet over the Studio, `WriteConfirmation`: the
@@ -1006,6 +1011,15 @@ owner, signed in, on any board of their organizations (CC-37, [Signing in](#sign
   is one an agent holds too. The sheet shows the board's refusal word for word, and the
   page puts its words over the pending requests, with how to decide them, signed in as the
   zone's owner, until the app quits or the board is paired again.
+- Since CC-38, a task before the gate and an access request go through the same sheet:
+  **New task…** (the room, ⌘N, and CC's menu), **File a task…** on an active plan's item,
+  **Scope it…** / **Edit the spec…** (the four answers, the board's draft offered as
+  choices, and **Draft it**, the board's interview), **Move to Todo**, and **Ask for
+  access…** on a task Todo or In Progress. The core's actions are `task.create`,
+  `task.file`, `task.scope`, `task.todo`, `task.interview` and `access.request`, each sent
+  once. The board's refusal is shown in its words, under the field it is about. A new task
+  carries the pairer's address only once a write has told the app what it is; until then
+  the board records "unknown", and the sheet says so.
 - The app never types into a terminal or sends to a Claude Code session, and it makes
   no decision a task has not named.
 
@@ -1035,8 +1049,8 @@ their organizations as the zone's owner (CC-37). There is no password, and no ot
   `cycle init`'s placeholder (an address that starts with `todo@`), that they own the
   organization. A check that fails holds the button and says why. An approval lasts the
   time box they pick, 1, 4 or 8 hours or until the task closes, 1 hour to begin with.
-- Each action names its credential: `access.decide` the board's machine key,
-  `access.decide.person` the person's session, which the core sends with channel `mac`
+- Each action names its credential: `access.decide` and CC-38's six the board's machine
+  key, `access.decide.person` the person's session, which the core sends with channel `mac`
   (`core/PROTOCOL.md`, "Writes" and "Signing in"). One at a time still: one sheet, one
   request, behind Touch ID, no bulk and no "always".
 - A decision this Mac sent is not announced back: the notification ledger keeps it, by

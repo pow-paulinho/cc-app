@@ -428,16 +428,21 @@ public struct StudioState: Equatable, Sendable {
     /// a refusal of theirs is the board's word on that request, which the sheet showed. `at`:
     /// when it was sent, for a decision the board did or may have done, which ``sent`` keeps.
     public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome, at: Date? = nil) {
-        if let at, outcome.mayHaveHappened {
-            sent.append(SentWrite(write, at: at))
+        // CC-38: a task's write says nothing of decisions; it may name whoever paired the Mac.
+        if case .task(let task) = write.kind {
+            if let pairer = task.pairer(in: outcome) { decisions[write.board, default: BoardDecisions()].recordedBy = pairer }
+            return
+        }
+        if let at, outcome.mayHaveHappened, let sentWrite = SentWrite(write, at: at) {
+            sent.append(sentWrite)
             if sent.count > Self.sentAtMost { sent.removeFirst(sent.count - Self.sentAtMost) }
         }
         guard write.decider == .pairedMac else { return }
         var said = decisions[write.board] ?? BoardDecisions()
         switch outcome {
-        case .done(let recordedBy):
+        case .done(let recordedBy, _):
             if let recordedBy { said.recordedBy = recordedBy }
-        case .refused(let http, let message):
+        case .refused(let http, let message, _):
             if http == 403 { said.refusal = message }
         case .failed:
             return

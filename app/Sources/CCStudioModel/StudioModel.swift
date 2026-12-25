@@ -108,7 +108,7 @@ public final class StudioModel: StudioViewModel {
                 app.setAppearance(appearance)
                 self?.onChange?()
             }, showNotifications: app.showNotifications, decide: app.decide, showMore: app.showMore, copy: app.copy,
-            exportBoard: app.exportBoard)
+            exportBoard: app.exportBoard, compose: app.compose)
     }
 
     public func select(_ board: BoardName) {
@@ -167,7 +167,7 @@ public final class StudioModel: StudioViewModel {
     /// sign-in: ``onSessionEnded`` hears it.
     public func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
         state.wrote(write, outcome, at: clock())
-        if write.decider != .pairedMac, case .refused(401, let message) = outcome {
+        if write.decider != .pairedMac, case .refused(401, let message, _) = outcome {
             onSessionEnded?(message)
         }
     }

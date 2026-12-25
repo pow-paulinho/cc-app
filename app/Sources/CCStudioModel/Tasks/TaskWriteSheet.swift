@@ -1,0 +1,124 @@
+import CCBoardView
+import Foundation
+
+// The confirmation sheet of a task's write before the gate, and of an access request
+// (CC-38): CC-29's sheet, with the facts of the write and the words of how it ended. The
+// questions are the console's (pow/commitcycle apps/dashboard/src/components/ScopeForm.vue),
+// so a fact reads as the form it came from.
+
+extension WriteSheetPresenter {
+    /// The sheet of a task's write in a state. `recorder`: the address of whoever paired this
+    /// Mac, when the app has learned it.
+    static func taskSheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
+        guard case .task(let task) = write.kind else { return sheet(write, recorder: recorder, state: state) }
+        let board = write.board
+        var facts = [PageFact(label: "Board", value: board.description)]
+        let title: String
+        let confirm: String
+        switch task {
+        case .create(let name, let requestedBy):
+            title = "File a new task?"
+            confirm = "File it"
+            facts.append(PageFact(label: "Action", value: "File a new task in Triage"))
+            facts.append(PageFact(label: "Title", value: name))
+            facts.append(
+                PageFact(
+                    label: "Asked by",
+                    value: requestedBy
+                        ?? "Unknown. CC does not know the address of whoever paired this Mac, so the board records the task as asked by \u{201C}unknown\u{201D}."
+                ))
+        case .file(let plan, let item, let itemText, let name):
+            title = "File a task on \(plan)#\(item)?"
+            confirm = "File it"
+            facts.append(PageFact(label: "Action", value: "File a task on a plan's item, in Triage"))
+            facts.append(PageFact(label: "Item", value: "\(plan)#\(item): \(itemText)"))
+            facts.append(PageFact(label: "Title", value: name ?? "The item's text"))
+            facts.append(PageFact(label: "Asked by", value: pairer(recorder, board: board)))
+        case .scope(let name, let fields):
+            title = "Save the spec of \(fields.task)?"
+            confirm = "Save"
+            facts.append(PageFact(label: "Action", value: "Change the spec before the gate"))
+            facts.append(PageFact(label: "Task", value: "\(fields.task) · \(name)"))
+            facts += TaskFormText.facts(of: fields)
+        case .todo(let id, let name):
+            title = "Move \(id) to Todo?"
+            confirm = "Move to Todo"
+            facts.append(PageFact(label: "Action", value: "Move to Todo"))
+            facts.append(PageFact(label: "Task", value: "\(id) · \(name)"))
+            facts.append(PageFact(label: "Move", value: "From Triage to Todo, where the gate can be asked"))
+        case .interview(let id, let request):
+            title = "Ask for a draft?"
+            confirm = "Ask"
+            facts.append(PageFact(label: "Action", value: "Ask the board to draft the four answers"))
+            if let id { facts.append(PageFact(label: "For", value: id)) }
+            facts.append(PageFact(label: "From", value: request))
+            facts.append(
+                PageFact(
+                    label: "Writes",
+                    value: "Nothing on the board. The draft comes back to the form, and nothing of it is applied until you choose it."))
+        case .askForAccess(let id, let name, let zone, let zoneName, let mode, let reason, let alternative):
+            title = "Ask for \(mode.rawValue) access to \(zoneName ?? zone)?"
+            confirm = "Ask"
+            facts.append(PageFact(label: "Action", value: "Ask for access"))
+            facts.append(PageFact(label: "Task", value: "\(id) · \(name)"))
+            facts.append(PageFact(label: "Zone", value: zoneName.map { "\($0) (\(zone))" } ?? zone))
+            facts.append(PageFact(label: "Mode", value: mode.rawValue))
+            facts.append(PageFact(label: "Reason", value: reason))
+            facts.append(PageFact(label: "Otherwise", value: alternative))
+            facts.append(PageFact(label: "Asked by", value: pairer(recorder, board: board)))
+            facts.append(PageFact(label: "Decided by", value: "The zone's owner, on the board. CC does not decide it."))
+        }
+        let lede = "CC sends this to \(board) once, after \(confirmation). Nothing is sent before."
+        let status = taskStatus(task, board: board, state: state)
+        let isOver = [.done, .refused, .failed].contains(state.kind)
+        return WriteSheet(
+            title: title, lede: lede, facts: facts, status: status, confirm: isOver ? nil : confirm,
+            cancel: isOver ? "Close" : "Cancel", isBusy: state == .authenticating || state == .sending,
+            canCancel: state != .sending, voiceOver: status.map { [$0.text, $0.detail].compactMap { $0 }.joined(separator: " ") } ?? "")
+    }
+
+    /// Who the board records as asking, from the key: whoever paired this Mac.
+    static func pairer(_ recorder: String?, board: BoardName) -> String {
+        guard let recorder else {
+            return "Whoever paired this Mac with \(board): the board records them from this Mac's key. CC does not know their address yet."
+        }
+        return "\(recorder): who paired this Mac with \(board)"
+    }
+
+    static func taskStatus(_ task: TaskWrite, board: BoardName, state: WriteConfirmationState) -> WriteSheetStatus? {
+        guard case .done(_, let made) = state else {
+            let ended = status(ProposedWrite(board: board, task: task), state: state)
+            // The interview writes nothing: no answer from it never means the board did something.
+            if case .interview = task, case .failed(let message, _) = state {
+                return WriteSheetStatus(tone: .warning, text: "No draft came back.", detail: message)
+            }
+            return ended
+        }
+        let shows = "The page shows it after the board's next read."
+        switch task {
+        case .create:
+            let id = made?.task.map { " as \($0)" } ?? ""
+            return WriteSheetStatus(
+                tone: .success, text: "\(board) filed it\(id). It is in Triage on the board.",
+                detail: "It lands unscoped: the four questions come later, at the gate.")
+        case .file(let plan, let item, _, _):
+            let id = made?.task.map { " as \($0)" } ?? ""
+            return WriteSheetStatus(
+                tone: .success, text: "Filed on \(made?.item ?? "\(plan)#\(item)")\(id). It is in Triage on the board.", detail: shows)
+        case .scope(_, let fields):
+            return WriteSheetStatus(tone: .success, text: "\(board) saved the spec of \(fields.task).", detail: shows)
+        case .todo(let id, _):
+            return WriteSheetStatus(tone: .success, text: "\(board) moved \(id) to Todo.", detail: shows)
+        case .interview:
+            if let refusal = made?.draft?.refusal {
+                return WriteSheetStatus(tone: .warning, text: "\(board) would not draft it, in its words:", detail: refusal)
+            }
+            return WriteSheetStatus(
+                tone: .success, text: "\(board) drafted the four answers.", detail: "Nothing is applied until you choose it in the form.")
+        case .askForAccess:
+            let id = made?.request.map { "\($0) is" } ?? "The request is"
+            return WriteSheetStatus(
+                tone: .success, text: "\(id) pending on \(board): the zone's owner decides it.", detail: shows)
+        }
+    }
+}

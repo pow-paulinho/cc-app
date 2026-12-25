@@ -457,12 +457,52 @@ export const BOARD_LIST_ROWS = {
 } as const;
 /** The most bytes one board's lists may encode to: half of the app's 1 MiB line. */
 export const BOARD_LIST_MAX_BYTES = 512 * 1024;
+// --- New task, scoping and asking for access (CC-38) -------------------------------------
+
+/**
+ * The writes of a task before the gate, and of asking for access (CC-38), at the end of
+ * WRITE_ACTIONS: a new task, a task filed on a plan's item, the four answers and their
+ * properties, Triage to Todo, the board's interview draft, and an access request.
+ */
+export const TASK_WRITE_ACTIONS = ["task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request"] as const;
+/**
+ * The most UTF-16 code units each text these writes send holds: what a page shows whole
+ * (PAGE_TEXT), so that what the app sends back is never longer than what it showed.
+ */
+export const SPEC_TEXT = {
+  /** A task's title: the most the board's plan route keeps (routes/plans.ts, `text(body.title, 300)`). */
+  title: 300,
+  /** A goal and non-goals. */
+  long: 3_000,
+  /** A criterion, a reason and an alternative. */
+  line: 500,
+  /** A quality gate and a topic. */
+  name: 100,
+  /** Who asks: an address. */
+  person: 100,
+  /** What the interview drafts from: the board's own most (routes/http.ts, `MODEL_LIMITS.request`). */
+  request: 2_000,
+} as const;
+/** The most rows each list these writes send holds: what a task's page shows (PAGE_ROWS). */
+export const SPEC_ROWS = { criteria: 40, zones: 30, topics: 12 } as const;
+/**
+ * A draft of the four answers, the board's interview's or its auto-triage's: the most
+ * UTF-16 code units of each text, and the most rows of each list. Smaller than a page's:
+ * a draft is a suggestion to choose from, and a task's page carries one.
+ */
+export const DRAFT_TEXT = { long: 1_000, line: 300, notice: 500 } as const;
+export const DRAFT_ROWS = { criteria: 10, zones: 10, topics: 12, unknowns: 5 } as const;
+/** The most failures, field by field, a refusal of a task's write carries. */
+export const WRITE_FAILURES_MAX = 10;
+/** A spec's fields a page names when it could not show them whole (a task page's `scope.cut`). */
+export const SCOPE_FIELDS = ["goal", "non_goals", "acceptance_criteria", "affected_zones", "topics", "quality_gate"] as const;
+
 /**
  * The writes the core can send a board (CC-29): a closed list, each with its typed fields,
  * which board.write names by action. Never a method or a path: the core maps each action to
  * its one request itself (board/writes.ts, WRITES).
  */
-export const WRITE_ACTIONS = ["access.decide", "access.decide.person"] as const;
+export const WRITE_ACTIONS = ["access.decide", ...TASK_WRITE_ACTIONS, "access.decide.person"] as const;
 /** What a decision on an access request says, as the board spells it (routes/access.ts:61). */
 export const DECISIONS = ["approved", "denied"] as const;
 /** How a write ended: the board did it, refused it in its own words, or no usable answer came. */
@@ -701,6 +741,39 @@ const grantView = anyOf(
 );
 const planCounts = counts(PLAN_COUNTS);
 
+// --- New task, scoping and asking for access (CC-38) -------------------------------------
+
+/**
+ * A draft of the four answers and their properties: the board's interview's (task.interview)
+ * or its auto-triage's (a task page's `scope.draft`). Every text cut to DRAFT_TEXT, every
+ * list to DRAFT_ROWS. `refusal`: the drafter's sentence when it would not draft; `unknowns`:
+ * what it could not answer; `notice`: the board's own line to show with it.
+ */
+const specDraft = object(
+  {
+    refusal: pageText(DRAFT_TEXT.line),
+    goal: pageText(DRAFT_TEXT.long),
+    non_goals: pageText(DRAFT_TEXT.long),
+    acceptance_criteria: array(pageText(DRAFT_TEXT.line), DRAFT_ROWS.criteria),
+    affected_zones: array(object({ id: plainId, mode, why: pageText(DRAFT_TEXT.line) }, ["why"]), DRAFT_ROWS.zones),
+    quality_gate: pageText(PAGE_TEXT.name),
+    topics: array(pageText(PAGE_TEXT.name), DRAFT_ROWS.topics),
+    priority: str({ values: PRIORITIES }),
+    unknowns: array(pageText(DRAFT_TEXT.line), DRAFT_ROWS.unknowns),
+    notice: pageText(DRAFT_TEXT.notice),
+  },
+  ["refusal", "goal", "non_goals", "quality_gate", "priority", "notice"],
+);
+/**
+ * What a task's page adds while it is in Triage or Todo, for the scoping form: its mode,
+ * the fields it could not show whole (cut, redacted or past its rows), which the form does
+ * not offer to change, and the board's auto-triage draft when it holds one.
+ */
+const taskScope = object(
+  { mode: str({ values: TASK_MODES }), cut: array(str({ values: SCOPE_FIELDS }), SCOPE_FIELDS.length), draft: specDraft },
+  ["draft"],
+);
+
 /** A task's page: PROTOCOL.md, "A page". */
 // --- A task's page, complete (CC-35) ---------------------------------------------------
 
@@ -851,6 +924,8 @@ const taskPage = object(
     audits_reading: literal(true),
     cut: literal(true),
     ...taskPageComplete,
+    // CC-38: in Triage and Todo only.
+    scope: taskScope,
   },
   [
     "goal",
@@ -868,6 +943,7 @@ const taskPage = object(
     "audits_reading",
     "cut",
     ...TASK_PAGE_OPTIONAL,
+    "scope",
   ],
 );
 
@@ -1411,6 +1487,8 @@ export const params = {
       action: literal("access.decide"),
       fields: object({ request: plainId, decision: str({ values: DECISIONS }) }),
     }),
+    // CC-38: a task before the gate, and asking for access.
+    ...taskWriteParams(),
     // As the signed-in person, with their session, and a time box (CC-37).
     object({
       board: boardId,
@@ -1432,6 +1510,73 @@ export const params = {
   "session.revoke": object({ base: baseUrl, session: sessionId }),
   "auth.logout": object({ base: baseUrl }),
 } satisfies Record<string, Schema>;
+
+/**
+ * board.write's options for the writes of a task before the gate and of asking for access
+ * (CC-38), one per action of TASK_WRITE_ACTIONS, with its fields. Every text is trimmed and
+ * not empty; task.scope sends only the fields a person changed, at least one.
+ */
+function taskWriteParams(): Schema[] {
+  const said = (max: number) => str({ max, pattern: /\S/ });
+  const write = (action: (typeof TASK_WRITE_ACTIONS)[number], fields: Schema) => object({ board: boardId, action: literal(action), fields });
+  const spec = {
+    task: plainId,
+    goal: said(SPEC_TEXT.long),
+    non_goals: str({ max: SPEC_TEXT.long }),
+    acceptance_criteria: array(said(SPEC_TEXT.line), SPEC_ROWS.criteria),
+    affected_zones: array(object({ id: plainId, mode }), SPEC_ROWS.zones),
+    quality_gate: said(SPEC_TEXT.name),
+    mode: str({ values: TASK_MODES }),
+    topics: array(said(SPEC_TEXT.name), SPEC_ROWS.topics),
+    priority: str({ values: PRIORITIES }),
+  };
+  return [
+    write("task.create", object({ title: said(SPEC_TEXT.title), requested_by: said(SPEC_TEXT.person) }, ["requested_by"])),
+    write("task.file", object({ plan: plainId, item: plainId, title: said(SPEC_TEXT.title) }, ["title"])),
+    write("task.scope", object(spec, Object.keys(spec).filter((key) => key !== "task"))),
+    write("task.todo", object({ task: plainId })),
+    write("task.interview", object({ request: said(SPEC_TEXT.request) })),
+    write(
+      "access.request",
+      object({ task: plainId, zone: plainId, mode, reason: said(SPEC_TEXT.line), alternative: said(SPEC_TEXT.line) }),
+    ),
+  ];
+}
+
+/**
+ * board.write's answers to those writes (CC-38), beside CC-29's: done with what the board
+ * made, and refused with its failures field by field, which the app puts under its fields.
+ * The interview writes nothing, so its refusal may be a 5xx with the board's words.
+ */
+function taskWriteResults(): Schema[] {
+  const action = str({ values: TASK_WRITE_ACTIONS });
+  return [
+    object(
+      {
+        board: boardId,
+        action,
+        status: literal("done"),
+        recorded_by: pageText(PAGE_TEXT.person),
+        task: plainId,
+        item: viewText(VIEW_TEXT.id),
+        request: plainId,
+        draft: specDraft,
+      },
+      ["recorded_by", "task", "item", "request", "draft"],
+    ),
+    object(
+      {
+        board: boardId,
+        action,
+        status: literal("refused"),
+        http: int({ min: 400, max: 599 }),
+        message: str({ max: WRITE_REFUSAL_MAX }),
+        failures: array(object({ field: viewText(VIEW_TEXT.id), message: str({ max: WRITE_REFUSAL_MAX }) }), WRITE_FAILURES_MAX),
+      },
+      ["failures"],
+    ),
+  ];
+}
 
 export type Method = keyof typeof params;
 /** Methods whose request may leave params out. */
@@ -1535,6 +1680,8 @@ export const results = {
       message: str({ max: WRITE_REFUSAL_MAX }),
     }),
     object({ board: boardId, action: str({ values: WRITE_ACTIONS }), status: literal("failed"), sent: bool(), message }),
+    // CC-38: what a task's write adds to its answer.
+    ...taskWriteResults(),
   ),
   "page.more": object({ page: pageId, outcome: str({ values: MORE_OUTCOMES }) }),
   "pair.ticket": anyOf(object({ status: literal("waiting"), pairing: pairingId }), object({ status: literal("failed"), message })),

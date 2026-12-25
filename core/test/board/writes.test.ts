@@ -53,15 +53,33 @@ beforeEach(() => {
 });
 
 /** Fields that fit each action, for the tests that go through every row. */
-const fieldsFor = (action: (typeof WRITE_ACTIONS)[number]) =>
-  action === "access.decide" ? { request: "REQ-1", decision: "approved" } : { request: "REQ-1", decision: "approved", time_box: "4h" };
+const FIELDS: Record<(typeof WRITE_ACTIONS)[number], Record<string, unknown>> = {
+  "access.decide": { request: "REQ-1", decision: "approved" },
+  "task.create": { title: "Add a banner" },
+  "task.file": { plan: "P-1", item: "2" },
+  "task.scope": { task: "CC-3", goal: "Shows the board." },
+  "task.todo": { task: "CC-3" },
+  "task.interview": { request: "Add a banner" },
+  "access.request": { task: "CC-4", zone: "core", mode: "write", reason: "It needs the core now.", alternative: "It waits for the owner." },
+  "access.decide.person": { request: "REQ-1", decision: "approved", time_box: "4h" },
+};
+const fieldsFor = (action: (typeof WRITE_ACTIONS)[number]) => FIELDS[action];
 
 /** The writes the stub received since `from`. */
 const writesSince = (from: number) => stub.requests.slice(from).filter((request) => request.method !== "GET");
 
 describe("the action table", () => {
   test("holds exactly the listed actions, each mapped to one request under the board", () => {
-    expect([...WRITE_ACTIONS]).toEqual(["access.decide", "access.decide.person"]);
+    expect([...WRITE_ACTIONS]).toEqual([
+      "access.decide",
+      "task.create",
+      "task.file",
+      "task.scope",
+      "task.todo",
+      "task.interview",
+      "access.request",
+      "access.decide.person",
+    ]);
     expect(Object.keys(WRITES)).toEqual([...WRITE_ACTIONS]);
     expect([...DECISIONS]).toEqual(["approved", "denied"]);
     // Pinned whole: a request changed, or one added, fails here.
@@ -83,11 +101,15 @@ describe("the action table", () => {
   test("names the credential each action carries: the machine key, or the signed-in person's session", () => {
     expect(Object.fromEntries(WRITE_ACTIONS.map((action) => [action, credentialOf(request(action, fieldsFor(action))!)]))).toEqual({
       "access.decide": "machine",
+      "task.create": "machine",
+      "task.file": "machine",
+      "task.scope": "machine",
+      "task.todo": "machine",
+      "task.interview": "machine",
+      "access.request": "machine",
       "access.decide.person": "person",
     });
     expect([...TIME_BOXES]).toEqual(["1h", "4h", "8h", "close"]);
-    // A row that names none carries the machine key, as every write did before.
-    expect(credentialOf({ method: "POST", path: "x", body: {} })).toBe("machine");
     for (const [box, hours] of [
       ["1h", 1],
       ["4h", 4],

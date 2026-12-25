@@ -12,7 +12,8 @@ import Foundation
 // authentication passed. A test reads every source file of the app to hold it so.
 
 /// A write a person proposed from a page, before anything is sent: approve or deny one
-/// access request on one board.
+/// access request on one board; or, since CC-38, one of a task's writes before the gate, or
+/// an access request (``TaskWrite``).
 public struct ProposedWrite: Hashable, Sendable {
     /// The access request, as the page read it.
     public struct Request: Hashable, Sendable {
@@ -68,10 +69,18 @@ public struct ProposedWrite: Hashable, Sendable {
         }
     }
 
+    /// What the write is.
+    public enum Kind: Hashable, Sendable {
+        /// Approve or deny an access request (CC-29).
+        case decide(Request, BoardWrite.Decision)
+        /// A task's write before the gate, or an access request (CC-38).
+        case task(TaskWrite)
+    }
+
     public var board: BoardName
-    public var request: Request
-    public var decision: BoardWrite.Decision
-    /// Who decides: the paired Mac unless a person is signed in (CC-37).
+    public var kind: Kind
+    /// Who decides an access request: the paired Mac unless a person is signed in (CC-37). A
+    /// task's write is the paired Mac's, with the board's machine key.
     public var decider: Decider
     /// How long an approval made as a person opens the zone for (CC-37). A denial, and a
     /// decision of the paired Mac, opens nothing for any time: until the task closes.
@@ -82,10 +91,29 @@ public struct ProposedWrite: Hashable, Sendable {
         timeBox: BoardWrite.TimeBox = ProposedWrite.defaultTimeBox
     ) {
         self.board = board
-        self.request = request
-        self.decision = decision
+        self.kind = .decide(request, decision)
         self.decider = decider
         self.timeBox = timeBox
+    }
+
+    /// A task's write before the gate, or an access request (CC-38): the paired Mac's.
+    public init(board: BoardName, task: TaskWrite) {
+        self.board = board
+        self.kind = .task(task)
+        self.decider = .pairedMac
+        self.timeBox = ProposedWrite.defaultTimeBox
+    }
+
+    /// The access request a decision is of; nil for a task's write.
+    public var request: Request? {
+        guard case .decide(let request, _) = kind else { return nil }
+        return request
+    }
+
+    /// The decision; nil for a task's write.
+    public var decision: BoardWrite.Decision? {
+        guard case .decide(_, let decision) = kind else { return nil }
+        return decision
     }
 
     /// The time box a person's approval starts with: the shortest.
@@ -94,13 +122,18 @@ public struct ProposedWrite: Hashable, Sendable {
     /// What the core is asked to send: the action and its fields, never a method or a path.
     /// The action names the credential: the machine key, or the signed-in person's session.
     public var params: BoardWrite.Params {
-        switch decider {
-        case .pairedMac:
-            return .decide(board: board.description, request: request.id, decision: decision)
-        case .person:
-            return .decideAsPerson(
-                board: board.description, request: request.id, decision: decision,
-                timeBox: decision == .approved ? timeBox : .untilClose)
+        switch kind {
+        case .decide(let request, let decision):
+            switch decider {
+            case .pairedMac:
+                return .decide(board: board.description, request: request.id, decision: decision)
+            case .person:
+                return .decideAsPerson(
+                    board: board.description, request: request.id, decision: decision,
+                    timeBox: decision == .approved ? timeBox : .untilClose)
+            }
+        case .task(let task):
+            return task.params(board: board)
         }
     }
 
@@ -111,16 +144,21 @@ public struct ProposedWrite: Hashable, Sendable {
 
     /// What the system's Touch ID prompt says CC is trying to do, after "CC is trying to".
     public var authenticationReason: String {
-        let verb = decision == .approved ? "approve" : "deny"
-        guard let email = decider.email else { return "\(verb) access request \(request.id) on \(board)" }
-        return "\(verb) access request \(request.id) on \(board) as \(email)"
+        switch kind {
+        case .decide(let request, let decision):
+            let verb = decision == .approved ? "approve" : "deny"
+            guard let email = decider.email else { return "\(verb) access request \(request.id) on \(board)" }
+            return "\(verb) access request \(request.id) on \(board) as \(email)"
+        case .task(let task):
+            return task.authenticationReason(board: board)
+        }
     }
 
     /// The owner and placeholder checks of a decision made as a person, as the board makes
     /// them (pow/commitcycle apps/api/src/routes/access.ts:110-157), from what the page read
     /// of the zone and the person's sign-in. None for the paired Mac's: the board answers it.
     public var checks: [DecisionCheck] {
-        guard case .person(let email, let ownsOrganization) = decider else { return [] }
+        guard case .person(let email, let ownsOrganization) = decider, case .decide(let request, _) = kind else { return [] }
         let zone = request.zoneName.map { "\($0) (\(request.zoneId))" } ?? request.zoneId
         guard let owner = request.zoneOwner?.trimmingCharacters(in: .whitespacesAndNewlines), !owner.isEmpty else {
             return [
@@ -225,10 +263,12 @@ public struct ConfirmedWrite: Sendable, Equatable {
 
 /// How a write ended, as the app shows it.
 public enum WriteOutcome: Sendable, Equatable {
-    /// The board did it. `recordedBy`: the name it recorded, when it said one.
-    case done(recordedBy: String?)
-    /// The board refused it, with its HTTP status and its own words, whole.
-    case refused(http: Int, message: String)
+    /// The board did it. `recordedBy`: the name it recorded, when it said one. `made`: what a
+    /// task's write made (CC-38).
+    case done(recordedBy: String?, made: WriteMade? = nil)
+    /// The board refused it, with its HTTP status and its own words, whole. `failures`: its
+    /// words field by field, when it gave them so (CC-38).
+    case refused(http: Int, message: String, failures: [BoardWrite.Failure] = [])
     /// No usable answer, in the core's words or the app's. `sent`: whether it left the Mac,
     /// so that the board may have done it.
     case failed(message: String, sent: Bool)
@@ -249,8 +289,8 @@ public enum WriteConfirmationState: Sendable, Equatable {
     case authenticating
     /// The write is on its way: it cannot be called back.
     case sending
-    /// The board did it.
-    case done(recordedBy: String?)
+    /// The board did it. `made`: what a task's write made (CC-38).
+    case done(recordedBy: String?, made: WriteMade? = nil)
     /// The board refused it, in its own words.
     case refused(http: Int, message: String)
     /// No usable answer.
@@ -365,8 +405,8 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             let outcome = await sender.send(ConfirmedWrite(write))
             self.outcome = outcome
             switch outcome {
-            case .done(let recordedBy): state = .done(recordedBy: recordedBy)
-            case .refused(let http, let message): state = .refused(http: http, message: message)
+            case .done(let recordedBy, let made): state = .done(recordedBy: recordedBy, made: made)
+            case .refused(let http, let message, _): state = .refused(http: http, message: message)
             case .failed(let message, let sent): state = .failed(message: message, sent: sent)
             }
             onOutcome?(outcome)
@@ -417,8 +457,10 @@ public final class WriteDesk {
     }
 
     /// Opens a confirmation of `write`; nil, and nothing opened, while another is open.
+    /// `closed`: called once as the sheet closes, with the write's outcome, or nil when
+    /// nothing was sent (CC-38: the form that proposed it, which stays open until then).
     @discardableResult
-    public func propose(_ write: ProposedWrite) -> WriteConfirmation? {
+    public func propose(_ write: ProposedWrite, closed: (@MainActor (WriteOutcome?) -> Void)? = nil) -> WriteConfirmation? {
         guard current == nil else { return nil }
         // A person's decision is recorded in their name (CC-37); the paired Mac's in its pairer's.
         let recorder = write.decider.email ?? studio?.state.decisions[write.board]?.recordedBy
@@ -426,10 +468,11 @@ public final class WriteDesk {
         confirmation.onOutcome = { [weak self, weak confirmation] outcome in
             self?.studio?.wrote(confirmation?.write ?? write, outcome)
         }
-        confirmation.onClose = { [weak self, weak confirmation] _ in
+        confirmation.onClose = { [weak self, weak confirmation] outcome in
             guard let self, let confirmation, self.current === confirmation else { return }
             self.current = nil
             self.onClose?(confirmation)
+            closed?(outcome)
         }
         current = confirmation
         onOpen?(confirmation)
