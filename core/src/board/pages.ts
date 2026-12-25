@@ -1,6 +1,7 @@
 // The app's read-only pages: a task, the board's access requests, its zones, its plans,
-// and a plan (PROTOCOL.md, "Pages"). The app opens a page with page.open, reads what the
-// core holds of it with page.view, and closes it with page.close.
+// and a plan; the zones' owners and the board's settings (PROTOCOL.md, "Pages"). The app
+// opens a page with page.open, reads what the core holds of it with page.view, and closes
+// it with page.close.
 //
 // A page is read when it opens, and again when the board reader's own reads show its thing
 // changed (reader.ts, ReaderChange): a task whose updated_at moved, the pending requests,
@@ -32,15 +33,21 @@ import { abortError, type Runtime } from "../runtime/index.ts";
 import { PAGE_ROWS } from "../protocol/messages.ts";
 import type { BoardClient, BoardCredential, GetResult } from "./client.ts";
 import {
+  type Live,
+  ownersPageWith,
   type PageFacts,
   plainId,
   planPageFrom,
   plansPageFrom,
+  Refused,
   requestsPageFrom,
+  settingsFrom,
+  settingsPageWith,
   type TaskBase,
   taskBaseFrom,
   taskPageWith,
-  zonesPageFrom,
+  zoneMapFrom,
+  zonesPageWith,
 } from "./page-view.ts";
 import { READER, type Reader, type ReaderChange } from "./reader.ts";
 import type { Registry } from "./registry.ts";
@@ -78,7 +85,9 @@ export type PlaceParam =
   | { kind: "plan"; id: string }
   | { kind: "requests" }
   | { kind: "zones" }
-  | { kind: "plans" };
+  | { kind: "plans" }
+  | { kind: "owners" }
+  | { kind: "settings" };
 
 type PageState = "loading" | "content" | "not_found" | "unreachable" | "not_paired" | "refused";
 
@@ -219,7 +228,7 @@ export class Pages {
     if (message !== undefined) view.message = line(message, 500);
     if (page.lastOkAt !== undefined) view.last_ok_at = new Date(page.lastOkAt).toISOString();
     // What the last good read found, but for a page the board no longer has.
-    if (page.facts && state !== "not_found" && state !== "not_paired") Object.assign(view, this.withGrant(page, page.facts));
+    if (page.facts && state !== "not_found" && state !== "not_paired") Object.assign(view, this.shown(page, page.facts));
     const clean = JSON.parse(JSON.stringify(view)) as Record<string, unknown>;
     const revision = createHash("sha256").update(JSON.stringify(clean)).digest("hex").slice(0, 16);
     return { view: clean, revision };
@@ -237,10 +246,25 @@ export class Pages {
     this.serve(page.board);
   }
 
-  /** A task's grant as the reader holds it now: a grant read after the page was read shows. */
-  private withGrant(page: Page, facts: PageFacts): PageFacts {
+  /**
+   * What a page shows of its facts, with what the reader holds now: a task's grant read after
+   * the page was read; and what is live against the zones, the zones' owners' queues and the
+   * quality gates in use, from the reader's tasks, pending requests and grants (CC-34).
+   */
+  private shown(page: Page, facts: PageFacts): Record<string, unknown> {
+    if ("map" in facts) {
+      const live = this.liveOf(page.board);
+      return page.place.kind === "owners" ? ownersPageWith(facts.map, live) : zonesPageWith(facts.map, live);
+    }
+    if ("settings" in facts) return { settings: settingsPageWith(facts.settings, this.reader.held(page.board)?.tasks) };
     if (!("task" in facts) || facts.task.state !== "In Progress") return facts;
     return { task: { ...facts.task, grant: grantView(this.reader.grantOf(page.board, facts.task.id)) } };
+  }
+
+  /** What the reader holds of a board that the zone map and its owners' page show (CC-34). */
+  private liveOf(board: string): Live {
+    const held = this.reader.held(board);
+    return { tasks: held?.tasks, requests: held?.requests, grant: (task) => this.reader.grantOf(board, task) };
   }
 
   /** What the reader's reads found changed: the pages it concerns read again. */
@@ -272,7 +296,8 @@ export class Pages {
       case "requests":
         return place.kind === "requests";
       case "zones":
-        return place.kind === "zones";
+        // The settings too: a mode nobody chose follows whether the board has zones (CC-34).
+        return place.kind === "zones" || place.kind === "owners" || place.kind === "settings";
       case "plans":
         return place.kind === "plans" || place.kind === "plan";
     }
@@ -467,7 +492,8 @@ export class Pages {
           ? [`plans/${place.id}`]
           : place.kind === "requests"
             ? ["access-requests"]
-            : [place.kind];
+            : (PAGE_READS[place.kind] ?? [place.kind]);
+    const soft = SOFT_READS[place.kind] ?? 0;
     const bodies: unknown[] = [];
     let outcome = "ok";
     try {
@@ -493,6 +519,14 @@ export class Pages {
           page.readAt = this.runtime.monotonic();
           outcome = "not_found";
           return;
+        }
+        // A read the page shows the rest without: the board's refusal stands in for its answer (CC-34).
+        if (index >= paths.length - soft) {
+          const refused = refusalOf(result, board, path);
+          if (refused) {
+            bodies.push(refused);
+            continue;
+          }
         }
         if (result.kind !== "ok" || result.http < 200 || result.http >= 300) {
           outcome = this.failed(page, result, path);
@@ -538,10 +572,13 @@ export class Pages {
         const requests = requestsPageFrom(bodies[0], this.reader.held(page.board));
         return requests && { facts: { requests } };
       }
-      case "zones": {
-        const zones = zonesPageFrom(bodies[0]);
-        return zones && { facts: { zones } };
+      case "zones":
+      case "owners": {
+        const map = zoneMapFrom(bodies[0], bodies[1]);
+        return map && { facts: { map } };
       }
+      case "settings":
+        return { facts: { settings: settingsFrom(bodies, page.board) } };
       case "plans": {
         const plans = plansPageFrom(bodies[0]);
         return plans && { facts: { plans } };
@@ -593,6 +630,46 @@ export class Pages {
         this.settle(page, "refused", result.message);
         return result.kind;
     }
+  }
+}
+
+// --- The zones' owners and the board's settings (CC-34) ---------------------------------
+
+/**
+ * What the pages of CC-34 read, one after another: the zone map and its owners' page, the
+ * zones and what the board says of their owners; the settings page, the repository's mode,
+ * the failure policy, the PR policy and the proof settings (apps/api/src/routes/board-config.ts
+ * and board-reads.ts). A page of any other kind reads its own path.
+ */
+const PAGE_READS: Partial<Record<PlaceParam["kind"], string[]>> = {
+  zones: ["zones", "zone-owners"],
+  owners: ["zones", "zone-owners"],
+  settings: ["mode", "failure-policy", "pr-policy", "proof-config"],
+};
+
+/**
+ * How many of a page's last reads it shows the rest without, when the board refuses them:
+ * GET zone-owners annotates the map and never holds it up, as in the console; each of the
+ * settings is its own card there, unknown on its own when its read fails.
+ */
+const SOFT_READS: Partial<Record<PlaceParam["kind"], number>> = { zones: 1, owners: 1, settings: 4 };
+
+/**
+ * The board's refusal of one read, where the page shows the rest without it: a 404 (the board
+ * has no such route, as one older than the route answers), another 4xx with its sentence, or
+ * an answer that is not a 2xx. Null for anything that says the board as a whole cannot be read
+ * now, which decides the page's state as for any read.
+ */
+function refusalOf(result: GetResult, board: string, path: string): Refused | null {
+  switch (result.kind) {
+    case "not_found":
+      return new Refused(`${board} has no ${path} route to read.`, true);
+    case "rejected":
+      return new Refused(result.message, false);
+    case "ok":
+      return result.http >= 200 && result.http < 300 ? null : new Refused(`${board} answered ${result.http}.`, result.http === 404);
+    default:
+      return null;
   }
 }
 

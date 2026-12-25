@@ -6,7 +6,9 @@ and a last line without its `\n` is read when stdin closes). The app starts the
 core, and the core is the app's only link to CC. This file is the protocol's
 contract. `core/protocol/fixtures/` holds one example of every message type in the
 table below. The tests on both sides decode each fixture and encode it again, and
-fail on a field they do not know.
+fail on a field they do not know. `core/protocol/fixtures/pages/` holds more answers of
+`page.view`, one for each page whose shape the one above does not show (CC-34): the zone
+map, its owners and the board's settings, which the tests on both sides read too.
 
 Protocol version: **1**. It changes when any message changes shape.
 
@@ -99,7 +101,7 @@ The message is plain English, fit to show a person.
 | `board.view.result` | core → app | no | The board's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `board.refresh.request` | app → core | no | Read a board now: ⌘R, or Retry. |
 | `board.refresh.result` | core → app | no | What the core did, as `outcome`. |
-| `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones` or `plans`. |
+| `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
 | `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
 | `page.view.result` | core → app | no | The page's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
@@ -214,7 +216,8 @@ pages, 41234 bytes, 12 ms`).
 - **No other reads.** The reader never reads `export`, `files`, `audit`, `related`, a
   task's events or its dossier. The board's events feed is read only while following,
   below. A page the app opens reads a task's dossier, files and newest events, a plan,
-  and every access request (see "Pages"); nothing else does.
+  every access request, the zones' owners and the board's settings (see "Pages");
+  nothing else does.
 - **When a read fails**, the full read stops there, the board's status is what the
   client found, as for `board.check`, and the view keeps the lists of the last good
   read. A board `not_paired` is not read again until `boards.set` brings another key:
@@ -407,7 +410,8 @@ Asked for 150 rows, it is 505,630 bytes: under 512 KiB, half the line. Tests bui
 ## Pages
 
 The app shows a task, a board's access requests, its zones, its plans and a plan as pages
-of its own, read-only: what the console shows of them, read through the core. A page reads
+of its own, and the zones' owners and the board's settings (CC-34), read-only: what the
+console shows of them, read through the core. A page reads
 the board with the board's key, through the same client and the same budget as the
 reader, with `GET` only, and keeps what it read in memory while it is open, and only
 there: nothing goes to disk, and per page read stderr gets one line with the board, the
@@ -416,11 +420,11 @@ of 4 reads, 41 ms`), never what it brought.
 
 - **`page.open`** `{board, place}` answers `{page}`, the core's name for it, `page-` and a
   number. `place` is `{"kind": "task", "id"}`, `{"kind": "plan", "id"}`, or
-  `{"kind": "requests"}`, `{"kind": "zones"}` or `{"kind": "plans"}`. A board the core
-  holds no key for is `unknown_board`; an id that is not a plain path segment, or is
-  shaped like a key, is `invalid_params`. Opening a place already open holds the same page
-  again. The core holds 16 pages at most: opening one more closes the one opened longest
-  ago.
+  `{"kind": "requests"}`, `{"kind": "zones"}`, `{"kind": "plans"}`, `{"kind": "owners"}`
+  or `{"kind": "settings"}`. A board the core holds no key for is `unknown_board`; an id
+  that is not a plain path segment, or is shaped like a key, is `invalid_params`. Opening a
+  place already open holds the same page again. The core holds 16 pages at most: opening
+  one more closes the one opened longest ago.
 - **`page.view`** `{page, revision?}` answers `{page, revision, view}`, or `{page,
   revision, unchanged: true}`, as `board.view` does. A page the core does not hold is
   `unknown_page`: the app opens it again.
@@ -434,13 +438,33 @@ What a page reads:
 | --- | --- |
 | A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. |
 | Access requests | `GET access-requests`: every request the board keeps, decided ones too. |
-| Zones | `GET zones` |
+| Zones | `GET zones`, then `GET zone-owners`: two. What is live on each zone is what the reader holds. |
 | Plans | `GET plans` |
 | A plan | `GET plans/<id>` |
+| Owners | `GET zones`, then `GET zone-owners`, as the zone map. |
+| Settings | `GET mode`, `GET failure-policy`, `GET pr-policy`, `GET proof-config`: four, one after another. The gates in use are counted in the tasks the reader holds. |
+
+Some reads a page shows the rest without (CC-34). `GET zone-owners` only says whether each
+zone's owner is a member of the organization, as the console reads it beside the map
+(pow/commitcycle apps/dashboard/src/lib/board.ts, `loadZoneOwners`): when the board refuses
+it (a 4xx), has no such route (a 404, as a board older than the route answers), or answers
+in another shape, the map shows with every owner unchecked and the console's sentence for
+why. Each of the settings is a part of its own, as each is a card of its own in the
+console: a part the board refuses, has no route for, or answers in another shape is
+`unread`, with the board's sentence, and the others show. Any answer that says the board as
+a whole cannot be read now (no answer, a 5xx after the retries, a 401, a 404 "No such
+board.", a 426, a 429, something in front of the board) decides the page's state as for
+any read. Every one of these routes takes the Mac's machine key: the settings are an
+owner's to change, in the console, and anyone the board admits reads them
+(routes/board-config.ts).
 
 **When.** A page is read once when it opens, and then when the reader's own reads show its
 thing changed: a task whose `updated_at` moved, the pending requests, the zones, the plans
-(a plan's page too), or a task of the plan. A page whose last read met no answer, or a
+(a plan's page too, the zone map's owners and the settings with the zones: a mode nobody
+chose follows whether the board has zones), or a task of the plan. What is live on the
+zone map and its owners' page, and the gates the settings count, are what the reader holds
+of the board's tasks, pending requests and grants when the app asks with `page.view`: they
+show with no read of the page's own. A page whose last read met no answer, or a
 refusal, is read again after the next read of the board that works. A page of a board that
 `boards.set` gives another key is read again with it, whatever it showed, and a read of it
 under way with the old key stops: nothing more goes with that key.
@@ -478,12 +502,15 @@ reads until the minute's oldest requests age, which is less than a minute: a ful
 that `board.refresh` or a window coming forward asks for, a retry, or a grant that a
 task's moved `updated_at` calls for. Page reads wait their turn, one at a time per board,
 the page opened last first; a page closed before its turn is never read. A task's page
-costs four requests, two for its parts, any other page one.
+costs four requests, two for its parts; the zone map and its owners' page two each, and the
+settings four (CC-34); any other page one.
 
 The view is `{page, board, place, state, updating, message?, last_ok_at?}` and what the
-page shows: one of `task`, `requests`, `zones`, `plans` or `plan`. `updating` is true while
-a read of it is under way; `last_ok_at` is when the last read the board answered ended,
-with what the page shows or with its finding there is nothing to show (`not_found`).
+page shows: one of `task`, `requests`, `zones`, `plans`, `plan`, `owners` or `settings`;
+the zone map and its owners' page also `zone_owners` and `tasks_read` (CC-34). `updating`
+is true while a read of it is under way; `last_ok_at` is when the last read the board
+answered ended, with what the page shows or with its finding there is nothing to show
+(`not_found`).
 
 | State | Meaning |
 | --- | --- |
@@ -500,7 +527,11 @@ What each holds, each list `{rows, left_out}` as in a view:
 | --- | --- |
 | `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?}`: who checked it, and what the hand-in note said of it; `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. |
 | `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
-| `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. |
+| `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. And what is live on it, from what the reader holds (CC-34): `resolution`, whether its owner is a member as GET zone-owners says it (`member`, `stranger`, `unowned`, or `unknown` when the board could not say); `open`, the tasks In Progress whose grant names it; `waiting`, its pending requests; `owner_zones` and `owner_waiting`, the zones its owner answers for and the requests pending across them; `declared` (3) `{task_id, title, state, mode, granted, waiting}`, the tasks that declared it, those holding write access first, then those waiting, then in the board's order. |
+| `zone_owners` | `{determined, reason?, seats?}`: whether the board could say who is a member, why not when it could not, as the board or the console words it, and the organization's seats when it could (CC-34). |
+| `tasks_read` | Whether the reader holds the board's tasks and pending requests: until it does, nothing shows live (CC-34). |
+| `owners` (60) | One row a person who owns zones, and one with `owner` `""` for the zones that name none: `owner`, `resolution`, `high_risk`, the zones it owns rated high; `zones` `{id, name, risk, default_policy, declared, waiting}`; `waiting` `{id, task_id, task_title?, zone_id, zone_name?, mode, created_at?}`, its zones' pending requests, newest first. 60 zones and 60 requests in the whole page, in the rows' order. The most waiting first, then the most zones, then by address, the zones nobody owns last among equals (CC-34). |
+| `settings` | Five parts, each `{"state": "read", …}` or `{"state": "unread", message}` (CC-34): `mode` `{mode, chosen}`, the repository's mode (`memory`, `governance`) and whether a person chose it; `failure_policy` `{policy}` (`open`, `closed`, `reads`, `journal`); `pr_policy` `{pr_open, github_repo?, credential?, never}`, `never` (10) what never turns on; `proof` `{url_labels, notes?, ci_required}`, where a verifier looks by its labels only, 5, never its addresses, the note, and the checks a CI close requires, 10; `gates` `{tasks, counts}`, the tasks the reader holds and how many carry each quality gate, `counts` (20) `{gate, tasks}`, the most carried first. |
 | `plans` (50) | `id`, `title`, `state`, `outcome?`, `counts`, `current_phase?`, `updated_at?`. Active, draft, closed; then by id. |
 | `plan` | `id`, `title`, `state`, `outcome?`, `goal?`, `owner?`, `current_phase?`, `counts`, `phases` (12) `{key, heading, goal?, complete, items}`, 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current}`; `unplanned` (30) `{task_id, title, state}`. |
 
@@ -511,7 +542,8 @@ item is in its state 500; a note shown whole 8,000; a file's path 300; a zone's 
 people 100; names, topics and states 100. Goals, non-goals, reasons, alternatives and a
 note shown whole keep their line breaks. The largest task page, every list full and every
 text at its length in three-byte characters, is 474,316 bytes: under 512 KiB, half the
-app's 1 MiB line. A test builds it, and the largest plan and list of requests.
+app's 1 MiB line. A test builds it, and the largest plan and list of requests; and the
+largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings, 27,788.
 
 ## Find
 

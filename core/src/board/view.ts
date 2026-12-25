@@ -11,6 +11,8 @@
 import { createHash } from "node:crypto";
 import {
   ACCESS_MODES,
+  PAGE_ROWS,
+  PAGE_TEXT,
   PLAN_COUNTS,
   PLAN_STATES,
   POLICIES,
@@ -110,6 +112,13 @@ export type TaskFacts = {
   updatedRaw: string;
   planId?: string;
   planItem?: string;
+  /**
+   * The zones it declared, and how, at most PAGE_ROWS.task_zones; undefined when none: what
+   * is live against each zone, on the zone map and its owners' page (CC-34).
+   */
+  zones?: { id: string; mode: Mode }[];
+  /** Its quality gate, for the gates the board's settings say are in use (CC-34). */
+  gate?: string;
 };
 export type RequestFacts = {
   id: string;
@@ -130,6 +139,12 @@ export type GrantFacts = {
   /** The zones the view can show, soonest to expire first. */
   zones: { id: string; mode: Mode; expires?: number }[];
   zonesLeftOut: number;
+  /**
+   * Every zone the grant names, at most PAGE_ROWS.zones, whatever the view shows: the zone
+   * map says which tasks hold write access on each (CC-34). Undefined in a grant made by
+   * hand, whose `zones` are then all of them.
+   */
+  named?: string[];
 };
 
 /** An id that can be a path segment under the board: no dot segment, nothing to escape. */
@@ -205,9 +220,20 @@ export function tasksFrom(body: unknown): TaskFacts[] | null {
       updatedRaw: typeof item.updated_at === "string" ? item.updated_at : "",
       planId: line(item.plan_id, TEXT.id) || undefined,
       planItem: line(item.plan_item, TEXT.id) || undefined,
+      ...declaredOf(item),
     });
   }
   return tasks;
+}
+
+/** A task's declared zones and its quality gate, as the board's task carries them (CC-34). */
+function declaredOf(item: Record<string, unknown>): Pick<TaskFacts, "zones" | "gate"> {
+  const zones = (Array.isArray(item.affected_zones) ? item.affected_zones : [])
+    .filter((zone): zone is Record<string, unknown> => isObject(zone) && typeof zone.id === "string" && oneOf(ACCESS_MODES, zone.mode))
+    .slice(0, PAGE_ROWS.task_zones)
+    .map((zone) => ({ id: line(zone.id, TEXT.id) ?? "", mode: zone.mode as Mode }));
+  const gate = line(item.quality_gate, PAGE_TEXT.name) || undefined;
+  return { ...(zones.length > 0 ? { zones } : {}), ...(gate ? { gate } : {}) };
 }
 
 /**
@@ -306,6 +332,7 @@ export function grantFrom(body: unknown): GrantFacts | null | undefined {
     expires: timeOf(body.grant.expires),
     zones: zones.slice(0, ROWS.grant_zones),
     zonesLeftOut: Math.max(zones.length - ROWS.grant_zones, 0),
+    named: zones.slice(0, PAGE_ROWS.zones).map((zone) => zone.id),
   };
 }
 
