@@ -187,6 +187,9 @@ export function ownHooks(sources: { source: string; path: string }[]): unknown {
         present: true,
         readable: true,
         disable_all_hooks: settings.disableAllHooks === true,
+        // In managed settings it blocks user, project, local and plugin hooks; whether it
+        // blocks a --settings file too, the reference does not say, and the run shows.
+        allow_managed_hooks_only: settings.allowManagedHooksOnly === true,
         events,
         plugins_enabled: Object.entries(enabled)
           .filter(([, on]) => on === true)
@@ -345,7 +348,7 @@ export function report(results: string): { markdown: string; summary: string } {
     : {};
   const own = existsSync(join(results, "own-hooks.json"))
     ? (JSON.parse(readFileSync(join(results, "own-hooks.json"), "utf8")) as {
-        sources?: { source: string; present: boolean; readable?: boolean; events?: Record<string, { matcher: string; handlers: OwnHandler[] }[]>; plugins_enabled?: string[]; disable_all_hooks?: boolean }[];
+        sources?: { source: string; present: boolean; readable?: boolean; events?: Record<string, { matcher: string; handlers: OwnHandler[] }[]>; plugins_enabled?: string[]; disable_all_hooks?: boolean; allow_managed_hooks_only?: boolean }[];
       })
     : {};
 
@@ -719,6 +722,7 @@ export function report(results: string): { markdown: string; summary: string } {
               groups.map((group) => [source.source, event, group.matcher, group.handlers.map((handler) => handler.name).join(", ")]),
             ),
             ...(source.disable_all_hooks ? [[source.source, "disableAllHooks is true", "", ""]] : []),
+            ...(source.allow_managed_hooks_only ? [[source.source, "allowManagedHooksOnly is true", "", ""]] : []),
             ...((source.plugins_enabled ?? []).length > 0
               ? [[source.source, "plugins enabled", "", (source.plugins_enabled ?? []).join(", ")]]
               : []),

@@ -16,7 +16,7 @@
 // The owner's marks go to <out>/marks.jsonl, with the time each key was pressed.
 //
 // It refuses a socket folder that is not this user's with mode 700, and ends on SIGINT or
-// SIGTERM, removing its socket.
+// SIGTERM, removing its socket and writing what it already received.
 
 import { appendFileSync, existsSync, mkdirSync, realpathSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -204,6 +204,9 @@ function recordMark(message: Record<string, unknown>, received: number): void {
   console.log(`listener: mark ${what} ${record.run ?? "(between runs)"}`);
 }
 
+// Hooks received and not yet written: git may still be deriving their branch.
+const pending = new Set<Promise<void>>();
+
 function handle(line: string, received: number): void {
   let message: unknown;
   try {
@@ -215,7 +218,9 @@ function handle(line: string, received: number): void {
   const record = message as Record<string, unknown>;
   if (record.v !== 1) return;
   if (record.kind === "hook") {
-    recordHook(record, received).catch(() => console.error("listener: a hook went unrecorded"));
+    const recording = recordHook(record, received).catch(() => console.error("listener: a hook went unrecorded"));
+    pending.add(recording);
+    void recording.finally(() => pending.delete(recording));
   } else if (record.kind === "mark") {
     recordMark(record, received);
   }
@@ -255,14 +260,16 @@ server.on("error", (error) => {
 });
 server.listen(socketPath, () => console.log("listener: listening"));
 
-function stop(): void {
+// It stops taking hooks at once, and writes those it has, for two seconds at most.
+async function stop(): Promise<void> {
   server.close();
   try {
     unlinkSync(socketPath);
   } catch {
     // Already gone.
   }
+  await Promise.race([Promise.allSettled([...pending]), Bun.sleep(2000)]);
   process.exit(0);
 }
-process.on("SIGINT", stop);
-process.on("SIGTERM", stop);
+process.on("SIGINT", () => void stop());
+process.on("SIGTERM", () => void stop());

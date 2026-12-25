@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commandName, parseDebugLog, report } from "../analyze.ts";
+import { commandName, ownHooks, parseDebugLog, report } from "../analyze.ts";
 import { CASES, runCase } from "../selftest.ts";
 import { hooksSettings, mcpConfig } from "../settings.ts";
 import { HOOKS, LABELS } from "../shared.ts";
@@ -393,6 +393,55 @@ describe("the debug log reader", () => {
     expect(commandName("/opt/homebrew/bin/terminal-notifier -title x")).toBe("(a program at a path)");
     expect(commandName("SECRET=CANARY curl https://example.com")).toBe("(unnamed)");
     expect(commandName("python3 /Users/a b/hook.py")).toBe("python3 hook.py");
+  });
+
+  test("lists the person's own hooks by event, matcher and name, read-only, and nothing else of theirs", () => {
+    const user = join(work, "own-user.json");
+    const managed = join(work, "own-managed.json");
+    const userText = JSON.stringify({
+      env: { TOKEN: "CANARY-token" },
+      hooks: {
+        Stop: [{ hooks: [{ type: "command", command: "bash ~/.claude/hooks/notify.sh --key CANARY-key" }] }],
+        PreToolUse: [
+          { matcher: "Bash", hooks: [{ type: "command", command: "/Users/CANARY/bin/guard" }] },
+          { matcher: "mcp__CANARY.*", hooks: [{ type: "mcp_tool", server: "audit", tool: "log" }] },
+        ],
+      },
+      enabledPlugins: { "formatter@market": true, "off@market": false },
+    });
+    writeFileSync(user, userText);
+    writeFileSync(managed, JSON.stringify({ allowManagedHooksOnly: true, disableAllHooks: false }));
+    const listed = ownHooks([
+      { source: "user", path: user },
+      { source: "managed", path: managed },
+      { source: "missing", path: join(work, "no-such-file.json") },
+    ]);
+    const text = JSON.stringify(listed);
+    expect(text).not.toContain("CANARY");
+    expect(text).not.toContain("TOKEN");
+    expect(listed).toEqual({
+      kind: "own-hooks",
+      sources: [
+        {
+          source: "user",
+          present: true,
+          readable: true,
+          disable_all_hooks: false,
+          allow_managed_hooks_only: false,
+          events: {
+            Stop: [{ matcher: "(all)", handlers: [{ type: "command", name: "bash notify.sh" }] }],
+            PreToolUse: [
+              { matcher: "Bash", handlers: [{ type: "command", name: "(a program at a path)" }] },
+              { matcher: "(pattern)", handlers: [{ type: "mcp_tool", name: "audit/log" }] },
+            ],
+          },
+          plugins_enabled: ["formatter@market"],
+        },
+        { source: "managed", present: true, readable: true, disable_all_hooks: false, allow_managed_hooks_only: true, events: {}, plugins_enabled: [] },
+        { source: "missing", present: false },
+      ],
+    });
+    expect(readFileSync(user, "utf8")).toBe(userText);
   });
 });
 

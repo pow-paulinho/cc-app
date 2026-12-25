@@ -65,8 +65,10 @@ repo="$(cd "$here/../.." && pwd -P)"
 BRANCH="cc-hooks-proof"
 MIN_VERSION="2.1.335"
 BUN_PIN="1.4.4"
-RUN_LIMIT=240
-SIGINT_AFTER=20
+# Seconds before an automated run is ended, and before a sigint run gets its SIGINT. The
+# test shortens them.
+RUN_LIMIT="${HOOKS_PROOF_RUN_LIMIT:-240}"
+SIGINT_AFTER="${HOOKS_PROOF_SIGINT_AFTER:-20}"
 STANDIN_MARK="hooks-proof stand-in"
 
 usage() {
@@ -406,7 +408,7 @@ make_private() {
 
 make_scratch() {
   [ ! -d "$scratch/.git" ] || return 0
-  rm -rf "$scratch"
+  rm -rf "${scratch:?}"
   if ! {
     mkdir -p "$scratch" &&
       git -C "$scratch" init -q &&
@@ -427,11 +429,16 @@ reset_scratch() {
   fi
 }
 
+# The listener gets a process group of its own (set -m for the one start), so that a Ctrl-C
+# the owner presses in a session, which reaches the terminal's whole foreground group, never
+# reaches it.
 start_listener() {
   rm -f "$socket"
+  set -m
   "$bun_bin" "$here/listener.ts" --socket "$socket" --out "$results" --scratch "$scratch" --branch "$BRANCH" \
     >>"$results/listener.log" 2>&1 </dev/null &
   listener_pid=$!
+  set +m
   local waited=0
   while [ ! -S "$socket" ]; do
     kill -0 "$listener_pid" 2>/dev/null || fail 70 "the listener did not start: see $results/listener.log"
@@ -569,7 +576,7 @@ write_report() {
 started_at=""
 on_signal() {
   trap - INT TERM HUP
-  stopped_early="stopped by signal, exit $1"
+  stopped_early="stopped by a signal (exit $1)"
   if [ -n "$session_pid" ]; then
     kill -TERM "$session_pid" 2>/dev/null
     wait "$session_pid" 2>/dev/null
@@ -602,7 +609,9 @@ proof() {
   say "results in $results; private folder $private; Claude Code $claude_version"
   write_meta "$started_at"
   if [ "$(uname -s)" = "Darwin" ] && command -v caffeinate >/dev/null 2>&1; then
-    caffeinate -i -w $$ &
+    set -m
+    caffeinate -i -w $$ </dev/null >/dev/null 2>&1 &
+    set +m
   fi
 
   "$bun_bin" build "$here/hook.ts" --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
@@ -664,7 +673,16 @@ case "$command_name" in
     ;;
   clean)
     if [ -S "$socket" ]; then fail 64 "a listener seems to be running ($socket): stop the proof first"; fi
-    rm -rf "$private" && say "removed $private"
+    [ -e "$private" ] || fail 0 "there is no private folder at $private"
+    # Only a folder this script made: this user's, mode 700, holding the hook or the scratch
+    # repository, and never the home folder or the root.
+    if [ "$private" = "/" ] || [ "$private" = "$HOME" ] || [ "$private" = "$tmp_base" ] ||
+      { [ ! -e "$private/bin/hook" ] && [ ! -e "$private/scratch/README.txt" ]; }; then
+      fail 64 "$private does not look like the proof's private folder: remove it yourself if it is"
+    fi
+    [ -z "$bun_bin" ] || problem="$("$bun_bin" "$here/folder.ts" "$private")" ||
+      fail 64 "$private is not the proof's private folder: $problem"
+    rm -rf "${private:?}" && say "removed $private"
     say "Claude Code keeps its own record of the scratch folder's sessions; to remove it too: claude purge $scratch"
     ;;
   proof)
