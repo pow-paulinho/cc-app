@@ -235,10 +235,14 @@ final class ScriptedPairingCore: PairingCore, @unchecked Sendable {
     }
 }
 
-/// Waits until `condition` holds of the flow, letting the main actor run meanwhile.
+/// Waits until `condition` holds of the flow, letting the main actor run meanwhile. The limit
+/// only stops a hang: a flow that gets there returns at once. It is 20 s because every test
+/// in the package shares the main actor, and the link walk over every screen (LinkTests)
+/// holds it for seconds at a time: a fake core's unpair, a few hops on the main actor,
+/// took 3.5 to 4.4 s beside it on main and passed 5 s once the walk grew (CC-41).
 @MainActor
 func waitUntil(
-    _ flow: PairingFlow, within limit: Duration = .seconds(5), sourceLocation: SourceLocation = #_sourceLocation,
+    _ flow: PairingFlow, within limit: Duration = .seconds(20), sourceLocation: SourceLocation = #_sourceLocation,
     _ condition: (PairingPhase) -> Bool
 ) async throws {
     let deadline = ContinuousClock.now + limit
