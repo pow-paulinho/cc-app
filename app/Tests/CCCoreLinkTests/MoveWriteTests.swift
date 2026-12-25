@@ -17,7 +17,8 @@ import Testing
 
     @Test func everyMoveOfTheTableHasItsFixtures() throws {
         let names = try Self.names()
-        let actions = BoardWrite.Action.allCases.filter { $0 != .accessDecide }.map(\.rawValue)
+        // The moves come last, after CC-29's decision and CC-38's writes.
+        let actions = BoardWrite.Action.allCases.suffix(8).map(\.rawValue)
         #expect(actions == ["task.start", "task.pause", "task.cancel", "task.hand_in", "task.renew", "task.send_back", "task.check", "task.close"])
         #expect(names == (actions + ["illegal"]).flatMap { ["\($0).request", "\($0).result"] }.sorted())
     }
@@ -51,6 +52,8 @@ import Testing
         #expect(try params("task.close")?.action == .taskClose)
         let illegal = try answer("illegal")
         #expect(illegal.status == .refused && illegal.http == 422 && illegal.message == #""Canceled" is final. Nothing moves out of it."#)
+        // Field by field too, as CC-38's refusals are.
+        #expect(illegal.failures?.map(\.field) == ["state"])
     }
 
     /// A move's request carries the action and its fields, never a method or a path; a

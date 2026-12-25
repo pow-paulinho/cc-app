@@ -57,8 +57,17 @@ const writesSince = (from: number) => stub.requests.slice(from).filter((request)
 
 describe("the action table", () => {
   test("holds exactly the listed actions, each mapped to one request under the board", () => {
-    // CC-40: the moves of a task, which move-writes.test.ts pins.
-    expect([...WRITE_ACTIONS]).toEqual(["access.decide", ...MOVE_ACTIONS]);
+    // CC-40: and the moves of a task, after CC-38's, which move-writes.test.ts pins.
+    expect([...WRITE_ACTIONS]).toEqual([
+      "access.decide",
+      "task.create",
+      "task.file",
+      "task.scope",
+      "task.todo",
+      "task.interview",
+      "access.request",
+      ...MOVE_ACTIONS,
+    ]);
     expect(Object.keys(WRITES)).toEqual([...WRITE_ACTIONS]);
     expect([...DECISIONS]).toEqual(["approved", "denied"]);
     // Pinned whole: a request changed, or one added, fails here.

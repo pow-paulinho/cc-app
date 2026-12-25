@@ -112,6 +112,8 @@ export function stubMove(facts: BoardFacts, rest: string[], text: string | undef
       return { status: 400, body: { error: "body must be JSON" } };
     }
   }
+  // CC-38's task.todo is stub-board.ts's to answer: a move to Todo is this file's only as a pause.
+  if (isTransition && body.to === "Todo" && facts.tasks.find((task) => task.id === id)?.state !== "In Progress") return null;
   const actor = facts.pairer ?? "machine:stub";
   const at = new Date(now).toISOString();
   return isRenewal ? renew(facts, id, actor, now) : transition(facts, id, body, actor, at, now);

@@ -90,7 +90,7 @@ extension BoardWrite {
             case .taskClose:
                 guard let evidence = wire.evidence else { throw missing }
                 self = .close(task: wire.task, evidence: evidence, override: wire.override)
-            case .accessDecide: throw missing
+            case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest: throw missing
             }
         }
 

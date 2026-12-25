@@ -1,1 +1,1 @@
-{"id":66,"result":{"board":"pow/cc-app","action":"task.pause","status":"refused","http":422,"message":"\"Canceled\" is final. Nothing moves out of it."}}
+{"id":66,"result":{"board":"pow/cc-app","action":"task.pause","status":"refused","http":422,"message":"\"Canceled\" is final. Nothing moves out of it.","failures":[{"field":"state","message":"\"Canceled\" is final. Nothing moves out of it."}]}}

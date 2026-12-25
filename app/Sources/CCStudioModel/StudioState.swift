@@ -99,6 +99,10 @@ public struct StudioState: Equatable, Sendable {
     /// board's Board page, and never written anywhere.
     public private(set) var lists: [BoardName: BoardList.Snapshot] = [:]
 
+    /// Each board's export under way, failed or saved (CC-36): what its room's Export says.
+    /// Kept in memory only, and never the export itself.
+    public internal(set) var exports: [BoardName: BoardExportStatus] = [:]
+
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
 
@@ -409,15 +413,25 @@ public struct StudioState: Equatable, Sendable {
     /// take this Mac's decisions, as on a board with more than one member: its pages send its
     /// pending requests to the console again, with the board's words.
     public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+        // CC-38: a task's write says nothing of decisions; it may name whoever paired the Mac.
+        if case .task(let task) = write.kind {
+            if let pairer = task.pairer(in: outcome) { decisions[write.board, default: BoardDecisions()].recordedBy = pairer }
+            return
+        }
+        // CC-40: a move's refusal says nothing of decisions; it names whoever paired the Mac when
+        // it records an address, not the machine's own label.
+        if case .move = write.kind {
+            if case .done(let recordedBy?, _) = outcome, Self.isAddress(recordedBy) {
+                decisions[write.board, default: BoardDecisions()].recordedBy = recordedBy
+            }
+            return
+        }
         var said = decisions[write.board] ?? BoardDecisions()
-        // CC-40: a move's refusal says nothing of the decisions, and the name a move records is
-        // whoever paired this Mac only when it is an address, not the machine's own label.
-        let isDecision = write.decision != nil
         switch outcome {
         case .done(let recordedBy, _):
-            if let recordedBy, isDecision || recordedBy.contains("@") { said.recordedBy = recordedBy }
-        case .refused(let http, let message):
-            if http == 403, isDecision { said.refusal = message }
+            if let recordedBy { said.recordedBy = recordedBy }
+        case .refused(let http, let message, _):
+            if http == 403 { said.refusal = message }
         case .failed:
             return
         }

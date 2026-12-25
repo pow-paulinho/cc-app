@@ -206,7 +206,7 @@ describe("start", () => {
 
   test("refused by the gate is its words, every failure joined, and the task stays where it was", async () => {
     meant += 3;
-    expect(await writes.send(board, "task.start", { task: "CC-7" }, signal())).toEqual({
+    expect(await writes.send(board, "task.start", { task: "CC-7" }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message:
@@ -214,7 +214,7 @@ describe("start", () => {
         "Say what this must NOT do. This is the field that prevents most accidents — name the tempting adjacent change that is out of scope. " +
         "Say how anyone would know this worked. It becomes the checklist at review.",
     });
-    expect(await writes.send(board, "task.start", { task: "CC-5", branch: "task/CC-9-other" }, signal())).toEqual({
+    expect(await writes.send(board, "task.start", { task: "CC-5", branch: "task/CC-9-other" }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message:
@@ -222,7 +222,7 @@ describe("start", () => {
         "Every layer resolves the task from the branch, so a grant minted here would bind the wrong one. " +
         "Pass the branch that names this task — or none, and the gate derives it.",
     });
-    expect(await writes.send(board, "task.start", { task: "CC-5", branch: "task/CC-5..menu" }, signal())).toEqual({
+    expect(await writes.send(board, "task.start", { task: "CC-5", branch: "task/CC-5..menu" }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message:
@@ -233,27 +233,40 @@ describe("start", () => {
     expect(task("CC-7")?.state).toBe("Todo");
     expect(facts.grants.has("CC-5")).toBe(false);
   });
+
+  test("refused, it carries the gate's words field by field too, as CC-38's writes do", async () => {
+    meant++;
+    const refused = await writes.send(board, "task.start", { task: "CC-7" }, signal());
+    expect(refused.status === "refused" && refused.failures).toEqual([
+      { field: "goal", message: "Say what this should do. One sentence is enough." },
+      {
+        field: "non_goals",
+        message: "Say what this must NOT do. This is the field that prevents most accidents — name the tempting adjacent change that is out of scope.",
+      },
+      { field: "acceptance_criteria", message: "Say how anyone would know this worked. It becomes the checklist at review." },
+    ]);
+  });
 });
 
 describe("an illegal move", () => {
   test("is the gate's sentence, word for word, and nothing moves", async () => {
     meant += 4;
-    expect(await writes.send(board, "task.pause", { task: "CC-5", reason: "Waiting." }, signal())).toEqual({
+    expect(await writes.send(board, "task.pause", { task: "CC-5", reason: "Waiting." }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message: 'A task in "Todo" can only move to In Progress or Canceled — not Todo.',
     });
-    expect(await writes.send(board, "task.hand_in", { task: "CC-4", note: "Again." }, signal())).toEqual({
+    expect(await writes.send(board, "task.hand_in", { task: "CC-4", note: "Again." }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message: 'A task in "In Review" can only move to Done or In Progress — not In Review.',
     });
-    expect(await writes.send(board, "task.cancel", { task: "CC-1", reason: "Done twice." }, signal())).toEqual({
+    expect(await writes.send(board, "task.cancel", { task: "CC-1", reason: "Done twice." }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message: '"Done" is final. Nothing moves out of it.',
     });
-    expect(await writes.send(board, "task.send_back", { task: "CC-9", reason: "No such task." }, signal())).toEqual({
+    expect(await writes.send(board, "task.send_back", { task: "CC-9", reason: "No such task." }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message: "No task CC-9.",
@@ -323,13 +336,13 @@ describe("renew", () => {
   test("on a team board, or of work that is not running, is the board's refusal word for word", async () => {
     meant += 2;
     facts.members = 2;
-    expect(await writes.send(board, "task.renew", { task: "CC-2" }, signal())).toEqual({
+    expect(await writes.send(board, "task.renew", { task: "CC-2" }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message: notSoloFor(2, "renewing a grant in place"),
     });
     facts.members = 1;
-    expect(await writes.send(board, "task.renew", { task: "CC-5" }, signal())).toEqual({
+    expect(await writes.send(board, "task.renew", { task: "CC-5" }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message:
@@ -362,7 +375,7 @@ describe("send back", () => {
 
   test("with a reason that quotes the grant line is refused in the gate's words", async () => {
     meant++;
-    expect(await writes.send(board, "task.send_back", { task: "CC-4", reason: "See grant issued for main." }, signal())).toEqual({
+    expect(await writes.send(board, "task.send_back", { task: "CC-4", reason: "See grant issued for main." }, signal())).toMatchObject({
       status: "refused",
       http: 422,
       message:
@@ -409,7 +422,7 @@ describe("sent once", () => {
       'P-1#2 ("The menu") is not proved, and without CC-5 it would stand on CC-8 alone. ' +
       "Taking CC-5 off the item or canceling it says that work satisfies the item as it reads now: a person decides that, not an agent.";
     stub.next("/v1/pow/cc-app/tasks/CC-5/transition", { status: 403, body: { ok: false, failures: [{ field: "plan", message: words }] } });
-    expect(await writes.send(board, "task.cancel", { task: "CC-5", reason: "Covered by CC-8." }, signal())).toEqual({
+    expect(await writes.send(board, "task.cancel", { task: "CC-5", reason: "Covered by CC-8." }, signal())).toMatchObject({
       status: "refused",
       http: 403,
       message: words,

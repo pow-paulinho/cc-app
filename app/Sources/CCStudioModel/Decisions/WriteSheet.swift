@@ -56,9 +56,11 @@ public enum WriteSheetPresenter {
     /// The sheet for a write in a state. `recorder`: the name the board recorded for this
     /// board's last decision from this Mac, when the app has learned it.
     public static func sheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
-        // CC-40: a move of a task has its own facts, fields and words (TaskMoveSheet.swift).
+        // CC-38: a task's write has its own facts and words (TaskWriteSheet.swift); CC-40: a move
+        // of a task its own facts, fields and words (TaskMoveSheet.swift).
         guard case .decide(let request, let decision) = write.kind else {
-            return moveSheet(write, recorder: recorder, state: state)
+            if case .move = write.kind { return moveSheet(write, recorder: recorder, state: state) }
+            return taskSheet(write, recorder: recorder, state: state)
         }
         let approve = decision == .approved
         let verb = approve ? "Approve" : "Deny"

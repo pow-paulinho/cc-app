@@ -54,6 +54,9 @@ public struct MenuSection: Equatable, Sendable, Identifiable {
     /// 'Board · 12 tasks': the board's Board page in the Studio (CC-31). Nil once the
     /// board's key stopped working.
     public var boardPage: MenuRow? = nil
+    /// New task…: the Studio, forward, with the form (CC-38). Nil while nothing could send
+    /// it: the core is not running, or the board does not take the key.
+    public var newTask: MenuRow? = nil
 
     public var id: BoardName { board }
 }
@@ -88,6 +91,8 @@ public enum MenuAction: Equatable, Sendable {
     case openNotificationSettings
     /// Quit CC.
     case quit
+    /// New task…: the Studio, forward, with the form (CC-38).
+    case compose(TaskFormKind)
 
     /// The place the row opens, if it opens one.
     public var place: Place? {
@@ -118,8 +123,10 @@ public enum MenuPresenter {
         _ state: StudioState, keyed: [BoardName], context: StudioContext, notificationsDenied: Bool = false
     ) -> MenuScreen {
         let sections = state.boards.map { board in
-            section(
+            var made = section(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), context: context)
+            made.newTask = newTask(board, state: state)  // CC-38
+            return made
         }
         return MenuScreen(
             openStudio: MenuRow(text: "Open CC", voiceOver: "Open CC", action: .openStudio),

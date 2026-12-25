@@ -19,6 +19,8 @@ public enum CCCatalog {
         + [CCWriteSheetPage.entry]
         // CC-33: a Done task's audit record and earlier events, below the fold of its page.
         + [CCStudioHistoryPage.entry]
+        // New task, scoping and asking for access: the forms, and the pages that open them (CC-38).
+        + [CCTaskFormPage.entry, CCTaskFormPage.pages]
         // CC-40: the confirmation sheet of each move of a task.
         + [CCMoveSheetPage.entry]
 

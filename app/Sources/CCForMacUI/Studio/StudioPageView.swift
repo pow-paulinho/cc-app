@@ -172,6 +172,12 @@ struct StudioPage: View {
             if !page.copies.isEmpty {
                 copies
             }
+            // What the page can write inside the app (CC-38): each opens a form or the
+            // confirmation sheet.
+            if !page.actions.isEmpty {
+                CCTaskActionButtons(buttons: page.actions, actions: actions, size: .regular)
+                    .padding(.top, CCSpace.space2)
+            }
         }
     }
 
@@ -445,6 +451,19 @@ struct StudioPageRow: View {
             }
             if !row.decisions.isEmpty {
                 StudioDecisionButtons(decisions: row.decisions, actions: actions)
+                    .padding(.horizontal, CCSpace.space4)
+                    .padding(.bottom, CCSpace.space3)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            // CC-36: its pull requests and commits on github.com.
+            if !row.links.isEmpty {
+                StudioRowLinks(links: row.links, actions: actions)
+                    .padding(.horizontal, CCSpace.space4)
+                    .padding(.bottom, CCSpace.space3)
+            }
+            // An active plan's item's File a task… (CC-38).
+            if !row.actions.isEmpty {
+                CCTaskActionButtons(buttons: row.actions, actions: actions, size: .small)
                     .padding(.horizontal, CCSpace.space4)
                     .padding(.bottom, CCSpace.space3)
                     .frame(maxWidth: .infinity, alignment: .trailing)

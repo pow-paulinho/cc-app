@@ -271,22 +271,3 @@ public struct TaskMove: Hashable, Sendable {
         return String(slug.prefix(40))
     }
 }
-
-/// What a write the board did made or moved, as its answer says it: for a move, the task, the
-/// branch its grant binds and when the grant ends, and whether a hand-in's note was kept (CC-40).
-public struct WriteMade: Hashable, Sendable {
-    public var task: String?
-    public var branch: String?
-    /// ISO 8601, as the board wrote it.
-    public var expires: String?
-    public var noteKept: Bool?
-
-    public init(task: String? = nil, branch: String? = nil, expires: String? = nil, noteKept: Bool? = nil) {
-        self.task = task
-        self.branch = branch
-        self.expires = expires
-        self.noteKept = noteKept
-    }
-
-    public var isEmpty: Bool { task == nil && branch == nil && expires == nil && noteKept == nil }
-}
