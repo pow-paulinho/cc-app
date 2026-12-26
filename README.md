@@ -421,6 +421,12 @@ step, ⌘V into the board's field, Return there asking for a code and, once the 
 stored, pressing Continue, and Space picking each appearance, which the window draws at
 once. In its window the proxy does not always lie over the button that has focus, so
 its test tells each stop by what Space does there alone, from no control focused.
+The key helper holds a window key in the active app for a second before a test goes on,
+and brings the app forward again before a key where it went to the back: the controller
+makes the app an accessory as its last window closes, and the system sends the app to
+the back a moment later, after the next test's window, opened at once, took the keys.
+Every other window of a run lost its keys so, until the helper waited (CC-45). The log
+says each time a key needed the app brought forward again.
 The first window test waits until the test process's main run loop is held before it
 makes the shared application, so that no stop AppKit makes can end that loop. A test
 process whose run loop ends while a window test runs fails, naming the test, and one
