@@ -421,6 +421,12 @@ step, ⌘V into the board's field, Return there asking for a code and, once the 
 stored, pressing Continue, and Space picking each appearance, which the window draws at
 once. In its window the proxy does not always lie over the button that has focus, so
 its test tells each stop by what Space does there alone, from no control focused.
+The key helper holds a window key in the active app for a second before a test goes on,
+and brings the app forward again before a key where it went to the back: the controller
+makes the app an accessory as its last window closes, and the system sends the app to
+the back a moment later, after the next test's window, opened at once, took the keys.
+Every other window of a run lost its keys so, until the helper waited (CC-45). The log
+says each time a key needed the app brought forward again.
 The first window test waits until the test process's main run loop is held before it
 makes the shared application, so that no stop AppKit makes can end that loop. A test
 process whose run loop ends while a window test runs fails, naming the test, and one
@@ -459,6 +465,11 @@ an outline, never `shadow-glow`.
   takes `.ccScrollsToFocus()`, as the Studio's do, scrolls as little as brings the control
   that takes focus into sight with the outline's reach clear of its edge, so that Tab never
   takes focus below the fold unseen, nor cuts its outline there.
+- The Notifications window's switches are the app's own (CC-45): a button drawn as a switch,
+  its track `primary` while on and `ink-500` while off, its knob `ink-50`, which Tab and
+  Space reach as they reach the app's other buttons, and which VoiceOver reads and flips as
+  the system's switch. The system's switch is an AppKit view: in that window, Tab went
+  round the switches and never came back out of them to Open System Settings.
 - `tools/tokens/pairs.json` measures the outline on every ground it is drawn on, at 3:1 in
   both themes. On the Studio's warning and danger lines `primary` measures 2.29:1 and 2.58:1
   in dark, so their button draws it in `primary-hover` (`.ccFocusRingColor`), the purple

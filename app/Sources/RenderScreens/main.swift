@@ -644,9 +644,10 @@ enum RenderScreens {
     ///
     /// The alignment rect is where SwiftUI lays the control out, and so where `ccFocusRing`
     /// draws the outline round it. An AppKit control's frame runs past it by the control's
-    /// alignment insets, room for the system's own ring: a switch of the Notifications window
-    /// has a frame two points wider than the card leaves it, and its outline was measured cut
-    /// where it lay whole (CC-44). A view with no such insets has its frame.
+    /// alignment insets, room for the system's own ring: the system's switch, which the
+    /// Notifications window drew until CC-45, had a frame two points wider than the card left
+    /// it, and its outline was measured cut where it lay whole (CC-44). A view with no such
+    /// insets has its frame.
     static func focusFrame(in window: NSWindow) -> CGRect? {
         guard var view = window.firstResponder as? NSView, view !== window.contentView, let content = window.contentView else {
             return nil

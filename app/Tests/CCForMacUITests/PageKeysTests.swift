@@ -51,22 +51,43 @@ extension WindowTests {
             report("after Return, \(focusRecord(in: keys.window))")
             report("after Return, step by step:\n\(responders.lines.joined(separator: "\n"))")
             responders.clear()
-            // Focus is on the title: the next Tab reaches the first control after it, the plan.
+            // Focus is on the title: the next Tab reaches the first control after it, a task's
+            // Copy prompt since CC-35, whose Space the studio records and does nothing else
+            // with; and Tab on from there, the first control that opens a page in the app, the
+            // plan.
             let order = pageOrder(of: studio.screen)
             let title = try #require(order.firstIndex(of: nil))
             try #require(order.count > title + 1, "\(page.title) has no control after its title")
             let after = try #require(order[title + 1])
-            guard case .action(.open(let plan)) = after else {
-                Issue.record("the first control after the title is \(after)")
-                return
-            }
+            let opening = try #require(
+                order.indices.first { index in
+                    guard index > title, case .action(.open(let place)) = order[index] else { return false }
+                    return place.isInApp
+                },
+                "\(page.title) has no control after its title that opens a page in the app: \(order)")
+            let opener = try #require(order[opening])
+            guard case .action(.open(let plan)) = opener else { return }
             studio.presses = []
             await keys.press(.tab)
             await keys.press(.space)
             _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
             #expect(studio.presses == [after], "the Tab after \(page.title) opened reached \(studio.presses): \(keys.diagnosis)")
             report("Return opened \(opened); the Tab after it pressed \(studio.presses)")
+            if opening > title + 1 {
+                // On to the plan: a Tab for each control after the first, and Space.
+                studio.presses = []
+                for _ in (title + 2)...opening {
+                    await keys.press(.tab)
+                }
+                await keys.press(.space)
+                _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+                #expect(
+                    studio.presses == [opener],
+                    "\(opening - title - 1) Tabs on from \(after) reached \(studio.presses): \(keys.diagnosis)")
+                report("\(opening - title - 1) Tabs on from it, Space pressed \(studio.presses)")
+            }
             // Space on the plan opened the plan's page over the task's: ⌘[ goes back to the task.
+            _ = await poll(within: .seconds(2)) { studio.model.state.page == plan }
             #expect(studio.model.state.page == plan)
             // Where focus is on a page that took another's place, for the record: the plan's,
             // and the task's again after ⌘[.

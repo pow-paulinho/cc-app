@@ -61,9 +61,11 @@ struct WindowKeys {
     /// the front of this app's queue and is taken off it again before `NSApp.sendEvent` hands
     /// it on: AppKit reads its current event, the one last taken off the queue, as it handles
     /// some keys. A shorter `settling` presses the next key as quickly as a person who knows
-    /// the window does.
+    /// the window does. A key goes to the active app's key window, so an app that went to the
+    /// back is brought forward again first (``keepForward(before:)``).
     func press(_ key: Key, modifiers: NSEvent.ModifierFlags = [], settling: Duration = .milliseconds(300)) async {
         let application = NSApplication.shared
+        await keepForward(before: key)
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             let name = type == .keyDown ? "key down" : "key up"
             guard
@@ -99,11 +101,24 @@ struct WindowKeys {
     /// The window can be key while the app is not active: AppKit keeps it key for when the
     /// app comes forward. Keys pressed then went nowhere, and each Tab left focus where it
     /// was (CC-44), so a key window of an app in the back is brought forward as well.
+    ///
+    /// And the window can be key in the active app for a moment only. The controller makes
+    /// the app an accessory as its last window closes, and the system sends the app to the
+    /// back a moment later: after the next window, opened at once as the next test or state
+    /// opens it, took the keys. Each such window then had none, and every key it was given
+    /// went nowhere: every other state of the Tab tests failed so (CC-45). So a window that
+    /// is key at once is held for a second, AppKit's events handed on, and brought forward
+    /// again if the app went to the back meanwhile. The system seldom brings the app forward
+    /// on the controller's request alone, so half a second goes to that, not more.
     func makeKey(within timeout: Duration = .seconds(5)) async -> Bool {
         let application = NSApplication.shared
-        if await poll(within: timeout / 2, until: { window.isKeyWindow }), application.isActive {
-            report("key after the controller asked the system to bring the app forward")
-            return true
+        if await poll(within: .milliseconds(500), until: { application.isActive && window.isKeyWindow }) {
+            pump(for: .seconds(1))
+            if application.isActive && window.isKeyWindow {
+                report("key after the controller asked the system to bring the app forward, and still a second later")
+                return true
+            }
+            report("key after the controller asked the system to bring the app forward, then in the back: \(diagnosis)")
         }
         let wasKey = window.isKeyWindow
         CCScreenRenderer.nested {
@@ -111,10 +126,33 @@ struct WindowKeys {
             window.makeKeyAndOrderFront(nil)
         }
         pump(for: .seconds(1))
-        let isKey = await poll(within: timeout / 2, until: { application.isActive && window.isKeyWindow })
+        let isKey = await poll(within: timeout, until: { application.isActive && window.isKeyWindow })
         let after = wasKey ? "activate(ignoringOtherApps:), key but in an app in the back before it" : "activate(ignoringOtherApps:)"
         report(isKey ? "key after \(after)" : "never key in the active app: \(diagnosis)")
         return isKey
+    }
+
+    /// Brings the app forward again before a key, where it went to the back after the window
+    /// was made key: as the system sends it a moment after the controller made it an
+    /// accessory, or as a person at the Mac clicks another app. A key of an app in the back
+    /// goes to no window. The older call that insists gives the keys back to the window that
+    /// had them, a sheet on it included; only where no window has them is this one made key.
+    /// The test log says each time it was needed. A window that closed stays closed.
+    private func keepForward(before key: Key) async {
+        let application = NSApplication.shared
+        guard !application.isActive, window.isVisible else { return }
+        report("before \(key), the app was in the back: \(diagnosis)")
+        CCScreenRenderer.nested { application.activate(ignoringOtherApps: true) }
+        pump(for: .milliseconds(500))
+        if application.keyWindow == nil {
+            CCScreenRenderer.nested { window.makeKeyAndOrderFront(nil) }
+            pump(for: .milliseconds(500))
+        }
+        let isForward = await poll(within: .seconds(2), until: { application.isActive && application.keyWindow != nil })
+        report(
+            isForward
+                ? "before \(key), forward again, with the keys in \(application.keyWindow?.title ?? "none")"
+                : "before \(key), still in the back: \(diagnosis)")
     }
 
     /// Hands AppKit's events on for a while without letting the main actor go: the run loop
