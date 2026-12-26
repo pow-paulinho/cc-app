@@ -559,7 +559,9 @@ enum RenderScreens {
                 let picture = try await LiveCapture.take(window, size: size, theme: theme, scratch: scratch)
                 try picture.write(to: folder.appendingPathComponent(file))
                 let sight = focus.flatMap { scrollSight(in: window, around: $0) }
-                say("drew \(file): focus at \(describe(focus))\(sight.map { ", in a scroll view showing \(describe($0))" } ?? ""), from the window's top left")
+                say(
+                    "drew \(file): focus at \(describe(focus))\(sight.map { ", in a scroll view showing \(describe($0))" } ?? ""), "
+                        + "from the window's top left, on \(responderKind(in: window))")
                 if let focus, let problem = outlineCut(focus, by: sight) {
                     return "\(file): \(problem)"
                 }
@@ -582,7 +584,10 @@ enum RenderScreens {
         while true {
             if let limit = walk.tabs, tabs >= limit { break }
             guard tabs < roundLimit else {
-                problems.append("\(name): \(roundLimit) Tabs did not bring focus back to its first stop, at \(describe(first))")
+                problems.append(
+                    "\(name): \(roundLimit) Tabs did not bring focus back to its first stop, at \(describe(first)); "
+                        + "focus is at \(describe(focusFrame(in: window))) on \(responderKind(in: window)), "
+                        + "with RenderScreens active: \(application.isActive) and the window key: \(window.isKeyWindow)")
                 break
             }
             await pressTab(in: window)
@@ -602,7 +607,10 @@ enum RenderScreens {
             // The same responder in the same place: a scroll view that brought the next stop
             // into sight may show it where the last one was.
             if focus == before.frame, responder == before.responder {
-                problems.append("\(name)-focus-\(tabs).png: Tab left focus where it was, at \(describe(focus))")
+                // Whether the app was still in front says whether the Tab reached it at all.
+                problems.append(
+                    "\(name)-focus-\(tabs).png: Tab left focus where it was, at \(describe(focus)) on \(responderKind(in: window)), "
+                        + "with RenderScreens active: \(application.isActive) and the window key: \(window.isKeyWindow)")
             }
             before = (focus, responder)
             if let problem = inSight(focus, tabs) { problems.append(problem) }
@@ -631,15 +639,33 @@ enum RenderScreens {
     }
 
     /// Where the control that has focus lies, from the window's top left: the first
-    /// responder's frame, a proxy view of SwiftUI's over the control it stands for, or, in a
-    /// field being typed in, the field round the field editor that has focus.
+    /// responder's alignment rect, a proxy view of SwiftUI's over the control it stands for,
+    /// or, in a field being typed in, the field round the field editor that has focus.
+    ///
+    /// The alignment rect is where SwiftUI lays the control out, and so where `ccFocusRing`
+    /// draws the outline round it. An AppKit control's frame runs past it by the control's
+    /// alignment insets, room for the system's own ring: a switch of the Notifications window
+    /// has a frame two points wider than the card leaves it, and its outline was measured cut
+    /// where it lay whole (CC-44). A view with no such insets has its frame.
     static func focusFrame(in window: NSWindow) -> CGRect? {
         guard var view = window.firstResponder as? NSView, view !== window.contentView, let content = window.contentView else {
             return nil
         }
         if let editor = view as? NSText, let field = editor.delegate as? NSTextField { view = field }
-        let frame = view.convert(view.bounds, to: nil)
+        let aligned = view.alignmentRect(forFrame: view.frame)
+        let frame = view.superview.map { $0.convert(aligned, to: nil) } ?? view.convert(view.bounds, to: nil)
         return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// What the first responder is, for the log of a walk: its class, and its alignment
+    /// insets where it has any.
+    static func responderKind(in window: NSWindow) -> String {
+        guard let responder = window.firstResponder else { return "no responder" }
+        let kind = String(describing: type(of: responder))
+        guard let view = responder as? NSView else { return kind }
+        let insets = view.alignmentRectInsets
+        guard insets.top != 0 || insets.left != 0 || insets.bottom != 0 || insets.right != 0 else { return kind }
+        return "\(kind), alignment insets \(insets.top) \(insets.left) \(insets.bottom) \(insets.right)"
     }
 
     /// Where the scroll view round the control that has focus shows its content, from the
