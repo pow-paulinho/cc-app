@@ -27,7 +27,7 @@ public enum CCPlanSheetPage {
             + PlanWriteFixtures.editors.map { fixture in
                 CCCatalogState(fixture.name) { CCPlanSheetView(model: fixture.model()) }
             },
-        showsFocus: true)
+        showsFocus: true, ground: .bgSolid)
 
     /// The confirmation sheet of each of a plan's writes.
     public static let writeScreen = CCScreen(
@@ -38,7 +38,7 @@ public enum CCPlanSheetPage {
         states: PlanWriteFixtures.sheets.map { fixture in
             CCCatalogState(fixture.name) { CCWriteSheetView(model: WriteFixtureModel(fixture)) }
         },
-        showsFocus: true)
+        showsFocus: true, ground: .bgSolid)
 }
 
 /// Passes the form's changes on to SwiftUI, and each control's value back to it.

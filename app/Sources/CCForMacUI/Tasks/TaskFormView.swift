@@ -25,7 +25,7 @@ public enum CCTaskFormPage {
         screen: screen,
         states: TaskFormFixtures.names.map { name in
             CCCatalogState(name) { CCTaskFormView(model: TaskFormFixtureModel(named: name)) }
-        }, showsFocus: true)
+        }, showsFocus: true, ground: .bgSolid)
 
     /// The Studio's pages that write a task: one in Triage, one in Todo, and a plan with an
     /// item unfiled and one stale.

@@ -1,3 +1,4 @@
+import CCTokens
 import CoreGraphics
 import SwiftUI
 
@@ -50,13 +51,26 @@ public struct CCCatalogEntry: Sendable, Identifiable {
     /// selection, which an app draws as a person sees them only in its key window while it
     /// is the active app: RenderScreens fails a picture of it drawn any other way.
     public let showsFocus: Bool
+    /// What the screen is drawn on, which RenderScreens finds in the band at the top of each
+    /// picture and in the page's margin: the canvas, but for a sheet, whose view is drawn on
+    /// bg-solid, as the sheet the app opens over a window is (CC-44).
+    public let ground: CCColorToken
+    /// The page's margin, halfway down, shows the ground: not where what the screen draws
+    /// spreads across it, as the find panel's card's shadow does across the room round the
+    /// card that holds it. RenderScreens looks for the ground in the band alone there.
+    public let marginShowsGround: Bool
 
     public var id: String { screen.id }
 
-    public init(screen: CCScreen, states: [CCCatalogState], showsFocus: Bool = false) {
+    public init(
+        screen: CCScreen, states: [CCCatalogState], showsFocus: Bool = false, ground: CCColorToken = .canvas,
+        marginShowsGround: Bool = true
+    ) {
         self.screen = screen
         self.states = states
         self.showsFocus = showsFocus
+        self.ground = ground
+        self.marginShowsGround = marginShowsGround
     }
 
     /// The state of this name.
