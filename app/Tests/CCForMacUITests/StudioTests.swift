@@ -173,13 +173,21 @@ extension WindowTests {
     @Test func aSessionWritesOnlyTheAppsOwnDefaultsAndNoTaskTitleToDisk() async throws {
         let titles = CCStudioStates.named.flatMap { taskTitles(in: $0.state) }
         try #require(titles.count > 50)
-        let before = AppDefaultsDomain.values()
         let defaults = UserDefaults.standard
         let appearanceBefore = defaults.object(forKey: AppDefaults.appearance)
         defer {
             defaults.set(appearanceBefore, forKey: AppDefaults.appearance)
             NSApplication.shared.appearance = nil
         }
+        // This process's domain outlives the run. On a Mac that ran the tests before, it can
+        // hold the appearance the session ends on, System, and the session's write would then
+        // change nothing the comparison below sees (CC-47). The session starts with no
+        // appearance kept, and the domain is read after that.
+        if let appearanceBefore {
+            report("the domain held the appearance \(appearanceBefore) before the session, which starts with none")
+        }
+        defaults.removeObject(forKey: AppDefaults.appearance)
+        let before = AppDefaultsDomain.values()
         // The menu bar item, as the app has one, about which AppKit keeps keys of its own.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.title = "CC"
@@ -214,6 +222,8 @@ extension WindowTests {
         let written = after.keys.filter { after[$0] != before[$0] }.sorted()
         report("the session wrote these defaults: \(written)")
         #expect(written.contains(AppDefaults.appearance))
+        // The last choice the session made, System, is the one kept.
+        #expect(after[AppDefaults.appearance] == Appearance.system.rawValue, "appearance: \(after[AppDefaults.appearance] ?? "none")")
         for key in written where !AppDefaults.owned.contains(key) {
             let reason = AppDefaultsDomain.appKitKeys.first { key.hasPrefix($0.prefix) }?.reason
             #expect(reason != nil, "the session wrote \(key), which is neither the app's key nor one of AppKit's listed")
