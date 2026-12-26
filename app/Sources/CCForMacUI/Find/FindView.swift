@@ -25,8 +25,9 @@ public enum CCFindPage {
 
     /// Every state of the panel, with fixture data, for RenderScreens: matches of every kind,
     /// what waits, none, a board not read yet, a board searched in its last good read, a long
-    /// title, and the core stopped.
-    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true)
+    /// title, and the core stopped. The card's shadow fills its margin, which shows no one
+    /// colour: RenderScreens finds the canvas in the band at the window's top (CC-44).
+    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true, marginShowsGround: false)
 
     static let states: [CCCatalogState] = FindFixtures.all.map { fixture in
         CCCatalogState(fixture.name) { CCFindView(model: FindFixtureModel(fixture)) }

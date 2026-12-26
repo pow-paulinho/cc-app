@@ -17,9 +17,9 @@ import VirtualDisplay
 // draws at its display's scale, and a CI runner's display is 1x.
 //
 // It fails when the fonts do not resolve, when the virtual display cannot be made, and
-// when a picture is missing, one flat colour, not 2x, off the tokens' canvas colour in its
-// margin, off the canvas in the band at its top anywhere but the window's buttons, without
-// those buttons inside the band, or, for a screen whose pictures show focus, taken while
+// when a picture is missing, one flat colour, not 2x, off its ground in its margin, off its
+// ground in the band at its top anywhere but the window's buttons, without those buttons
+// inside the band, or, for a screen whose pictures show focus, taken while
 // RenderScreens was not the active app with the window key. It never starts the core: it
 // does not link CCCoreLink. It is a tool for CI and for the owner's Mac, never part of the
 // app.
@@ -158,8 +158,9 @@ struct IndexFile: Codable {
     /// picture was taken: what a focused field, a default button and a selection need.
     let active: Bool
     let key: Bool
-    /// The page's margin, as the picture has it: the tokens' canvas colour, if the colours
-    /// came through as they are.
+    /// The page's margin, as the picture has it: the screen's ground, the canvas or a sheet's
+    /// bg-solid, if the colours came through as they are, and not where the screen draws
+    /// across its margin, as the find panel's card's shadow does.
     let margin: String
 }
 
@@ -318,7 +319,7 @@ enum RenderScreens {
         }
         say(
             "checked \(CCCatalog.pictures.count) pictures: every one is there, a live capture of the whole window at 2x in "
-                + "sRGB, not one flat colour, with the canvas in its margin and in the band at its top but for the window's "
+                + "sRGB, not one flat colour, with its ground in its margin and in the band at its top but for the window's "
                 + "buttons, which sit inside the band, and every one that shows focus taken in the active app's key window")
         return 0
     }
@@ -380,16 +381,19 @@ enum RenderScreens {
         }
         let pixels = CCPixels(picture.image)
         if isLive, let pixels {
-            problems += Band.problems(in: pixels, of: window, theme: spec.theme).map { "\(spec.file): \($0)" }
+            problems += Band.problems(in: pixels, of: window, theme: spec.theme, ground: entry.ground)
+                .map { "\(spec.file): \($0)" }
         }
 
-        // The page's margin, halfway into it from the left and halfway down, is the canvas: a
-        // picture whose colours did not come through as they are shows another colour there.
+        // The page's margin, halfway into it from the left and halfway down, is the screen's
+        // ground, the canvas or a sheet's bg-solid: a picture whose colours did not come
+        // through as they are shows another colour there. Where the screen draws across its
+        // margin, as the find panel's card's shadow does, the band alone shows the ground.
         let inset = Int(CCSpace.space8) * CCPicture.scale / 2
         let margin = pixels.map { $0.color(x: inset, y: $0.height / 2) }
-        let canvas = CCColorToken.canvas.value[spec.theme]
-        if let margin, !within(3, margin, canvas) {
-            problems.append("\(spec.file): the page's margin is \(margin), not the canvas \(canvas)")
+        let ground = entry.ground.value[spec.theme]
+        if let margin, entry.marginShowsGround, !within(3, margin, ground) {
+            problems.append("\(spec.file): the page's margin is \(margin), not the \(entry.ground.rawValue) \(ground)")
         } else if margin == nil {
             problems.append("\(spec.file): its pixels cannot be read")
         }
@@ -952,21 +956,21 @@ enum LiveCapture {
     }
 }
 
-/// What a picture must show of the band at the top of its window (CC-16): the canvas up to
-/// the window's top edge, with no title bar strip, and the window's three buttons inside it,
-/// with nothing else drawn there.
+/// What a picture must show of the band at the top of its window (CC-16): the screen's
+/// ground up to the window's top edge, the canvas or a sheet's bg-solid, with no title bar
+/// strip, and the window's three buttons inside it, with nothing else drawn there.
 @MainActor
 enum Band {
     /// How far round a window button a pixel is still the button's: its antialiased edge.
     static let buttonRoom = CCSpace.space1
     /// How far in from the window's sides, and down from its top, the band is read: the
-    /// window's rounded corners and its edge leave the canvas a level or more off there.
+    /// window's rounded corners and its edge leave the ground a level or more off there.
     static let side = CCSpace.space3
     static let top = CCSpace.space2
 
     /// What is wrong with the band in a picture of `window`: nothing when the window's three
-    /// buttons lie inside it and show, and every other pixel of it is the canvas.
-    static func problems(in pixels: CCPixels, of window: NSWindow, theme: CCTheme) -> [String] {
+    /// buttons lie inside it and show, and every other pixel of it is the screen's `ground`.
+    static func problems(in pixels: CCPixels, of window: NSWindow, theme: CCTheme, ground token: CCColorToken) -> [String] {
         let band = CCScreenWindow.band(of: window)
         guard band > 0 else {
             return ["the window has no band at its top: its content's layout rect is \(window.contentLayoutRect) of \(window.frame)"]
@@ -978,11 +982,11 @@ enum Band {
             problems.append("a window button lies at \(RenderScreens.describe(button)), not inside the band, \(band) points tall")
         }
         let scale = CGFloat(CCPicture.scale)
-        let canvas = CCColorToken.canvas.value[theme]
+        let ground = token.value[theme]
         func point(_ x: Int, _ y: Int) -> CGPoint {
             CGPoint(x: (CGFloat(x) + 0.5) / scale, y: (CGFloat(y) + 0.5) / scale)
         }
-        // Every pixel of the band but the buttons' is the canvas.
+        // Every pixel of the band but the buttons' is the ground.
         let room = buttons.map { $0.insetBy(dx: -buttonRoom, dy: -buttonRoom) }
         let rows = Int(top * scale)..<max(Int(top * scale), min(pixels.height, Int(band * scale)))
         let columns = Int(side * scale)..<max(Int(side * scale), pixels.width - Int(side * scale))
@@ -993,19 +997,19 @@ enum Band {
                 let here = point(x, y)
                 if room.contains(where: { $0.contains(here) }) { continue }
                 let color = pixels.color(x: x, y: y)
-                guard !RenderScreens.within(3, color, canvas) else { continue }
+                guard !RenderScreens.within(3, color, ground) else { continue }
                 off += 1
                 if first == nil { first = "\(color) at (\(here.x), \(here.y)) pt" }
             }
         }
         if let first {
-            problems.append("\(off) pixels of the band, \(band) points tall, are not the canvas \(canvas): the first is \(first)")
+            problems.append("\(off) pixels of the band, \(band) points tall, are not the \(token.rawValue) \(ground): the first is \(first)")
         }
-        // Each button shows in the picture: something other than the canvas lies inside it.
+        // Each button shows in the picture: something other than the ground lies inside it.
         for button in buttons {
             let xs = max(0, Int(button.minX * scale))..<min(pixels.width, Int(button.maxX * scale))
             let ys = max(0, Int(button.minY * scale))..<min(pixels.height, Int(button.maxY * scale))
-            let shows = ys.contains { y in xs.contains { x in !RenderScreens.within(3, pixels.color(x: x, y: y), canvas) } }
+            let shows = ys.contains { y in xs.contains { x in !RenderScreens.within(3, pixels.color(x: x, y: y), ground) } }
             if !shows { problems.append("the window button at \(RenderScreens.describe(button)) does not show") }
         }
         return problems

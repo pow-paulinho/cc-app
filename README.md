@@ -320,8 +320,9 @@ Every screen opens in a window one way, and becomes a picture to review one way 
   few points taller than its size's name says, and `index.json` gives the window's size
   and the band's. It fails when a face of Plus Jakarta Sans does not resolve, when macOS
   will not make that display, and when a picture is missing, one flat colour, not 2x, not
-  the canvas colour in its margin, not the canvas in the band anywhere but the window's
-  buttons, or without those buttons inside the band, or, for a screen that shows focus
+  its ground in its margin, not its ground in the band anywhere but the window's buttons
+  (the canvas, or bg-solid for a sheet; the find panel's margin holds its card's shadow,
+  so the band alone shows its ground there), or without those buttons inside the band, or, for a screen that shows focus
   such as the canary, taken while it was not the active app with the window key. It never
   starts the core, and it is never part of the app.
 

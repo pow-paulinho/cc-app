@@ -18,7 +18,7 @@ public enum CCWriteSheetPage {
     /// Every state of the sheet, with fixture data, for RenderScreens: an approval and a
     /// denial waiting for the person, Touch ID cancelled, waiting for Touch ID, sending,
     /// done, refused by a team board in its own words, and with no answer.
-    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true)
+    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true, ground: .bgSolid)
 
     /// CC-38's sheets follow CC-29's: a task's writes before the gate, and asking for access.
     static let states: [CCCatalogState] = (WriteFixtures.all + TaskFormFixtures.sheets).map { fixture in
@@ -381,7 +381,7 @@ public enum CCAdminSheetPage {
     public static let screen = CCScreen(
         id: "admin-sheet", title: "Confirm a change", minimumSize: CCWriteSheetPage.size, isResizable: false)
 
-    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true)
+    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true, ground: .bgSolid)
 
     static let states: [CCCatalogState] = AdminFixtures.sheets.map { fixture in
         CCCatalogState(fixture.name) { CCWriteSheetView(model: WriteFixtureModel(fixture)) }

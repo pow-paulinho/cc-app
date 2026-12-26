@@ -17,7 +17,7 @@ public enum CCMoveSheetPage {
     /// refused on a team board; send back, and refused as an illegal move; a reviewer's check
     /// and close, waiting for a person signed in, and as the person signed in: ready, the
     /// closing gate asking for an override, and closed.
-    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true)
+    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true, ground: .bgSolid)
 
     static let states: [CCCatalogState] = MoveFixtures.all.map { fixture in
         CCCatalogState(fixture.name) { CCWriteSheetView(model: WriteFixtureModel(fixture.fixture)) }
