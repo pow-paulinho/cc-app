@@ -1,5 +1,12 @@
 import Foundation
 
+// CGRect's members, initializers and Equatable come from CoreGraphics on macOS, and Xcode 27.3
+// does not see them through Foundation alone (CC-43). Linux has no CoreGraphics: there,
+// Foundation declares CGRect whole.
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
 /// The screen that has the menu bar, as the Island needs to know it (CC-28): in AppKit's
 /// coordinates, in points, the origin at the bottom left of the screen with the menu bar and y
 /// growing up. The app reads it from NSScreen; the tests give it.

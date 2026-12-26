@@ -4,6 +4,10 @@ import Foundation
 import Testing
 @testable import CCStudioModel
 
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
 /// The Island (CC-28, criterion 1): what it shows collapsed and opened, from the Studio's own
 /// state, under the fixtures' clock and locale; that it counts as CC's menu does; what its
 /// pointer and keys do; where it sits on a screen with a notch and on one without; and its
