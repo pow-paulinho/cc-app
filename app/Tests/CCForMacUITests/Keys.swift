@@ -90,23 +90,30 @@ struct WindowKeys {
         await CCScreenRenderer.settle(for: settling)
     }
 
-    /// Makes the window the key window, which key events go to, waiting up to `timeout`. The
-    /// controller has asked the system to bring the app forward. Where the system keeps
-    /// another app in front, as on a CI runner, where Finder stays active, the older call
-    /// that insists does, and AppKit's events are handed on for a second while it brings
-    /// the app forward.
+    /// Makes the window the key window of the active app, which key events go to, waiting up
+    /// to `timeout`. The controller has asked the system to bring the app forward. Where the
+    /// system keeps another app in front, as on a CI runner, where Finder stays active, or on
+    /// a Mac someone is using, the older call that insists does, and AppKit's events are
+    /// handed on for a second while it brings the app forward.
+    ///
+    /// The window can be key while the app is not active: AppKit keeps it key for when the
+    /// app comes forward. Keys pressed then went nowhere, and each Tab left focus where it
+    /// was (CC-44), so a key window of an app in the back is brought forward as well.
     func makeKey(within timeout: Duration = .seconds(5)) async -> Bool {
-        if await poll(within: timeout / 2, until: { window.isKeyWindow }) {
+        let application = NSApplication.shared
+        if await poll(within: timeout / 2, until: { window.isKeyWindow }), application.isActive {
             report("key after the controller asked the system to bring the app forward")
             return true
         }
+        let wasKey = window.isKeyWindow
         CCScreenRenderer.nested {
-            NSApplication.shared.activate(ignoringOtherApps: true)
+            application.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         }
         pump(for: .seconds(1))
-        let isKey = await poll(within: timeout / 2, until: { window.isKeyWindow })
-        report(isKey ? "key after activate(ignoringOtherApps:)" : "never key: \(diagnosis)")
+        let isKey = await poll(within: timeout / 2, until: { application.isActive && window.isKeyWindow })
+        let after = wasKey ? "activate(ignoringOtherApps:), key but in an app in the back before it" : "activate(ignoringOtherApps:)"
+        report(isKey ? "key after \(after)" : "never key in the active app: \(diagnosis)")
         return isKey
     }
 
