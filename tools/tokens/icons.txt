@@ -32,3 +32,5 @@ help-circle
 arrow-up-01
 arrow-down-01
 arrow-left-01
+# A confirmation sheet's Copy, for a credential the board made (CC-41):
+copy-01
