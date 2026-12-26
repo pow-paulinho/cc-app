@@ -22,7 +22,9 @@ public enum CCStudioHistoryPage {
 }
 
 /// A task's page's audit record and history, alone on the window's canvas: the history's
-/// last three events, and what follows them.
+/// last three events, and what follows them. Taller than the window, as in the state with as
+/// much as the page holds, they run on past its foot, top first, as the page's scroll view
+/// shows them; they never rise into the band at the window's top (CC-44).
 struct CCStudioTaskParts: View {
     let model: StudioModel
 
@@ -33,7 +35,10 @@ struct CCStudioTaskParts: View {
             }
         }
         .padding(CCSpace.space6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // As tall as the window, not as the parts: a frame with no minimum takes its content's
+        // height, and the window centred what ran past its foot, half of it over the band.
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
         .background(CCColor.canvas)
     }
 
