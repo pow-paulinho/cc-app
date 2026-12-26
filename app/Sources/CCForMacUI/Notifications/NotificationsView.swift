@@ -70,6 +70,13 @@ final class NotificationsObserver: ObservableObject {
 /// The window's content: a ``NotificationsScreen`` as the person sees it. The words, the
 /// switches and the button are the screen's; this lays them out and hands each flip and
 /// press to `perform`. Tab moves through the button and the switches, Space flips a switch.
+///
+/// Open System Settings and the list of boards are each a focus section (CC-46), as the
+/// Studio's sidebar and room are (CC-14). SwiftUI orders Tab by where each control is in the
+/// window at that moment, a control scrolled out of sight included. In one section, a list
+/// scrolled down puts its first switches above the button, so after the last switch Tab went
+/// to the first switch, and never to Open System Settings again. Each section's controls now
+/// come together, and Tab goes from the last switch to the next section, the button's.
 public struct CCNotificationsContent: View {
     let screen: NotificationsScreen
     let perform: @MainActor (NotificationsAction) -> Void
@@ -89,6 +96,7 @@ public struct CCNotificationsContent: View {
                             .buttonStyle(.cc(.outline))
                             .fixedSize()
                     }
+                    .focusSection()
                 }
                 if let empty = screen.empty {
                     Text(empty)
@@ -104,6 +112,7 @@ public struct CCNotificationsContent: View {
                         }
                     }
                     .ccScrollsToFocus()
+                    .focusSection()
                 }
             }
             .frame(maxWidth: CCNotificationsPage.column, alignment: .leading)
@@ -208,12 +217,14 @@ struct NotificationsSwitchRow: View {
 }
 
 /// The window's switch (CC-45): a SwiftUI button drawn as a switch, which Tab and Space reach
-/// as they reach every other control of the app's windows. The system's switch is an AppKit
-/// view, and in this window Tab went round the switches and never came back out of them to
-/// Open System Settings. The track is primary while on and ink-500 while off, each at 3:1 or
-/// more on the board's card in both themes; the knob is ink-50, as a primary button's label
-/// is, at the trailing end while on and at the leading end while off. VoiceOver reads it as
-/// the system's switch, by `label`, with `hint`, and flips it as it flips that one.
+/// as they reach every other control of the app's windows. CC-45 drew it in the place of the
+/// system's switch, an AppKit view, taking that switch for why Tab never came back out of the
+/// list. Tab went round this switch the same way, and the cause was the list's place in the
+/// Tab order (CC-46, ``CCNotificationsContent``). The track is primary while on and ink-500
+/// while off, each at 3:1 or more on the board's card in both themes; the knob is ink-50, as a
+/// primary button's label is, at the trailing end while on and at the leading end while off.
+/// VoiceOver reads it as the system's switch, by `label`, with `hint`, and flips it as it flips
+/// that one.
 struct NotificationsSwitch: View {
     @Binding var isOn: Bool
     let label: String
