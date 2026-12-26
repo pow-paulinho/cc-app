@@ -400,7 +400,9 @@ Tab reaches every control in reading order, and Space or Return on each calls on
 its ten actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
 window through the main menu's Close, and the menu bar item and the core carry on; and
 a session with its fixtures leaves only the app's own defaults, and no task title in
-the app's Application Support or Caches. On its pages, Return on a row opens the row's
+the app's Application Support or Caches. That session starts with no appearance kept in
+the test process's defaults, which outlive a run on a person's Mac, so that its own
+write shows (CC-47). On its pages, Return on a row opens the row's
 page with focus on its title, ⌘[ and Escape go back, and back in the room focus is on
 the row that opened the page, while a Tab pressed at once after Return or Escape stays
 where it put focus; Tab reaches every control of each kind of page in reading order
