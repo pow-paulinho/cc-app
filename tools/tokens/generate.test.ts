@@ -47,6 +47,28 @@ function flipByte(root: string, path: string, offset?: number): number {
   return at;
 }
 
+/**
+ * Where to flip a byte of a JSON file: the first letter or digit at or past its middle inside a
+ * string that is a value, not a key, so the file still parses and only what it holds changes.
+ * The middle alone can fall between two tokens, as icons.json's did once copy-01 was in it.
+ */
+function insideAValue(root: string, path: string): number {
+  const text = readFileSync(join(root, path), "latin1");
+  const middle = Math.floor(text.length / 2);
+  for (let open = text.indexOf('"'); open !== -1; ) {
+    let close = open + 1;
+    while (text[close] !== '"') close += text[close] === "\\" ? 2 : 1;
+    const isKey = /^\s*:/.test(text.slice(close + 1, close + 16));
+    if (!isKey && close > middle) {
+      for (let at = Math.max(open + 1, middle); at < close; at++) {
+        if (/[0-9A-Za-z]/.test(text[at]!) && text[at - 1] !== "\\") return at;
+      }
+    }
+    open = text.indexOf('"', close + 1);
+  }
+  throw new Error(`${path} has no value past its middle`);
+}
+
 /** Replaces exactly one byte of a text file: `from` and `to` must differ in one byte. */
 function replaceByte(root: string, path: string, from: string, to: string): void {
   expect(from.length).toBe(to.length);
@@ -105,8 +127,10 @@ describe("a vendored file whose SHA-256 differs from its record fails", () => {
     test(`${folder}/${file}`, () => {
       withFixture((root) => {
         const before = sha256(new Uint8Array(readFileSync(join(root, folder, file))));
-        // A byte in the middle: in a TTF, inside its tables; in a text file, inside its text.
-        flipByte(root, `${folder}/${file}`);
+        // A byte in the middle: in a TTF, inside its tables; in a JSON file, inside a value, so
+        // it still parses; in a text file, inside its text.
+        const path = `${folder}/${file}`;
+        flipByte(root, path, file.endsWith(".json") ? insideAValue(root, path) : undefined);
         const after = sha256(new Uint8Array(readFileSync(join(root, folder, file))));
         expect(check(root, HUGEICONS)).toContain(`${folder}/${file} has SHA-256 ${after}, but PROVENANCE.json records ${before}`);
       });
