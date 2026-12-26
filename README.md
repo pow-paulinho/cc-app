@@ -468,8 +468,16 @@ an outline, never `shadow-glow`.
 - The Notifications window's switches are the app's own (CC-45): a button drawn as a switch,
   its track `primary` while on and `ink-500` while off, its knob `ink-50`, which Tab and
   Space reach as they reach the app's other buttons, and which VoiceOver reads and flips as
-  the system's switch. The system's switch is an AppKit view: in that window, Tab went
-  round the switches and never came back out of them to Open System Settings.
+  the system's switch.
+- SwiftUI orders Tab by where each control is in the window at that moment, a control
+  scrolled out of sight included. A control above a scroll view, in the same focus section,
+  comes after the controls scrolled up past it. Once the list has scrolled, Tab never
+  reaches that control again: after the last row it goes to the first row, scrolled up above
+  it. So a control and a scroll view below it are each a focus section, as the
+  Notifications window's Open System Settings and list of boards are (CC-46); CC-45 had
+  taken the system's AppKit switch for the cause. The Studio's sidebar and room are each a
+  section (CC-14), and a board of the sidebar taking focus scrolls the page to its top, so
+  that Tab comes into the page at Back (CC-21).
 - `tools/tokens/pairs.json` measures the outline on every ground it is drawn on, at 3:1 in
   both themes. On the Studio's warning and danger lines `primary` measures 2.29:1 and 2.58:1
   in dark, so their button draws it in `primary-hover` (`.ccFocusRingColor`), the purple
