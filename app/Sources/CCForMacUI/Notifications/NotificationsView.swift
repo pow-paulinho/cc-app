@@ -169,9 +169,9 @@ struct NotificationsBoardCard: View {
     }
 }
 
-/// A kind of notification on a board: its name and what turns it on, and the system's
-/// switch, in the brand's colour while on. VoiceOver reads the switch by the kind and the
-/// board, 'Hand-ins on pow/cc-app', and what turns it on as its hint.
+/// A kind of notification on a board: its name and what turns it on, and its switch, in the
+/// brand's colour while on. VoiceOver reads the switch by the kind and the board, 'Hand-ins
+/// on pow/cc-app', and what turns it on as its hint.
 struct NotificationsSwitchRow: View {
     let item: NotificationSwitch
     let perform: @MainActor (NotificationsAction) -> Void
@@ -195,13 +195,7 @@ struct NotificationsSwitchRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             // The switch carries the words for VoiceOver.
             .accessibilityHidden(true)
-            Toggle(item.voiceOver, isOn: $isOn)
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .tint(CCColor.primary)
-                .ccFocusRing(cornerRadius: CCRadius.radiusPill)
-                .accessibilityLabel(item.voiceOver)
-                .accessibilityHint(item.detail)
+            NotificationsSwitch(isOn: $isOn, label: item.voiceOver, hint: item.detail)
         }
         // A flip hands the screen's action on; a change of the screen's brings the switch along.
         .onChange(of: isOn) { on in
@@ -209,6 +203,50 @@ struct NotificationsSwitchRow: View {
         }
         .onChange(of: item.isOn) { on in
             isOn = on
+        }
+    }
+}
+
+/// The window's switch (CC-45): a SwiftUI button drawn as a switch, which Tab and Space reach
+/// as they reach every other control of the app's windows. The system's switch is an AppKit
+/// view, and in this window Tab went round the switches and never came back out of them to
+/// Open System Settings. The track is primary while on and ink-500 while off, each at 3:1 or
+/// more on the board's card in both themes; the knob is ink-50, as a primary button's label
+/// is, at the trailing end while on and at the leading end while off. VoiceOver reads it as
+/// the system's switch, by `label`, with `hint`, and flips it as it flips that one.
+struct NotificationsSwitch: View {
+    @Binding var isOn: Bool
+    let label: String
+    let hint: String
+
+    /// The track: space-10 by space-6, the space tokens nearest the system's switch.
+    static let width = CCSpace.space10
+    static let height = CCSpace.space6
+    /// The knob: space-5 across, as far from the track's end as from its top and bottom.
+    static let knob = CCSpace.space5
+    static var inset: CGFloat { (height - knob) / 2 }
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            Capsule()
+                .fill(isOn ? CCColor.primary : CCColor.ink500)
+                .frame(width: Self.width, height: Self.height)
+                .overlay(alignment: isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(CCColor.ink50)
+                        .frame(width: Self.knob, height: Self.knob)
+                        .padding(.horizontal, Self.inset)
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .ccFocusRing(cornerRadius: CCRadius.radiusPill)
+        .accessibilityRepresentation {
+            Toggle(label, isOn: $isOn)
+                .toggleStyle(.switch)
+                .accessibilityHint(hint)
         }
     }
 }

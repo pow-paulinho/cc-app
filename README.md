@@ -459,6 +459,11 @@ an outline, never `shadow-glow`.
   takes `.ccScrollsToFocus()`, as the Studio's do, scrolls as little as brings the control
   that takes focus into sight with the outline's reach clear of its edge, so that Tab never
   takes focus below the fold unseen, nor cuts its outline there.
+- The Notifications window's switches are the app's own (CC-45): a button drawn as a switch,
+  its track `primary` while on and `ink-500` while off, its knob `ink-50`, which Tab and
+  Space reach as they reach the app's other buttons, and which VoiceOver reads and flips as
+  the system's switch. The system's switch is an AppKit view: in that window, Tab went
+  round the switches and never came back out of them to Open System Settings.
 - `tools/tokens/pairs.json` measures the outline on every ground it is drawn on, at 3:1 in
   both themes. On the Studio's warning and danger lines `primary` measures 2.29:1 and 2.58:1
   in dark, so their button draws it in `primary-hover` (`.ccFocusRingColor`), the purple
