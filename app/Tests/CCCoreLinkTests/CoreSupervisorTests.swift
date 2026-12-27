@@ -124,7 +124,7 @@ final class StateLog: @unchecked Sendable {
     var readyCount: Int { all.filter { if case .ready = $0 { true } else { false } }.count }
 
     /// Waits until the supervisor has been ready `count` times in all.
-    func waitUntilReady(times count: Int = 1, within limit: Duration = .seconds(10)) async throws {
+    func waitUntilReady(times count: Int = 1, within limit: Duration = waitLimit) async throws {
         let deadline = ContinuousClock.now + limit
         while readyCount < count {
             try #require(ContinuousClock.now < deadline, "ready \(readyCount) times, not \(count): \(all)")
@@ -133,7 +133,7 @@ final class StateLog: @unchecked Sendable {
     }
 
     /// Waits until the supervisor gives up, and returns why.
-    func waitForFailure(within limit: Duration = .seconds(10)) async throws -> String {
+    func waitForFailure(within limit: Duration = waitLimit) async throws -> String {
         let deadline = ContinuousClock.now + limit
         while true {
             if case .failed(let reason)? = all.last { return reason }
@@ -306,7 +306,7 @@ final class StateLog: @unchecked Sendable {
         let states = StateLog(supervisor)
         await supervisor.start()
         async let answer = supervisor.call(BoardsStatus.self, nil, timeout: .seconds(10))
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit
         while made.first?.terminationStatus == nil {
             try #require(ContinuousClock.now < deadline, "the first core's exit was never heard")
             try await Task.sleep(for: .milliseconds(5))

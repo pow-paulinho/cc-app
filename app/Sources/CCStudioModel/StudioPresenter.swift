@@ -33,8 +33,7 @@ public enum StudioPresenter {
 
     /// The window with `worlds` in the switcher, and every world but those in `rooms` drawn from
     /// its ``WorldScreen``: the app's are this build's worlds, Rooms drawn one room at a time.
-    /// Tests only pass others. This build has one world, so they show the switcher with Rooms
-    /// listed twice, and a world drawn from its screen with no world drawn as rooms.
+    /// Tests only pass others: a world drawn from its screen with no world drawn as rooms.
     static func screen(
         _ state: StudioState, appearance: Appearance, context: StudioContext, worlds: [World], rooms: Set<World> = [.rooms]
     ) -> StudioScreen {
@@ -46,11 +45,13 @@ public enum StudioPresenter {
                 board, view: state.views[board]?.view, isNotPaired: state.isNotPaired(board), isSelected: board == shown,
                 context: context)
         }
-        let shownRoom = world != nil ? nil : shown.map { board in
+        var shownRoom = world != nil ? nil : shown.map { board in
             Self.room(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
                 rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
         }
+        // CC-57: this Mac's sessions in the board's checkouts.
+        if let board = shownRoom?.board { shownRoom?.sessions = SessionsPresenter.roomRow(board, state: state, context: context) }
         // The page over the room, if one is open: Back shows the page under it, or the room.
         var page = state.page.flatMap { place -> PageScreen? in
             guard let board = place.board else { return nil }
@@ -65,12 +66,16 @@ public enum StudioPresenter {
             around.admin = state.pageAdmin(board)
             // The members and the machines, which the person's session reads (CC-41).
             if let admin = AdminPagePresenter.screen(place, state: state, around: around, context: context) { return admin }
+            // This Mac's sessions, which the core learns on the Mac (CC-57).
+            if let sessions = SessionsPresenter.screen(place, state: state, around: around, context: context) { return sessions }
             return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
         }
         // The page a world opened goes back to the world, by its name (CC-50).
         if let world, state.stack.count == 1 { page?.back = WorldPresenter.back(to: world.world) }
+        var card = Self.thisMac(state.core)
+        card.sessions = SessionsPresenter.thisMacLine(state, context: context)  // CC-57
         return StudioScreen(
-            boards: boards, room: shownRoom, page: page, empty: shown == nil ? emptyRoom : nil, thisMac: thisMac(state.core),
+            boards: boards, room: shownRoom, page: page, empty: shown == nil ? emptyRoom : nil, thisMac: card,
             appearance: appearance, focusOnReturn: page == nil ? state.closedToRoom : nil, world: world,
             worlds: WorldPresenter.switcher(worlds, chosen: state.world))
     }

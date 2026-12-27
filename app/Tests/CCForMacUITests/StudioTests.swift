@@ -35,12 +35,12 @@ extension WindowTests {
         try await withStudio(studio, named: "counts") { keys in
             // ⌘R reads the board shown again, wherever focus is.
             await keys.press(.r, modifiers: .command)
-            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            _ = await poll(within: waitLimit) { !studio.presses.isEmpty }
             #expect(studio.presses == [.action(.readAgain(CCStudioStates.commitcycle))], "\(studio.presses)")
             studio.presses = []
             // Caps Lock on changes nothing: ⌘R still reads the board again.
             await keys.press(.r, modifiers: [.command, .capsLock])
-            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            _ = await poll(within: waitLimit) { !studio.presses.isEmpty }
             #expect(studio.presses == [.action(.readAgain(CCStudioStates.commitcycle))], "⌘R with Caps Lock on: \(studio.presses)")
             studio.presses = []
             // Return on each control does what Space does: each row opens its own page.
@@ -51,7 +51,7 @@ extension WindowTests {
                 // on does what Return did there.
                 studio.presses = []
                 await keys.press(.return, modifiers: .capsLock)
-                _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+                _ = await poll(within: waitLimit) { !studio.presses.isEmpty }
                 #expect(
                     !studio.presses.isEmpty && studio.presses == walked.stops.first?.presses,
                     "Return with Caps Lock on did \(studio.presses), and without it \(walked.stops.first?.presses ?? [])")
@@ -129,7 +129,7 @@ extension WindowTests {
             backing: .buffered, defer: false)
         other.isReleasedWhenClosed = false
         CCScreenRenderer.nested { other.makeKeyAndOrderFront(nil) }
-        _ = await poll(within: .seconds(2)) { other.isKeyWindow }
+        _ = await poll(within: waitLimit) { other.isKeyWindow }
         #expect(!window.isKeyWindow, "\(keys.diagnosis)")
         CCScreenRenderer.nested { other.close() }
         let isKeyAgain = await keys.makeKey()
@@ -141,13 +141,13 @@ extension WindowTests {
         // in it once the main run loop has done its work, before any key comes.
         application.mainMenu = swiftUIMainMenu()
         #expect(!CCMainMenu.hasClose(application.mainMenu))
-        let isBack = await poll(within: .seconds(2)) { CCMainMenu.hasClose(application.mainMenu) }
+        let isBack = await poll(within: waitLimit) { CCMainMenu.hasClose(application.mainMenu) }
         #expect(isBack, "\(CCMainMenu.describe(application.mainMenu))")
         report("the main menu made again while the Studio is open: \(CCMainMenu.describe(application.mainMenu))")
 
         // ⌘W, through the key helper, closes the window through the main menu's Close.
         await keys.press(.w, modifiers: .command)
-        _ = await poll(within: .seconds(3)) { studio.window == nil }
+        _ = await poll(within: waitLimit) { studio.window == nil }
         #expect(
             studio.window == nil && !window.isVisible,
             "⌘W did not close the Studio: \(keys.diagnosis); main menu \(CCMainMenu.describe(application.mainMenu))")
@@ -187,6 +187,11 @@ extension WindowTests {
             report("the domain held the appearance \(appearanceBefore) before the session, which starts with none")
         }
         defaults.removeObject(forKey: AppDefaults.appearance)
+        // CC-57: the sessions page's choices start from none too, and are put back as they were.
+        let choiceKeys = [AppDefaults.checkouts, AppDefaults.claudePath, AppDefaults.cyclePath]
+        let choicesBefore = choiceKeys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(choiceKeys, choicesBefore) { defaults.set(value, forKey: key) } }
+        for key in choiceKeys { defaults.removeObject(forKey: key) }
         let before = AppDefaultsDomain.values()
         // The menu bar item, as the app has one, about which AppKit keeps keys of its own.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -222,6 +227,8 @@ extension WindowTests {
         let written = after.keys.filter { after[$0] != before[$0] }.sorted()
         report("the session wrote these defaults: \(written)")
         #expect(written.contains(AppDefaults.appearance))
+        // Opening pages chooses nothing: no checkout, claude or cycle is written.
+        #expect(choiceKeys.allSatisfy { after[$0] == nil }, "\(written)")
         // The last choice the session made, System, is the one kept.
         #expect(after[AppDefaults.appearance] == Appearance.system.rawValue, "appearance: \(after[AppDefaults.appearance] ?? "none")")
         for key in written where !AppDefaults.owned.contains(key) {
@@ -282,7 +289,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its twelve actions, a board's room asked for,
+/// What one press in the Studio did: one of its thirteen actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -310,6 +317,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.compose(let kind)): "open the form \(kind)"
         case .action(.plan(let step)): "open the plan step \(step)"
         case .action(.showWorld(let world)): "show the world \(world.rawValue)"
+        case .action(.choose(let choice)): "choose \(choice)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -317,7 +325,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The twelve actions, each recording its call and doing nothing else.
+/// The thirteen actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -335,7 +343,8 @@ final class RecordedActions {
             exportBoard: { [weak self] in self?.presses.append(.action(.exportBoard($0))) },
             compose: { [weak self] in self?.presses.append(.action(.compose($0))) },
             plan: { [weak self] in self?.presses.append(.action(.plan($0))) },
-            showWorld: { [weak self] in self?.presses.append(.action(.showWorld($0))) })
+            showWorld: { [weak self] in self?.presses.append(.action(.showWorld($0))) },
+            choose: { [weak self] in self?.presses.append(.action(.choose($0))) })
     }
 }
 
@@ -426,6 +435,10 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
         }
         if let files = room.files {
             stops.append(.action(.open(files.place)))
+        }
+        // CC-57: this Mac's agent sessions, in a card of their own.
+        if let sessions = room.sessions {
+            stops.append(.action(.open(sessions.place)))
         }
         // The zones' owners and the board's settings (CC-34).
         if let owners = room.owners {
@@ -524,7 +537,7 @@ func withStudio(
     try #require(isKey, "\(name): the Studio's window never became key: \(keys.diagnosis)")
     await CCScreenRenderer.settle(for: .milliseconds(300))
     try await body(keys)
-    _ = await poll(within: .seconds(2)) { studio.window == nil || !window.isVisible }
+    _ = await poll(within: waitLimit) { studio.window == nil || !window.isVisible }
 }
 
 // MARK: - The app's surroundings

@@ -93,6 +93,7 @@ public enum NotificationPayload {
         case .owners, .settings: nil
         case .github, .githubLink: nil
         case .members, .machines: nil
+        case .sessions: nil
         }
     }
 

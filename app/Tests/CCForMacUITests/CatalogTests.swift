@@ -143,9 +143,10 @@ import Testing
         #expect(["email", "code-sent", "wrong-code", "expired-code", "signed-in", "revoking", "revoked"].allSatisfy { entry.state(named: $0) != nil })
         #expect(entry.showsFocus && entry.screen.isResizable)
         #expect(entry.screen.title == "Account")
-        // CC-41's two, an owner's administration, follow it.
+        // CC-41's two, an owner's administration, follow it, and CC-57's, this Mac's sessions.
         #expect(
-            CCCatalog.entries.last { ![CCAdminPages.screen.id, CCAdminSheetPage.screen.id].contains($0.id) }?.id == CCAccountPage.screen.id)
+            CCCatalog.entries.last { ![CCAdminPages.screen.id, CCAdminSheetPage.screen.id, CCSessionsPages.screen.id].contains($0.id) }?.id
+                == CCAccountPage.screen.id)
         // The team board's decision is the sheet's, as the signed-in zone's owner.
         let sheet = try #require(CCCatalog.entry(CCWriteSheetPage.screen.id))
         #expect(["team-ready", "team-owner-check", "team-placeholder", "team-session-ended"].allSatisfy { sheet.state(named: $0) != nil })
@@ -162,6 +163,44 @@ import Testing
         #expect(sheets.states.map(\.name) == AdminFixtures.sheets.map(\.name))
         #expect(["admin-mode", "admin-mode-refused", "admin-ticket-made", "admin-connector-copied"].allSatisfy { sheets.state(named: $0) != nil })
         #expect(sheets.showsFocus && !sheets.screen.isResizable && sheets.screen.minimumSize == CCWriteSheetPage.size)
+    }
+
+    // MARK: Orbit (CC-56)
+
+    @Test func orbitIsDrawnForOneBoardThreeBoardsAFailedReadEmptyRingsAndCrowdedRings() throws {
+        let entry = try #require(CCCatalog.entry(CCStudioOrbit.screen.id))
+        #expect(entry.states.map(\.name) == OrbitFixtures.all.map(\.name))
+        #expect(["one-board", "three-boards", "read-failed", "empty-rings", "crowded-rings"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.title == CCStudioPage.screen.title)
+        // The field Orbit has at the window's two sizes, and the sizes it is made of, which the
+        // tests on Linux place it with.
+        #expect(CCStudioOrbit.field(in: entry.screen.minimumSize) == OrbitSize(width: 698, height: 559))
+        #expect(CCStudioOrbit.field(in: CCCatalog.wideSize) == OrbitSize(width: 1178, height: 879))
+        #expect(
+            CCStudioOrbit.metrics
+                == OrbitLayout.Metrics(
+                    margin: 16, gap: 8, bodyDisc: 40, bodyTag: OrbitSize(width: 128, height: 44), personDisc: 48,
+                    personTag: OrbitSize(width: 48, height: 24), item: OrbitSize(width: 80, height: 24), labelHeight: 20, letter: 8,
+                    labelInset: 8))
+    }
+
+    // MARK: This Mac's sessions (CC-57)
+
+    @Test func thisMacsSessionsAreDrawnInEveryStateTheTaskNames() throws {
+        // The room's row and This Mac's line, no session, workers and Leads on two boards,
+        // herdr-core stopped, the core reading and stopped, and the checkout checked, refused and
+        // not chosen: each in light and dark, at the window's two sizes.
+        let pages = try #require(CCCatalog.entry(CCSessionsPages.screen.id))
+        #expect(pages.states.map(\.name) == SessionsFixtures.named.map(\.name))
+        #expect(
+            [
+                "sessions-room", "sessions-none", "sessions-two-boards", "sessions-other-board", "sessions-herdr-stopped",
+                "sessions-reading", "sessions-core-stopped", "sessions-checking", "sessions-refused-inside",
+                "sessions-refused-other-board", "sessions-not-found",
+            ].allSatisfy { pages.state(named: $0) != nil })
+        #expect(pages.showsFocus && pages.screen.isResizable)
+        #expect(pages.screen.minimumSize == CCStudioPage.screen.minimumSize)
     }
 
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {

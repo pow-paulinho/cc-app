@@ -34,3 +34,5 @@ arrow-down-01
 arrow-left-01
 # A confirmation sheet's Copy, for a credential the board made (CC-41):
 copy-01
+# The room's Agent sessions, this Mac's Claude Code sessions (CC-57):
+computer-terminal-01

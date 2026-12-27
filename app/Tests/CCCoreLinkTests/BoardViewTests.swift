@@ -119,7 +119,7 @@ final class ChildLines: @unchecked Sendable {
     }
 
     /// The next line, waiting up to `limit` for it.
-    func next(within limit: Duration = .seconds(10)) async throws -> Data {
+    func next(within limit: Duration = waitLimit) async throws -> Data {
         let deadline = ContinuousClock.now + limit
         while true {
             if let line = take() { return line }
@@ -453,10 +453,10 @@ extension BoardView.Snapshot {
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
         let log = ChangeLog(poller)
         await poller.windowOpened()
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 1 }
         // Rounds go on, each naming the revision held, and publish nothing. Three more rounds,
         // however long a loaded runner takes to run them, then time for a view to arrive.
-        let rounds = ContinuousClock.now + .seconds(5)
+        let rounds = ContinuousClock.now + waitLimit
         while core.revisionsAsked.count <= 3 {
             try #require(ContinuousClock.now < rounds, "the rounds stopped: \(core.revisionsAsked)")
             try await Task.sleep(for: .milliseconds(20))
@@ -468,14 +468,14 @@ extension BoardView.Snapshot {
         #expect(core.revisionsAsked.count > 3)
 
         core.set(revision: "0000000000000002", status: "ok")
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 2 }
         // A fixed wait, for nothing to happen in it: no third view arrives.
         try await Task.sleep(for: .milliseconds(200))
         #expect(log.views.map(\.revision) == ["0000000000000001", "0000000000000002"])
         #expect(log.views.last?.view.status == .ok)
 
         core.removeBoard()
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit
         while log.all.last != .removed(board: "pow/cc-app") {
             try #require(ContinuousClock.now < deadline, "never removed: \(log.all)")
             try await Task.sleep(for: .milliseconds(20))
@@ -506,8 +506,8 @@ extension BoardView.Snapshot {
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20), followInterval: .milliseconds(20))
         let log = ChangeLog(poller)
         await poller.follow(true)
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
-        let rounds = ContinuousClock.now + .seconds(5)
+        try await log.waitUntil(within: waitLimit) { $0.count == 1 }
+        let rounds = ContinuousClock.now + waitLimit
         while core.calls.filter({ $0 == BoardsStatus.name }).count < 3 {
             try #require(ContinuousClock.now < rounds, "the rounds stopped: \(core.calls)")
             try await Task.sleep(for: .milliseconds(20))
@@ -525,12 +525,12 @@ extension BoardView.Snapshot {
 
         // A window opens and closes: its rounds say both, and following goes on after it.
         await poller.windowOpened()
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 2 }
         await poller.windowClosed()
         #expect(core.visibles.first == true && core.visibles.last == false, "\(core.calls)")
         let close = try #require(core.calls.lastIndex(of: "\(ReaderVisible.name) false"))
         // Following goes on: it says so again, then a round asks.
-        let after = ContinuousClock.now + .seconds(5)
+        let after = ContinuousClock.now + waitLimit
         while true {
             let since = Array(core.calls[(close + 1)...])
             if let said = since.firstIndex(of: "\(ReaderFollow.name) true"), since[(said + 1)...].contains(BoardsStatus.name) { break }
@@ -553,7 +553,7 @@ extension BoardView.Snapshot {
         let log = ChangeLog(poller)
         await poller.follow(true)
         await poller.windowOpened()
-        try await log.waitUntil(within: .seconds(5)) { !$0.isEmpty }
+        try await log.waitUntil(within: waitLimit) { !$0.isEmpty }
         await poller.follow(false)
         #expect(core.calls.contains("\(ReaderFollow.name) false"))
         await poller.windowClosed()
@@ -569,10 +569,10 @@ extension BoardView.Snapshot {
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
         let log = ChangeLog(poller)
         await poller.windowOpened()
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 1 }
         await poller.windowClosed()
         await poller.windowOpened()
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 2 }
         await poller.windowClosed()
         #expect(log.views.map(\.revision) == ["0000000000000001", "0000000000000001"])
     }
@@ -582,12 +582,12 @@ extension BoardView.Snapshot {
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
         let log = ChangeLog(poller)
         await poller.windowOpened()
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 2 }
         await poller.windowClosed()
 
         core.removeBoard("pow/other")
         await poller.windowOpened()
-        try await log.waitForChanges(within: .seconds(5)) { $0.count == 4 }
+        try await log.waitForChanges(within: waitLimit) { $0.count == 4 }
         // Rounds go on, and report nothing more: a fixed wait, for nothing to happen in it.
         try await Task.sleep(for: .milliseconds(200))
         await poller.windowClosed()
@@ -601,11 +601,11 @@ extension BoardView.Snapshot {
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
         let holdings = HoldingsLog(poller)
         await poller.windowOpened()
-        try await holdings.waitUntil(within: .seconds(5)) { $0.count >= 2 }
+        try await holdings.waitUntil(within: waitLimit) { $0.count >= 2 }
         #expect(holdings.all.allSatisfy { $0 == ["pow/cc-app", "pow/other"] })
         // The core holds one board no more: the next round says so, and the rounds after it too.
         core.removeBoard("pow/other")
-        try await holdings.waitUntil(within: .seconds(5)) { $0.suffix(2) == [["pow/cc-app"], ["pow/cc-app"]] }
+        try await holdings.waitUntil(within: waitLimit) { $0.suffix(2) == [["pow/cc-app"], ["pow/cc-app"]] }
         await poller.windowClosed()
     }
 
@@ -614,11 +614,11 @@ extension BoardView.Snapshot {
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
         let log = ChangeLog(poller)
         await poller.windowOpened()
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 1 }
 
         // A read under way: the wait goes on through every round that finds it updating.
         core.set(revision: "0000000000000002", status: "updating")
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 2 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 2 }
         let ended = Ended()
         let wait = Task { await poller.readEnded("pow/cc-app"); ended.mark() }
         // A fixed wait, for nothing to happen in it: the wait does not end while the read runs.
@@ -629,7 +629,7 @@ extension BoardView.Snapshot {
         await wait.value
         // The round published the view before it ended the wait; the log reads what is
         // published on a task of its own.
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 3 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 3 }
         #expect(log.views.map(\.revision) == ["0000000000000001", "0000000000000002", "0000000000000001"])
 
         // A read over before any round saw it under way: nothing is published, and the next
@@ -651,9 +651,9 @@ extension BoardView.Snapshot {
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
         let log = ChangeLog(poller)
         await poller.windowOpened()
-        try await log.waitUntil(within: .seconds(5)) { $0.count == 1 }
+        try await log.waitUntil(within: waitLimit) { $0.count == 1 }
         let forward = Task { await poller.windowCameForward() }
-        try await core.waitForAForward(within: .seconds(5))
+        try await core.waitForAForward(within: waitLimit)
         await poller.windowClosed()
         await forward.value
         #expect(core.calls.contains("\(ReaderVisible.name) true forward"))
@@ -674,7 +674,7 @@ extension BoardView.Snapshot {
 
     /// Asks for the board's view every 100 ms until `done` holds.
     func waitForView(
-        _ core: some CoreCalling, _ board: String, within limit: Duration = .seconds(20),
+        _ core: some CoreCalling, _ board: String, within limit: Duration = waitLimit,
         until done: (BoardView.Snapshot) -> Bool
     ) async throws -> (view: BoardView.Snapshot, revision: String) {
         let deadline = ContinuousClock.now + limit
@@ -842,6 +842,8 @@ extension BoardView.Snapshot {
         // 20 seconds of the start of its last read, and that read started before firstRead.
         try await Task.sleep(until: firstRead + .seconds(21), clock: .continuous)
         #expect(try await poller.refresh(stub.board) == .reading)
+        // 15 s, not `waitLimit`: the reader's own full read comes a minute after the first, and
+        // would show the title too. Ending well before it, the wait proves the refresh read it.
         try await log.waitUntil(within: .seconds(15)) { views in
             views.last?.view.status == .ok && views.last?.view.inProgress?.rows.first?.title == "The reader, renamed"
         }

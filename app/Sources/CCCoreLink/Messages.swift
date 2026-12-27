@@ -398,6 +398,8 @@ public enum CoreMessages {
         BoardMint.self, AdminRead.self,
         // CC-52
         SessionsView.self,
+        // CC-57
+        CheckoutCheck.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

@@ -1,0 +1,1 @@
+{"id":37,"result":{"board":"pow/cc-app","path":"/Users/someone/code/cc-app","status":"failed","message":"/usr/bin/git could not read the folder: xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun"}}

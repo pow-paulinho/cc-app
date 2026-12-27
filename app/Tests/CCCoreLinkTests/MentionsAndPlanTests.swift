@@ -77,7 +77,7 @@ import Testing
 
         // CC-4's open mention, from CC-2; the one it acknowledged is left out.
         let page = try await supervisor.openPage(.task("CC-4"), on: stub.board)
-        let deadline = ContinuousClock.now + .seconds(20)
+        let deadline = ContinuousClock.now + waitLimit
         var mentions: PageView.Mentions?
         while true {
             mentions = try await supervisor.pageView(page, timeout: .seconds(20)).view?.task?.mentions

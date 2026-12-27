@@ -157,7 +157,7 @@ import Testing
     }
 
     /// Waits until the core was called with this method.
-    func waitUntilCalled(_ method: String, within limit: Duration = .seconds(5)) async throws {
+    func waitUntilCalled(_ method: String, within limit: Duration = waitLimit) async throws {
         let deadline = ContinuousClock.now + limit
         while !core.calls.contains(method) {
             try #require(ContinuousClock.now < deadline, "the core was never called with \(method): \(core.calls)")
