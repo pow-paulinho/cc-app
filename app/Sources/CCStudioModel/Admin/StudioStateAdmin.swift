@@ -19,16 +19,24 @@ public struct BoardAdmin: Equatable, Sendable {
     /// Moves with each change the board made, each ask to read the board again and each
     /// sign-in: the lists the window shows are read again each time it moves.
     public var generation = 0
+    /// CC-82: the wait of the guided setup, once a connector was made for a client on this Mac:
+    /// never the connector's URL (GuidedSetup.swift).
+    public var setup: GuidedSetup?
+    /// CC-82: the core's last answer for what a setup wrote, read with this Mac's key: nil until
+    /// one came.
+    public var wrote: SetupRead.Answer?
 
     public init(
         members: AdminRead.Answer? = nil, machines: AdminRead.Answer? = nil, entitlement: AdminRead.Answer? = nil, last: AdminOutcome? = nil,
-        generation: Int = 0
+        generation: Int = 0, setup: GuidedSetup? = nil, wrote: SetupRead.Answer? = nil
     ) {
         self.members = members
         self.machines = machines
         self.entitlement = entitlement
         self.last = last
         self.generation = generation
+        self.setup = setup
+        self.wrote = wrote
     }
 }
 
@@ -125,6 +133,8 @@ extension StudioState {
             admin[board]?.entitlement = nil
             admin[board]?.last = nil
             admin[board]?.generation += 1
+            // CC-82: the wait for a connector's call reads the machines with a person's session.
+            if signedIn == nil, admin[board]?.setup?.reads == .machines { admin[board]?.setup?.stopped = .signedOut }
         }
     }
 
@@ -135,7 +145,10 @@ extension StudioState {
         guard let board = BoardName(answer.board), boards.contains(board) else { return }
         switch answer.list {
         case .members: admin[board, default: BoardAdmin()].members = answer
-        case .machines: admin[board, default: BoardAdmin()].machines = answer
+        case .machines:
+            admin[board, default: BoardAdmin()].machines = answer
+            // CC-82: whoever read it, the list says whether the connector made here called.
+            waitedForCall(answer, on: board)
         case .entitlement:
             guard signedIn != nil else { return }
             admin[board, default: BoardAdmin()].entitlement = answer
@@ -172,6 +185,8 @@ extension StudioState {
         held.last = AdminOutcome(change: change, ending: ending)
         if readAgain { held.generation += 1 }
         admin[board] = held
+        // CC-82: a connector made for a client starts the wait for its first call.
+        startSetup(board, change, outcome)
     }
 
     /// The lists the page on top reads, while the core runs: the members' page reads the

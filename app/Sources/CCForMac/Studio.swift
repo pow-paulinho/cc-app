@@ -34,6 +34,10 @@ import CCStudioModel
 /// A session's page holds its terminal (CC-61): the attach the core names for the session's
 /// herdr-core terminal, which the page's view runs, and where only the person's keys and paste
 /// reach the session.
+///
+/// The guided setup on the Machines page (CC-82): once a connector is made for a client, the core
+/// reads the machines list until the board saw it call, then what the setup wrote, only while the
+/// window is open and for 15 minutes at most each; the close stops the wait, and the page says so.
 @MainActor
 final class AppStudio {
     let model: StudioModel
@@ -41,6 +45,8 @@ final class AppStudio {
     private let sessions: SessionsLink
     // CC-64
     private let hosts: HostsLink
+    // CC-82
+    private let setup: SetupLink
     private let window: CCStudioWindow
     private let findPanel: CCFindPanel
     private let desk: WriteDesk
@@ -70,6 +76,9 @@ final class AppStudio {
         // CC-64: the SSH hosts named in Machines, kept in the app's defaults, and their sessions.
         let hosts = HostsLink(core: core.supervisor, store: HostsStore(defaults: .standard))
         self.hosts = hosts
+        // CC-82: the guided setup's reads, which keep nothing in the defaults.
+        let setup = SetupLink(core: core.supervisor)
+        self.setup = setup
         // Every place opens here: a pull request or a commit on github.com in the browser, any
         // other in this window. No place is the console's (CC-41).
         let inApp = InAppPlaces()
@@ -111,9 +120,11 @@ final class AppStudio {
             terminal = .attach { try await supervisor.terminalAttach($0) }
         }
         // The window's events go to the reader one at a time, in the order they came, then to
-        // this Mac's sessions (CC-57), and then to the SSH hosts' (CC-64).
+        // this Mac's sessions (CC-57), then to the SSH hosts' (CC-64), and then to the guided
+        // setup's wait (CC-82).
         let window = CCStudioWindow(
-            model: model, windows: windows, events: link.events.followed(by: sessions.events).followed(by: hosts.events),
+            model: model, windows: windows,
+            events: link.events.followed(by: sessions.events).followed(by: hosts.events).followed(by: setup.events),
             terminal: terminal)
         self.window = window
         // CC-57: Choose… opens its open panel over the window.
@@ -189,6 +200,8 @@ final class AppStudio {
         sessions.feed(model)
         // CC-64
         hosts.feed(model)
+        // CC-82
+        setup.feed(model)
         // CC's menu shows every board whenever the app runs: the poll follows from launch,
         // and the core keeps each board current from its events feed while no window is open.
         if let reader = link.reader { Task { await reader.follow(true) } }

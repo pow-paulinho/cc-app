@@ -834,6 +834,25 @@ export const ENTITLEMENT_ROWS = { team: 10, free: 12 } as const;
 /** The most UTF-16 code units each text of the plan holds: a capability's or a free surface's name, and each line of the notice. */
 export const ENTITLEMENT_TEXT = { name: 60, notice: 600 } as const;
 
+// --- The guided setup (CC-82) ------------------------------------------------------------
+
+/**
+ * What setup.read answers of the files a setup wrote (pow/commitcycle
+ * apps/api/src/routes/board-reads.ts:215-231, `setup-files.ts`): the board renders three,
+ * `.zones/zones.yml`, `.zones/board.json` and the block in `AGENTS.md`, and five are kept, each
+ * cut to its length. So the largest answer, every content at its length and every code unit
+ * six bytes of JSON, stays within the app's 1 MiB line.
+ */
+export const SETUP_ROWS = { files: 5 } as const;
+export const SETUP_TEXT = {
+  /** A file's path in the repository. */
+  path: 200,
+  /** A file's content: beyond it, the content is cut, and `cut` says so. */
+  content: 24_000,
+} as const;
+/** How setup.read ended, beside `read`: as plan.body's, the board has no such route, did not answer, has no key of this Mac's, or refused. */
+export const SETUP_READ_STATUSES = ["not_found", "unreachable", "not_paired", "refused"] as const;
+
 // --- Signing a person in (CC-37) ---------------------------------------------------------
 
 /**
@@ -2076,6 +2095,15 @@ const entitlement = object(
   ["notice"],
 );
 
+/**
+ * CC-82: one file a setup wrote, as GET setup renders it: its path, its content cut to
+ * SETUP_TEXT.content, and `cut` when it was.
+ */
+const setupFile = object(
+  { path: str({ max: SETUP_TEXT.path }), content: str({ max: SETUP_TEXT.content }), cut: literal(true) },
+  ["cut"],
+);
+
 /** A request's envelope around its method's params, which hello and boards.status may leave out. */
 // --- This Mac's Claude Code sessions (CC-52) ---------------------------------------------
 //
@@ -2480,6 +2508,8 @@ export const params = {
   // CC-41
   "board.mint": anyOf(...MINT_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: mintFields }))),
   "admin.read": object({ board: boardId, list: adminList }),
+  // CC-82: what a setup wrote, as the board renders it, read with the Mac's key.
+  "setup.read": object({ board: boardId }),
   // CC-64: sessions on an SSH machine, from the hosts the person named.
   "hosts.view": object({ hosts: array(hostName, HOSTS_MAX), revision }, ["revision"]),
   // CC-75: who the person signed in is, and a project or a repository made as them.
@@ -2887,6 +2917,8 @@ export const results = {
       action: literal("pair.connector"),
       status: literal("done"),
       url: str({ max: 400, pattern: /^https?:\/\/[^\s/?#]+\/v1\/mcp\/ccm_[A-Za-z0-9_-]{8,}$/ }),
+      // CC-82: the id the machines list gives it, which the app waits for the first call by: not secret.
+      machine: machineId,
     }),
     object({
       board: boardId,
@@ -2904,6 +2936,11 @@ export const results = {
     object({ board: boardId, list: adminList, status: literal("signed_out"), message }),
     object({ board: boardId, list: adminList, status: literal("refused"), http: int({ min: 400, max: 499 }), message: str({ max: WRITE_REFUSAL_MAX }) }),
     object({ board: boardId, list: adminList, status: literal("failed"), message }),
+  ),
+  // CC-82
+  "setup.read": anyOf(
+    object({ board: boardId, status: literal("read"), zones: count, files: rows(setupFile, SETUP_ROWS.files) }),
+    object({ board: boardId, status: str({ values: SETUP_READ_STATUSES }), message }),
   ),
   // CC-74: a task's spec whole, for a person to change.
   "task.spec": taskSpecResult(),

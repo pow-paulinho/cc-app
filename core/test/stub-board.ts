@@ -944,6 +944,40 @@ const DOOR_PER_MINUTE = 10;
 
 const hex32 = () => crypto.randomUUID().replace(/-/g, "");
 
+/**
+ * GET setup's answer (CC-82), as apps/api/src/setup-files.ts renders it from the zones the board
+ * holds: the zone map, the board binding and the AGENTS.md block, in cc_setup's order; and none
+ * while the map is empty. The block is shorter than the board's: its markers and its zones.
+ */
+export function setupAnswer(zones: StubZone[], board: { api_url: string; tenant: string; repo: string }) {
+  if (zones.length === 0) return { zones: 0, files: [] };
+  const yml = ["# CC zone map — the parts of this codebase that are dangerous to touch.", "", "version: 1", "", "zones:"];
+  for (const z of zones) {
+    yml.push(`  - id: ${z.zone_id}`, `    name: "${z.name.replace(/"/g, "'")}"`, `    risk: ${z.risk}`, `    owner: ${z.owner}`);
+    if (z.secrets) yml.push("    secrets: true");
+    yml.push("    paths:", ...z.paths.map((path) => `      - "${path}"`), `    default_policy: ${z.default_policy}`, "");
+  }
+  const block = [
+    "<!-- cc:begin -->",
+    "## CommitCycle",
+    "",
+    `This repository answers to the board \`${board.tenant}/${board.repo}\` at ${board.api_url}.`,
+    "",
+    "### Protected zones",
+    "",
+    ...zones.map((z) => `- **${z.name}** (\`${z.zone_id}\`, ${z.default_policy}): ${z.paths.join(", ")}`),
+    "<!-- cc:end -->",
+  ];
+  return {
+    zones: zones.length,
+    files: [
+      { path: ".zones/zones.yml", content: yml.join("\n") },
+      { path: ".zones/board.json", content: JSON.stringify(board, null, 2) },
+      { path: "AGENTS.md", content: block.join("\n") },
+    ],
+  };
+}
+
 export function startStubBoard(
   boards: Record<string, string> = { "pow/cc-app": "ccm_stub0123456789abcdef" },
   options: StubOptions = {},
@@ -1238,6 +1272,12 @@ export function startStubBoard(
     }
     // GET zones: routes/board-config.ts:296.
     if (first === "zones" && rest.length === 1) return { body: { zones: facts.zones } };
+    // GET setup: routes/board-reads.ts:215-231, the three files cc_setup hands an agent,
+    // rendered from the zone map the board holds; none while it holds no zone (CC-82).
+    if (first === "setup" && rest.length === 1) {
+      const [tenant, repo] = board.split("/");
+      return { body: setupAnswer(facts.zones, { api_url: `http://127.0.0.1:${server.port}`, tenant: tenant ?? "", repo: repo ?? "" }) };
+    }
     // GET plans: routes/plans.ts:310, each plan's summary from plan-read.ts:35-41.
     if (first === "plans" && rest.length === 1) return { body: { plans: facts.plans } };
     // GET plans/<id>: routes/plans.ts:316-324, the computed view and its revisions, or
