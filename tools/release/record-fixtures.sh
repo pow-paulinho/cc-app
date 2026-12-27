@@ -64,7 +64,7 @@ record() {
     git -c user.name=test -c user.email=test@example.com commit -q -m "the stand-in checkout") || return 1
   [ "$lack" != change ] || echo "a change not committed" >"$tree/core/notes.txt"
   for name in defaults osascript swift swiftc xcodebuild xcode-select sw_vers uname id caffeinate bun codesign \
-    security pgrep log plutil screencapture ditto open iconutil sips sample uuidgen jq mkfifo; do
+    security pgrep log plutil screencapture ditto open iconutil sips sample uuidgen jq mkfifo otool; do
     [ "$lack" = "$name" ] || ln -s "$standin" "$bin/$name"
   done
   ln -s "$(command -v bash)" "$bin/bash"

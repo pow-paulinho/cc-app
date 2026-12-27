@@ -150,14 +150,17 @@ show_on_failure() {
   fi
 }
 
-# The rules, read from the calls the stand-ins wrote down, or from any file of calls.
+# The rules, read from the calls the stand-ins wrote down, or from any file of calls. With pipefail,
+# a reader at the end of a pipe never stops early, as grep -q does: the writer before it would die of
+# SIGPIPE, and the pipe would answer 141, the opposite of what was found.
 calls() { cat "${CALLS:-$state/calls.log}"; }
+found() { grep "$@" >/dev/null; }
 signings() { calls | grep -E '^codesign .* --sign '; }
-called() { calls | grep -qE -- "$1"; }
+called() { calls | found -E -- "$1"; }
 not_called() { ! called "$1"; }
 line_of() { calls | grep -nE -m1 -- "$1" | cut -d: -f1; }
-# The core is signed before its app: for each app signed, its core was signed before the app's
-# first signing, never after it, and nothing inside the app is signed after the app's last.
+# Inside out: for each app signed, herdr-core, cc-hook and the core inside it were each signed
+# before the app's first signing, and nothing inside the app is signed after the app's last.
 core_before_app() {
   signings | awk '
     { n++; p = $0; sub(/.* \//, "/", p); sig[n] = p }
@@ -166,18 +169,20 @@ core_before_app() {
       for (i = 1; i <= n; i++) {
         p = sig[i]
         if (p !~ /CC for Mac\.app$/ || (p in seen)) continue
-        seen[p] = 1; apps++; first = 0; last = 0; core = 0
+        seen[p] = 1; apps++; first = 0; last = 0; core = 0; hook = 0; herdr = 0
         for (j = 1; j <= n; j++) {
           if (sig[j] == p) { if (!first) first = j; last = j }
           if (sig[j] == p "/Contents/MacOS/cc-core") core = j
+          if (sig[j] == p "/Contents/MacOS/cc-hook") hook = j
+          if (sig[j] == p "/Contents/MacOS/herdr-core") herdr = j
         }
-        if (!core || core > first) bad = 1
+        if (!core || core > first || !hook || hook > first || !herdr || herdr > first) bad = 1
         for (j = last + 1; j <= n; j++) if (index(sig[j], p "/") == 1) bad = 1
       }
       exit (bad || !apps)
     }'
 }
-never_deep() { ! calls | grep -E '^codesign ' | grep -qE -- '(^| )--deep( |$)'; }
+never_deep() { ! calls | grep -E '^codesign ' | found -E -- '(^| )--deep( |$)'; }
 # Every signing with the Developer ID, the ad hoc ones make-app.sh makes aside.
 every_signing_hardened() {
   local line seen=0
@@ -189,18 +194,42 @@ every_signing_hardened() {
   done < <(signings)
   [ "$seen" = 1 ]
 }
-cores_have_own_identifier() {
-  local line
+# signed_as <file name> <identifier>: every signing of that file inside an app gives it that identifier.
+signed_as() {
+  local line seen=0
   while IFS= read -r line; do
-    case "$line" in *" --identifier com.commitcycle.mac.core "*) ;; *) return 1 ;; esac
-  done < <(signings | grep -E '/cc-core$')
+    seen=1
+    case "$line" in *" --identifier $2 "*) ;; *) return 1 ;; esac
+  done < <(signings | grep -E "/Contents/MacOS/$1\$")
+  [ "$seen" = 1 ]
 }
-# Nothing rewrites the core: no strip, lipo or patch, and the core in the signed app is the one bun
-# built, byte for byte.
+cores_have_own_identifier() {
+  signed_as cc-core com.commitcycle.mac.core && signed_as cc-hook com.commitcycle.mac.hook &&
+    signed_as herdr-core com.commitcycle.mac.herdr-core
+}
+# herdr-core is signed with no entitlements: none of Herdr's, and none of ours.
+herdr_core_bare() {
+  ! signings | grep -E '/Contents/MacOS/herdr-core$' | found -E -- '(^| )--entitlements '
+}
+# cc-hook is signed with the core's set, as the core is, whenever the Developer ID signs it.
+hook_has_core_set() {
+  local line seen=0
+  while IFS= read -r line; do
+    case "$line" in *" --sign - "*) continue ;; esac
+    seen=1
+    case "$line" in *" --entitlements "*"/app/entitlements/core-allow-jit.plist "*) ;; *) return 1 ;; esac
+  done < <(signings | grep -E '/Contents/MacOS/cc-hook$')
+  [ "$seen" = 1 ]
+}
+# Nothing rewrites the core, cc-hook or herdr-core: no strip, lipo or patch, and each in the signed
+# app is the one bun built or fetch.ts fetched, byte for byte.
+sum_of() { "$python" -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
 never_strips() {
-  local core="$rel/signing/CC for Mac.app/Contents/MacOS/cc-core"
+  local macos="$rel/signing/CC for Mac.app/Contents/MacOS"
   not_called '^(strip|lipo|install_name_tool|codesign_allocate|bitcode_strip) ' &&
-    [ -f "$core" ] && [ "$("$python" -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$core")" = "$(cat "$state/core-built.sha256")" ]
+    [ -f "$macos/cc-core" ] && [ "$(sum_of "$macos/cc-core")" = "$(cat "$state/core-built.sha256")" ] &&
+    [ -f "$macos/cc-hook" ] && [ "$(sum_of "$macos/cc-hook")" = "$(cat "$state/hook-built.sha256")" ] &&
+    [ -f "$macos/herdr-core" ] && [ "$(sum_of "$macos/herdr-core")" = "$(sum_of "$state/herdr-release/herdr-core")" ]
 }
 # Nothing leaves the Mac but the one submission to Apple's notary service.
 nothing_uploaded() {
@@ -208,8 +237,8 @@ nothing_uploaded() {
     not_called '^git push' && [ "$(calls | grep -cE '^xcrun notarytool submit ')" -le 1 ]
 }
 names_only() {
-  calls | grep -E '^xcrun notarytool (submit|log|history|info|wait)' | grep -qv -e '--keychain-profile' && return 1
-  ! calls | grep -E '^xcrun notarytool' | grep -qE -- '--password|--apple-id|--team-id|--key |--key-id|--issuer|(^| )-p '
+  calls | grep -E '^xcrun notarytool (submit|log|history|info|wait)' | found -v -e '--keychain-profile' && return 1
+  ! calls | grep -E '^xcrun notarytool' | found -E -- '--password|--apple-id|--team-id|--key |--key-id|--issuer|(^| )-p '
 }
 # No planted secret reaches what the release writes or prints.
 no_secrets() {
@@ -224,17 +253,17 @@ no_secrets() {
     done
   done
 }
-# The core starts with the app's environment, and nothing of the release's: HOME, PATH and TMPDIR,
-# and BUN_JSC_useJIT=0 for sign-and-notarize.sh's reference without the JIT.
+# The core and cc-hook start with the app's environment, and nothing of the release's: HOME, PATH
+# and TMPDIR, and BUN_JSC_useJIT=0 for sign-and-notarize.sh's reference without the JIT.
 core_env_bare() {
   [ -s "$state/core-env.log" ] &&
-    ! grep -vxE '(BUN_JSC_useJIT|HOME|PATH|TMPDIR)( (BUN_JSC_useJIT|HOME|PATH|TMPDIR))*' "$state/core-env.log" | grep -q .
+    ! grep -vxE '(BUN_JSC_useJIT|HOME|PATH|TMPDIR)( (BUN_JSC_useJIT|HOME|PATH|TMPDIR))*' "$state/core-env.log" | found .
 }
 nothing_built() { not_called '^bun run build' && not_called '^swift build' && [ -z "$(signings)" ]; }
 nothing_written() { [ ! -e "$tree/build/release" ]; }
 no_zip() { [ ! -e "$rel/CC-for-Mac-0.1.0.zip" ]; }
 says() { grep -qF -- "$1" "$out"; }
-last_line_is() { tail -n 1 "$out" | grep -qE -- "$1"; }
+last_line_is() { tail -n 1 "$out" | found -E -- "$1"; }
 
 # plant <kind>: the checkout's copy of the release breaks one rule, committed and pushed as main, so
 # the release goes ahead with it.
@@ -257,12 +286,95 @@ plant() {
         'run codesign --force --sign "$SIGN_AS" -o runtime "$APP" ||'
       ;;
     no-runtime)
-      replace app/scripts/sign-and-notarize.sh '--identifier "$CORE_ID" --timestamp -o runtime ${ent' '--identifier "$CORE_ID" --timestamp ${ent'
+      replace app/scripts/sign-and-notarize.sh '--identifier "${3:-$CORE_ID}" --timestamp -o runtime ${ent' '--identifier "${3:-$CORE_ID}" --timestamp ${ent'
       ;;
     strip)
-      replace app/scripts/release.sh '  run_in core bun run build:darwin-arm64 || failed "bun did not build the core for darwin-arm64"
-' '  run_in core bun run build:darwin-arm64 || failed "bun did not build the core for darwin-arm64"
+      replace app/scripts/release.sh '  run_in core bun run build:darwin-arm64 || failed "bun did not build the core and cc-hook for darwin-arm64"
+' '  run_in core bun run build:darwin-arm64 || failed "bun did not build the core and cc-hook for darwin-arm64"
   run strip "$CORE"
+'
+      ;;
+    # cc-hook and herdr-core (CC-52), each against one rule of the test's own.
+    herdr-entitled)
+      replace app/scripts/sign-and-notarize.sh '--identifier "$HERDR_ID" --timestamp -o runtime "$APP_HERDR" ||' \
+        '--identifier "$HERDR_ID" --timestamp -o runtime --entitlements "$(set_file "$CORE_SET")" "$APP_HERDR" ||'
+      ;;
+    herdr-no-runtime)
+      replace app/scripts/sign-and-notarize.sh '--identifier "$HERDR_ID" --timestamp -o runtime "$APP_HERDR" ||' \
+        '--identifier "$HERDR_ID" --timestamp "$APP_HERDR" ||'
+      ;;
+    herdr-after-app)
+      replace app/scripts/sign-and-notarize.sh '  run codesign --force --sign "$SIGN_AS" --timestamp -o runtime "$APP" || failed "codesign did not sign the app"
+' '  run codesign --force --sign "$SIGN_AS" --timestamp -o runtime "$APP" || failed "codesign did not sign the app"
+  run codesign --force --sign "$SIGN_AS" --identifier "$HERDR_ID" --timestamp -o runtime "$APP_HERDR"
+'
+      ;;
+    herdr-strip)
+      replace app/scripts/release.sh '  run app/scripts/make-app.sh "$CORE" "$REL/app" || failed "make-app.sh did not make the app"
+' '  run app/scripts/make-app.sh "$CORE" "$REL/app" || failed "make-app.sh did not make the app"
+  run strip "$APP_BUILT/Contents/MacOS/herdr-core"
+'
+      ;;
+    hook-bare)
+      replace app/scripts/sign-and-notarize.sh 'sign_core "$CORE_SET" "$APP_HOOK" "$HOOK_ID" ||' 'sign_core none "$APP_HOOK" "$HOOK_ID" ||'
+      ;;
+    hook-no-timestamp)
+      replace app/scripts/sign-and-notarize.sh 'sign_core "$CORE_SET" "$APP_HOOK" "$HOOK_ID" ||' \
+        'run codesign --force --sign "$SIGN_AS" --identifier "$HOOK_ID" -o runtime --entitlements "$(set_file "$CORE_SET")" "$APP_HOOK" ||'
+      ;;
+    hook-identifier)
+      replace app/scripts/sign-and-notarize.sh 'sign_core "$CORE_SET" "$APP_HOOK" "$HOOK_ID" ||' 'sign_core "$CORE_SET" "$APP_HOOK" ||'
+      ;;
+    hook-strip)
+      replace app/scripts/release.sh '  run_in core bun run build:darwin-arm64 || failed "bun did not build the core and cc-hook for darwin-arm64"
+' '  run_in core bun run build:darwin-arm64 || failed "bun did not build the core and cc-hook for darwin-arm64"
+  run strip "$HOOK"
+'
+      ;;
+    # A copy of sign-and-notarize.sh whose zip breaks one rule after its own checks passed, against
+    # one of the release's own checks of the zip, unpacked.
+    zip-herdr-unhardened)
+      replace app/scripts/sign-and-notarize.sh '  step "Zip the stapled app for the second Mac"
+' '  codesign --force --sign "$SIGN_AS" --identifier "$HERDR_ID" --timestamp "$APP_HERDR" >/dev/null
+  step "Zip the stapled app for the second Mac"
+'
+      ;;
+    zip-herdr-entitled)
+      replace app/scripts/sign-and-notarize.sh '  step "Zip the stapled app for the second Mac"
+' '  codesign --force --sign "$SIGN_AS" --identifier "$HERDR_ID" --timestamp -o runtime --entitlements "$(set_file "$CORE_SET")" "$APP_HERDR" >/dev/null
+  step "Zip the stapled app for the second Mac"
+'
+      ;;
+    zip-herdr-changed)
+      replace app/scripts/sign-and-notarize.sh '  step "Zip the stapled app for the second Mac"
+' '  strip "$APP_HERDR"
+  step "Zip the stapled app for the second Mac"
+'
+      ;;
+    zip-herdr-replaced)
+      replace app/scripts/sign-and-notarize.sh '  run codesign --force --sign "$SIGN_AS" --identifier "$HERDR_ID" --timestamp -o runtime "$APP_HERDR" ||
+' '  printf "%s\n" "#!/usr/bin/env bash" "echo hc 0.0.1" >"$APP_HERDR"
+  run codesign --force --sign "$SIGN_AS" --identifier "$HERDR_ID" --timestamp -o runtime "$APP_HERDR" ||
+'
+      ;;
+    zip-hook-bare)
+      replace app/scripts/sign-and-notarize.sh '  step "Zip the stapled app for the second Mac"
+' '  codesign --force --sign "$SIGN_AS" --identifier "$HOOK_ID" --timestamp -o runtime "$APP_HOOK" >/dev/null
+  step "Zip the stapled app for the second Mac"
+'
+      ;;
+    zip-hook-stripped)
+      replace app/scripts/sign-and-notarize.sh '  sign_core "$CORE_SET" "$APP_HOOK" "$HOOK_ID" ||' '  strip "$APP_HOOK"
+  sign_core "$CORE_SET" "$APP_HOOK" "$HOOK_ID" ||'
+      ;;
+    zip-hook-replaced)
+      replace app/scripts/sign-and-notarize.sh '  sign_core "$CORE_SET" "$APP_HOOK" "$HOOK_ID" ||' '  printf "%s\n" "#!/usr/bin/env bash" "echo Bun is a fast JavaScript runtime" >"$APP_HOOK"
+  sign_core "$CORE_SET" "$APP_HOOK" "$HOOK_ID" ||'
+      ;;
+    zip-hook-after-app)
+      replace app/scripts/sign-and-notarize.sh '  step "Zip the stapled app for the second Mac"
+' '  codesign --force --sign "$SIGN_AS" --identifier "$HOOK_ID" --timestamp -o runtime --entitlements "$(set_file "$CORE_SET")" "$APP_HOOK" >/dev/null
+  step "Zip the stapled app for the second Mac"
 '
       ;;
     upload)
@@ -305,11 +417,21 @@ dry_in_order() {
   for text in "app/entitlements/core.set" "git status --porcelain" "git fetch origin main" "git rev-parse refs/remotes/origin/main" \
     "app/scripts/version.sh" "uname -m" "xcode-select -p" "bun --version" "sign-and-notarize.sh --prerequisites" \
     "bun install --frozen-lockfile" "bun run build:darwin-arm64" "core/dist/cc-core-darwin-arm64" \
+    "core/dist/cc-hook-darwin-arm64 </dev/null" "bun tools/herdr-core/fetch.ts" \
     "app/scripts/make-app.sh core/dist/cc-core-darwin-arm64 build/release/0.1.0/app" "plutil -extract CFBundleShortVersionString" \
     "app/scripts/sign-and-notarize.sh --profile CC-for-Mac --entitlements allow-jit --out build/release/0.1.0/signing" \
+    "--identifier com.commitcycle.mac.herdr-core --timestamp -o runtime '<run folder>" \
+    "--identifier com.commitcycle.mac.hook --timestamp -o runtime --entitlements" \
     "--identifier com.commitcycle.mac.core --timestamp -o runtime --entitlements" "--timestamp -o runtime '<run folder>/CC for Mac.app'" \
     "notarytool submit" "stapler staple" "spctl -a -vvv" "shasum -a 256 build/release/0.1.0/signing/CC-for-Mac.zip" \
-    "ditto -x -k build/release/0.1.0/signing/CC-for-Mac.zip" "codesign --verify --strict --verbose=2 '<a folder of its own>/CC for Mac.app'" \
+    "ditto -x -k build/release/0.1.0/signing/CC-for-Mac.zip" \
+    "codesign --display --entitlements - --verbose=2 '<a folder of its own>/CC for Mac.app/Contents/MacOS/herdr-core'" \
+    "codesign --display --entitlements - --verbose=2 '<a folder of its own>/CC for Mac.app/Contents/MacOS/cc-hook'" \
+    "codesign --display --entitlements - --verbose=2 '<a folder of its own>/CC for Mac.app/Contents/MacOS/cc-core'" \
+    "otool -l '<a folder of its own>/CC for Mac.app/Contents/MacOS/cc-hook' | grep -A 3 'segname __BUN'" \
+    "otool -l '<a folder of its own>/CC for Mac.app/Contents/MacOS/cc-core' | grep -A 3 'segname __BUN'" \
+    "MacOS/herdr-core' --version   # hc " "MacOS/cc-hook' </dev/null   # prints nothing, and exits 0" \
+    "codesign --verify --strict --verbose=2 '<a folder of its own>/CC for Mac.app'" \
     "xcrun stapler validate '<a folder of its own>" "spctl -a -vvv -t execute '<a folder of its own>" \
     "mv build/release/0.1.0/signing/CC-for-Mac.zip build/release/0.1.0/CC-for-Mac-0.1.0.zip" "shasum -a 256 -c CC-for-Mac-0.1.0.zip.sha256"; do
     next="$(after "$at" "$text")"
@@ -320,15 +442,21 @@ dry_in_order() {
     at="$next"
   done
 }
-check "it prints the whole release, in order: the refusals, the prerequisites, the core, the app, sign-and-notarize.sh's own commands, the zip checked, the zip moved" dry_in_order
+check "it prints the whole release, in order: the refusals, the prerequisites, the core and cc-hook, herdr-core's fetch, the app, sign-and-notarize.sh's own commands, the zip checked, the zip moved" dry_in_order
 dry_commands() { grep -E '^ *\$ ' "$out"; }
-dry_never_deep() { ! dry_commands | grep -qE -- '(^| )--deep( |$)'; }
+dry_never_deep() { ! dry_commands | found -E -- '(^| )--deep( |$)'; }
 check "no command it prints has --deep" dry_never_deep
-dry_core_first() { [ "$(dry_line "--identifier com.commitcycle.mac.core --timestamp -o runtime")" -lt "$(dry_line "--timestamp -o runtime '<run folder>/CC for Mac.app'")" ]; }
-check "it signs the core before the app, both with --timestamp and -o runtime" dry_core_first
-dry_no_upload() { ! dry_commands | grep -qE -- '(^|[ (])(curl|wget|scp|sftp|rsync|ssh|ftp|gh|aws|gsutil|rclone|az|s3cmd) |git push'; }
+dry_core_first() {
+  local app
+  app="$(dry_line "--timestamp -o runtime '<run folder>/CC for Mac.app'")"
+  [ "$(dry_line "--identifier com.commitcycle.mac.herdr-core --timestamp -o runtime")" -lt "$app" ] &&
+    [ "$(dry_line "--identifier com.commitcycle.mac.hook --timestamp -o runtime")" -lt "$app" ] &&
+    [ "$(dry_line "--identifier com.commitcycle.mac.core --timestamp -o runtime")" -lt "$app" ]
+}
+check "it signs herdr-core, cc-hook and the core before the app, each with --timestamp and -o runtime" dry_core_first
+dry_no_upload() { ! dry_commands | found -E -- '(^|[ (])(curl|wget|scp|sftp|rsync|ssh|ftp|gh|aws|gsutil|rclone|az|s3cmd) |git push'; }
 check "it prints no upload" dry_no_upload
-dry_no_strip() { ! dry_commands | grep -qE -- '(^|[ (])(strip|lipo|install_name_tool|bitcode_strip) '; }
+dry_no_strip() { ! dry_commands | found -E -- '(^|[ (])(strip|lipo|install_name_tool|bitcode_strip) '; }
 check "it prints no strip" dry_no_strip
 dry_writes_nothing() { [ ! -d "$repo/build/release" ] || [ -z "$(find "$repo/build/release" -newer "$out" -print -quit)" ]; }
 check "it writes nothing" dry_writes_nothing
@@ -338,7 +466,7 @@ check "without --mac-check or --no-mac-check: exit 0, and it says a release woul
   eval '[ "$status" = 0 ] && says "a release refuses without --mac-check <report.md> or --no-mac-check"'
 fresh
 release -- --dry-run --no-mac-check
-dry_calls_nothing() { [ "$status" = 0 ] && ! grep -vE '^git (-C [^ ]+ )?(rev-parse|status --porcelain)( |$)' "$state/calls.log" | grep -q .; }
+dry_calls_nothing() { [ "$status" = 0 ] && ! grep -vE '^git (-C [^ ]+ )?(rev-parse|status --porcelain)( |$)' "$state/calls.log" | found .; }
 check "with every stand-in on PATH, a dry run calls none but the git rev-parse and status sign-and-notarize.sh --dry-run reads" dry_calls_nothing
 check "  and writes nothing" nothing_written
 release -- --dry-run --no-mac-check --identity "abcd-efgh-ijkl-mnop"
@@ -353,7 +481,7 @@ refused_case() {
   shift 2
   release "$@"
   check "$label: exit 64" [ "$status" = 64 ]
-  check "$label: it says refused: … $expect" eval 'grep -E "^(release: |refused: )" "$out" | grep -qF -- "$expect"'
+  check "$label: it says refused: … $expect" eval 'grep -E "^(release: |refused: )" "$out" | found -F -- "$expect"'
   check "$label: nothing is built or signed" nothing_built
   check "$label: nothing is written" nothing_written
   show_on_failure "$before"
@@ -414,7 +542,7 @@ refused_case "a report whose summary is not its rows'" "the Mac check's rows and
 # --- Blocked ---
 
 echo "# What only the owner can supply: blocked, exit 3, the prerequisite named, nothing built"
-blocked_says() { grep -E '^blocked: ' "$out" | grep -qF -- "$1"; }
+blocked_says() { grep -E '^blocked: ' "$out" | found -F -- "$1"; }
 blocked_case() {
   local label="$1" expect="$2" before="$failures"
   shift 2
@@ -451,25 +579,36 @@ mac_check passing
 build="$(fixture_git rev-list --count HEAD)"
 release "${ENV_SECRETS[@]}" -- --mac-check "$report"
 check "it exits 0" [ "$status" = 0 ]
-check "it signs the core before the app, and nothing inside the app after it" core_before_app
+check "it signs herdr-core, cc-hook and the core before the app, and nothing inside the app after it" core_before_app
 check "it never signs with --deep" never_deep
 check "every Developer ID signing has --timestamp and -o runtime" every_signing_hardened
-check "every core is signed with its own identifier, com.commitcycle.mac.core" cores_have_own_identifier
-check "it never strips the core: the signed app's core is the one bun built, byte for byte" never_strips
+check "the core, cc-hook and herdr-core are each signed with an identifier of their own" cores_have_own_identifier
+check "herdr-core is signed with no entitlements" herdr_core_bare
+check "cc-hook is signed with the core's set" hook_has_core_set
+check "it never strips the core, cc-hook or herdr-core: each in the signed app is the one bun built or fetch.ts fetched" never_strips
 check "nothing leaves the Mac but the one submission to Apple's notary service" nothing_uploaded
 check "notarytool is given the profile's name, and never a password, an Apple ID or a key" names_only
 check "no secret shape it was given or shown reaches what it writes or prints" no_secrets
-check "the core starts with HOME, PATH and TMPDIR alone, and nothing of the release's environment" core_env_bare
+check "the core and cc-hook start with HOME, PATH and TMPDIR alone, and nothing of the release's environment" core_env_bare
 in_order() {
   local at=0 pattern line
   for pattern in '^git fetch origin main' '^bun --version' '^security find-identity' '^xcrun notarytool history' \
-    '^bun install --frozen-lockfile' '^bun run build:darwin-arm64' '^swift build .* --product CCForMac' \
+    '^bun install --frozen-lockfile' '^bun run build:darwin-arm64' '^bun tools/herdr-core/fetch.ts$' \
+    '^swift build .* --product CCForMac' \
+    '^codesign --force --sign - --identifier com.commitcycle.mac.herdr-core .*/build/release/0.1.0/app/CC for Mac.app/Contents/MacOS/herdr-core$' \
+    '^codesign --force --sign - --identifier com.commitcycle.mac.hook .*/build/release/0.1.0/app/CC for Mac.app/Contents/MacOS/cc-hook$' \
     '^codesign --force --sign - --identifier com.commitcycle.mac.core .*/build/release/0.1.0/app/CC for Mac.app/Contents/MacOS/cc-core$' \
     '^codesign --force --sign - .*/build/release/0.1.0/app/CC for Mac.app$' \
+    '^codesign --force --sign 2222222222222222222222222222222222222222 --identifier com.commitcycle.mac.herdr-core --timestamp -o runtime .*/signing/CC for Mac.app/Contents/MacOS/herdr-core$' \
+    '^codesign --force --sign 2222222222222222222222222222222222222222 --identifier com.commitcycle.mac.hook .*core-allow-jit.plist .*/signing/CC for Mac.app/Contents/MacOS/cc-hook$' \
     '^codesign --force --sign 2222222222222222222222222222222222222222 --identifier com.commitcycle.mac.core .*core-allow-jit.plist .*/signing/CC for Mac.app/Contents/MacOS/cc-core$' \
     '^codesign --force --sign 2222222222222222222222222222222222222222 --timestamp -o runtime .*/signing/CC for Mac.app$' \
     '^xcrun notarytool submit ' '^xcrun stapler staple ' '^spctl -a -vvv -t execute .*/signing/CC for Mac.app$' \
     '^ditto -c -k --keepParent .*/signing/CC-for-Mac.zip$' '^shasum -a 256 .*/signing/CC-for-Mac.zip$' '^ditto -x -k ' \
+    '^codesign --display --entitlements - --verbose=2 .*/unpacked/CC for Mac.app/Contents/MacOS/herdr-core$' \
+    '^codesign --display --entitlements - --verbose=2 .*/unpacked/CC for Mac.app/Contents/MacOS/cc-hook$' \
+    '^codesign --display --entitlements - --verbose=2 .*/unpacked/CC for Mac.app/Contents/MacOS/cc-core$' \
+    '^otool -l .*/unpacked/CC for Mac.app/Contents/MacOS/cc-hook$' '^otool -l .*/unpacked/CC for Mac.app/Contents/MacOS/cc-core$' \
     '^codesign --verify --strict --verbose=2 .*/unpacked/CC for Mac.app$' '^xcrun stapler validate .*/unpacked/' \
     '^spctl -a -vvv -t execute .*/unpacked/CC for Mac.app$' '^shasum -a 256 -c CC-for-Mac-0.1.0.zip.sha256$'; do
     line="$(calls | sed -n "$((at + 1)),\$p" | grep -nE -m1 -- "$pattern" | cut -d: -f1)"
@@ -480,7 +619,7 @@ in_order() {
     at=$((at + line))
   done
 }
-check "the calls come in order: fetch, prerequisites, core, app, the core signed, then the app, notarytool, stapler, spctl, the zip, the zip unpacked and checked" in_order
+check "the calls come in order: git fetch, prerequisites, the core and cc-hook, herdr-core's fetch, the app, herdr-core, cc-hook and the core signed, then the app, notarytool, stapler, spctl, the zip, the zip unpacked and checked" in_order
 writes_all() {
   [ -s "$rel/CC-for-Mac-0.1.0.zip" ] && [ -s "$rel/CC-for-Mac-0.1.0.zip.sha256" ] && [ -s "$rel/report.md" ] &&
     [ -s "$rel/release.log" ] && [ -s "$rel/mac-check.md" ] && [ -s "$rel/signing/report.md" ]
@@ -499,15 +638,17 @@ versions_written() {
 }
 check "the app carries core/package.json's version, 0.1.0, and the count of commits at HEAD" versions_written
 report_says() {
-  has "$rel/report.md" "- Version: 0.1.0, build $build " && has "$rel/report.md" "- The core's entitlements: core-allow-jit, from app/entitlements/core.set" &&
+  has "$rel/report.md" "- Version: 0.1.0, build $build " &&
+    has "$rel/report.md" "- The core's entitlements: core-allow-jit, from app/entitlements/core.set; cc-hook's the same, and herdr-core's none" &&
+    has "$rel/report.md" "- herdr-core: hc 0.1.23, as tools/herdr-proof/pins.json pins it, fetched and checked by tools/herdr-core/fetch.ts" &&
     has "$rel/report.md" "- The Mac check: tools/mac-check.sh --app-steps at $(fixture_git rev-parse HEAD), $steps steps, each passed" &&
     has "$rel/report.md" "- The submission: 5e1f0c2a-0000-4000-8000-00000000cc03, Accepted" &&
     has "$rel/report.md" "- The app's CDHash: c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00" &&
     grep -qE '^\| [0-9]+ \| `app/scripts/sign-and-notarize.sh --profile CC-for-Mac --entitlements allow-jit --out build/release/0.1.0/signing .*` \| 0 \|$' "$rel/report.md" &&
     grep -qE '^\| [0-9]+ \| `\(cd core && bun run build:darwin-arm64\)` \| 0 \|$' "$rel/report.md"
 }
-check "report.md names the version, the set, the Mac check, the submission and the CDHash, and every command with its exit status" report_says
-check "it prints the line to send back, last" last_line_is '^release 0\.1\.0 \(build '"$build"'\) · [0-9a-f]{7} · macOS 27\.1 · Xcode 27\.3 · Mac check '"$steps"' passed · core: core-allow-jit · notarized, stapled, Notarized Developer ID, hello answered · sha256 [0-9a-f]{64} · exit 0$'
+check "report.md names the version, the sets, herdr-core, the Mac check, the submission and the CDHash, and every command with its exit status" report_says
+check "it prints the line to send back, last" last_line_is '^release 0\.1\.0 \(build '"$build"'\) · [0-9a-f]{7} · macOS 27\.1 · Xcode 27\.3 · Mac check '"$steps"' passed · core: core-allow-jit · herdr-core 0\.1\.23 · notarized, stapled, Notarized Developer ID, hello answered · sha256 [0-9a-f]{64} · exit 0$'
 show_on_failure "$before"
 release -- --no-mac-check
 check "the same version again: exit 64, as a version is released once" eval '[ "$status" = 64 ] && says "already holds CC-for-Mac-0.1.0.zip"'
@@ -522,20 +663,51 @@ failed_case() {
   if [ -n "${NEEDS:-}" ]; then echo "$NEEDS" >"$state/core-needs"; fi
   release "$@"
   check "$label: exit 1" [ "$status" = 1 ]
-  check "$label: it says failed: … $expect" eval 'grep -E "^failed: " "$out" | grep -qF -- "$expect"'
+  check "$label: it says failed: … $expect" eval 'grep -E "^failed: " "$out" | found -F -- "$expect"'
   check "$label: no zip" no_zip
   show_on_failure "$before"
 }
 failed_case "git fetch fails" "git fetch origin main failed" STANDIN_FAIL=git-fetch -- --no-mac-check
 check "  and nothing is written" nothing_written
-failed_case "bun cannot build the core" "bun did not build the core for darwin-arm64" STANDIN_FAIL=bun-build -- --no-mac-check
-check "  and the report says where" has "$rel/report.md" "| 6. Build the core for darwin-arm64 | failed: bun did not build the core for darwin-arm64 |"
+failed_case "bun cannot build the core" "bun did not build the core and cc-hook for darwin-arm64" STANDIN_FAIL=bun-build -- --no-mac-check
+check "  and the report says where" has "$rel/report.md" "| 6. Build the core and cc-hook for darwin-arm64 | failed: bun did not build the core and cc-hook for darwin-arm64 |"
 failed_case "swift cannot build the app" "make-app.sh did not make the app" STANDIN_FAIL=swift -- --no-mac-check
 failed_case "Apple finds the app Invalid" "sign-and-notarize.sh failed" STANDIN_NOTARY=Invalid -- --no-mac-check
 failed_case "Gatekeeper rejects the app" "sign-and-notarize.sh failed" STANDIN_SPCTL=reject -- --no-mac-check
 failed_case "the zip does not unpack" "ditto could not unpack the zip" STANDIN_FAIL=ditto-x -- --no-mac-check
 NEEDS="allow-jit allow-unsigned-executable-memory" failed_case "the core needs more than core.set's set gives it" \
   "sign-and-notarize.sh failed" -- --no-mac-check
+
+failed_case "fetch.ts refuses what it fetched" "tools/herdr-core/fetch.ts did not fetch herdr-core" STANDIN_FAIL=herdr-fetch -- --no-mac-check
+check "  and the report says why" has "$rel/report.md" "refused: executable checksum: the download is not the pinned herdr-core"
+check "  and make-app.sh never ran" not_called '^swift build'
+failed_case "bun builds the core, and not cc-hook" "bun did not build the core and cc-hook for darwin-arm64" STANDIN_FAIL=hook-build -- --no-mac-check
+
+echo "# The zip, unpacked, breaks a rule sign-and-notarize.sh checked before it zipped: exit 1, it says which, and no zip"
+# zip_case <label> <what the release says> <plant>: a release on a planted copy of
+# sign-and-notarize.sh, caught by one of the release's own checks of the zip.
+zip_case() {
+  local label="$1" expect="$2" kind="$3" before="$failures"
+  fresh
+  if ! plant "$kind"; then
+    not_ok "$label: the plant $kind did not take"
+    return
+  fi
+  release -- --no-mac-check
+  check "$label: exit 1" [ "$status" = 1 ]
+  check "$label: it says failed: … $expect" eval 'grep -E "^failed: " "$out" | found -F -- "$expect"'
+  check "$label: no zip" no_zip
+  show_on_failure "$before"
+}
+zip_case "herdr-core signed again without the hardened runtime" \
+  "herdr-core in the zip lacks its own identifier (com.commitcycle.mac.herdr-core), the hardened runtime, the Developer ID or the timestamp" zip-herdr-unhardened
+zip_case "herdr-core signed again with entitlements" "herdr-core in the zip carries entitlements" zip-herdr-entitled
+zip_case "herdr-core changed after it was signed" "herdr-core in the zip does not verify" zip-herdr-changed
+zip_case "a herdr-core that is not the pinned one" "herdr-core in the zip does not say it is hc " zip-herdr-replaced
+zip_case "cc-hook signed again without the core's set" "cc-hook in the zip does not hold exactly the entitlements of core-allow-jit" zip-hook-bare
+zip_case "cc-hook stripped before it was signed" "cc-hook in the zip has no __BUN segment: it was stripped" zip-hook-stripped
+zip_case "a cc-hook that prints" "cc-hook in the zip does not run as its contract says" zip-hook-replaced
+zip_case "cc-hook signed again after the app" "the app in the zip does not verify" zip-hook-after-app
 
 echo "# Versions that disagree once built: exit 64, and no zip"
 fresh
@@ -592,8 +764,8 @@ interrupted() {
   check "it ended within 30 s of SIG$signal" [ -z "$stopped" ]
   check "it answers $want" [ "$status" = "$want" ]
   check "report.md says SIG$signal ended it, and at which step" \
-    has "$rel/report.md" "SIG$signal ended it at 6. Build the core for darwin-arm64: run it again."
-  check "it prints the line to send back, last" last_line_is " · SIG$signal ended it at 6\\. Build the core for darwin-arm64 · exit $want\$"
+    has "$rel/report.md" "SIG$signal ended it at 6. Build the core and cc-hook for darwin-arm64: run it again."
+  check "it prints the line to send back, last" last_line_is " · SIG$signal ended it at 6\\. Build the core and cc-hook for darwin-arm64 · exit $want\$"
   check "nothing was signed, and there is no zip" eval '[ -z "$(signings)" ] && [ ! -e "$rel/CC-for-Mac-0.1.0.zip" ]'
   check "the core's build is gone" gone "$state/hanging"
   check "the release's own temporary folder is gone" eval '[ -z "$(ls -A "$fixture/tmp")" ]'
@@ -615,7 +787,12 @@ if [ -z "$PLANT" ]; then
       return
     fi
     release "${ENV_SECRETS[@]}" -- --no-mac-check
-    if "$rule"; then not_ok "$label"; else ok "$label"; fi
+    if "$rule"; then
+      not_ok "$label"
+      echo "# the planted release ended with exit $status: $(grep -E '^(failed|refused|blocked): ' "$out" | tail -n 1)"
+    else
+      ok "$label"
+    fi
   }
   bites deep never_deep "a copy that signs the app with --deep is caught"
   bites app-first core_before_app "a copy that signs the app before the core is caught"
@@ -625,6 +802,14 @@ if [ -z "$PLANT" ]; then
   bites upload nothing_uploaded "a copy that uploads the zip is caught"
   bites secret no_secrets "a copy that logs what it was shown unredacted is caught"
   bites env no_secrets "a copy that logs its environment is caught"
+  bites herdr-entitled herdr_core_bare "a copy that signs herdr-core with entitlements is caught"
+  bites herdr-no-runtime every_signing_hardened "a copy that signs herdr-core without -o runtime is caught"
+  bites herdr-after-app core_before_app "a copy that signs herdr-core after the app is caught"
+  bites herdr-strip never_strips "a copy that strips herdr-core is caught"
+  bites hook-bare hook_has_core_set "a copy that signs cc-hook without the core's set is caught"
+  bites hook-no-timestamp every_signing_hardened "a copy that signs cc-hook without --timestamp is caught"
+  bites hook-identifier cores_have_own_identifier "a copy that signs cc-hook under the core's identifier is caught"
+  bites hook-strip never_strips "a copy that strips cc-hook is caught"
 fi
 
 echo

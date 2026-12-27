@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Makes a release of CC for Mac from main, on the owner's Mac, in one command (CC-53): the core
-# built for darwin-arm64, the app made by make-app.sh, signed with the Developer ID from the
+# and cc-hook built for darwin-arm64, herdr-core fetched and checked against CC-8's pins by
+# tools/herdr-core/fetch.ts, the app made by make-app.sh, signed with the Developer ID from the
 # inside out, notarized and stapled by sign-and-notarize.sh, then zipped and checksummed into
 # build/release/<version>/. It publishes nothing: no upload, no tag, no announcement. The only
 # thing that leaves the Mac is the app sign-and-notarize.sh sends to Apple's notary service.
@@ -33,6 +34,13 @@
 # After the build it refuses versions that disagree: the core's hello, the app's Info.plist and
 # the zip's must all say core/package.json's version and the count of commits at HEAD.
 #
+# The zip, unpacked as a person's Mac unpacks it, must hold what was signed, from the inside out:
+# herdr-core, cc-hook and the core, each verifying under its own identifier with the Developer ID,
+# a secure timestamp and the hardened runtime, herdr-core with no entitlements and cc-hook and the
+# core with core.set's; cc-hook and the core keeping bun's __BUN segment; herdr-core answering
+# with the version the pins name, cc-hook running as its contract says and the core answering
+# hello; then the app, whose seal holds theirs, stapled, and accepted by Gatekeeper.
+#
 # Exit codes: 0, released; 1, a step failed; 3, a prerequisite is missing, and the line names it
 # (an Apple silicon Mac, Xcode's command-line tools, bun 1.4.4, a Developer ID Application
 # identity, the notary profile); 64, a refusal or a usage error; 129, 130 or 143, the terminal
@@ -61,6 +69,13 @@ DEFAULT_PROFILE=CC-for-Mac
 CORE_ID=com.commitcycle.mac.core
 SET_FILE=app/entitlements/core.set
 CORE=core/dist/cc-core-darwin-arm64
+# cc-hook, which bun builds beside the core, where make-app.sh takes it, and herdr-core, which
+# tools/herdr-core/fetch.ts fetches as CC-8's pins say (CC-52). Each is signed before the core,
+# under an identifier of its own.
+HOOK=core/dist/cc-hook-darwin-arm64
+HOOK_ID=com.commitcycle.mac.hook
+HERDR_ID=com.commitcycle.mac.herdr-core
+PINS=tools/herdr-proof/pins.json
 TAB="$(printf '\t')"
 
 usage() {
@@ -295,6 +310,84 @@ hello() {
   record "$what" "$status"
   HELLO_VERSION="$(sed -n 's/.*"result":{"name":"cc-core","version":"\([^"]*\)".*/\1/p' "$WORK/out" | head -n 1)"
   [ "$status" = 0 ] && [ -n "$HELLO_VERSION" ]
+}
+
+# hook_runs <cc-hook>: cc-hook, started with only a fixed PATH, HOME and TMPDIR, no socket and
+# nothing on its stdin, prints nothing and exits 0, as its contract says (core/src/hook/main.ts).
+# A bun executable that lost its program would print bun's own help instead, and one macOS
+# refuses to run would be killed.
+hook_runs() {
+  local hook="$1" status what
+  local -a envs
+  envs=(PATH=/usr/bin:/bin "HOME=$HOME")
+  [ -z "${TMPDIR:-}" ] || envs+=("TMPDIR=$TMPDIR")
+  what="env -i $(shown "${envs[@]}" "$hook") </dev/null"
+  emit "\$ $what   # prints nothing, and exits 0"
+  [ "$DRY" = 0 ] || return 0
+  bounded 30 /dev/null "$WORK/out" "$WORK/err" env -i "${envs[@]}" "$hook"
+  status=$?
+  emit_file "$WORK/out" 10
+  emit_file "$WORK/err" 10
+  [ "$status" != 124 ] || emit "(still running after 30 s: ended)"
+  emit "→ exit $status"
+  record "$what" "$status"
+  [ "$status" = 0 ] && [ ! -s "$WORK/out" ] && [ ! -s "$WORK/err" ]
+}
+
+# herdr_answers <herdr-core>: herdr-core says it is the version the pins name, as fetch.ts asks
+# it, with only a fixed PATH and a HOME of the release's own.
+herdr_answers() {
+  local herdr="$1" status what answer
+  what="env -i PATH=/usr/bin:/bin HOME='<a folder of its own>' $(shown "$herdr") --version"
+  emit "\$ $what   # hc $HERDR_VERSION"
+  [ "$DRY" = 0 ] || return 0
+  mkdir -p "$WORK/herdr-home"
+  bounded 30 /dev/null "$WORK/out" "$WORK/err" env -i PATH=/usr/bin:/bin "HOME=$WORK/herdr-home" "$herdr" --version
+  status=$?
+  emit_file "$WORK/out" 10
+  emit_file "$WORK/err" 10
+  [ "$status" != 124 ] || emit "(no answer within 30 s: ended)"
+  emit "→ exit $status"
+  record "$what" "$status"
+  answer="$(first_line)"
+  [ "$status" = 0 ] && [ "$answer" = "hc $HERDR_VERSION" ]
+}
+
+# keeps_bun <executable> <what it is>: bun keeps the program in a segment of its own, __BUN, which
+# strip would take out.
+keeps_bun() {
+  run_as "otool -l $(shown "$1") | grep -A 3 'segname __BUN'" bun_segment "$1" ||
+    failed "$2 in the zip has no __BUN segment: it was stripped, and bun's program in it is gone"
+}
+# keeps_bun calls it by its name, which the linter cannot follow.
+# shellcheck disable=SC2317,SC2329
+bun_segment() { otool -l "$1" | grep -A 3 'segname __BUN'; }
+
+# set_keys <set>: the entitlements a set holds, sorted, on one line: none for none.
+set_keys() {
+  [ "$1" = none ] || grep -o 'com\.apple\.security\.[A-Za-z0-9.-]*' "app/entitlements/$1.plist" | sort -u | xargs
+}
+# nested_signed <executable> <identifier> <set> <what it is>: an executable inside the app in the
+# zip verifies, still as it was signed, under its own identifier, with the Developer ID, a secure
+# timestamp, the hardened runtime and exactly the set's entitlements.
+nested_signed() {
+  local file="$1" id="$2" set="$3" what="$4" want have
+  run codesign --verify --strict --verbose=2 "$file" ||
+    failed "$what in the zip does not verify: it was changed after it was signed, or never signed"
+  ask codesign --display --entitlements - --verbose=2 "$file"
+  [ "$DRY" = 0 ] || return 0
+  if ! said "^Identifier=$id\$" || ! said '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime' ||
+    ! said '^Authority=Developer ID Application: ' || ! said '^Timestamp='; then
+    failed "$what in the zip lacks its own identifier ($id), the hardened runtime, the Developer ID or the timestamp"
+  fi
+  want="$(set_keys "$set")"
+  have="$(cat "$WORK/out" "$WORK/err" 2>/dev/null | grep -o 'com\.apple\.security\.[A-Za-z0-9.-]*' | sort -u | xargs)"
+  if [ "$want" != "$have" ]; then
+    if [ "$set" = none ]; then
+      failed "$what in the zip carries entitlements ($have), and it carries none"
+    fi
+    failed "$what in the zip does not hold exactly the entitlements of $set: it holds ${have:-none}"
+  fi
 }
 
 # --- Steps, results and the end ---
@@ -616,7 +709,7 @@ prerequisites() {
   signing_arguments
   if [ "$DRY" = 1 ]; then
     emit "\$ uname -s" "\$ uname -m   # Darwin and arm64: an Apple silicon Mac" \
-      "\$ command -v git shasum ditto codesign plutil iconutil xcrun xcode-select sw_vers xcodebuild" \
+      "\$ command -v git shasum ditto codesign otool plutil iconutil xcrun xcode-select sw_vers xcodebuild" \
       "\$ sw_vers -productVersion" "\$ xcode-select -p   # Xcode's command-line tools" "\$ xcrun --find swift" \
       "\$ xcodebuild -version" "\$ xcrun swift --version" \
       "\$ bun --version   # $(bun_pin), as core/package.json pins it" \
@@ -629,8 +722,8 @@ prerequisites() {
   if [ "${os:-}" != Darwin ] || [ "${arch:-}" != arm64 ]; then
     blocked "this is not an Apple silicon Mac (${os:-unknown} ${arch:-unknown}): a release is made on the owner's Mac, Apple silicon with macOS 13 or later, in a terminal that does not run under Rosetta"
   fi
-  emit "\$ command -v git shasum ditto codesign plutil iconutil xcrun xcode-select sw_vers xcodebuild"
-  for tool in git shasum ditto codesign plutil iconutil xcrun xcode-select sw_vers xcodebuild; do
+  emit "\$ command -v git shasum ditto codesign otool plutil iconutil xcrun xcode-select sw_vers xcodebuild"
+  for tool in git shasum ditto codesign otool plutil iconutil xcrun xcode-select sw_vers xcodebuild; do
     command -v "$tool" >/dev/null 2>&1 || blocked "$tool is missing: macOS and Xcode's command-line tools include it"
   done
   ask sw_vers -productVersion && MACOS="$(first_line)"
@@ -667,16 +760,40 @@ said_last() { grep "^$1: " "$WORK/out" 2>/dev/null | tail -n 1 | sed "s/^$1: //"
 # --- The build ---
 
 the_core() {
-  step "Build the core for darwin-arm64"
+  step "Build the core and cc-hook for darwin-arm64"
   run_in core bun install --frozen-lockfile ||
     failed "bun install did not install the core's dependencies as core/bun.lock pins them"
-  run_in core bun run build:darwin-arm64 || failed "bun did not build the core for darwin-arm64"
+  run_in core bun run build:darwin-arm64 || failed "bun did not build the core and cc-hook for darwin-arm64"
+  [ "$DRY" = 0 ] || emit "  (core/package.json's build:darwin-arm64 compiles $CORE, and $HOOK beside it)"
   if [ "$DRY" = 0 ] && [ ! -x "$CORE" ]; then failed "bun wrote no executable at $CORE"; fi
+  if [ "$DRY" = 0 ] && [ ! -x "$HOOK" ]; then failed "bun wrote no cc-hook beside the core, at $HOOK, where make-app.sh takes it"; fi
   hello "$CORE" || failed "the core as bun built it does not answer hello"
   if [ "$DRY" = 0 ] && [ "$HELLO_VERSION" != "$VERSION" ]; then
     refused "versions that disagree: core/package.json says $VERSION, and the core built from it answers hello with $HELLO_VERSION"
   fi
-  passed "${HELLO_VERSION:+it answers hello as cc-core $HELLO_VERSION}"
+  hook_runs "$HOOK" || failed "cc-hook as bun built it does not run as its contract says: given no socket, it prints nothing and exits 0"
+  passed "${HELLO_VERSION:+the core answers hello as cc-core $HELLO_VERSION, and cc-hook prints nothing and exits 0}"
+}
+
+# herdr-core, as CC-8's pins say: tools/herdr-core/fetch.ts fetches hc for macOS on Apple silicon
+# into build/herdr-core/cache/, or takes what is there, and refuses any bytes but the pinned ones
+# (the archive, the executable, its licence and notices, its version, and Herdr's Developer ID).
+# make-app.sh checks the pins again before it takes it.
+HERDR_VERSION="" HERDR_DIR="" HERDR_FETCHED=""
+pins_version() { sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PINS" | head -n 1; }
+the_herdr_core() {
+  step "Fetch herdr-core, and refuse it unless it matches CC-8's pins: tools/herdr-core/fetch.ts"
+  HERDR_VERSION="$(pins_version)"
+  [ -n "$HERDR_VERSION" ] || failed "$PINS names no version of herdr-core"
+  HERDR_DIR="build/herdr-core/cache/hc-$HERDR_VERSION-macos-aarch64"
+  run bun tools/herdr-core/fetch.ts ||
+    failed "tools/herdr-core/fetch.ts did not fetch herdr-core $HERDR_VERSION as $PINS pins it: $(grep '^fetch.ts: ' "$WORK/out" 2>/dev/null | tail -n 1 | sed 's/^fetch.ts: //')"
+  [ "$DRY" = 0 ] || emit "  (hc $HERDR_VERSION for macOS on Apple silicon, into $HERDR_DIR/, where make-app.sh takes it)"
+  if [ "$DRY" = 0 ] && [ ! -x "$HERDR_DIR/herdr-core" ]; then
+    failed "tools/herdr-core/fetch.ts passed, and left no herdr-core at $HERDR_DIR/"
+  fi
+  HERDR_FETCHED=1
+  passed "hc $HERDR_VERSION, every check of fetch.ts passed: $HERDR_DIR/"
 }
 
 # versions_of <app> <what it is>: its Info.plist says the release's version and build, or the
@@ -697,11 +814,15 @@ the_app() {
   APP_BUILT="$REL/app/CC for Mac.app"
   run app/scripts/make-app.sh "$CORE" "$REL/app" || failed "make-app.sh did not make the app"
   if [ "$DRY" = 1 ]; then
-    emit "  (make-app.sh: swift build -c release --arch arm64 --product CCForMac; the bundle, its icons," \
-      "  strings and fonts; app/scripts/version.sh --write Contents/Info.plist; the core copied, never" \
-      "  stripped; then codesign ad hoc, the core before the app)"
+    emit "  (make-app.sh: herdr-core checked against the pins again; swift build -c release --arch arm64" \
+      "  --product CCForMac; the bundle, its icons, strings and fonts; app/scripts/version.sh --write" \
+      "  Contents/Info.plist; the core, cc-hook and herdr-core copied, never stripped; then codesign ad" \
+      "  hoc, herdr-core, cc-hook and the core before the app)"
   fi
   if [ "$DRY" = 0 ] && [ ! -x "$APP_BUILT/Contents/MacOS/cc-core" ]; then failed "make-app.sh made no app at $APP_BUILT"; fi
+  if [ "$DRY" = 0 ] && { [ ! -x "$APP_BUILT/Contents/MacOS/cc-hook" ] || [ ! -x "$APP_BUILT/Contents/MacOS/herdr-core" ]; }; then
+    failed "the app make-app.sh made lacks cc-hook or herdr-core beside its core"
+  fi
   versions_of "$APP_BUILT" "the app make-app.sh made"
   hello "$APP_BUILT/Contents/MacOS/cc-core" || failed "the core inside the app make-app.sh made does not answer hello"
   if [ "$DRY" = 0 ] && [ "$HELLO_VERSION" != "$VERSION" ]; then
@@ -737,7 +858,7 @@ the_signing() {
   CDHASH_LINE="$(grep -m1 "^- The app's CDHash: " "$REL/signing/report.md" 2>/dev/null)"
   IDENTITY_LINE="$(grep -m1 '^- The identity: ' "$REL/signing/report.md" 2>/dev/null || printf '%s' "$IDENTITY_LINE")"
   [ -s "$SIGNED_ZIP" ] || failed "sign-and-notarize.sh passed, and wrote no $SIGNED_ZIP"
-  passed "the core with $SET_NAME, then the app; ${SUBMISSION_LINE#- The submission: }"
+  passed "herdr-core with none, cc-hook and the core with $SET_NAME, then the app; ${SUBMISSION_LINE#- The submission: }"
 }
 
 # --- The zip ---
@@ -755,24 +876,32 @@ the_checksum() {
   passed "$SHA"
 }
 
-# The zip, unpacked by ditto as a person's Mac unpacks it, holds the app that was checked: the
-# signatures verify, the core keeps its own, the ticket is stapled, Gatekeeper accepts it from a
-# Notarized Developer ID, its versions are the release's, and its core answers hello.
+# The zip, unpacked by ditto as a person's Mac unpacks it, holds the app that was checked, from the
+# inside out: herdr-core, cc-hook and the core, each still signed as sign-and-notarize.sh signed
+# it, cc-hook and the core keeping bun's program, and each answering; then the app, whose seal
+# holds theirs, its ticket stapled, Gatekeeper accepting it from a Notarized Developer ID, its
+# versions the release's, and its core answering hello.
 the_unpacked_zip() {
-  local unpacked app core
+  local unpacked app macos core
   step "The zip, unpacked: the app that was checked"
   unpacked="$WORK/unpacked"
+  [ "$DRY" = 0 ] || unpacked="<a folder of its own>"
   app="$unpacked/CC for Mac.app"
-  core="$app/Contents/MacOS/cc-core"
-  [ "$DRY" = 0 ] || unpacked="<a folder of its own>" app="<a folder of its own>/CC for Mac.app" core="$app/Contents/MacOS/cc-core"
+  macos="$app/Contents/MacOS"
+  core="$macos/cc-core"
   run ditto -x -k "$SIGNED_ZIP" "$unpacked" || failed "ditto could not unpack the zip"
   if [ "$DRY" = 0 ] && [ ! -d "$app" ]; then failed "the zip holds no CC for Mac.app"; fi
-  run codesign --verify --strict --verbose=2 "$app" || failed "the app in the zip does not verify"
-  ask codesign --display --verbose=2 "$core"
-  if [ "$DRY" = 0 ] && { ! said "^Identifier=$CORE_ID\$" || ! said '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime' ||
-    ! said '^Authority=Developer ID Application: ' || ! said '^Timestamp='; }; then
-    failed "the core in the zip lacks its own identifier, the hardened runtime, the Developer ID or the timestamp"
-  fi
+  nested_signed "$macos/herdr-core" "$HERDR_ID" none herdr-core
+  nested_signed "$macos/cc-hook" "$HOOK_ID" "$SET_NAME" cc-hook
+  nested_signed "$core" "$CORE_ID" "$SET_NAME" "the core"
+  keeps_bun "$macos/cc-hook" cc-hook
+  keeps_bun "$core" "the core"
+  herdr_answers "$macos/herdr-core" ||
+    failed "herdr-core in the zip does not say it is hc $HERDR_VERSION, the version $PINS names"
+  hook_runs "$macos/cc-hook" ||
+    failed "cc-hook in the zip does not run as its contract says: given no socket, it prints nothing and exits 0"
+  run codesign --verify --strict --verbose=2 "$app" ||
+    failed "the app in the zip does not verify: an executable inside it is not as the app's seal holds it"
   run xcrun stapler validate "$app" || failed "the app in the zip holds no stapled ticket"
   ask spctl -a -vvv -t execute "$app"
   if [ "$DRY" = 0 ] && { ! said '(^|: )accepted' || ! said 'source=Notarized Developer ID'; }; then
@@ -783,7 +912,7 @@ the_unpacked_zip() {
   if [ "$DRY" = 0 ] && [ "$HELLO_VERSION" != "$VERSION" ]; then
     refused "versions that disagree: the core in the zip answers hello with $HELLO_VERSION, and the release is $VERSION"
   fi
-  passed "it verifies, it is stapled, spctl accepts it from a Notarized Developer ID, and its core answers ${HELLO_VERSION:-hello}"
+  passed "herdr-core, cc-hook and the core are signed as they should be, inside out; herdr-core says hc $HERDR_VERSION, cc-hook runs, and the core answers ${HELLO_VERSION:-hello}; the app verifies, it is stapled, and spctl accepts it from a Notarized Developer ID"
 }
 
 # Into the release's folder: the zip, under its version's name, and its SHA-256 beside it, which
@@ -852,7 +981,12 @@ write_report() {
     echo "- Mac: macOS ${MACOS:-unknown}; ${XCODE_SHORT:-Xcode unknown}; ${SWIFT_LINE:-Swift unknown}; ${BUN_LINE:-bun unknown}"
     if [ -n "$IDENTITY_LINE" ]; then echo "$IDENTITY_LINE"; else echo "- The identity: ${IDENTITY:-not chosen}"; fi
     echo "- The notarytool profile: $PROFILE"
-    echo "- The core's entitlements: ${SET_NAME:-not read}, from $SET_FILE"
+    echo "- The core's entitlements: ${SET_NAME:-not read}, from $SET_FILE; cc-hook's the same, and herdr-core's none"
+    if [ -n "$HERDR_FETCHED" ]; then
+      echo "- herdr-core: hc $HERDR_VERSION, as $PINS pins it, fetched and checked by tools/herdr-core/fetch.ts"
+    else
+      echo "- herdr-core: not fetched"
+    fi
     if [ "$NO_MAC_CHECK" = 1 ]; then
       echo "- The Mac check: none, as --no-mac-check asked"
     else
@@ -916,7 +1050,7 @@ finish() {
     *) OUTCOME=failed ;;
   esac
   case "$OUTCOME" in
-    released) what="core: $SET_NAME · notarized, stapled, Notarized Developer ID, hello answered · sha256 $SHA" ;;
+    released) what="core: $SET_NAME · herdr-core $HERDR_VERSION · notarized, stapled, Notarized Developer ID, hello answered · sha256 $SHA" ;;
     interrupted) what="$WHY at $CURRENT" ;;
     *) what="$OUTCOME at $CURRENT: $WHY" ;;
   esac
@@ -1008,6 +1142,7 @@ the_mac_check
 the_folder
 prerequisites
 the_core
+the_herdr_core
 the_app
 the_signing
 the_checksum

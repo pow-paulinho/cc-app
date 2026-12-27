@@ -25,6 +25,8 @@ const bash = Bun.which("bash") ?? "/bin/bash";
 const python = Bun.which("python3") ?? "python3";
 const git = Bun.which("git") ?? "git";
 const pkg = JSON.parse(readFileSync(join(root, "core/package.json"), "utf8")) as { version: string };
+// The herdr-core the app carries (CC-52), as CC-8's pins name it.
+const herdr = JSON.parse(readFileSync(join(root, "tools/herdr-proof/pins.json"), "utf8")) as { version: string };
 // The steps tools/mac-check.sh runs, as --list names them: a passing Mac check holds a row for each.
 const steps = Bun.spawnSync([bash, join(root, "tools/mac-check.sh"), "--list"])
   .stdout.toString()
@@ -289,7 +291,7 @@ describe("the version, from one source", () => {
   );
 
   test(
-    "a release carries the one version everywhere: the core's hello, the app's Info.plist and the report",
+    "a release carries the one version everywhere: the core's hello, the app's Info.plist and the report, beside the pinned herdr-core",
     () => {
       const fixture = new Fixture();
       const released = fixture.release(["--mac-check", fixture.macCheck("passing")]);
@@ -300,13 +302,17 @@ describe("the version, from one source", () => {
       expect(plistVersions(join(folder, "app/CC for Mac.app/Contents/Info.plist"))).toEqual({ short: pkg.version, build: "1" });
       const report = readFileSync(join(folder, "report.md"), "utf8");
       expect(report).toContain(`- Version: ${pkg.version}, build 1 (CFBundleShortVersionString and CFBundleVersion)`);
-      expect(report).toContain(`passed: it answers hello as cc-core ${pkg.version}`);
+      expect(report).toContain(`passed: the core answers hello as cc-core ${pkg.version}, and cc-hook prints nothing and exits 0`);
+      expect(report).toContain(`- herdr-core: hc ${herdr.version}, as tools/herdr-proof/pins.json pins it, fetched and checked by tools/herdr-core/fetch.ts`);
+      expect(readdirSync(join(folder, "signing/CC for Mac.app/Contents/MacOS")).sort()).toEqual(["CCForMac", "cc-core", "cc-hook", "herdr-core"]);
       expect(report).toContain(`- The Mac check: tools/mac-check.sh --app-steps at ${fixture.head()}, ${steps.length} steps, each passed: mac-check.md`);
       expect(readdirSync(folder).sort()).toEqual(
         [`CC-for-Mac-${pkg.version}.zip`, `CC-for-Mac-${pkg.version}.zip.sha256`, "app", "mac-check.md", "release.log", "report.md", "signing"].sort(),
       );
       expect(released.out.trim().split("\n").at(-1)).toMatch(
-        new RegExp(`^release ${pkg.version.replaceAll(".", "\\.")} \\(build 1\\) · [0-9a-f]{7} · .* · Mac check ${steps.length} passed · .* · exit 0$`),
+        new RegExp(
+          `^release ${pkg.version.replaceAll(".", "\\.")} \\(build 1\\) · [0-9a-f]{7} · .* · Mac check ${steps.length} passed · core: core-allow-jit · herdr-core ${herdr.version.replaceAll(".", "\\.")} · .* · exit 0$`,
+        ),
       );
     },
     LONG,

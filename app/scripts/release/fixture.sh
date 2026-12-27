@@ -9,13 +9,18 @@
 #   home/cc-app/    a clone of it at origin/main, with no change that is not committed: the files a
 #                   release reads and runs, copied from this repository (release.sh,
 #                   sign-and-notarize.sh, version.sh, make-app.sh, the entitlement sets and
-#                   core.set, the Info.plist template, the icons and strings make-app.sh bundles,
-#                   core/package.json, tools/mac-check.sh and .gitignore), and stand-ins for the
-#                   fonts and the Hugeicons licence
+#                   core.set, the Info.plist template, the icons, strings and herdr-core config
+#                   make-app.sh bundles, core/package.json, tools/herdr-core/fetch.ts,
+#                   tools/mac-check.sh and .gitignore); stand-ins for the fonts and the Hugeicons
+#                   licence; and tools/herdr-proof/pins.json, this repository's pins with the
+#                   checksums of the stand-in herdr-core release below in place of Herdr's
 #   bin/            a stand-in for every command a release runs that is not a plain POSIX tool:
 #                   CC-3's app/scripts/signing/standin.sh and this folder's standin.sh; with a bash
 #                   given, bash too, so every script a release runs runs in it
-#   state/          what the stand-ins keep: calls.log, a call a line, and core-needs (allow-jit)
+#   state/          what the stand-ins keep: calls.log, a call a line, core-needs (allow-jit), and
+#                   herdr-release/, the herdr-core release the stand-in fetch.ts takes: a stand-in
+#                   herdr-core that says it is hc <the pins' version>, its LICENSE and its
+#                   THIRD-PARTY-NOTICES
 #
 # Run a release in it as the tests do, with nothing of the caller's environment:
 #   (cd home/cc-app && env -i PATH="$PWD/../../bin:/usr/bin:/bin" HOME="$PWD/.." \
@@ -47,8 +52,9 @@ mkdir -p "$tree" "$bin/.cc3" "$state"
 
 # The files a release reads and runs, as this repository holds them.
 for file in app/scripts/release.sh app/scripts/sign-and-notarize.sh app/scripts/version.sh app/scripts/make-app.sh \
-  app/Info.plist app/Resources/MenuBarIcon.png app/Resources/MenuBarIcon@2x.png \
-  app/Sources/CCStudioModel/Resources/Onboarding.strings core/package.json tools/mac-check.sh .gitignore; do
+  app/Info.plist app/Resources/MenuBarIcon.png app/Resources/MenuBarIcon@2x.png app/Resources/herdr-core/config.toml \
+  app/Sources/CCStudioModel/Resources/Onboarding.strings core/package.json tools/herdr-core/fetch.ts \
+  tools/mac-check.sh .gitignore; do
   mkdir -p "$tree/$(dirname "$file")"
   cp -p "$repo/$file" "$tree/$file"
 done
@@ -63,6 +69,43 @@ for file in OFL-PlusJakartaSans.txt PlusJakartaSans-Light.ttf PlusJakartaSans-Re
 done
 echo "Hugeicons" >"$tree/vendor/hugeicons/LICENSE.md"
 
+# A herdr-core release of the fixture's own, and the pins that name it: this repository's pins, with
+# its checksums in place of Herdr's, so make-app.sh's own check of the pins passes on it, and no
+# other.
+release="$state/herdr-release"
+mkdir -p "$release" "$tree/tools/herdr-proof"
+version="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$repo/tools/herdr-proof/pins.json" | head -n 1)"
+{
+  echo '#!/usr/bin/env bash'
+  printf 'version=%q\n' "$version"
+  cat <<'EOF'
+# The stand-in herdr-core: hc, answering as fetch.ts asks it.
+case "${1:-}" in
+  --version) echo "hc $version" ;;
+  --licenses) echo "Third-party notices of the stand-in herdr-core" ;;
+  *) exit 2 ;;
+esac
+EOF
+} >"$release/herdr-core"
+chmod 755 "$release/herdr-core"
+echo "Apache License, Version 2.0, for the stand-in herdr-core" >"$release/LICENSE"
+echo "Third-party notices of the stand-in herdr-core" >"$release/THIRD-PARTY-NOTICES"
+python3 -I -c '
+import hashlib, json, sys
+pins, release, out = sys.argv[1], sys.argv[2], sys.argv[3]
+def sum_of(name):
+    with open(release + "/" + name, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+data = json.load(open(pins))
+data["comment"] = "The pins of the release test'"'"'s own stand-in herdr-core: this repository'"'"'s, with its checksums."
+data["targets"]["macos-aarch64"]["executable_sha256"] = sum_of("herdr-core")
+data["license_sha256"] = sum_of("LICENSE")
+data["notices_sha256"] = sum_of("THIRD-PARTY-NOTICES")
+with open(out, "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+' "$repo/tools/herdr-proof/pins.json" "$release" "$tree/tools/herdr-proof/pins.json"
+
 # origin, and the checkout at origin/main.
 git_q init -q "$tree"
 git_q -C "$tree" add -A
@@ -73,11 +116,11 @@ git_q -C "$tree" push -q origin main
 git_q -C "$tree" branch -q --set-upstream-to=origin/main main
 
 # The stand-ins.
-for name in codesign spctl security otool file sw_vers uname xcodebuild; do
+for name in spctl security file sw_vers uname xcodebuild; do
   ln -s "$repo/app/scripts/signing/standin.sh" "$bin/$name"
 done
-for name in xcrun ditto; do ln -s "$repo/app/scripts/signing/standin.sh" "$bin/.cc3/$name"; done
-for name in bun swift xcrun xcode-select iconutil plutil ditto shasum strip lipo install_name_tool \
+for name in xcrun ditto codesign otool; do ln -s "$repo/app/scripts/signing/standin.sh" "$bin/.cc3/$name"; done
+for name in bun swift xcrun xcode-select iconutil plutil ditto shasum strip lipo install_name_tool codesign otool \
   codesign_allocate bitcode_strip curl wget scp sftp rsync ssh ftp nc gh aws gsutil rclone az s3cmd git; do
   ln -s "$here/standin.sh" "$bin/$name"
 done
