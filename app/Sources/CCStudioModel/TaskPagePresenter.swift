@@ -14,19 +14,17 @@ extension PagePresenter {
         task.mode == .spike ? Chip(text: "Spike", tone: .neutral, voiceOver: "Kind: Spike") : nil
     }
 
-    /// A review signal, as the console's board flags a task In Review from its task facts.
+    /// A signal of the board's, as the console's board flags a task from its task facts: the
+    /// chip of its ``TaskFlag`` (CC-72).
     public static func signalChip(_ signal: BoardView.Signal) -> Chip {
-        let text = signalText(signal)
-        return Chip(text: text, tone: signal == .merged ? .success : .warning, voiceOver: "Signal: \(text)")
+        let flag = TaskFlag(signal)
+        return Chip(text: flag.words, tone: flag.tone, voiceOver: "Flag: \(flag.spokenWords)")
     }
 
-    /// 'PR merged', 'Needs attention', 'No PR in 14 days': the console's flags, in sentence case.
+    /// 'PR merged', 'Needs attention', 'No PR in 14 days', '.md diverges': the console's flags,
+    /// in sentence case.
     public static func signalText(_ signal: BoardView.Signal) -> String {
-        switch signal {
-        case .merged: "PR merged"
-        case .attention: "Needs attention"
-        case .noPR: "No PR in 14 days"
-        }
+        TaskFlag(signal).words
     }
 
     /// Copy prompt for Claude Code and Copy branch, as the console's menu has them: the prompt
