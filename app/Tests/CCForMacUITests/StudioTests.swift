@@ -373,17 +373,22 @@ final class RecordedStudio: StudioViewModel {
 }
 
 /// Every control of a screen, in reading order, by what pressing it does: a column at a
-/// time, the worlds' switcher while it shows (CC-50), the sidebar's boards, then the This Mac
-/// card's two buttons and the appearance control at its foot, then the room's top bar, its line
-/// and its rows from the top. The places are the presenters'.
+/// time, the sidebar's boards, then at its foot the This Mac card's two buttons, the worlds'
+/// switcher while it shows (CC-50, CC-55) and the appearance control, then the room's top bar,
+/// its line and its rows from the top; in the Office, its controls room by room, then the
+/// person's own office's, as ``OfficeLayout`` orders them in the window at its smallest. The
+/// places are the presenters'.
 @MainActor
 func readingOrder(of screen: StudioScreen) -> [StudioPress] {
-    var stops = (screen.worlds?.options ?? []).map { StudioPress.action($0.intent.action) }
-    stops += screen.boards.map { StudioPress.select($0.board) }
+    var stops = screen.boards.map { StudioPress.select($0.board) }
     stops.append(.action(.showPairing))
     stops.append(.action(.showNotifications))
+    stops += (screen.worlds?.options ?? []).map { StudioPress.action($0.intent.action) }
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
-    if let room = screen.room {
+    if let world = screen.world, world.world == .office {
+        let floor = CCStudioOffice.floor(in: CCStudioPage.screen.minimumSize)
+        stops += OfficeLayout(world, size: floor).controls.map { StudioPress.action(.open($0.place)) }
+    } else if let room = screen.room {
         if let newTask = room.newTask {
             stops.append(.action(newTask.action))
         }
