@@ -45,6 +45,8 @@ public final class StudioModel: StudioViewModel {
     }
     /// The appearance chosen, which the appearance control sets.
     public let appearance: AppearanceStore
+    /// The world chosen, which the switcher sets (CC-50): the state shows it.
+    public let world: WorldStore
     public var onChange: (@MainActor () -> Void)?
     /// Called after every change of the state, as ``onChange`` is: the menu's, which shows
     /// the same state as the window.
@@ -57,14 +59,20 @@ public final class StudioModel: StudioViewModel {
     private let timeZone: TimeZone
 
     /// A model whose controls call `actions`, the app's. The clock, the locale and the time
-    /// zone are the Mac's unless given, as tests and the catalog give them.
+    /// zone are the Mac's unless given, as tests and the catalog give them. `world`: the store
+    /// of the world chosen, whose world the state shows from the start; without one, the
+    /// state's world is kept in memory only.
     public init(
-        links: StudioLinks, appearance: AppearanceStore, actions: StudioActions, state: StudioState = StudioState(),
-        clock: @escaping @MainActor () -> Date = { Date() }, locale: Locale = .autoupdatingCurrent,
-        timeZone: TimeZone = .autoupdatingCurrent
+        links: StudioLinks, appearance: AppearanceStore, world: WorldStore? = nil, actions: StudioActions,
+        state: StudioState = StudioState(), clock: @escaping @MainActor () -> Date = { Date() },
+        locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent
     ) {
+        let world = world ?? WorldStore(holding: state.world)
+        var state = state
+        if state.world != world.world { state.show(world.world) }
         self.links = links
         self.appearance = appearance
+        self.world = world
         self.app = actions
         self.state = state
         self.clock = clock
@@ -98,7 +106,8 @@ public final class StudioModel: StudioViewModel {
         observers.append(observer)
     }
 
-    /// The app's actions, with the appearance kept in the store before the app applies it.
+    /// The app's actions, with the appearance kept in the store before the app applies it, and
+    /// the world kept and shown before the app hears of it (CC-50).
     public var actions: StudioActions {
         let app = app
         return StudioActions(
@@ -108,7 +117,11 @@ public final class StudioModel: StudioViewModel {
                 app.setAppearance(appearance)
                 self?.onChange?()
             }, showNotifications: app.showNotifications, decide: app.decide, showMore: app.showMore, copy: app.copy,
-            exportBoard: app.exportBoard, compose: app.compose, plan: app.plan)
+            exportBoard: app.exportBoard, compose: app.compose, plan: app.plan,
+            showWorld: { [weak self] world in
+                self?.show(world)
+                app.showWorld(world)
+            })
     }
 
     public func select(_ board: BoardName) {
@@ -127,6 +140,12 @@ public final class StudioModel: StudioViewModel {
 
     public func back() {
         state.back()
+    }
+
+    /// Shows a world, with no page over it, and keeps it as the person's choice (CC-50).
+    public func show(_ world: World) {
+        self.world.world = world
+        state.show(world)
     }
 
     public func filter(_ board: BoardName, _ filters: BoardList.Filters) {
