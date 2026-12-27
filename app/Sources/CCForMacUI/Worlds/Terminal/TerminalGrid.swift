@@ -156,11 +156,17 @@ struct TerminalCells: View {
     let cells: [TerminalLayout.Cell]
     let advance: CGFloat
 
+    /// What a cell's frame holds past its characters, in characters: half of one, taken from the
+    /// gap after it, so that words as wide as their column never measure a hair wider than their
+    /// frame and lose their last character to an ellipsis. Each column still starts where the
+    /// layout put it.
+    static let slack: CGFloat = 0.5
+
     var body: some View {
-        HStack(spacing: CGFloat(TerminalLayout.gap) * advance) {
+        HStack(spacing: (CGFloat(TerminalLayout.gap) - Self.slack) * advance) {
             ForEach(cells.indices, id: \.self) { index in
                 TerminalCell(cell: cells[index])
-                    .frame(width: CGFloat(cells[index].width) * advance, alignment: .leading)
+                    .frame(width: (CGFloat(cells[index].width) + Self.slack) * advance, alignment: .leading)
             }
         }
     }
