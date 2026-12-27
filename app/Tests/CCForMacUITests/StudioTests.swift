@@ -32,9 +32,11 @@ extension WindowTests {
         let counts = try #require(CCStudioStates.state(named: "counts"))
         let studio = RecordedStudio(counts)
         let expected = readingOrder(of: studio.screen)
-        // Where the walk with Return found the first board and pow/cc-app's, each by what its
-        // press asked for: the window the app's model opens below lays them out the same.
-        var firstBoard: CGRect?
+        // Where focus was as the recorded Studio's window opened, which the walk with Return
+        // proves is the first stop in reading order, the sidebar's top board; and where the walk
+        // found pow/cc-app's board, by what its press asked for. The window the app's model opens
+        // below lays them out the same.
+        var openedAt: CGRect?
         var ccAppBoard: CGRect?
         try await withStudio(studio, named: "counts") { keys in
             // ⌘R reads the board shown again, wherever focus is.
@@ -51,7 +53,7 @@ extension WindowTests {
             if try fullKeyboardAccess() {
                 let walked = await walk(studio, with: keys, pressing: .return, stops: expected.count)
                 check(walked, against: expected, in: "counts, with Return")
-                firstBoard = walked.stops.first { $0.presses == [.select(CCStudioStates.commitcycle)] }?.frame
+                openedAt = walked.start
                 ccAppBoard = walked.stops.first { $0.presses == [.select(CCStudioStates.ccApp)] }?.frame
                 // The walk's last Tab came back to its first stop: Return there with Caps Lock
                 // on does what Return did there.
@@ -73,12 +75,17 @@ extension WindowTests {
         try await withStudio(model, named: "counts, the app's model") { keys in
             #expect(model.screen.room?.board == CCStudioStates.commitcycle)
             guard try fullKeyboardAccess() else { return }
-            let first = try #require(firstBoard, "the walk with Return reached no board that shows pow/commitcycle's room")
+            let first = try #require(openedAt, "focus was on nothing as the recorded Studio's window opened")
             let board = try #require(ccAppBoard, "the walk with Return reached no board that shows pow/cc-app's room")
-            // The window opens with focus on the first board, as the recorded Studio's did.
+            // The window opens with focus where the recorded Studio's did: on the first board in
+            // reading order, the sidebar's top row, which is not always the board whose room shows
+            // (CC-81). In the window, y grows upward.
             let opened = await poll(within: waitLimit) { stop(keys.focus) == first }
-            let openedAt = describe(stop(keys.focus))
-            #expect(opened, "focus was at \(openedAt) as the window opened, not on the first board at \(describe(first)): \(keys.diagnosis)")
+            let at = describe(stop(keys.focus))
+            #expect(
+                opened,
+                "focus was at \(at) as the window opened, not on the first board, where the recorded Studio's window opened it, at \(describe(first)): \(keys.diagnosis)"
+            )
             var reached: [CGRect?] = []
             for _ in 0..<expected.count where stop(keys.focus) != board {
                 await keys.press(.tab)
@@ -491,6 +498,9 @@ struct Walk: CustomStringConvertible {
     struct Stop {
         let frame: CGRect?
         let presses: [StudioPress]
+        /// The keys of the stop, the Tab to it and the key pressed there, pressed while the app
+        /// had no key window, each of which went to none (CC-81).
+        var lost: [String] = []
     }
 
     /// What had focus before the first Tab.
@@ -498,11 +508,21 @@ struct Walk: CustomStringConvertible {
     var stops: [Stop] = []
     /// Where the Tab after the last stop went.
     var end: CGRect?
+    /// That Tab, if it was pressed while the app had no key window.
+    var endLost: [String] = []
 
     var description: String {
         stops.enumerated().map { index, stop in
-            "\(index): \(describe(stop.frame)): \(stop.presses.map(\.description).joined(separator: "; "))"
+            let lost = stop.lost.isEmpty ? "" : " (pressed while the app had no key window: \(stop.lost.joined(separator: ", ")))"
+            return "\(index): \(describe(stop.frame)): \(stop.presses.map(\.description).joined(separator: "; "))\(lost)"
         }.joined(separator: "\n")
+    }
+
+    /// For a failure to end with: nothing, or how many of the walk's keys went to no window, as
+    /// another app had the front or a person at the Mac clicked one.
+    var lostKeys: String {
+        let count = stops.reduce(0) { $0 + $1.lost.count } + endLost.count
+        return count == 0 ? "" : "\n\(count) of the walk's keys were pressed while the app had no key window, and went to none"
     }
 }
 
@@ -511,14 +531,17 @@ struct Walk: CustomStringConvertible {
 func walk(_ studio: RecordedStudio, with keys: WindowKeys, pressing key: WindowKeys.Key, stops: Int) async -> Walk {
     var walk = Walk(start: stop(keys.focus))
     for _ in 0..<stops {
+        let lost = keys.lost.keys.count
         await keys.press(.tab)
         let frame = stop(keys.focus)
         let pressed = studio.presses.count
         await keys.press(key)
-        walk.stops.append(Walk.Stop(frame: frame, presses: Array(studio.presses[pressed...])))
+        walk.stops.append(Walk.Stop(frame: frame, presses: Array(studio.presses[pressed...]), lost: Array(keys.lost.keys[lost...])))
     }
+    let lostBeforeEnd = keys.lost.keys.count
     await keys.press(.tab)
     walk.end = stop(keys.focus)
+    walk.endLost = Array(keys.lost.keys[lostBeforeEnd...])
     return walk
 }
 
@@ -530,13 +553,13 @@ func walk(_ studio: RecordedStudio, with keys: WindowKeys, pressing key: WindowK
 func check(_ walk: Walk, against expected: [StudioPress], in name: String) {
     let did = walk.stops.map { $0.presses.count == 1 ? $0.presses[0] : nil }
     let shown = expected.enumerated().map { "\($0.offset): \($0.element)" }.joined(separator: "\n")
-    #expect(!did.contains(nil), "\(name): a stop did not do one thing:\n\(walk)")
-    #expect(walk.end == walk.stops.first?.frame, "\(name): the Tab after the last stop went to \(describe(walk.end))")
+    #expect(!did.contains(nil), "\(name): a stop did not do one thing:\n\(walk)\(walk.lostKeys)")
+    #expect(walk.end == walk.stops.first?.frame, "\(name): the Tab after the last stop went to \(describe(walk.end))\(walk.lostKeys)")
     // The order round the window is the reading order.
     let turn = (0..<max(did.count, 1)).first { offset in
         Array(did[offset...] + did[..<offset]) == expected.map(Optional.some)
     }
-    #expect(turn != nil, "\(name): Tab and the key pressed did\n\(walk)\nand reading order is\n\(shown)")
+    #expect(turn != nil, "\(name): Tab and the key pressed did\n\(walk)\nand reading order is\n\(shown)\(walk.lostKeys)")
     if let turn {
         // Focus was on the first stop in reading order as the window opened.
         let first = walk.stops[turn].frame
@@ -559,6 +582,16 @@ func withStudio(
     let keys = WindowKeys(window: window)
     let isKey = await keys.makeKey()
     try #require(isKey, "\(name): the Studio's window never became key: \(keys.diagnosis)")
+    // The window opens at its smallest, which the reading order lays the Office out at. One that
+    // something resized as it opened, as a window manager or a person at the Mac can, is given
+    // that size back (CC-81).
+    let minimum = CCStudioPage.screen.minimumSize
+    if window.contentLayoutRect.size != minimum {
+        report("\(name): the Studio's window was \(window.contentLayoutRect.size) as it opened, not \(minimum): it is given that size back")
+        CCScreenRenderer.nested {
+            window.setContentSize(CGSize(width: minimum.width, height: minimum.height + CCScreenWindow.band(of: window)))
+        }
+    }
     await CCScreenRenderer.settle(for: .milliseconds(300))
     try await body(keys)
     _ = await poll(within: waitLimit) { studio.window == nil || !window.isVisible }
