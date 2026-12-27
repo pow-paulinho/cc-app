@@ -117,11 +117,41 @@ Swift file for a type it names whose module it does not import (CC-27):
 bun test ./tools/guards/imports && bun tools/guards/imports/guard.ts app
 ```
 
-No source under `app/` or `core/` types into a session (CC-8): the guard proves it fails
-on one planted call of each kind, then reads the repository:
+Five more checks read the code and the generated files as text. Every hand-in runs them
+from the repository root, after the imports guard:
+
+- Every colour, font, size, radius, shadow and duration under `app/Sources` comes from a
+  token (CC-11):
+
+```bash
+bun test ./tools/guards/no-raw-values && bun tools/guards/no-raw-values/guard.ts app/Sources
+```
+
+- Nothing under `app/Sources` reaches the network: the core is the app's only link to CC
+  (CC-2):
+
+```bash
+tools/guards/no-network-in-app/test.sh && tools/guards/no-network-in-app/check.sh
+```
+
+- Nothing under `app/` or `core/` types into a session (CC-8): the guard proves it fails on one
+  planted call of each kind, then reads the repository:
 
 ```bash
 tools/guards/no-typing/test.sh && tools/guards/no-typing/check.sh
+```
+
+- The Swift that `tools/tokens` generates, and `vendor/hugeicons`, are what the checked copy
+  of the design system says:
+
+```bash
+cd tools/tokens && bun install --frozen-lockfile && bun test && bun generate.ts --check
+```
+
+- The brand files are what `tools/brand` renders:
+
+```bash
+cd tools/brand && bun install --frozen-lockfile && bun test && bun run render.ts --check
 ```
 
 A task that changes what a screen shows draws the catalog on a Mac, or takes `screens/`
@@ -138,6 +168,20 @@ otherwise.
 
 ```bash
 shellcheck tools/mac-check.sh tools/mac-check/*.sh && tools/mac-check.sh --dry-run && tools/mac-check/test.sh && bun test ./tools/mac-check/drift.test.ts
+```
+
+A change to `app/scripts/sign-and-notarize.sh`, `app/scripts/signing/` or
+`app/entitlements/` also passes the signing script's Linux checks:
+
+```bash
+shellcheck app/scripts/sign-and-notarize.sh app/scripts/signing/*.sh && app/scripts/signing/test.sh
+```
+
+A change to `tools/term-harness`, CC-4's terminal harness and a Swift package of its own,
+also passes its own Linux checks, the Swift ones in the same container:
+
+```bash
+swift test --package-path tools/term-harness && shellcheck tools/term-harness/*.sh && tools/term-harness/test.sh
 ```
 
 The app itself builds only on macOS, and no CI builds it any more. After the merge

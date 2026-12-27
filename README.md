@@ -68,6 +68,10 @@ plan P-1 "CC for Mac".
 - `CCForMacUI`, on macOS, opens the app's screens in windows, and keeps the catalog of
   screens that `RenderScreens` draws to PNGs in CI. See
   [Windows and pictures](#windows-and-pictures).
+- `tools/term-harness/` is CC-4's terminal harness, a Swift package of its own that no
+  part of the app links: it replays a Claude Code session recorded with `script -r` into
+  SwiftTerm's view and measures it, and runs a program in that view for CC-8.
+  `docs/proofs/terminal.md` states the thresholds, the method and how to run it.
 - `CCStudioModel` holds what the screens show: their states, and the words, notices and
   buttons of each, which a presenter makes from the state. `CCPairing` pairs this Mac
   with a board through the core and keeps the keys through a `KeyStore`: the Keychain
@@ -543,7 +547,8 @@ core reads at most 20 boards, so a 21st is refused before the board is asked for
 Keychain each new build is another app: the first time a new build reads a board's
 key, at launch, macOS asks whether CC for Mac may use it. Type your login password and
 choose **Always Allow**, once per board. This lasts until the app is signed with a
-Developer ID (CC-3).
+Developer ID, which [the signing proof](docs/proofs/signing.md) (CC-3) prepares; whether
+the prompts stop then is not yet measured.
 
 To check that no key or poll token was left anywhere but the Keychain:
 
@@ -944,8 +949,10 @@ xattr -dr com.apple.quarantine "CC for Mac.app"
 
 Do this only for a build you downloaded from this repository's own runs. To check a
 build the way a person will meet it, use Open Anyway: `xattr -dr` also takes the
-flag off the core inside the app. Signing with a Developer ID and notarizing come
-with CC-3.
+flag off the core inside the app. To sign a copy with a Developer ID, notarize and
+staple it, run `app/scripts/sign-and-notarize.sh` on the owner's Mac:
+[docs/proofs/signing.md](docs/proofs/signing.md) says what it needs first and how to
+check the result on a second Mac.
 
 ## The core's protocol
 
