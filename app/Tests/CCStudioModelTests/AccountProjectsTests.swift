@@ -186,6 +186,8 @@ import Testing
         #expect(signedIn.lede.hasPrefix("With this Mac's session, CC does as owner@example.com only what you confirm behind Touch ID or your Mac's password:"))
         for write in [
             "deciding access requests", "checking criteria and closing as a reviewer", "a plan's steps for a person",
+            // CC-74
+            "amending a started task's ask", "a cancel the board takes only from a person",
             "an owner's settings, zone map, members and machines", "confirming pairing codes", "making invite tickets and connectors",
             "making projects and repositories",
         ] {
