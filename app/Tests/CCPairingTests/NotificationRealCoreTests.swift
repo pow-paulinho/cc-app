@@ -61,7 +61,7 @@ import Testing
 
         /// Waits until the model holds a view of pow/cc-app that `done` holds of, and the
         /// notifier has handed the center what it decided on it.
-        func until(within limit: Duration = .seconds(20), _ done: (BoardView.Snapshot) -> Bool) async throws {
+        func until(within limit: Duration = waitLimit, _ done: (BoardView.Snapshot) -> Bool) async throws {
             let deadline = ContinuousClock.now + limit
             while true {
                 if let view, done(view) { break }

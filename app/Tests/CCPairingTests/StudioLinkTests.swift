@@ -185,15 +185,6 @@ import Testing
         await link.asksAnswered()
         #expect(core.refreshed.count == 4)
     }
-
-    /// Waits up to 5 seconds for `condition`.
-    func until(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there")
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
 }
 
 /// A core with a board reader, from a script: pow/cc-app, which could not be reached in

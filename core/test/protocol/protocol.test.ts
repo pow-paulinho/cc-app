@@ -69,7 +69,8 @@ describe("the fixtures and the table", () => {
 
 /**
  * A core in this process, reading the stub board, with the network's real clock. Its waits
- * last 5 ms at most, unless `waits` says they last as long as they are asked to.
+ * last 5 ms at most, unless `waits` says they last as long as they are asked to; each
+ * request's own 10 s lasts whole either way.
  */
 function inProcessCore(waits: "short" | "whole" = "short") {
   const logged: string[] = [];
@@ -80,7 +81,10 @@ function inProcessCore(waits: "short" | "whole" = "short") {
     sleep: (ms, signal) => sleep(waits === "short" ? Math.min(ms, 5) : ms, signal),
     log: (message) => logged.push(message),
   };
-  const client = new BoardClient(runtime);
+  // A read keeps its own 10 s as a write does: cut to 5 ms, an answer a busy machine gives
+  // later is tried again, and the tries spend the board's budget until the page's next read
+  // waits a minute for room (CC-58).
+  const client = new BoardClient({ ...runtime, sleep });
   const registry = new Registry(client, runtime);
   // A write keeps its own 10 s whatever the other waits: cut short, a slow first answer would
   // fail it.
@@ -365,8 +369,10 @@ describe("board.write", () => {
       };
       return answer.result.view.requests?.rows ?? [];
     };
+    // 15 s: room for a busy machine, and short of the reader's 20 s floor, so what shows the
+    // decisions is the page's own read after the writes, not the reader's next full read.
     const until = async (check: (rows: { id: string; state: string; decided_by?: string }[]) => boolean) => {
-      const deadline = performance.now() + 5_000;
+      const deadline = performance.now() + 15_000;
       while (!check(await states())) {
         if (performance.now() > deadline) throw new Error(JSON.stringify(await states()));
         await Bun.sleep(10);
@@ -400,7 +406,7 @@ describe("board.write", () => {
     expect(logged.filter((entry) => entry.startsWith("write "))).toHaveLength(2);
     expect(logged.join("\n")).not.toContain(KEY);
     core.abortAll();
-  });
+  }, 40_000);
 
   test("on a team board answers the board's refusal word for word, and the request stays pending", async () => {
     ready(2);

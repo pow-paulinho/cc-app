@@ -48,6 +48,9 @@ enum StudioFocus: Hashable {
     /// A control of the Office (CC-55), by what it is and the item it is of, never by the place
     /// it opens: a board's bubbles all open its access requests.
     case office(OfficeSpot)
+    /// A control of Orbit (CC-56), by what it draws: a board's body, an item's key, or the end
+    /// of a ring, never by the place it opens, which several of them can share.
+    case orbit(OrbitPicture.Stop)
 }
 
 /// Where a focusable control lies in its window, to give it keyboard focus as Tab does.

@@ -101,19 +101,19 @@ extension ChangeLog {
         await poller.windowOpened()
         // Shown: asked for at once, and published.
         await poller.show(list: BoardList.Address(board: board))
-        try await log.waitForChanges(within: .seconds(5)) { _ in log.lists.count >= 1 }
+        try await log.waitForChanges(within: waitLimit) { _ in log.lists.count >= 1 }
         #expect(log.lists == ["-"])
         // Rounds ask with the revision held, and publish nothing more.
-        try await log.waitForChanges(within: .seconds(5)) { _ in core.lists.filter { $0.hasPrefix("- ") && !$0.hasSuffix(" -") }.count >= 3 }
+        try await log.waitForChanges(within: waitLimit) { _ in core.lists.filter { $0.hasPrefix("- ") && !$0.hasSuffix(" -") }.count >= 3 }
         #expect(log.lists == ["-"])
         // The filters change: asked for at once, with no revision, and published.
         await poller.show(list: BoardList.Address(board: board, filters: BoardList.Filters(query: "page")))
         #expect(core.lists.contains("page -"))
-        try await log.waitForChanges(within: .seconds(5)) { _ in log.lists.count >= 2 }
+        try await log.waitForChanges(within: waitLimit) { _ in log.lists.count >= 2 }
         #expect(log.lists == ["-", "page"])
         // The lists change on the board: published.
         core.set(revision: "b")
-        try await log.waitForChanges(within: .seconds(5)) { _ in log.lists.count >= 3 }
+        try await log.waitForChanges(within: waitLimit) { _ in log.lists.count >= 3 }
         #expect(log.lists.last == "page")
 
         // No Board page on top: the poll asks for no lists.
@@ -132,7 +132,7 @@ extension ChangeLog {
         #expect(core.lists.count == closed)
         let published = log.lists.count
         await poller.windowOpened()
-        try await log.waitForChanges(within: .seconds(5)) { _ in log.lists.count > published }
+        try await log.waitForChanges(within: waitLimit) { _ in log.lists.count > published }
         #expect(log.lists.last == "-")
         await poller.windowClosed()
     }

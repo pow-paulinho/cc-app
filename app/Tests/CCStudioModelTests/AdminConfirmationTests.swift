@@ -14,15 +14,6 @@ import Testing
 
     let board = AdminFixtures.board
 
-    func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     @Test func aChangeAsksForTouchIDNamingItAndIsSentOnceItPassed() async throws {
         let authenticator = Authenticator()
         let sender = Sender(.changed(note: nil))

@@ -6,10 +6,10 @@ import SwiftUI
 /// The worlds' switcher (CC-50), at the sidebar's foot over the appearance control (CC-55): one
 /// option for each world, as the appearance control has one for each appearance, and drawn as
 /// it is, its border and its options space-2 apart. It shows only while there are two worlds or
-/// more, as the screen says (``StudioScreen/worlds``): Rooms and the Office in this build. Tab
-/// reaches it after the boards and This Mac's buttons, before the appearances; VoiceOver reads
-/// it as one group, the world chosen selected. An option emits its world's intent, which the
-/// Studio does: the model keeps the choice and shows the world.
+/// more, as the screen says (``StudioScreen/worlds``): Rooms, the Office and Orbit in this
+/// build. Tab reaches it after the boards and This Mac's buttons, before the appearances;
+/// VoiceOver reads it as one group, the world chosen selected. An option emits its world's
+/// intent, which the Studio does: the model keeps the choice and shows the world.
 struct StudioWorldControl: View {
     let switcher: WorldSwitcher
     let emit: @MainActor (WorldIntent) -> Void
