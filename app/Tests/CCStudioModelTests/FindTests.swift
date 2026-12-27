@@ -137,7 +137,7 @@ import Testing
         // Before the first answer: nothing said at all.
         let before = FindPresenter.screen(FindState(query: "re"), core: running, context: context)
         #expect(before.rows.isEmpty && before.empty == nil && before.summary == nil && before.notice == nil)
-        #expect(before.placeholder == "Find tasks, zones and plans")
+        #expect(before.placeholder == "Find tasks, sessions, zones and plans")
         #expect(FindPresenter.keys == "↑ ↓ to choose · Return to open · Esc to close")
     }
 
@@ -153,7 +153,7 @@ import Testing
 
     @Test func everyFixtureDrawsAndEachKindOfPlaceIsInTheApp() {
         #expect(FindFixtures.all.map(\.name) == [
-            "matches", "waiting", "no-matches", "not-read-yet", "stale-board", "long-title", "core-stopped",
+            "matches", "waiting", "no-matches", "not-read-yet", "stale-board", "long-title", "core-stopped", "sessions", "sessions-leads",
         ])
         for fixture in FindFixtures.all {
             let screen = FindFixtures.screen(fixture)

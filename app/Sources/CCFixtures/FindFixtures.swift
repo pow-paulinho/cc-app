@@ -5,14 +5,24 @@ import Foundation
 /// ⌘K's panel in each state the catalog draws (CC-24), with the fixture data a reviewer needs
 /// to see each: matches of every kind on two boards, what waits for an empty query, a query
 /// that finds nothing, a board not read yet, a board searched in its last good read, a long
-/// title, and the core stopped. Foundation only: the catalog draws them, and the link test
-/// walks them on Linux.
+/// title, and the core stopped; then sessions found beside the core's matches (CC-69), this
+/// Mac's and the SSH hosts', by a task's id and by their branch. Foundation only: the catalog
+/// draws them, and the link test walks them on Linux.
 public enum FindFixtures {
-    /// One state: its name, what the panel holds, and the core's state.
+    /// One state: its name, what the panel holds, the core's state, and the sessions the
+    /// Studio holds (CC-69).
     public struct State: Sendable {
         public let name: String
         public let state: FindState
         public let core: StudioCore
+        public let sessions: FindSessions
+
+        init(name: String, state: FindState, core: StudioCore, sessions: FindSessions = FindSessions()) {
+            self.name = name
+            self.state = state
+            self.core = core
+            self.sessions = sessions
+        }
     }
 
     static let commitcycle = StudioFixtures.commitcycle.description
@@ -73,6 +83,37 @@ public enum FindFixtures {
         ],
         paired: [StudioFixtures.long.description])
 
+    // MARK: - Sessions (CC-69)
+
+    /// The sessions the sessions page's fixtures hold: this Mac's on both boards, and those of
+    /// build-box and, with `mini`, of someone@mini.local, both read.
+    public static func sessions(mini: Bool = true) -> FindSessions {
+        let hosts = [SessionsFixtures.buildBoxRead] + (mini ? [SessionsFixtures.miniRead] : [])
+        return FindSessions(
+            SessionsFixtures.machines(SessionsFixtures.page(SessionsFixtures.twoBoards, showing: StudioFixtures.ccApp), hosts))
+    }
+
+    /// 'cc-14': the task by its id, then its session on this Mac, which a Lead started and which
+    /// waits for the person's permission; then, by their branches and folders, pow/commitcycle's
+    /// CC-1431 and CC-1428 on this Mac, and a Codex session of CC-1431 on build-box.
+    public static let sessionsByTask = Find.Answer(
+        matches: [
+            task(
+                ccApp, "CC-14", "The Studio window: a room for each paired board, read-only, where every row opens its page in the console",
+                "In Progress")
+        ],
+        paired: [ccApp, commitcycle])
+
+    /// 'main': a task whose title starts with it, then the Leads on main by their branch, this
+    /// Mac's, one ended, one named and one on pow/commitcycle, and build-box's; then a plan
+    /// whose title has the word.
+    public static let sessionsOnMain = Find.Answer(
+        matches: [
+            task(commitcycle, "CC-1443", "Main stays deployable: no branch reaches production", "In Review"),
+            Find.Match(board: commitcycle, kind: .plan, id: "P-4", title: "Keep main green"),
+        ],
+        paired: [ccApp, commitcycle])
+
     public static let all: [State] = [
         State(
             name: "matches", state: FindState(query: "reader", answer: matches, answeredQuery: "reader"), core: running),
@@ -87,6 +128,12 @@ public enum FindFixtures {
         State(
             name: "long-title", state: FindState(query: "companion", answer: long, answeredQuery: "companion"), core: running),
         State(name: "core-stopped", state: FindState(query: "reader"), core: .stopped),
+        State(
+            name: "sessions", state: FindState(query: "cc-14", answer: sessionsByTask, answeredQuery: "cc-14"), core: running,
+            sessions: sessions()),
+        State(
+            name: "sessions-leads", state: FindState(query: "main", answer: sessionsOnMain, answeredQuery: "main"), core: running,
+            sessions: sessions(mini: false)),
     ]
 
     /// The state of this name.
@@ -101,7 +148,7 @@ public enum FindFixtures {
 
     /// The screen of a state, at the fixtures' locale.
     public static func screen(_ state: State) -> FindScreen {
-        FindPresenter.screen(state.state, core: state.core, context: context)
+        FindPresenter.screen(state.state, core: state.core, context: context, sessions: state.sessions)
     }
 }
 
@@ -112,14 +159,16 @@ public final class FindFixtureModel: FindViewModel {
     public var onChange: (@MainActor () -> Void)?
     private var state: FindState
     private let core: StudioCore
+    private let sessions: FindSessions
 
     public init(_ fixture: FindFixtures.State) {
         state = fixture.state
         core = fixture.core
+        sessions = fixture.sessions
     }
 
     public var screen: FindScreen {
-        FindPresenter.screen(state, core: core, context: FindFixtures.context)
+        FindPresenter.screen(state, core: core, context: FindFixtures.context, sessions: sessions)
     }
 
     public func type(_ query: String) {
