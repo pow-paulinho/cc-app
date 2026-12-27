@@ -728,7 +728,15 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   zones, the files it touched, its hand-in or last reply, its pull requests and its 25
   newest events; the requests show those waiting on a decision, then the decided; the
   zone map each zone's owner, default, paths and risk; the plans each plan's state and
-  progress; a plan its phases, items and their tasks. Its rows open their pages in turn,
+  progress; a plan its phases, items and their tasks. A list the board holds past one page
+  shows a page at a time, with where the page is and **Previous** and **Next** under it,
+  '31–60 of 75': a column of the Board page 30 rows a page, the requests and the zone map
+  60, the plans 50, and a plan's phases and items in pages of at most 12 phases and 60
+  items (CC-72). A task's card on the Board page, its rows in the room and the menu, and its
+  page carry the console's card flags that apply, in the console's order: PR merged, N PR
+  open, Needs attention, No PR in 14 days, Grant expired and .md diverges, each with its
+  VoiceOver label; the Board page's stat chips count, after in review, those in review
+  with PR merged (CC-72). Its rows open their pages in turn,
   a task's plan, a plan's tasks, a request's task, and **Back** goes to where the page was
   opened from, at the top of that page. Each page is drawn loading, read, empty, not
   found, when the board cannot be reached, when it refuses the read, and when it is not
@@ -754,6 +762,7 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   work**, **Pause**, **Cancel task**, **Hand in for review**, **Renew grant** and **Send
   back**, and a reviewer's **Check**, **Uncheck** and **Close the task**, as the person
   signed in; its other controls open a page in the app, read a board again, list more rows,
+  turn a list to its next or previous page (CC-72),
   show a task's earlier events or its audit record (CC-33), copy a task's prompt for Claude
   Code or its branch (CC-35), open the pairing window, set the appearance, open the
   Notifications window or save the board's
