@@ -236,12 +236,17 @@ public enum StudioPresenter {
             empty: list.rows.isEmpty ? "No task is In Progress." : nil)
     }
 
-    /// A task In Progress. VoiceOver reads '<id>, <title>, In Progress, <grant>'.
+    /// A task In Progress, with the console's card flags that apply (CC-72). VoiceOver reads
+    /// '<id>, <title>, In Progress, <grant>' and each flag the grant does not say already.
     public static func taskRow(_ task: BoardView.InProgressTask, board: BoardName, context: StudioContext) -> TaskRow {
         let held = Self.grant(task.grant, now: context.now)
+        let flags = TaskFlag.of(
+            state: "In Progress", signals: task.signals ?? [], openPrs: task.openPrs, grantExpires: TaskFlag.expiry(of: task.grant),
+            now: context.now)
         return TaskRow(
             id: task.id, title: task.title, plan: planChip(task), detail: held.text, detailTone: held.tone,
-            voiceOver: "\(task.id), \(task.title), In Progress, \(held.text)", place: .task(board, task.id))
+            voiceOver: ([task.id, task.title, "In Progress", held.text] + flags.spoken(context, besides: [held.text])).joined(separator: ", "),
+            place: .task(board, task.id), flags: flags.chips(context))
     }
 
     /// The task's plan item, as the console shows it: 'P-1 #10'.
@@ -288,12 +293,13 @@ public enum StudioPresenter {
     /// Review, Updated 2 h ago', as the row shows it.
     public static func reviewRow(_ task: BoardView.ReviewTask, board: BoardName, context: StudioContext) -> TaskRow {
         let updated = task.updatedAt.flatMap(PairingPresenter.date).map { "Updated \(ago($0, context: context))" }
-        // CC-35: the signals of GET task-facts, after its state, as the console flags its card.
-        let signals = (task.signals ?? []).map(PagePresenter.signalText)
+        // CC-35: the signals of GET task-facts, after its state, as the console flags its card;
+        // CC-72: with its open pull requests, every one of the console's flags that applies.
+        let flags = TaskFlag.of(state: "In Review", signals: task.signals ?? [], openPrs: task.openPrs, grantExpires: nil, now: context.now)
         return TaskRow(
             id: task.id, title: task.title, plan: nil, detail: updated ?? "In Review", detailTone: nil,
-            voiceOver: ([task.id, task.title, "In Review"] + signals + [updated].compactMap { $0 }).joined(separator: ", "),
-            place: .task(board, task.id), flags: (task.signals ?? []).map(PagePresenter.signalChip))
+            voiceOver: ([task.id, task.title, "In Review"] + flags.spoken(context) + [updated].compactMap { $0 }).joined(separator: ", "),
+            place: .task(board, task.id), flags: flags.chips(context))
     }
 
     /// The zones, in one line: '4 zones · Zone map', or 'No zones agreed yet'. Both open the

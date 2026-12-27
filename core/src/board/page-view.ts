@@ -50,6 +50,9 @@ import {
   grantView,
   line,
   naturalCompare,
+  openOf,
+  type Page,
+  pageOf,
   paragraph,
   type RequestFacts,
   reviewOf,
@@ -211,14 +214,34 @@ export type PlanPage = {
     complete: boolean;
     exit: Rows<ExitCriterion>;
     not_yet: Rows<string>;
-    items: Rows<{ key: string; ref?: string; text: string; state: (typeof ITEM_STATES)[number]; why?: string; tasks: Rows<ItemTask> }>;
+    /** CC-72: `from`, how many of the phase's items are on the pages before. */
+    items: Page<PlanItem>;
   }>;
   unplanned: Rows<{ task_id: string; title: string; state: string }>;
   holds: Rows<{ task_id: string; title: string; state: string; hold: string }>;
   proposals: Rows<OpenProposal>;
   decided: Rows<DecidedProposal>;
   revisions: Rows<PlanRevision>;
+  /**
+   * CC-72: the page of the plan's phases and items shown, of how many, where its first item is
+   * among the plan's items, from 0, and how many items the plan lists. Left out while one page
+   * holds them all.
+   */
+  item_pages?: { at: number; of: number; from: number; items: number };
 };
+
+/** An item of a plan's phase, with its tasks. */
+type PlanItem = { key: string; ref?: string; text: string; state: (typeof ITEM_STATES)[number]; why?: string; tasks: Rows<ItemTask> };
+
+/** A phase as a plan's page holds it (CC-72): every item, exit criterion and line of not yet, which each page cuts as it shows them. */
+type HeldPhase = Omit<PlanPage["phases"]["rows"][number], "exit" | "not_yet" | "items"> & {
+  exit: ExitCriterion[];
+  not_yet: string[];
+  items: PlanItem[];
+};
+
+/** A plan as its page holds it (CC-72): every phase whole, and the rest as each page shows it (planPageAt). */
+export type HeldPlan = Omit<PlanPage, "phases" | "item_pages"> & { phases: HeldPhase[] };
 
 /**
  * One page's facts, by what it is of. The zone map and its owners' page keep the map their
@@ -230,7 +253,7 @@ export type PageFacts =
   | { requests: Rows<RequestPageRow> }
   | { map: ZoneMap }
   | { plans: Rows<PlanPageRow> }
-  | { plan: PlanPage }
+  | { plan: HeldPlan }
   | { audit: AuditPage }
   | { recent_files: RecentFilesPage }
   | { file: FilePage }
@@ -525,6 +548,8 @@ export type TaskReview = {
   proof?: { verdict: Verdict; verifier?: string; by?: string; at?: string; summary?: string; captures: number };
   attention?: string;
   signals: Signal[];
+  /** CC-72: how many of its pull requests are open or a draft, left out at 0. */
+  open_prs?: number;
   grant_details?: { branch?: string; holder?: { path: string; branch?: string }; issued_by?: string; issued_at?: string };
   related: Related;
   /** CC-51: the commit the task's branch left main at (the dossier's meta). */
@@ -613,6 +638,7 @@ function criterionProof(proof: Record<string, unknown> | null, index: number): C
 function taskReviewFrom(base: TaskBase, dossier: Record<string, unknown>, grant: GrantFacts | null | undefined): TaskReview {
   const proof = isObject(dossier.proof) && oneOf(VERDICTS, dossier.proof.verdict) ? dossier.proof : null;
   const meta = isObject(dossier.meta) ? dossier.meta : null;
+  const review = reviewOf(listOf(dossier.prs), meta ? [meta] : []);
   return {
     proof: proof
       ? {
@@ -625,8 +651,9 @@ function taskReviewFrom(base: TaskBase, dossier: Record<string, unknown>, grant:
         }
       : undefined,
     attention: meta ? some(meta.attention, TASK_PAGE_TEXT.summary) : undefined,
-    // The console's signals are a task In Review's (use-board.ts, flagsFor).
-    signals: base.state === "In Review" ? signalsOf(reviewOf(listOf(dossier.prs), meta ? [meta] : [])) : [],
+    // The console's flags, each in the states it gives it (use-board.ts, flagsFor; CC-72).
+    signals: signalsOf(review, base.state),
+    open_prs: openOf(review),
     grant_details: grantDetails(grant),
     related: { state: "unread" },
     base_sha: meta ? some(meta.base_sha, PACKET_TEXT.base_sha) : undefined,
@@ -1026,8 +1053,9 @@ export function draftFrom(value: unknown): SpecDraft | undefined {
 
 /**
  * GET access-requests: every request the board keeps, pending first, then the decided ones,
- * each newest first. Their tasks' titles and zones' names come from what the reader holds.
- * Null when the answer is not a list of requests.
+ * each newest first, all of them: the page shows them a page at a time (requestsPageAt,
+ * CC-72). Their tasks' titles and zones' names come from what the reader holds. Null when the
+ * answer is not a list of requests.
  */
 export function requestsPageFrom(
   body: unknown,
@@ -1066,10 +1094,7 @@ export function requestsPageFrom(
   }
   const pending = rows.filter((row) => row.state === "pending").sort(newestFirst);
   const decided = rows.filter((row) => row.state !== "pending").sort(newestFirst);
-  return capped(
-    [...pending, ...decided].map(({ at: _at, ...row }) => row),
-    ROWS.requests,
-  );
+  return { rows: [...pending, ...decided].map(({ at: _at, ...row }) => row), left_out: 0 };
 }
 
 /**
@@ -1110,7 +1135,7 @@ function planCounts(value: unknown): PlanCounts {
 const PLAN_RANK: Record<(typeof PLAN_STATES)[number], number> = { active: 0, draft: 1, closed: 2 };
 const outcomeOf = (value: unknown) => (value === "achieved" || value === "abandoned" ? value : undefined);
 
-/** GET plans: every plan, the active ones first, with its counts and where its work is. */
+/** GET plans: every plan, the active ones first, with its counts and where its work is, all of them: the page shows them a page at a time (CC-72). */
 export function plansPageFrom(body: unknown): Rows<PlanPageRow> | null {
   if (!isObject(body) || !Array.isArray(body.plans)) return null;
   const plans: PlanPageRow[] = [];
@@ -1127,7 +1152,7 @@ export function plansPageFrom(body: unknown): Rows<PlanPageRow> | null {
     });
   }
   plans.sort((a, b) => PLAN_RANK[a.state] - PLAN_RANK[b.state] || naturalCompare(a.id, b.id));
-  return capped(plans, ROWS.plans);
+  return { rows: plans, left_out: 0 };
 }
 
 /** A whole number the board counts with, or undefined. */
@@ -1150,15 +1175,22 @@ function room(max: number) {
   };
 }
 
+/** GET plans/<id> as the plan's first page shows it: planPageAt of heldPlanFrom. */
+export function planPageFrom(body: unknown, id: string): PlanPage | null {
+  const plan = heldPlanFrom(body, id);
+  return plan && planPageAt(plan);
+}
+
 /**
  * GET plans/<id>: the plan's computed view and its revisions (pow/commitcycle apps/api/src/
  * plans.ts, planView, and routes/plans.ts:322-323), as the console's Plans page shows them:
  * its phases in order, each item with its tasks, each phase's exit criteria with who checked
  * them and what it leaves for later; what the plan leaves for later; the tasks on hold; the
  * open proposals and the decided ones; the revisions, newest first, and what each did to the
- * work; the stage gate; and a closed plan's summary.
+ * work; the stage gate; and a closed plan's summary. Every phase is held whole, each page of
+ * the plan showing its own (planPageAt, CC-72).
  */
-export function planPageFrom(body: unknown, id: string): PlanPage | null {
+export function heldPlanFrom(body: unknown, id: string): HeldPlan | null {
   if (!isObject(body) || !isObject(body.plan) || body.plan.id !== id) return null;
   const plan = body.plan;
   if (!oneOf(PLAN_STATES, plan.state)) return null;
@@ -1177,16 +1209,13 @@ export function planPageFrom(body: unknown, id: string): PlanPage | null {
       if (typeof item.key === "string" && ref) refs.set(item.key, ref);
     }
   }
-  // The items, the exit criteria and the not-yet of the whole plan are capped, in its phases' order.
-  const items = room(ROWS.items);
-  const exits = room(PLAN_ROWS.exit);
-  const notYets = room(PLAN_ROWS.phase_not_yet);
-  const phases = allPhases.map((phase) => ({
+  // Every phase whole: each page caps what it shows of the items, the exit criteria and the not-yet (planPageAt, CC-72).
+  const phases = allPhases.map((phase): HeldPhase => ({
     key: line(phase.key, VIEW_TEXT.id) ?? "",
     heading: line(phase.heading, TEXT.title) || line(phase.title, TEXT.title) || "",
     goal: somePara(phase.goal, TEXT.line),
     complete: phase.complete === true,
-    exit: exits(
+    exit: (
       listOf(phase.exit)
         .filter((exit): exit is Record<string, unknown> => isObject(exit) && !!line(exit.text, PLAN_TEXT.line))
         .map((exit) => {
@@ -1195,10 +1224,10 @@ export function planPageFrom(body: unknown, id: string): PlanPage | null {
           // CC-39: the hash of the criterion's whole text names it when a person checks it (plan.exit).
           const hash = typeof exit.hash === "string" && /^[0-9a-f]{32}$/.test(exit.hash) ? exit.hash : undefined;
           return { text: line(exit.text, PLAN_TEXT.line) ?? "", checked_by: by, checked_at: by ? iso(exit.checked_at) : undefined, hash };
-        }),
+        })
     ),
-    not_yet: notYets(lines(phase.not_yet, PLAN_TEXT.line)),
-    items: items(
+    not_yet: lines(phase.not_yet, PLAN_TEXT.line),
+    items: (
       listOf(phase.items)
         .filter(isObject)
         .map((item) => ({
@@ -1214,7 +1243,7 @@ export function planPageFrom(body: unknown, id: string): PlanPage | null {
               .map((task) => ({ ...card(task), current: task.current === true, unbound: task.unbound === true })),
             ROWS.item_tasks,
           ),
-        })),
+        }))
     ),
   }));
   const unplanned = tasksIn(plan.unplanned).map(card);
@@ -1285,12 +1314,96 @@ export function planPageFrom(body: unknown, id: string): PlanPage | null {
     summary: plan.state === "closed" ? somePara(plan.summary, PLAN_TEXT.summary) : undefined,
     counts: planCounts(plan.counts),
     not_yet: capped(lines(plan.not_yet, PLAN_TEXT.line), PLAN_ROWS.not_yet),
-    phases: capped(phases, ROWS.phases),
+    phases,
     unplanned: capped(unplanned, ROWS.unplanned),
     holds: capped(holds, PLAN_ROWS.holds),
     proposals: capped(proposals.sort(byNewest), PLAN_ROWS.proposals),
     decided: capped(decided.sort(byNewest), PLAN_ROWS.decided),
     revisions: capped(revisions, PLAN_ROWS.revisions),
+  };
+}
+
+// --- A list a page at a time (CC-72) ------------------------------------------------------
+
+/** The page of the requests the requests' page shows, and how many of every request wait on a decision. */
+export function requestsPageAt(requests: Rows<RequestPageRow>, page?: number): Page<RequestPageRow> & { pending: number } {
+  return { ...pageOf(requests.rows, ROWS.requests, page), pending: requests.rows.filter((row) => row.state === "pending").length };
+}
+
+/** The page of the plans the plans' page shows. */
+export function plansPageAt(plans: Rows<PlanPageRow>, page?: number): Page<PlanPageRow> {
+  return pageOf(plans.rows, ROWS.plans, page);
+}
+
+/** One phase on one page of a plan: the phase, and the run of its items the page shows. */
+type PhaseOnPage = { phase: HeldPhase; from: number; count: number };
+
+/**
+ * A plan's pages (CC-72): each a run of its phases in order, at most PAGE_ROWS.phases of
+ * them and PAGE_ROWS.items items, with the place of its first item among the plan's. A phase
+ * whose items do not all fit goes on from the next page, where it stopped; a phase with no
+ * item takes no room but its place. A plan with no phase has one page, empty.
+ */
+export function planPages(phases: readonly HeldPhase[]): { from: number; phases: PhaseOnPage[] }[] {
+  const pages: { from: number; phases: PhaseOnPage[] }[] = [];
+  let current: { from: number; phases: PhaseOnPage[] } = { from: 0, phases: [] };
+  let taken = 0;
+  let seen = 0;
+  for (const phase of phases) {
+    let start = 0;
+    do {
+      if (current.phases.length === ROWS.phases || (taken === ROWS.items && start < phase.items.length)) {
+        pages.push(current);
+        current = { from: seen, phases: [] };
+        taken = 0;
+      }
+      const count = Math.min(ROWS.items - taken, phase.items.length - start);
+      current.phases.push({ phase, from: start, count });
+      taken += count;
+      start += count;
+      seen += count;
+    } while (start < phase.items.length);
+  }
+  pages.push(current);
+  return pages;
+}
+
+/**
+ * The page `page` of a plan, from 0, as page.view shows it (CC-72): its run of phases, each
+ * with the items the page holds of it, how many of its own are on other pages, and its exit
+ * criteria and not-yet, capped across the page's phases in their order; and the rest of the
+ * plan, as every page shows it. A page past the plan's last is its last. `item_pages` says
+ * which page it is of how many, while there is more than one.
+ */
+export function planPageAt(plan: HeldPlan, page = 0): PlanPage {
+  const pages = planPages(plan.phases);
+  const at = Math.min(Math.max(page, 0), pages.length - 1);
+  const shown = pages[at]!;
+  const exits = room(PLAN_ROWS.exit);
+  const notYets = room(PLAN_ROWS.phase_not_yet);
+  const phases = shown.phases.map(({ phase, from, count }) => {
+    const items = phase.items.slice(from, from + count);
+    return {
+      key: phase.key,
+      heading: phase.heading,
+      goal: phase.goal,
+      complete: phase.complete,
+      exit: exits(phase.exit),
+      not_yet: notYets(phase.not_yet),
+      items: { rows: items, left_out: phase.items.length - items.length, from: from > 0 ? from : undefined },
+    };
+  });
+  const items = plan.phases.reduce((sum, phase) => sum + phase.items.length, 0);
+  const { phases: _all, unplanned, holds, proposals, decided, revisions, ...head } = plan;
+  return {
+    ...head,
+    phases: { rows: phases, left_out: plan.phases.length - phases.length },
+    unplanned,
+    holds,
+    proposals,
+    decided,
+    revisions,
+    item_pages: pages.length > 1 ? { at, of: pages.length, from: shown.from, items } : undefined,
   };
 }
 
@@ -1588,15 +1701,26 @@ function liveIndex(live: Live) {
   return { waitingOn, granted, declaring, read: live.tasks !== undefined && live.requests !== undefined };
 }
 
+/** The riskiest zone first, then by name, numbers as numbers: the order of the zones' page (CC-72). */
+function byRisk(a: { risk: string; name: string }, b: { risk: string; name: string }): number {
+  const rank = (risk: string) => RISKS.length - RISKS.indexOf(risk as (typeof RISKS)[number]);
+  return rank(b.risk) - rank(a.risk) || a.name.localeCompare(b.name, "en", { numeric: true, sensitivity: "base" });
+}
+
 /**
  * The zone map as the console's shows it (apps/dashboard/src/views/Zones.vue): each zone with
  * how many tasks hold write access on it now, the requests waiting on its owner, how much of
  * the map that owner answers for and their whole queue, and the tasks that declared it, the
  * live ones first: those with access open, then those waiting, each in the board's order.
  * `tasks_read` says whether the reader holds the board's tasks and pending requests: until it
- * does, what is live is not known.
+ * does, what is live is not known. `page`, from 0, is the page of the map shown, PAGE_ROWS.zones
+ * zones a page, the riskiest first, then by name (CC-72).
  */
-export function zonesPageWith(map: ZoneMap, live: Live): { zones: Rows<ZoneMapRow>; zone_owners: ZoneOwnersView; tasks_read: boolean } {
+export function zonesPageWith(
+  map: ZoneMap,
+  live: Live,
+  page?: number,
+): { zones: Page<ZoneMapRow>; zone_owners: ZoneOwnersView; tasks_read: boolean } {
   const index = liveIndex(live);
   const ownerOf = new Map(map.zones.map((zone) => [zone.id, zone.owner]));
   const zonesOf = new Map<string, number>();
@@ -1606,7 +1730,10 @@ export function zonesPageWith(map: ZoneMap, live: Live): { zones: Rows<ZoneMapRo
     const owner = ownerOf.get(request.zoneId);
     if (owner !== undefined) queueOf.set(owner, (queueOf.get(owner) ?? 0) + 1);
   }
-  const rows = map.zones.slice(0, ROWS.zones).map((zone): ZoneMapRow => {
+  // CC-72: the page of the map asked for, every zone on some page: the riskiest first, then by
+  // name, as the zones' page orders them, so that each page goes on from the one before.
+  const shown = pageOf([...map.zones].sort(byRisk), ROWS.zones, page);
+  const rows = shown.rows.map((zone): ZoneMapRow => {
     const holders = index.granted.get(zone.id) ?? new Set<string>();
     const waiting = index.waitingOn.get(zone.id) ?? [];
     const asking = new Set(waiting.map((request) => request.taskId));
@@ -1634,7 +1761,7 @@ export function zonesPageWith(map: ZoneMap, live: Live): { zones: Rows<ZoneMapRo
       declared: capped(declared, ROWS.zone_tasks),
     };
   });
-  return { zones: { rows, left_out: Math.max(map.zones.length - ROWS.zones, 0) }, zone_owners: map.owners, tasks_read: index.read };
+  return { zones: { rows, left_out: shown.left_out, from: shown.from }, zone_owners: map.owners, tasks_read: index.read };
 }
 
 /**

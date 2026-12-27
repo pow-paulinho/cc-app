@@ -23,8 +23,10 @@ import Testing
         #expect(page.zoneOwners == PageView.ZoneOwners(determined: true, seats: 3))
         #expect(page.tasksRead == true)
         let zones = try #require(page.zones).rows
-        #expect(zones.map(\.resolution) == [.stranger, .member, .unowned, .member])
-        let schema = try #require(zones.last)
+        // CC-72: the riskiest first, then by name, as the zones' page pages them.
+        #expect(zones.map(\.id) == ["schema", "contracts", "enforcement", "brand"])
+        #expect(zones.map(\.resolution) == [.member, .member, .unowned, .stranger])
+        let schema = try #require(zones.first)
         #expect([schema.open, schema.waiting, schema.ownerZones, schema.ownerWaiting] as [Int] == [1, 1, 2, 1])
         #expect(schema.declared.rows.first == PageView.DeclaredTask(
             taskId: "CC-1430", title: "Keep each zone's risk in its own column", state: "In Progress", mode: .write, granted: true))

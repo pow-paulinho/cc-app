@@ -10,6 +10,12 @@
 // case and diacritics aside. The stat chips count the whole board, filters or none, as the
 // console's do. The filters' choices are what the board's tasks use, as the console's are.
 //
+// Each column is listed a page at a time (CC-72), every row on some page: the app names the
+// page of each column it shows, and the core lists that page from what it holds, with no read
+// of its own. The console's card flags and its merged chip come from GET task-facts, which
+// the reader reads for the whole board at once: a row carries the flags that apply to it, and
+// the merged chip and filter appear once the facts have been read.
+//
 // Stuck is the console's: a Todo the gate would refuse, or a task In Progress with no grant
 // behind it, where an unread grant is not "no grant". The core has not read every reason the
 // gate refuses for: it reads the pending access requests and not the approved ones, so a Todo
@@ -27,7 +33,23 @@ import {
   type ViewStatus,
 } from "../protocol/messages.ts";
 import { fold } from "./find.ts";
-import { type GrantFacts, naturalCompare, type PlanFacts, type RequestFacts, type SpecField, type TaskFacts, type ZoneFacts } from "./view.ts";
+import {
+  type GrantFacts,
+  mergedInReview,
+  naturalCompare,
+  openOf,
+  type Page,
+  pageOf,
+  type PlanFacts,
+  type RequestFacts,
+  type ReviewFacts,
+  type Signal,
+  signalsOf,
+  someSignals,
+  type SpecField,
+  type TaskFacts,
+  type ZoneFacts,
+} from "./view.ts";
 
 type State = (typeof BOARD_LIST_STATES)[number];
 type StateKey = (typeof STATE_COUNTS)[number];
@@ -44,7 +66,12 @@ export type ListFilters = {
   plan?: string;
   stuck?: boolean;
   state?: State;
+  /** CC-72: the tasks in review whose pull requests all merged, as the console's chip narrows them. */
+  merged?: boolean;
 };
+
+/** The page of each column to list, from 0, as board.list's `pages` holds it (CC-72): a column not named lists its first. */
+export type ListPages = Partial<Record<StateKey, number>>;
 
 export type Rows<Row> = { rows: Row[]; left_out: number };
 export type Stuck = { why: StuckReason; zone?: string; missing?: SpecField[] };
@@ -60,8 +87,12 @@ export type ListRow = {
   updated_at?: string;
   stuck?: Stuck;
   grant?: { state: "unread" | "none" | "granted"; expires?: string };
+  // CC-72: the console's card flags.
+  signals?: Signal[];
+  open_prs?: number;
 };
-export type ListStats = { open: number; in_review: number; in_progress: number; todo: number; triage: number };
+/** The stat chips' counts: `merged` once GET task-facts has been read (CC-72). */
+export type ListStats = { open: number; in_review: number; merged?: number; in_progress: number; todo: number; triage: number };
 export type ListOptions = {
   zones: Rows<{ id: string; name?: string }>;
   owners: Rows<string>;
@@ -78,10 +109,12 @@ export type BoardList = {
   status: ViewStatus;
   last_ok_at?: string;
   filters: ListFilters;
+  /** The pages asked for, as the request named them (CC-72). */
+  pages?: ListPages;
   total?: number;
   shown?: number;
   stats?: ListStats;
-  columns?: Record<StateKey, Rows<ListRow>>;
+  columns?: Record<StateKey, Page<ListRow>>;
   options?: ListOptions;
 };
 
@@ -97,6 +130,8 @@ export type ListInput = {
   plans?: readonly PlanFacts[];
   /** A task's grant as the reader last read it: none, one, or undefined when it has not read it. */
   grant: (task: string) => GrantFacts | null | undefined;
+  /** What GET task-facts said of each task it named, by its id (CC-72): undefined until it was read. */
+  reviews?: ReadonlyMap<string, ReviewFacts>;
 };
 
 /** Each state's key in `columns`, as in a view's counts. */
@@ -179,9 +214,10 @@ export function stuckOf(
 
 const pendingKey = (task: string, zone: string) => `${task}\u0000${zone}`;
 
-/** Whether a task is kept by every filter given. `text` is its id and title, folded. */
-function kept(task: TaskFacts, text: string, filters: ListFilters, needle: string, stuck: Stuck | undefined): boolean {
+/** Whether a task is kept by every filter given. `text` is its id and title, folded; `merged`, whether its pull requests all merged in review. */
+function kept(task: TaskFacts, text: string, filters: ListFilters, needle: string, stuck: Stuck | undefined, merged: boolean): boolean {
   if (filters.state !== undefined && task.state !== filters.state) return false;
+  if (filters.merged === true && !merged) return false;
   if (needle !== "" && !text.includes(needle)) return false;
   const zones = task.zones ?? [];
   if (filters.no_zone === true && zones.length > 0) return false;
@@ -193,8 +229,8 @@ function kept(task: TaskFacts, text: string, filters: ListFilters, needle: strin
   return true;
 }
 
-/** One task as a column lists it. */
-function row(task: TaskFacts, stuck: Stuck | undefined, grant: GrantFacts | null | undefined): ListRow {
+/** One task as a column lists it, with the console's card flags its facts give it (CC-72). */
+function row(task: TaskFacts, stuck: Stuck | undefined, grant: GrantFacts | null | undefined, review: ReviewFacts | undefined): ListRow {
   const zones = (task.zones ?? []).map((zone) => zone.id);
   const out: ListRow = {
     id: task.id,
@@ -212,6 +248,8 @@ function row(task: TaskFacts, stuck: Stuck | undefined, grant: GrantFacts | null
     out.grant =
       grant === undefined ? { state: "unread" } : grant === null ? { state: "none" } : { state: "granted", expires: iso(grant.expires) };
   }
+  out.signals = someSignals(signalsOf(review, task.state));
+  out.open_prs = openOf(review);
   return out;
 }
 
@@ -219,13 +257,13 @@ function row(task: TaskFacts, stuck: Stuck | undefined, grant: GrantFacts | null
 const sortedSet = (values: Iterable<string>) => [...new Set(values)].sort(naturalCompare);
 
 /**
- * The board's lists, narrowed to `filters`: each column's rows, at most BOARD_LIST_ROWS.column
- * in its order, and how many it left out; how many tasks the filters keep of how many; the stat
- * chips' counts; and the filters' choices. A task whose id the reader holds empty is neither
- * listed nor counted: its id is what opens its page.
+ * The board's lists, narrowed to `filters`: the page `pages` names of each column, at most
+ * BOARD_LIST_ROWS.column rows in its order, and how many of the column are not on it; how many
+ * tasks the filters keep of how many; the stat chips' counts; and the filters' choices. A task
+ * whose id the reader holds empty is neither listed nor counted: its id is what opens its page.
  */
-export function buildList(input: ListInput, filters: ListFilters): BoardList {
-  const list: BoardList = { board: input.board, status: input.status, last_ok_at: iso(input.lastOkAt), filters };
+export function buildList(input: ListInput, filters: ListFilters, pages?: ListPages): BoardList {
+  const list: BoardList = { board: input.board, status: input.status, last_ok_at: iso(input.lastOkAt), filters, pages };
   if (!input.tasks) return withoutUndefined(list);
   const tasks = input.tasks.filter((task) => task.id !== "" && isState(task.state));
   const zones = input.zones && new Map(input.zones.map((zone) => [zone.id, zone]));
@@ -234,28 +272,35 @@ export function buildList(input: ListInput, filters: ListFilters): BoardList {
 
   const byState = Object.fromEntries(BOARD_LIST_STATES.map((state) => [state, [] as TaskFacts[]])) as Record<State, TaskFacts[]>;
   const stuck = new Map<TaskFacts, Stuck>();
-  const stats: ListStats = { open: 0, in_review: 0, in_progress: 0, todo: 0, triage: 0 };
+  // The merged chip counts once the task facts have been read: before, it is unknown, not 0 (CC-72).
+  const stats: ListStats = { open: 0, in_review: 0, merged: input.reviews ? 0 : undefined, in_progress: 0, todo: 0, triage: 0 };
   for (const task of tasks) {
     const state = task.state as State;
+    const merged = mergedInReview(input.reviews?.get(task.id), task.state);
     if (state === "Triage" || state === "Todo" || state === "In Progress" || state === "In Review") {
       stats.open += 1;
-      stats[KEYS[state] as Exclude<keyof ListStats, "open">] += 1;
+      stats[KEYS[state] as "triage" | "todo" | "in_progress" | "in_review"] += 1;
+      if (merged && stats.merged !== undefined) stats.merged += 1;
     }
     const why = stuckOf(task, zones, pending, task.state === "In Progress" ? input.grant(task.id) : undefined);
     if (why) stuck.set(task, why);
     const text = needle === "" ? "" : fold(`${task.id} ${task.title}`);
-    if (kept(task, text, filters, needle, why)) byState[state].push(task);
+    if (kept(task, text, filters, needle, why, merged)) byState[state].push(task);
   }
 
-  const columns = {} as Record<StateKey, Rows<ListRow>>;
+  const columns = {} as Record<StateKey, Page<ListRow>>;
   let shown = 0;
   for (const state of BOARD_LIST_STATES) {
     const sorted = byState[state].sort(ORDER[state]);
     shown += sorted.length;
-    const listed = capped(sorted, ROWS.column);
+    // CC-72: the page of the column asked for; one past its last is its last.
+    const listed = pageOf(sorted, ROWS.column, pages?.[KEYS[state]]);
     columns[KEYS[state]] = {
-      rows: listed.rows.map((task) => row(task, stuck.get(task), state === "In Progress" ? input.grant(task.id) : undefined)),
+      rows: listed.rows.map((task) =>
+        row(task, stuck.get(task), state === "In Progress" ? input.grant(task.id) : undefined, input.reviews?.get(task.id)),
+      ),
       left_out: listed.left_out,
+      from: listed.from,
     };
   }
 

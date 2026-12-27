@@ -54,6 +54,14 @@ extension CoreCalling {
         try await call(PageView.self, PageView.Params(page: page, revision: revision), timeout: timeout)
     }
 
+    /// A page with its list at the page `listPage`, from 0, and its revision (CC-72): its access
+    /// requests, its zones, its plans, or a plan's phases and items; nil for the list's first.
+    public func pageView(_ page: String, holding revision: String?, listPage: Int?, timeout: Duration = .seconds(5))
+        async throws -> PageView.Result
+    {
+        try await call(PageView.self, PageView.Params(page: page, revision: revision, listPage: listPage), timeout: timeout)
+    }
+
     /// Lets go of a page, and answers whether the core held it.
     @discardableResult
     public func closePage(_ page: String, timeout: Duration = .seconds(5)) async throws -> Bool {
@@ -98,6 +106,10 @@ extension CoreCalling {
 /// While the window shows a board's lists, its Board page (CC-31), each round asks for them
 /// too, with the filters chosen and the revision it holds, as it does for a page; and it asks
 /// at once when the filters change.
+///
+/// A list shown a page at a time (CC-72), a column of the Board page or a page's list, is
+/// asked for at the page the window turned it to, and at once when it turns: the core answers
+/// from what it holds, and reads nothing more of the board for it.
 ///
 /// The core is never asked to do anything else: the poll reads what the core holds,
 /// and only the core reads the board.
@@ -173,6 +185,10 @@ public actor BoardViewPoller {
     private var listRevision: String?
     /// The last round of the lists, which the next one waits for: one at a time.
     private var listWork: Task<Void, Never>?
+    // CC-72
+    /// The page each page's list is turned to, as the window says it: its access requests',
+    /// its zones', its plans', or a plan's phases and items. A page not named shows its first.
+    private var listPages: [PageAddress: Int] = [:]
 
     public init(core: any CoreCalling, interval: Duration = .seconds(2), followInterval: Duration = .seconds(5)) {
         self.core = core
@@ -409,7 +425,8 @@ public actor BoardViewPoller {
     private func readList() async {
         guard windowOpen, let address = shownList else { return }
         guard
-            let answer = try? await core.boardList(address.board, filters: address.filters, holding: listRevision),
+            let answer = try? await core.boardList(
+                address.board, filters: address.filters, pages: address.pages, holding: listRevision),
             shownList == address, windowOpen
         else { return }
         guard let list = answer.list, answer.revision != listRevision else { return }
@@ -455,7 +472,11 @@ public actor BoardViewPoller {
                 return
             }
             do {
-                let answer = try await core.pageView(open.page, holding: open.revision)
+                // CC-72: the page its list is turned to; an answer for another, as the list was
+                // turned while it came, is dropped, and the round the turn started asks again.
+                let listPage = listPages[top]
+                let answer = try await core.pageView(open.page, holding: open.revision, listPage: listPage)
+                guard listPages[top] == listPage else { return }
                 guard let view = answer.view else { return }
                 guard view.board == top.board, view.place == top.place else {
                     openPages[top] = nil
@@ -492,6 +513,20 @@ public actor BoardViewPoller {
         return PageView.Snapshot(
             page: "", board: address.board, place: address.place, state: state,
             message: error.code == .unknownBoard ? error.message : nil)
+    }
+
+    // MARK: - A list a page at a time (CC-72)
+
+    /// The page each page's list is turned to, as the window says it: its access requests',
+    /// its zones', its plans', or a plan's phases and items; a page not named shows its first.
+    /// A page whose list was turned is asked for again whole, at once when it is on top.
+    public func show(listPages: [PageAddress: Int]) async {
+        guard listPages != self.listPages else { return }
+        let turned = Set(listPages.keys).union(self.listPages.keys).filter { listPages[$0] != self.listPages[$0] }
+        self.listPages = listPages
+        for address in turned { openPages[address]?.revision = nil }
+        guard windowOpen, let top = shownPages.last, turned.contains(top) else { return }
+        await pagesRound().value
     }
 
     // MARK: - More of a page (CC-33)

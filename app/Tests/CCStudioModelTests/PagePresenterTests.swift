@@ -244,36 +244,73 @@ import Testing
         #expect(refused.notice == page.notice && refused.lastRead == nil && refused.sections.isEmpty)
     }
 
-    @Test func requestsTheCoreLeftOutAreSaidUnderTheLastPartShownWhicheverItIs() throws {
+    @Test func everyRequestIsShownAPageAtATimeWithPreviousAndNextUnderTheLastPartShown() throws {
+        // CC-72: past the core's sixty a page, every request, a page at a time, those waiting
+        // on a decision first; nothing says some are not listed.
         let board = StudioFixtures.commitcycle
         let address = try #require(Place.requests(board).page)
-        func page(pending: Int, decided: Int, leftOut: Int) throws -> PageScreen {
+        func page(pending: Int, decided: Int, from: Int? = nil, leftOut: Int, waiting: Int? = nil) throws -> PageScreen {
             var state = PageFixtures.state(.requests, "content")
             var rows: [PageView.Request] = []
             for index in 0..<(pending + decided) {
                 rows.append(
                     PageView.Request(
-                        id: "REQ-\(index)", taskId: "CC-\(index)", zoneId: "schema", mode: .write, reason: "It needs it.",
+                        id: "REQ-\((from ?? 0) + index)", taskId: "CC-\(index)", zoneId: "schema", mode: .write, reason: "It needs it.",
                         requestedBy: "agent", state: index < pending ? .pending : .denied))
             }
             var read = PageView.Snapshot(page: "page-1", board: address.board, place: address.place, state: .content, lastOkAt: StudioFixtures.iso(-5))
-            read.requests = PageView.Rows(rows: rows, leftOut: leftOut)
+            read.requests = PageView.Rows(rows: rows, leftOut: leftOut, from: from, pending: waiting)
             state.receive(read)
             return try #require(StudioPresenter.screen(state, appearance: .system, context: Self.context).page)
         }
-        func mores(_ page: PageScreen) -> [String: [String]] {
+        func pagers(_ page: PageScreen) -> [String: [ListPager]] {
             Dictionary(uniqueKeysWithValues: page.sections.map { section in
-                (section.id, section.blocks.compactMap { block -> String? in
-                    if case .more(let text) = block { return text }
+                (section.id, section.blocks.compactMap { block -> ListPager? in
+                    if case .listPager(let pager) = block { return pager }
                     return nil
                 })
             })
         }
-        // Sixty pending, twelve left out: the line is under the pending.
-        #expect(mores(try page(pending: 60, decided: 0, leftOut: 12)) == ["pending": ["12 more requests not listed here"]])
-        // With decided ones shown, under them, and only there.
-        #expect(mores(try page(pending: 2, decided: 3, leftOut: 7)) == ["pending": [], "decided": ["7 more requests not listed here"]])
-        #expect(mores(try page(pending: 2, decided: 3, leftOut: 0)) == ["pending": [], "decided": []])
+        func mores(_ page: PageScreen) -> [String] {
+            page.sections.flatMap(\.blocks).compactMap { block -> String? in
+                if case .more(let text) = block { return text }
+                return nil
+            }
+        }
+        // The first page: sixty of the sixty-two waiting, Next under them; each part counts all
+        // of its own.
+        let first = try page(pending: 60, decided: 0, leftOut: 14, waiting: 62)
+        #expect(first.sections.map(\.id) == ["pending"])
+        #expect(first.sections.map(\.count) == ["62"])
+        let next = ListPager(
+            label: "1–60 of 74", voiceOver: "Access requests, requests 1 to 60 of 74", previous: nil, next: .list(.requests(board), page: 1))
+        #expect(pagers(first) == ["pending": [next]])
+        #expect(next.voiceOver(of: "Next") == "Next page. Access requests, requests 1 to 60 of 74")
+        #expect(mores(first).isEmpty)
+        // The second: the last two waiting, then the twelve decided, Previous under them.
+        let second = try page(pending: 2, decided: 12, from: 60, leftOut: 60, waiting: 62)
+        #expect(second.sections.map(\.id) == ["pending", "decided"])
+        #expect(second.sections.map(\.count) == ["62", "12"])
+        #expect(
+            pagers(second) == [
+                "pending": [],
+                "decided": [
+                    ListPager(
+                        label: "61–74 of 74", voiceOver: "Access requests, requests 61 to 74 of 74", previous: .list(.requests(board), page: 0),
+                        next: nil)
+                ],
+            ])
+        // A page past those waiting shows the decided alone, and counts them all.
+        let decided = try page(pending: 0, decided: 60, from: 120, leftOut: 135, waiting: 62)
+        #expect(decided.sections.map(\.id) == ["decided"])
+        #expect(decided.sections.map(\.count) == ["133"])
+        #expect(pagers(decided)["decided"]?.first?.label == "121–180 of 195")
+        #expect(pagers(decided)["decided"]?.first?.previous == .list(.requests(board), page: 1))
+        #expect(pagers(decided)["decided"]?.first?.next == .list(.requests(board), page: 3))
+        // One page holds them all: no pager, and nothing more.
+        let all = try page(pending: 2, decided: 3, leftOut: 0)
+        #expect(pagers(all) == ["pending": [], "decided": []])
+        #expect(mores(all).isEmpty)
     }
 
     @Test func aPartThatIsProseAloneIsDrawnWithNoCard() throws {
