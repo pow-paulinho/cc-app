@@ -2,14 +2,26 @@
 // CC_CORE_BIN names one, or the source with bun. It reads the stub board over the
 // loopback with HOME, TMPDIR and its working directory new and empty, and leaves all
 // three empty: nothing it reads is written to disk, and none of it reaches stderr. The
-// app's pages (CC-21) the same: a task, the access requests, the zones and a plan.
+// app's pages (CC-21) the same: a task, with what the board saw of it (CC-51), the access
+// requests, the zones and a plan.
 // And find (CC-24), which answers from what it read and logs no query.
 
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startStubBoard, stubEvent, stubGrant, stubNote, stubPlan, stubPr, stubRequest, stubTask, stubZone } from "../stub-board.ts";
+import {
+  startStubBoard,
+  stubEvent,
+  stubGrant,
+  stubNote,
+  stubPacket,
+  stubPlan,
+  stubPr,
+  stubRequest,
+  stubTask,
+  stubZone,
+} from "../stub-board.ts";
 
 const CORE_DIR = join(import.meta.dir, "..", "..");
 const COMPILED = process.env.CC_CORE_BIN;
@@ -39,6 +51,10 @@ const MARKERS = {
   event: "MARKER-EVENT-b5c3f9",
   pr: "MARKER-PR-0a7d62",
   phase: "MARKER-PHASE-e81c4a",
+  // What the board saw (CC-51).
+  claim: "MARKER-CLAIM-4d9e16",
+  amended: "MARKER-AMENDED-c05b73",
+  baseSha: "MARKER-BASESHA-91fa2e",
   /** What find is asked: in no title, and never in its log line. */
   query: "MARKER-QUERY-7e3d50",
 };
@@ -82,6 +98,19 @@ test(
     facts.files.push({ task_id: "CC-1", path: `core/${MARKERS.file}.ts`, status: "added", source: "diff", recorded_at: at(0) });
     facts.events.push(stubEvent({ task_id: "CC-1", t: at(-5_000), type: "transition", reason: `Todo → In Progress — ${MARKERS.event}` }));
     facts.prs.push(stubPr({ task_id: "CC-1", number: 7, title: MARKERS.pr }));
+    // CC-51: its meta and what the board saw, which ride in the dossier the page reads.
+    facts.metas.push({ task_id: "CC-1", base_sha: MARKERS.baseSha, record_state: "Done", record_owner: null, record_seen_at: null });
+    facts.packets.set(
+      "CC-1",
+      stubPacket({
+        ask: { orphan_claims: [{ n: 2, claim: MARKERS.claim }], amended: [{ t: at(-9_000), actor: "owner@example.com", reason: MARKERS.amended }] },
+        files: {
+          rows: [{ path: `core/${MARKERS.file}.ts`, status: "A", zone: "core", declared: null, events: [{ t: at(-6_000), tool: "Write" }], on_board: true }],
+        },
+        labels: { files: [{ path: `core/${MARKERS.file}.ts`, label: "observed" }] },
+        counts: { unwitnessed: 0, unwatched: 3 },
+      }),
+    );
     facts.planViews.set("P-1", {
       id: "P-1",
       title: MARKERS.plan,
@@ -205,6 +234,18 @@ test(
     expect(task.task.files.rows[0].path).toContain(MARKERS.file);
     expect(task.task.history.rows[0].note).toBe(MARKERS.event);
     expect(task.task.prs.rows[0].title).toBe(MARKERS.pr);
+    expect(task.task).toMatchObject({ base_sha: MARKERS.baseSha, record_state: "Done" });
+    expect(task.task.packet).toEqual({
+      watched: true,
+      zones_judged: true,
+      files: { rows: [{ path: `core/${MARKERS.file}.ts`, status: "A", zone: "core", label: "observed", events: 1 }], left_out: 0 },
+      asserted: 0,
+      unwitnessed: 0,
+      unwatched: 3,
+      orphan_claims: { rows: [{ n: 2, claim: MARKERS.claim }], left_out: 0 },
+      amended: { rows: [{ at: at(-9_000), by: "owner@example.com", reason: MARKERS.amended }], left_out: 0 },
+      decisions: { rows: [], left_out: 0 },
+    });
     expect((await page("requests")).requests.rows[0]).toMatchObject({ reason: MARKERS.reason, alternative: MARKERS.alternative });
     expect((await page("zones")).zones.rows[0].name).toBe(MARKERS.zone);
     expect((await page("plan")).plan.phases.rows[0].heading).toBe(MARKERS.phase);

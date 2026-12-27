@@ -1,5 +1,6 @@
 import CCFixtures
 import CCForMacUI
+import CCStudioModel
 import CCTokens
 import CoreGraphics
 import Foundation
@@ -21,8 +22,10 @@ import Testing
         #expect(PageFixtures.stateNames == [
             "loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired",
         ])
-        // CC-35: the task page's own states, after those every page has; and CC-40's review page.
-        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage", "review"])
+        // CC-35: the task page's own states, after those every page has; and CC-40's review page,
+        // with CC-51's what the board saw of a task whose pull requests are on main, of one the hook
+        // never watched, and of a task closed.
+        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage", "review", "review-merged", "review-unwatched", "done"])
         for kind in PageFixtures.Kind.allCases {
             let entry = try #require(CCCatalog.entries.first { $0.screen.id == "studio-\(kind.rawValue)" })
             // A plan's page is drawn as a draft and closed besides (CC-30), a task's with its own (CC-35).
@@ -47,6 +50,21 @@ import Testing
         #expect(entry.showsFocus && !entry.screen.isResizable)
         #expect(entry.screen.minimumSize == CCFindPage.size)
         #expect(entry.screen.title == "Find")
+    }
+
+    /// CC-55: the Office, as the Studio's window, in every state its task names, light and dark
+    /// at the catalog's two sizes, as every state of the Studio is drawn.
+    @Test func theOfficeIsDrawnWithOneBoardThreeBoardsAFailedReadNothingInProgressAndManyTasks() throws {
+        let entry = try #require(CCCatalog.entry(CCStudioOffice.screen.id))
+        #expect(entry.states.map(\.name) == OfficeFixtures.named.map { $0.name })
+        #expect(
+            ["one-board", "three-boards", "read-failed", "nothing-in-progress", "many-capped"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize)
+        #expect(entry.screen.title == CCStudioPage.screen.title)
+        // The floor the Office has at the window's two sizes, which the tests on Linux lay out.
+        #expect(CCStudioOffice.floor(in: entry.screen.minimumSize) == OfficeLayout.Size(width: 174, height: 154))
+        #expect(CCStudioOffice.floor(in: CCCatalog.wideSize) == OfficeLayout.Size(width: 294, height: 234))
     }
 
     @Test func theIslandIsDrawnCollapsedAndOpenedWithOneBoardThreeBoardsAndNothingWaiting() throws {

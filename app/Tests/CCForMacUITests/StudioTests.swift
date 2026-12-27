@@ -373,17 +373,22 @@ final class RecordedStudio: StudioViewModel {
 }
 
 /// Every control of a screen, in reading order, by what pressing it does: a column at a
-/// time, the worlds' switcher while it shows (CC-50), the sidebar's boards, then the This Mac
-/// card's two buttons and the appearance control at its foot, then the room's top bar, its line
-/// and its rows from the top. The places are the presenters'.
+/// time, the sidebar's boards, then at its foot the This Mac card's two buttons, the worlds'
+/// switcher while it shows (CC-50, CC-55) and the appearance control, then the room's top bar,
+/// its line and its rows from the top; in the Office, its controls room by room, then the
+/// person's own office's, as ``OfficeLayout`` orders them in the window at its smallest. The
+/// places are the presenters'.
 @MainActor
 func readingOrder(of screen: StudioScreen) -> [StudioPress] {
-    var stops = (screen.worlds?.options ?? []).map { StudioPress.action($0.intent.action) }
-    stops += screen.boards.map { StudioPress.select($0.board) }
+    var stops = screen.boards.map { StudioPress.select($0.board) }
     stops.append(.action(.showPairing))
     stops.append(.action(.showNotifications))
+    stops += (screen.worlds?.options ?? []).map { StudioPress.action($0.intent.action) }
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
-    if let room = screen.room {
+    if let world = screen.world, world.world == .office {
+        let floor = CCStudioOffice.floor(in: CCStudioPage.screen.minimumSize)
+        stops += OfficeLayout(world, size: floor).controls.map { StudioPress.action(.open($0.place)) }
+    } else if let room = screen.room {
         if let newTask = room.newTask {
             stops.append(.action(newTask.action))
         }
@@ -480,20 +485,10 @@ func walk(_ studio: RecordedStudio, with keys: WindowKeys, pressing key: WindowK
     return walk
 }
 
-/// Where focus is as the window opens, in reading order: the sidebar's first board. The worlds'
-/// switcher comes before the boards, and waits for the person (CC-56); with no board paired,
-/// the first stop.
-func opening(of order: [StudioPress]) -> Int {
-    order.firstIndex { press in
-        if case .select = press { return true }
-        return false
-    } ?? 0
-}
-
 /// The walk pressed every control once, each calling one thing, in reading order, and the Tab
 /// after the last came back to the first: Tab goes round the window's controls in reading
-/// order. Focus starts on the sidebar's first board, or with no board paired, on the first
-/// stop: ``opening(of:)``.
+/// order. Focus starts on the first of them: the sidebar's first board, or with no board
+/// paired, This Mac's Pair a board….
 @MainActor
 func check(_ walk: Walk, against expected: [StudioPress], in name: String) {
     let did = walk.stops.map { $0.presses.count == 1 ? $0.presses[0] : nil }
@@ -506,12 +501,11 @@ func check(_ walk: Walk, against expected: [StudioPress], in name: String) {
     }
     #expect(turn != nil, "\(name): Tab and the key pressed did\n\(walk)\nand reading order is\n\(shown)")
     if let turn {
-        // Focus was on the stop it opens on as the window opened.
-        let opened = opening(of: expected)
-        let first = walk.stops[(turn + opened) % walk.stops.count].frame
+        // Focus was on the first stop in reading order as the window opened.
+        let first = walk.stops[turn].frame
         #expect(
             walk.start != nil && walk.start == first,
-            "\(name): focus was at \(describe(walk.start)) as the window opened, not on \(expected[opened]), at \(describe(first))")
+            "\(name): focus was at \(describe(walk.start)) as the window opened, not on the first stop, \(expected[0]), at \(describe(first))")
         report("\(name): \(expected.count) stops in reading order, from stop \(turn), with focus first at \(describe(walk.start))")
     }
 }

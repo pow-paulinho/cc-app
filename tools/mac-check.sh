@@ -29,8 +29,8 @@
 #   --app-steps                       run the steps that open CC for Mac or the Finder, send keys
 #                                     through System Events, change dark mode and take whole-screen
 #                                     pictures; or CC_MAC_CHECK_DEDICATED_USER=1, as CI sets it
-#   --prebuilt-cores                  take the core and the stub board already in core/dist and
-#                                     build none, as CI takes the Core job's; or
+#   --prebuilt-cores                  take the core, cc-hook and the stub board already in core/dist
+#                                     and build none, as CI takes the Core job's; or
 #                                     CC_MAC_CHECK_PREBUILT_CORES=1
 #
 # A run exits 0 when every step passed, 1 when one failed, 2 when none failed and one was
@@ -42,7 +42,8 @@
 #   - this shell is not arm64 (Rosetta), for every step;
 #   - a step whose output it needs did not pass; the zip needs every step before it;
 #   - it drives the desktop, and the run was not given --app-steps;
-#   - a tool it needs is missing: Xcode 26 or 27 with Swift 6, bun 1.4.4 to build the core, jq; or it
+#   - a tool it needs is missing: Xcode 26 or 27 with Swift 6, bun 1.4.4 to build the core and to
+#     fetch herdr-core, jq; or it
 #     reads the unified log, which takes an Administrator;
 #   - it opens the app, and CC for Mac or a core is running in any Mac user (the check never quits
 #     it), or this Mac user holds CC for Mac's own data: a board paired in the Keychain, or the
@@ -73,6 +74,8 @@ set -uo pipefail
 # The physical path: macOS starts the app by it, and /tmp, for one, is a link to /private/tmp.
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 CORE="$ROOT/core/dist/cc-core-darwin-arm64"
+# cc-hook, which bun builds beside the core (CC-52).
+HOOK="$ROOT/core/dist/cc-hook-darwin-arm64"
 STUB="$ROOT/core/dist/stub-board-darwin-arm64"
 APP="$ROOT/build/CC for Mac.app"
 DOMAIN=com.commitcycle.mac
@@ -91,7 +94,8 @@ EOF
 
 # The steps, in CI's order: name, CI's timeout in minutes (- for none), the steps whose output it
 # needs ("every": every step before it), the tools and permissions it needs, flags, and its
-# title, which is the name of its step in CI. Tools: commands, or "xcode", "bun", "jq", "admin"
+# title, which is the name of its step in CI. Tools: commands, or "xcode", "bun", "bun-fetch" (bun,
+# even with --prebuilt-cores: herdr-core's fetch runs on it), "jq", "admin"
 # (it reads the unified log) and "keychains" (the user's search list could be read). Flags: "app",
 # it opens the app; "desktop", it drives the desktop and runs only with --app-steps; "capture", a
 # capture macOS refused while it ran skips it. Every step needs an arm64 shell.
@@ -102,7 +106,9 @@ step() {
 step toolchain - "" "xcode bun" "" "" \
   "Check Xcode 26 or 27 with Swift 6, and bun 1.4.4 when the core is built here, and show the Mac"
 step cores - "" "bun" "" "" \
-  "Build the core and the stub board for darwin-arm64, or take the ones already in core/dist"
+  "Build the core, cc-hook and the stub board for darwin-arm64, or take the ones already in core/dist"
+step herdr-core - "" "bun-fetch" "" "" \
+  "Fetch herdr-core 0.1.23 for macOS on Apple silicon, and refuse it unless it matches CC-8's pins"
 step swift-tests - "cores" "xcode" "" "" \
   "Test CCCoreLink against the real core and its board reader against the stub board, pairing and notifications against both, the reader's budget with notifications on, CCStudioModel, CCTokens, and CCDesign with the vendored fonts"
 step render-build - "" "xcode" "" "" \
@@ -113,16 +119,16 @@ step render-catalog 25 "render-build" "xcode" "screen" "" \
   "Draw every catalog entry and state, light and dark, at the minimum size and 1440x960, into screens/"
 step render-compare 5 "render-catalog" "xcode jq sips screencapture" "screen" "capture" \
   "Capture the canary's live window, and draw it with cacheDisplay, beside its pictures"
-step make-app - "cores" "xcode codesign iconutil" "" "" \
+step make-app - "cores herdr-core" "xcode codesign iconutil" "" "" \
   "Build and sign the app"
-step bundle-executables - "make-app" "" "" "" \
-  "The app holds its own executable and its core, and never RenderScreens"
+step bundle-executables - "make-app" "otool" "" "" \
+  "The app holds its own executable, its core, cc-hook and herdr-core, and never RenderScreens; neither the core nor cc-hook is stripped"
 step bundle-fonts - "make-app" "codesign cmp" "" "" \
   "The signed app holds the four weights and their licence, and nothing else, in Resources/Fonts"
 step bundle-strings - "make-app" "cmp" "" "" \
   "The signed app holds the onboarding's one strings file, as CCStudioModel's resources hold it"
 step signatures - "make-app" "codesign" "" "" \
-  "Show the signatures"
+  "Show the signatures, from the inside out, and herdr-core carries none of Herdr's entitlements"
 step restart-smoke - "make-app" "open pgrep log admin" "" "app desktop" \
   "The app starts its core again when it dies, three times a minute, then says why"
 step core-answers - "make-app" "" "" "" \
@@ -159,7 +165,7 @@ step_toolchain() {
   sw_vers
   xcodebuild -version
   if [ "$PREBUILT" = 1 ]; then
-    echo "bun: not used, as the core and the stub board come from core/dist"
+    echo "bun $(bun --version 2>/dev/null || echo missing): herdr-core's fetch runs on it, and the core, cc-hook and the stub board come from core/dist"
   else
     echo "bun $(bun --version), as core/package.json pins it"
   fi
@@ -167,13 +173,19 @@ step_toolchain() {
 
 step_cores() {
   if [ "$PREBUILT" = 1 ]; then
-    echo "The core and the stub board come from core/dist: none is built here."
+    echo "The core, cc-hook and the stub board come from core/dist: none is built here."
   else
     (cd core && bun install --frozen-lockfile && bun run build:darwin-arm64 && bun run build:stub:darwin-arm64)
   fi
-  ls -l "$CORE" "$STUB"
+  ls -l "$CORE" "$HOOK" "$STUB"
   test -x "$CORE"
+  test -x "$HOOK"
   test -x "$STUB"
+}
+
+step_herdr_core() {
+  # Into build/herdr-core/cache/, where make-app.sh takes it, checking it against the pins again.
+  bun tools/herdr-core/fetch.ts
 }
 
 step_swift_tests() {
@@ -214,8 +226,17 @@ step_make_app() {
 }
 
 step_bundle_executables() {
+  local name
   ls -l "$APP/Contents/MacOS"
-  test "$(names_in "$APP/Contents/MacOS")" = "CCForMac cc-core"
+  test "$(names_in "$APP/Contents/MacOS")" = "CCForMac cc-core cc-hook herdr-core"
+  # bun keeps the program in a segment of its own, __BUN, which strip would take out.
+  for name in cc-core cc-hook; do
+    if ! otool -l "$APP/Contents/MacOS/$name" | grep -q "segname __BUN"; then
+      echo "$name has no __BUN segment: it was stripped" >&2
+      return 1
+    fi
+    echo "$name keeps its __BUN segment"
+  done
 }
 
 step_bundle_fonts() {
@@ -232,8 +253,17 @@ step_bundle_strings() {
 }
 
 step_signatures() {
+  local entitlements
+  codesign --display --verbose=2 "$APP/Contents/MacOS/herdr-core"
+  codesign --display --verbose=2 "$APP/Contents/MacOS/cc-hook"
   codesign --display --verbose=2 "$APP/Contents/MacOS/cc-core"
   codesign --display --verbose=2 "$APP"
+  entitlements="$(codesign --display --entitlements - "$APP/Contents/MacOS/herdr-core" 2>/dev/null)"
+  if [ -n "$entitlements" ]; then
+    printf 'herdr-core carries entitlements:\n%s\n' "$entitlements" >&2
+    return 1
+  fi
+  echo "herdr-core carries no entitlements"
 }
 
 step_restart_smoke() {
@@ -467,8 +497,9 @@ tool_reason() {
       fi
       TOOL_REASON="$XCODE_REASON"
       ;;
-    bun)
-      [ "$PREBUILT" != 1 ] || return 0
+    bun | bun-fetch)
+      # The core needs bun only when it is built here; herdr-core's fetch needs it either way.
+      [ "$PREBUILT" != 1 ] || [ "$1" = bun-fetch ] || return 0
       if [ -z "${BUN_CHECKED:-}" ]; then
         BUN_REASON="$(bun_reason)"
         BUN_CHECKED=1
@@ -1212,13 +1243,14 @@ if [ -n "$DRY" ]; then
   say "  ROOT=$ROOT"
   say "  OUT=\$ROOT/build/mac-check/<short sha>-<UTC time>, or \$ROOT with --step"
   say "  CORE=$CORE"
+  say "  HOOK=$HOOK"
   say "  STUB=$STUB"
   say "  APP=$APP"
   say "  WORK=a folder of the run's own, deleted at its end"
   if [ "$PREBUILT" = 1 ]; then
-    say "  PREBUILT=1: the core and the stub board come from core/dist, and none is built"
+    say "  PREBUILT=1: the core, cc-hook and the stub board come from core/dist, and none is built"
   else
-    say "  PREBUILT=0: the core and the stub board are built here, with bun"
+    say "  PREBUILT=0: the core, cc-hook and the stub board are built here, with bun"
   fi
   if [ "$APP_STEPS" = 1 ]; then
     say "  APP_STEPS=1: the steps that drive the desktop run"
@@ -1294,8 +1326,10 @@ if [ -z "$TOOL_REASON" ]; then
 else
   XCODE_LINE="missing: $TOOL_REASON" XCODE_SHORT="no Xcode 26 or 27" SWIFT_LINE="missing, with Xcode"
 fi
-if [ "$PREBUILT" = 1 ]; then
-  BUN_LINE="not used: the core and the stub board came from core/dist"
+if [ "$PREBUILT" = 1 ] && command -v bun >/dev/null 2>&1; then
+  BUN_LINE="$(bun --version 2>/dev/null || echo "does not answer"), for herdr-core's fetch only: the core, cc-hook and the stub board came from core/dist"
+elif [ "$PREBUILT" = 1 ]; then
+  BUN_LINE="missing, and needed for herdr-core's fetch: the core, cc-hook and the stub board came from core/dist"
 elif command -v bun >/dev/null 2>&1; then
   BUN_LINE="$(bun --version 2>/dev/null || echo "does not answer"), and core/package.json pins $(bun_pin)"
 else

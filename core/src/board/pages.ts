@@ -51,7 +51,9 @@ import {
   auditRecordsFrom,
   boardCursor,
   cutMentionsToFit,
+  cutPacketToFit,
   dropDraftToFit,
+  dropNoteTextToFit,
   filePageFrom,
   grantDetails,
   historyNext,
@@ -422,8 +424,9 @@ export class Pages {
   /**
    * A view cut to PAGE_MAX_BYTES, less a KiB for the answer round it (CC-33): a task's page
    * drops the oldest of its history beyond its newest page, then its oldest records, and
-   * says it was cut; then its scope's draft (CC-38), and last its oldest mentions, which say
-   * so (CC-42). Every other page fits as it is: its lists are capped.
+   * says it was cut; then its scope's draft (CC-38); then its note's whole text where the
+   * note's parts show it, and rows of what the board saw, which say so (CC-51); and last its
+   * oldest mentions, which say so (CC-42). Every other page fits as it is: its lists are capped.
    */
   private fit(page: Page, view: Record<string, unknown>): Record<string, unknown> {
     page.cut = false;
@@ -442,6 +445,8 @@ export class Pages {
       task.cut = true;
     }
     dropDraftToFit(view, most); // CC-38: a scope's draft.
+    dropNoteTextToFit(view, most); // CC-51: the note's whole text, where its parts show it,
+    cutPacketToFit(view, most); // and then rows of what the board saw.
     cutMentionsToFit(view, most); // CC-42: last, the oldest mentions.
     page.cut = task.cut === true;
     return view;

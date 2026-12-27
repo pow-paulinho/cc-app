@@ -3,13 +3,13 @@ import CCStudioModel
 import CCTokens
 import SwiftUI
 
-/// The switcher over the sidebar's boards (CC-50): one option for each world, as the
-/// appearance control has one for each appearance, and drawn as it is, its border and its
-/// options space-2 apart. It shows only while there are two worlds or more, as the screen says
-/// (``StudioScreen/worlds``): this build has Rooms alone, so no window draws it yet. Tab
-/// reaches it first in the sidebar, before the boards; VoiceOver reads it as one group, the
-/// world chosen selected. An option emits its world's intent, which the Studio does: the
-/// model keeps the choice and shows the world.
+/// The worlds' switcher (CC-50), at the sidebar's foot over the appearance control (CC-55): one
+/// option for each world, as the appearance control has one for each appearance, and drawn as
+/// it is, its border and its options space-2 apart. It shows only while there are two worlds or
+/// more, as the screen says (``StudioScreen/worlds``): Rooms, the Office and Orbit in this
+/// build. Tab reaches it after the boards and This Mac's buttons, before the appearances;
+/// VoiceOver reads it as one group, the world chosen selected. An option emits its world's
+/// intent, which the Studio does: the model keeps the choice and shows the world.
 struct StudioWorldControl: View {
     let switcher: WorldSwitcher
     let emit: @MainActor (WorldIntent) -> Void
@@ -17,9 +17,7 @@ struct StudioWorldControl: View {
     var body: some View {
         let outer = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
         HStack(spacing: CCSpace.space2) {
-            // By position: a test lists one world twice, which no build has.
-            ForEach(switcher.options.indices, id: \.self) { index in
-                let option = switcher.options[index]
+            ForEach(switcher.options, id: \.world) { option in
                 StudioWorldButton(option: option) { emit(option.intent) }
             }
         }

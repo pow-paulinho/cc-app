@@ -72,7 +72,7 @@ fresh() {
       git -c user.name=test -c user.email=test@example.com commit -q -m "the stand-in checkout") || true
   fi
   for name in defaults osascript swift swiftc xcodebuild xcode-select sw_vers uname id caffeinate bun codesign \
-    security pgrep log plutil screencapture ditto open iconutil sips sample uuidgen jq mkfifo; do
+    security pgrep log plutil screencapture ditto open iconutil sips sample uuidgen jq mkfifo otool; do
     ln -s "$here/standin.sh" "$bin/$name"
   done
   # The bash this test runs in, which the script and the stand-ins then run in too.
@@ -140,7 +140,7 @@ prints_send_back() {
   folder="${folder%/}"
   grep -qxF "The run folder: $folder" "$1" &&
     grep -qxF "Send back $folder/report.md, and this line:" "$1" &&
-    tail -1 "$1" | grep -q "^mac-check .* 24 passed, 0 failed, 0 skipped · exit 0$"
+    tail -1 "$1" | grep -q "^mac-check .* 25 passed, 0 failed, 0 skipped · exit 0$"
 }
 redacts_key() { has "$1" "ccm_<left out>" && lacks "$1" "ccm_0123456789abcdef0123456789abcdef"; }
 redacts_token() { has "$1" "pair_<left out>" && lacks "$1" "pair_Zx9-Qw8_Lm7Kp6"; }
@@ -168,7 +168,7 @@ mac_check -- --dry-run
 check "it answers 0" [ "$status" = 0 ]
 listed="$(grep -E '^[0-9]+\. [a-z0-9-]+: ' "$out" | sed -E 's/^[0-9]+\. ([a-z0-9-]+): .*/\1/' | xargs)"
 check "it lists the steps --list names, in its order" [ "$listed" = "$(steps | xargs)" ]
-check "it lists all 24" [ "$(echo "$listed" | wc -w | tr -d ' ')" = 24 ]
+check "it lists all 25" [ "$(echo "$listed" | wc -w | tr -d ' ')" = 25 ]
 check "it shows what each step runs" has "$out" "app/scripts/smoke.sh \"\$APP\" \"\$OUT/capture\""
 check "it calls no command" [ ! -s "$state/calls.log" ]
 check "it writes no folder" [ ! -e "$tree/build" ]
@@ -258,7 +258,7 @@ for id in bundle-executables bundle-fonts bundle-strings signatures restart-smok
 done
 check "fonts-log, which needs smoke, is skipped" result_is "$report" fonts-log "skipped | — | it needs what smoke makes, and smoke skipped"
 check "zip is skipped" result_is "$report" zip "skipped | — | make-app failed, and only a build that passed every step before this one is zipped"
-for id in toolchain cores swift-tests render-build render-fonts render-catalog render-compare check-no-keys \
+for id in toolchain cores herdr-core swift-tests render-build render-fonts render-catalog render-compare check-no-keys \
   keyboard-navigation render-focus ui-tests; do
   check "$id, which does not need the app, passed" result_is "$report" "$id" passed
 done
@@ -267,6 +267,18 @@ check "report.md leaves out the key's shape the log held" redacts_key "$report"
 check "so does logs/make-app.log" redacts_key "${folder}logs/make-app.log"
 check "report.md shows the home folder only as ~" lacks "$report" "$home"
 check "keyboard navigation is not set again, as before" [ "$(global AppleKeyboardUIMode)" = absent ]
+show_on_failure "$before"
+
+echo "# A failure: herdr-core's fetch refuses what it got (CC-52)"
+fresh
+before=$failures
+mac_check STANDIN_FAIL=fetch.ts
+report="$(run_folder)report.md"
+check "it answers 1" [ "$status" = 1 ]
+check "herdr-core failed" result_is "$report" herdr-core failed
+check "make-app, which bundles it, is skipped" result_is "$report" make-app "skipped | — | it needs what herdr-core makes, and herdr-core failed"
+check "swift-tests, which does not need it, passed" result_is "$report" swift-tests passed
+check "make-app.sh never ran" lacks "$state/calls.log" "make-app.sh"
 show_on_failure "$before"
 
 # interrupted <signal> <keyboard navigation before> <status> <step that hangs> <keychains: login or none>:
@@ -487,11 +499,14 @@ mac_check
 report="$(run_folder)report.md"
 check "toolchain is skipped, and says what is missing" note_has "$report" toolchain "| skipped | — | bun 1.4.4 is not installed, or not on PATH"
 check "cores is skipped for it too" note_has "$report" cores "| skipped | — | bun 1.4.4 is not installed"
+check "and herdr-core, whose fetch runs on bun" note_has "$report" herdr-core "| skipped | — | bun 1.4.4 is not installed"
 check "swift-tests, which needs the cores, is skipped" result_is "$report" swift-tests "skipped | — | it needs what cores makes, and cores skipped"
 check "render-build, which does not, passed" result_is "$report" render-build passed
 mac_check -- --prebuilt-cores
 report="$(run_folder)report.md"
 check "with --prebuilt-cores, cores needs no bun, and fails for want of them" result_is "$report" cores failed
+check "but herdr-core's fetch still needs bun, and is skipped" note_has "$report" herdr-core "| skipped | — | bun 1.4.4 is not installed"
+check "report.md says bun is missing, and needed for the fetch" has "$report" "bun: missing, and needed for herdr-core's fetch"
 show_on_failure "$before"
 
 echo "# --step runs one step, as CI runs it, and puts back what it changed"

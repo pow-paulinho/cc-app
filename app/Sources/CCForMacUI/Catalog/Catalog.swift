@@ -14,8 +14,6 @@ public enum CCCatalog {
     public static let entries: [CCCatalogEntry] =
         [CCSpecimen.entry, CCCanary.entry, CCPairingPage.entry, CCStudioPage.entry]
         + CCStudioPages.entries + [CCOnboardingPage.entry, CCNotificationsPage.entry, CCFindPage.entry, CCIslandPage.entry]
-        // CC-56: Orbit, a world of the Studio's window.
-        + [CCStudioOrbitPage.entry]
         // The Board page (CC-31), filters off and on.
         + [CCStudioBoardPage.entry]
         // The confirmation sheet (CC-29).
@@ -28,6 +26,10 @@ public enum CCCatalog {
         + [CCMoveSheetPage.entry]
         // A plan's forms and editor, and the confirmation of each of its writes (CC-39).
         + [CCPlanSheetPage.entry, CCPlanSheetPage.writes]
+        // CC-55: the Office, every paired board as a room on one floor.
+        + [CCStudioOffice.entry]
+        // CC-56: Orbit, the person at the centre and every board round them.
+        + [CCStudioOrbitPage.entry]
         // Signing in (CC-37): the Account window.
         + [CCAccountPage.entry]
         // CC-41: an owner's administration, its pages and the sheet of each change.

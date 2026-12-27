@@ -23,12 +23,10 @@ extension WindowTests {
             return false
         })
         guard case .action(.open(let opened)) = order[row] else { return }
-        // Focus opens on the first board, after the worlds' switcher (CC-56).
-        let firstBoard = opening(of: order)
         try await withStudio(studio, named: "counts, navigating") { keys in
             guard try fullKeyboardAccess() else { return }
             // Focus starts on the first board: Tab to the first task's row, and Return.
-            for _ in firstBoard..<row {
+            for _ in 0..<row {
                 await keys.press(.tab)
             }
             // From Return on, each step the Studio takes to give focus, and each change of the
@@ -135,11 +133,9 @@ extension WindowTests {
             return false
         })
         guard case .action(.open(let opened)) = order[row] else { return }
-        // Focus opens on the first board, after the worlds' switcher (CC-56).
-        let firstBoard = opening(of: order)
         try await withStudio(studio, named: "counts, a quick Tab") { keys in
             guard try fullKeyboardAccess() else { return }
-            for _ in firstBoard..<row {
+            for _ in 0..<row {
                 await keys.press(.tab)
             }
             let responders = ResponderRecord(window: keys.window)
@@ -321,17 +317,17 @@ func tabAtOnce(_ keys: WindowKeys) async -> QuickTab {
 
 /// Every control of a page's screen, in reading order, by what pressing it does, and nil for
 /// the title, which takes focus and does nothing: the sidebar, with the worlds' switcher
-/// first while it shows (CC-50), then the page's top bar,
+/// after This Mac's buttons while it shows (CC-50, CC-55), then the page's top bar,
 /// Back and its console button, the title, the line's button, the plans' steps (CC-39), and
 /// each part's links, rows, console buttons, a pending request's Approve and Deny and a plan
 /// row's steps from the top. A page's own buttons (CC-38) come after the title, and an item's
 /// File a task… after its row, before the row's plan steps.
 @MainActor
 func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
-    var stops: [StudioPress?] = (screen.worlds?.options ?? []).map { StudioPress.action($0.intent.action) }
-    stops += screen.boards.map { StudioPress.select($0.board) }
+    var stops: [StudioPress?] = screen.boards.map { StudioPress.select($0.board) }
     stops.append(.action(.showPairing))
     stops.append(.action(.showNotifications))
+    stops += (screen.worlds?.options ?? []).map { StudioPress.action($0.intent.action) }
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     guard let page = screen.page else { return stops }
     stops.append(.back)
@@ -399,6 +395,9 @@ func pageTexts(in state: StudioState) -> [String] {
             texts += [task.title] + [task.goal, task.nonGoals].compactMap { $0 } + task.criteria.rows.map(\.text)
             texts += task.files.rows.map(\.path) + task.history.rows.compactMap(\.note)
             texts += task.note?.parts.flatMap(\.items.rows) ?? []
+            // CC-51: the note whole, and what the board saw of the hand-in.
+            texts += [task.note?.text].compactMap { $0 }
+            texts += task.packet.map { $0.files.rows.map(\.path) + $0.orphanClaims.rows.map(\.claim) + $0.amended.rows.map(\.reason) } ?? []
         }
         texts += page.requests?.rows.map(\.reason) ?? []
         texts += page.zones?.rows.map(\.name) ?? []

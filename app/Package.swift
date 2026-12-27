@@ -2,7 +2,8 @@
 //
 // CC for Mac. The libraries CCBoardView, CCCoreLink, CCTokens, CCStudioModel, CCFixtures
 // and CCPairing are Foundation only, so their tests run on macOS and on Linux: CCBoardView
-// holds a board's view and a page's as the core gives them, data only; CCStudioModel holds
+// holds a board's view and a page's as the core gives them, data only; CCSessions (CC-52), also
+// Foundation only, holds this Mac's Claude Code sessions as the core gives them; CCStudioModel holds
 // the screens' states and the words they show, and links no core; CCFixtures holds the
 // catalog's fixture data; CCPairing pairs this Mac with a board through the core, and links
 // the Studio to the core's board reader. CCDesign, which
@@ -22,11 +23,12 @@ var products: [Product] = [
     .library(name: "CCTokens", targets: ["CCTokens"]),
     .library(name: "CCStudioModel", targets: ["CCStudioModel"]),
     .library(name: "CCPairing", targets: ["CCPairing"]),
+    .library(name: "CCSessions", targets: ["CCSessions"]),
 ]
 
 var targets: [Target] = [
     .target(name: "CCBoardView"),
-    .target(name: "CCCoreLink", dependencies: ["CCBoardView"]),
+    .target(name: "CCCoreLink", dependencies: ["CCBoardView", "CCSessions"]),
     .testTarget(name: "CCCoreLinkTests", dependencies: ["CCCoreLink"]),
     .target(name: "CCTokens"),
     .testTarget(name: "CCTokensTests", dependencies: ["CCTokens"]),
@@ -39,6 +41,9 @@ var targets: [Target] = [
     .testTarget(name: "CCStudioModelTests", dependencies: ["CCStudioModel", "CCBoardView", "CCFixtures"]),
     .target(name: "CCPairing", dependencies: ["CCCoreLink", "CCStudioModel", "CCBoardView"]),
     .testTarget(name: "CCPairingTests", dependencies: ["CCPairing", "CCStudioModel", "CCCoreLink", "CCFixtures", "CCBoardView"]),
+    // CC-52: this Mac's Claude Code sessions, as the core gives them. Data only.
+    .target(name: "CCSessions"),
+    .testTarget(name: "CCSessionsTests", dependencies: ["CCSessions"]),
 ]
 
 #if os(macOS)
