@@ -47,6 +47,7 @@ import {
 } from "./herdr.ts";
 import { ancestry, processParents, Programs } from "./programs.ts";
 import { HookListener, socketFolder } from "./socket.ts";
+import { type StartAnswer, type StartHost, type StartParams, startSession } from "./start.ts";
 import { type SessionState, stateOfHook, type StateOf, type WaitingFor } from "./states.ts";
 
 /** The most sessions the core holds; past it, it forgets the ones that ended first. */
@@ -115,7 +116,12 @@ export type LocalSessionsOptions = {
   /** herdr-core, and the folder that holds its config: beside the core, in the bundle. */
   hc?: string;
   configHome?: string;
-  /** The core's environment, of which it reads HOME, TMPDIR and the locale, and nothing else. */
+  /** CC-60: cc-hook, beside the core, which the sessions the core starts run for each hook. */
+  hook?: string;
+  /**
+   * The core's environment, of which it reads HOME, TMPDIR and the locale, and since CC-60
+   * SSH_AUTH_SOCK, which only a start's git fetch gets; nothing else.
+   */
   env: CoreEnvironment;
   platform?: string;
 };
@@ -124,6 +130,11 @@ export type LocalSessionsOptions = {
 export function bundledHerdr(execPath: string): { hc: string; configHome: string } {
   const macos = dirname(execPath);
   return { hc: join(macos, "herdr-core"), configHome: join(dirname(macos), "Resources") };
+}
+
+/** CC-60: where the bundle keeps cc-hook, beside a core at `execPath`, as bun's build does too. */
+export function bundledHook(execPath: string): string {
+  return join(dirname(execPath), "cc-hook");
 }
 
 export function revisionOf(view: SessionsView): string {
@@ -228,6 +239,77 @@ export class LocalSessions {
     return checkCheckout(this.programs, board, path);
   }
 
+  // --- CC-60: starting a session through the gate -----------------------------------------
+
+  /** Whether a start is under way: the core runs one at a time. */
+  private starting = false;
+  /** The sources' start, which the first view or the first session's start begins. */
+  private sourcesReady?: Promise<void>;
+
+  /**
+   * One session's start, or start again, that the person confirmed (start.ts). A start that
+   * comes while one is under way is refused, and nothing of it runs.
+   */
+  async startSession(params: StartParams, signal?: AbortSignal): Promise<StartAnswer> {
+    if (this.starting) {
+      return {
+        board: params.board,
+        task: params.task,
+        status: "refused",
+        step: "check",
+        reason: "busy",
+        message: "Another session is starting: CC starts one at a time. Nothing of this one ran.",
+      };
+    }
+    this.starting = true;
+    try {
+      return await startSession(this.startHost(), params, signal);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private startHost(): StartHost {
+    return {
+      programs: this.programs,
+      env: this.options.env,
+      platform: this.options.platform ?? process.platform,
+      hook: () => (this.options.hook && existsSync(this.options.hook) ? this.options.hook : undefined),
+      socket: async () => {
+        await this.ready();
+        return this.listener?.path ?? { why: this.hooks.message ?? "it has no socket." };
+      },
+      herdr: () => this.runningHerdr(),
+      sessionIn: (folder) => this.sessionWorkingIn(folder),
+      monotonic: () => this.runtime.monotonic(),
+    };
+  }
+
+  /** The app's herdr-core once it runs, started or started again if it must be; or why not. */
+  private async runningHerdr(): Promise<HerdrClient | { why: string }> {
+    await this.ready();
+    if (this.herdr.status === "running" && this.client?.closed) {
+      this.herdr = { status: "failed", message: "herdr-core's connection closed." };
+    }
+    if (this.herdr.status === "failed" && this.runtime.monotonic() - this.herdrTriedAt >= HERDR_RETRY_MS) this.startHerdr();
+    if (this.herdrStarting) await this.herdrStarting;
+    const client = this.client;
+    if (this.herdr.status === "running" && client && !client.closed) return client;
+    return { why: this.herdr.message ?? `it is ${this.herdr.status}.` };
+  }
+
+  /** The session not over that works in `folder` or under it, as the view sees it after the reads it was due. */
+  private async sessionWorkingIn(folder: string): Promise<string | undefined> {
+    await this.ready();
+    const due: Promise<unknown>[] = [this.readProcesses(), this.readTerminals(), this.readAgents()];
+    await Promise.race([Promise.allSettled(due), this.runtime.sleep(VIEW_WAIT_MS)]);
+    this.endGoneProcesses();
+    for (const record of this.records.values()) {
+      if (record.state !== "ended" && (record.cwd === folder || record.cwd.startsWith(`${folder}/`))) return record.key;
+    }
+    return undefined;
+  }
+
   /**
    * CC-62: the worktree of the board's checkout that has a task's branch checked out, read
    * with git as a checkout is. It starts none of the sources the view does.
@@ -300,20 +382,31 @@ export class LocalSessions {
 
   // --- Starting -------------------------------------------------------------------------
 
-  private async start(): Promise<void> {
+  private start(): Promise<void> {
     this.started = true;
-    process.on("exit", this.onExit);
-    const tmp = this.options.env.TMPDIR;
-    if (!tmp) this.folderProblem = "The core has no TMPDIR, so it has no folder of its own for its sockets.";
-    else {
-      try {
-        this.folder = socketFolder(tmp);
-      } catch (error) {
-        this.folderProblem = (error as Error).message;
+    // CC-60: kept, so that a session's start that comes while the first view still opens the
+    // socket waits for it, as that view does.
+    this.sourcesReady = (async () => {
+      process.on("exit", this.onExit);
+      const tmp = this.options.env.TMPDIR;
+      if (!tmp) this.folderProblem = "The core has no TMPDIR, so it has no folder of its own for its sockets.";
+      else {
+        try {
+          this.folder = socketFolder(tmp);
+        } catch (error) {
+          this.folderProblem = (error as Error).message;
+        }
       }
-    }
-    await this.listen();
-    this.startHerdr();
+      await this.listen();
+      this.startHerdr();
+    })();
+    return this.sourcesReady;
+  }
+
+  /** CC-60: the sources started, as the first view starts them, once they have. */
+  private async ready(): Promise<void> {
+    if (!this.started) await this.start();
+    else await this.sourcesReady;
   }
 
   private async listen(): Promise<void> {

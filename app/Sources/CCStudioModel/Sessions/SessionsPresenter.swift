@@ -141,7 +141,8 @@ public enum SessionsPresenter {
 
     /// A session's row: who it is and what it runs, its task and the task's state on the board,
     /// its own state and since when, the grant's time left, and who started it. A session with
-    /// a task opens the task's page; a Lead's row only reads, marked No task.
+    /// a task opens the task's page, and one started through CC its session's (CC-60); a Lead's
+    /// row only reads, marked No task.
     static func row(
         _ session: SessionsView.Session, board: BoardName, boardView: BoardView.Snapshot?, sessions: [String: SessionsView.Session],
         context: StudioContext
@@ -175,7 +176,8 @@ public enum SessionsPresenter {
         let said = lines.map { $0.replacingOccurrences(of: " · ", with: ", ") }.joined(separator: ". ")
         var row = PageRow(
             id: session.id, title: agent, lines: lines, code: [session.cwd], chip: chip,
-            voiceOver: "\(heard). \(said)\(voiceOverMore). In \(session.cwd)", place: session.task.map { .task(board, $0) })
+            voiceOver: "\(heard). \(said)\(voiceOverMore). In \(session.cwd)",
+            place: session.task.map { session.startedBy == .cc ? .session(board, $0) : .task(board, $0) })
         row.tag = tag
         return row
     }

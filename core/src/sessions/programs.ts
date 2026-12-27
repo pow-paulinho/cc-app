@@ -2,8 +2,9 @@
 // path, with an environment it builds whole, never the core's own, with no stdin, a time
 // limit and a cap on what it reads back. They are herdr-core, /usr/bin/git, /bin/ps and the
 // claude the app names; nothing else, and never one a request could choose but claude, whose
-// arguments are fixed. CC-62 adds the cycle the app names, with the arguments of a close or a
-// send-back a person confirmed (cycle.ts).
+// arguments are fixed. CC-60 adds the cycle the app names, with fixed arguments too
+// (`start <task>`), and git's fetch and worktree add for a session's start (start.ts); CC-62
+// adds it with the arguments of a close or a send-back a person confirmed (cycle.ts).
 //
 // Each run the core starts is ended by its own pid when the core stops, and none outlives
 // its limit.
@@ -28,6 +29,8 @@ export type RunOptions = {
   timeoutMs: number;
   /** The most bytes of stdout it keeps; past it, the program is ended and tooLong set. */
   maxBytes: number;
+  /** CC-60: ends the program, as its limit does, once the request it runs for is aborted. */
+  signal?: AbortSignal;
   /** CC-62: past maxBytes, the program runs on to its end, and what it prints more is dropped. */
   readsOn?: boolean;
   /** CC-62: the most bytes of stderr it keeps; 16 KiB unless said. */
@@ -38,6 +41,13 @@ export type RunOptions = {
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 export const GIT = "/usr/bin/git";
+/**
+ * What every git the core runs is given first (CC-60): no fsmonitor, and no hook, so that
+ * nothing of the repository's runs, whatever its own config says. git fetch runs the
+ * reference-transaction hook, and git worktree add the post-checkout one too, unless told this;
+ * the read-only commands run none, and are given it all the same.
+ */
+export const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] as const;
 export const PS = "/bin/ps";
 
 export class Programs {
@@ -70,6 +80,13 @@ export class Programs {
       timedOut = true;
       child.kill(9);
     }, options.timeoutMs);
+    // CC-60: a request aborted ends what it ran, as the limit does.
+    const aborted = () => {
+      timedOut = true;
+      child.kill(9);
+    };
+    if (options.signal?.aborted) aborted();
+    else options.signal?.addEventListener("abort", aborted, { once: true });
     try {
       const [stdout, stderr] = await Promise.all([
         readCapped(child.stdout as ReadableStream<Uint8Array>, options.maxBytes, () => {
@@ -96,6 +113,7 @@ export class Programs {
       return ran;
     } finally {
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", aborted);
       this.running.delete(handle);
     }
   }

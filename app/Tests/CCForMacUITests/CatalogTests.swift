@@ -143,10 +143,13 @@ import Testing
         #expect(["email", "code-sent", "wrong-code", "expired-code", "signed-in", "revoking", "revoked"].allSatisfy { entry.state(named: $0) != nil })
         #expect(entry.showsFocus && entry.screen.isResizable)
         #expect(entry.screen.title == "Account")
-        // CC-41's two, an owner's administration, follow it, and CC-57's, this Mac's sessions.
-        #expect(
-            CCCatalog.entries.last { ![CCAdminPages.screen.id, CCAdminSheetPage.screen.id, CCSessionsPages.screen.id].contains($0.id) }?.id
-                == CCAccountPage.screen.id)
+        // CC-41's two, an owner's administration, follow it, CC-57's, this Mac's sessions, and
+        // CC-60's two, a session's start.
+        let after = [
+            CCAdminPages.screen.id, CCAdminSheetPage.screen.id, CCSessionsPages.screen.id, CCSessionStartPages.sheetScreen.id,
+            CCSessionStartPages.screen.id,
+        ]
+        #expect(CCCatalog.entries.last { !after.contains($0.id) }?.id == CCAccountPage.screen.id)
         // The team board's decision is the sheet's, as the signed-in zone's owner.
         let sheet = try #require(CCCatalog.entry(CCWriteSheetPage.screen.id))
         #expect(["team-ready", "team-owner-check", "team-placeholder", "team-session-ended"].allSatisfy { sheet.state(named: $0) != nil })
@@ -183,6 +186,27 @@ import Testing
                     margin: 16, gap: 8, bodyDisc: 40, bodyTag: OrbitSize(width: 128, height: 44), personDisc: 48,
                     personTag: OrbitSize(width: 48, height: 24), item: OrbitSize(width: 80, height: 24), labelHeight: 20, letter: 8,
                     labelInset: 8))
+    }
+
+    // MARK: A session's start (CC-60)
+
+    @Test func aSessionsStartIsDrawnInEveryStateTheTaskNames() throws {
+        // The sheet waiting, waiting for Touch ID, starting, started, refused by the gate in
+        // cycle's words, refused before anything ran, its fetch failed, claude not run, no answer,
+        // and Start again; a task's page offering a start, lacking what it needs and offering Start
+        // again; and the session's place, each in light and dark.
+        let sheets = try #require(CCCatalog.entry(CCSessionStartPages.sheetScreen.id))
+        #expect(sheets.states.map(\.name) == SessionStartFixtures.sheets.map(\.name))
+        #expect(
+            ["session-start", "session-start-started", "session-start-refused-gate", "session-start-fetch-failed", "session-again"].allSatisfy {
+                sheets.state(named: $0) != nil
+            })
+        #expect(sheets.showsFocus && !sheets.screen.isResizable && sheets.screen.minimumSize == CCWriteSheetPage.size)
+        let pages = try #require(CCCatalog.entry(CCSessionStartPages.screen.id))
+        #expect(pages.states.map(\.name) == SessionStartFixtures.named.map(\.name))
+        #expect(["session-offer-start", "session-offer-needs", "session-place-started", "session-place-refused"].allSatisfy { pages.state(named: $0) != nil })
+        #expect(pages.showsFocus && pages.screen.isResizable)
+        #expect(pages.screen.minimumSize == CCStudioPage.screen.minimumSize && pages.screen.title == CCStudioPage.screen.title)
     }
 
     // MARK: The Terminal (CC-63)

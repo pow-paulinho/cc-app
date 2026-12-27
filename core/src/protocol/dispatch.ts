@@ -20,7 +20,8 @@ import { type AdminList, AdminReads } from "../board/admin-reads.ts";
 import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
-import { bundledHerdr, LocalSessions } from "../sessions/sessions.ts";
+import { bundledHerdr, bundledHook, LocalSessions } from "../sessions/sessions.ts";
+import type { StartParams } from "../sessions/start.ts";
 import { type CycleAnswer, type CycleRequest, CycleRuns } from "../sessions/cycle.ts";
 import { taskIdFromBranch } from "../sessions/binding.ts";
 import pkg from "../../package.json" with { type: "json" };
@@ -89,15 +90,19 @@ export class Core {
     // CC-41
     private readonly adminReads: AdminReads = new AdminReads(runtime, client),
     // CC-52: this Mac's Claude Code sessions, with what the bundle carries beside the core. Of
-    // the core's environment they read HOME, TMPDIR and the locale, and no more.
+    // the core's environment they read HOME, TMPDIR and the locale, and no more; CC-60 adds
+    // cc-hook, for the sessions the core starts, and SSH_AUTH_SOCK, which only a start's git
+    // fetch gets.
     private readonly localSessions: LocalSessions = new LocalSessions(runtime, {
       ...bundledHerdr(process.execPath),
+      hook: bundledHook(process.execPath),
       env: {
         HOME: process.env.HOME,
         TMPDIR: process.env.TMPDIR,
         LANG: process.env.LANG,
         LC_ALL: process.env.LC_ALL,
         LC_CTYPE: process.env.LC_CTYPE,
+        SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK,
       },
     }),
   ) {
@@ -115,6 +120,8 @@ export class Core {
       "sessions.view": (params) => this.sessionsView(params),
       // CC-57: a board's checkout on this Mac.
       "checkout.check": (params) => this.localSessions.checkout(params.board as string, params.path as string),
+      // CC-60: a session's start through the gate, which only a confirmed write sends.
+      "session.start": (params, signal) => this.localSessions.startSession(params as StartParams, signal),
       // CC-62: the task's own worktree, and a close or a send-back run there as cycle.
       "worktree.find": (params) =>
         this.localSessions.worktree(params.board as string, params.checkout as string, params.branch as string),

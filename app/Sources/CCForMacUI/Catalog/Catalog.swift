@@ -38,6 +38,8 @@ public enum CCCatalog {
         + [CCAdminPages.entry, CCAdminSheetPage.entry]
         // CC-57: this Mac's agent sessions, the room's row and each board's page.
         + [CCSessionsPages.entry]
+        // CC-60: a session's start through the gate, its sheet; a task's offer, and the session's place.
+        + [CCSessionStartPages.sheets, CCSessionStartPages.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.

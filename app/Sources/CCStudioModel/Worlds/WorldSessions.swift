@@ -207,7 +207,10 @@ extension WorldPresenter {
             waitingFor: waits ? waitingFor(session.waitingFor) : nil,
             waitingSince: waits ? since.map { StudioPresenter.ago($0, context: context) } : nil, grant: grant?.text,
             grantTone: grant?.tone, isRunning: session.state != .ended,
-            voiceOver: several ? "\(row.voiceOver), on \(board)" : row.voiceOver, place: .sessions(board))
+            voiceOver: several ? "\(row.voiceOver), on \(board)" : row.voiceOver,
+            // A session CC started opens its own place (CC-60), as its row on the sessions page does;
+            // any other, the board's sessions page, which lists it.
+            place: session.task.flatMap { session.startedBy == .cc ? .session(board, $0) : nil } ?? .sessions(board))
     }
 
     /// What a session waits for, as the page words it after 'Waiting 2 min for': 'your

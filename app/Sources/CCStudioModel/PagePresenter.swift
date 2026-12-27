@@ -30,6 +30,8 @@ public enum PagePresenter {
         public var signedIn: SignedInPerson?
         /// Who is signed in, and how the last change of an owner's administration ended (CC-41).
         public var admin = PageAdmin()
+        /// This Mac's checkout, programs and sessions, and how each start ended (CC-60).
+        public var sessions = PageSessions()
 
         public init(
             under: Place, core: StudioCore, isNotPaired: Bool = false, isUnheld: Bool = false, asked: Bool = false,
@@ -82,6 +84,7 @@ public enum PagePresenter {
                         signedIn: around.signedIn, admin: around.admin) : [],
             copies: hasFacts ? copies(place, facts: facts) : [])
         var screen = withTaskWrites(page, read: facts, around: around)  // CC-38
+        screen = SessionOfferPresenter.withOffer(screen, read: facts, around: around, context: context)  // CC-60
         // The plans' steps (CC-39), on what was read of them.
         screen.plan = hasFacts ? PlanStepsPresenter.controls(place, facts: facts, signedIn: around.signedIn, running: around.core.isRunning) : nil
         return screen
@@ -126,6 +129,8 @@ public enum PagePresenter {
             return (board.description, "Machines", "the machines")
         case .sessions(let board):
             return (board.description, SessionsPresenter.title, "this Mac's sessions")
+        case .session(_, let id):
+            return SessionPlacePresenter.header(id, title: nil)
         }
     }
 
@@ -157,6 +162,7 @@ public enum PagePresenter {
         case .members: name = "Members"
         case .machines: name = "Machines"
         case .sessions: name = SessionsPresenter.title
+        case .session(_, let id): name = "\(id)'s session"
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }

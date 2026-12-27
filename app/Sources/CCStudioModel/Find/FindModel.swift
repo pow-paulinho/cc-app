@@ -56,6 +56,8 @@ public final class FindModel: FindViewModel {
     private let ask: Ask
     private let core: @MainActor () -> StudioCore
     private let context: @MainActor () -> StudioContext
+    /// What a session's start needs on this Mac (CC-60): the offer under a task in Todo.
+    private let mac: @MainActor () -> MacSetup
     private let actions: StudioActions
     private let dismiss: @MainActor () -> Void
     /// Whether the panel is open: a closed panel asks nothing, and drops every answer.
@@ -71,20 +73,21 @@ public final class FindModel: FindViewModel {
 
     /// A model that asks the core through `ask`, reads the core's state through `core` and the
     /// locale through `context`, opens places through `actions`, and closes the panel through
-    /// `close`.
+    /// `close`. `mac`: what a session's start needs on this Mac (CC-60).
     public init(
         ask: @escaping Ask, core: @escaping @MainActor () -> StudioCore, context: @escaping @MainActor () -> StudioContext,
-        actions: StudioActions, close: @escaping @MainActor () -> Void
+        actions: StudioActions, close: @escaping @MainActor () -> Void, mac: @escaping @MainActor () -> MacSetup = { MacSetup() }
     ) {
         self.ask = ask
         self.core = core
         self.context = context
         self.actions = actions
         self.dismiss = close
+        self.mac = mac
     }
 
     public var screen: FindScreen {
-        FindPresenter.screen(state, core: core(), context: context())
+        FindPresenter.screen(state, core: core(), context: context(), mac: mac())
     }
 
     /// The panel opened: an empty field, and what waits for the owner listed under it.
@@ -127,9 +130,14 @@ public final class FindModel: FindViewModel {
     }
 
     public func open(_ row: FindRow.Key) {
-        guard let place = screen.rows.first(where: { $0.key == row })?.place else { return }
+        guard let found = screen.rows.first(where: { $0.key == row }) else { return }
         close()
-        actions.open(place)
+        // CC-60: a session's start goes to the confirmation sheet, which sends nothing itself.
+        if let offer = found.offer {
+            actions.perform(offer)
+        } else {
+            actions.open(found.place)
+        }
     }
 
     public func close() {
@@ -194,7 +202,9 @@ public final class FindModel: FindViewModel {
         // The row the person chose stays selected while the answer holds it. Until they choose
         // one, the selection is the first row of each answer, the best match; a choice the
         // answer no longer holds is forgotten, and the first row is selected again.
-        if let selected = state.selected, !FindPresenter.rows(answer).contains(where: { $0.key == selected }) {
+        if let selected = state.selected,
+            !FindPresenter.rows(answer, mac: core().isRunning ? mac() : nil).contains(where: { $0.key == selected })
+        {
             next.selected = nil
         }
         state = next

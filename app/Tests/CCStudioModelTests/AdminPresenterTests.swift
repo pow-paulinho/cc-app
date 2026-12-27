@@ -97,8 +97,8 @@ import Testing
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         for (change, action, fields) in cases {
             let params = AdminFixtures.write(change).params
-            #expect(params.board == "pow/commitcycle" && params.action == action, "\(change)")
-            #expect(String(decoding: (try? encoder.encode(params.admin)) ?? Data(), as: UTF8.self) == fields, "\(change)")
+            #expect(params?.board == "pow/commitcycle" && params?.action == action, "\(change)")
+            #expect(String(decoding: (try? encoder.encode(params?.admin)) ?? Data(), as: UTF8.self) == fields, "\(change)")
             #expect(change.isMint == action.isMint, "\(change)")
         }
         #expect(AdminFixtures.write(.mode(.memory)).request == nil)

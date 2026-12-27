@@ -36,6 +36,23 @@ public struct WriteSheet: Equatable, Sendable {
     public var made: WriteSheetMade? = nil
     /// CC-62: what cycle printed, once a close or a send-back ran as cycle: nil on every other sheet.
     public var printed: WriteSheetPrinted? = nil
+    /// The place the sheet closes onto once the write ended (CC-60): the session a start
+    /// started. Nil on every other sheet.
+    public var opens: WriteSheetOpen? = nil
+}
+
+/// A button of a sheet whose write ended, which closes it and opens a place inside the app
+/// (CC-60): 'Open the session'.
+public struct WriteSheetOpen: Equatable, Sendable {
+    public let text: String
+    public let voiceOver: String
+    public let place: Place
+
+    public init(text: String, voiceOver: String, place: Place) {
+        self.text = text
+        self.voiceOver = voiceOver
+        self.place = place
+    }
 }
 
 /// One time box of an approval made as a person (CC-37).
@@ -122,11 +139,13 @@ public enum WriteSheetPresenter {
         // CC-38: a task's write has its own facts and words (TaskWriteSheet.swift); CC-40: a move
         // of a task its own facts, fields and words (TaskMoveSheet.swift); CC-39: a plan's write
         // its own (Plans/PlanWriteSheet.swift); and CC-41's change of an owner's administration
-        // its own (AdminSheet.swift).
+        // its own (AdminSheet.swift); and CC-60's start of a session its own
+        // (Sessions/SessionStartSheet.swift).
         guard case .decide(let request, let decision) = write.kind else {
             if case .move = write.kind { return moveSheet(write, recorder: recorder, state: state) }
             if case .plan = write.kind { return planSheet(write, recorder: recorder, state: state) }
             if case .admin = write.kind { return AdminSheetPresenter.sheet(write, state: state) }
+            if case .session = write.kind { return SessionStartSheetPresenter.sheet(write, state: state) }
             return taskSheet(write, recorder: recorder, state: state)
         }
         let approve = decision == .approved

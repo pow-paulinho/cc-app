@@ -1,0 +1,1 @@
+{"id":61,"result":{"board":"pow/cc-app","task":"CC-60","status":"refused","step":"check","reason":"worktree_exists","message":"Something is already at CC-60's worktree. CC cuts a session's worktree only where nothing is, and never removes one.","worktree":"/Users/someone/code/cc-app-CC-60"}}

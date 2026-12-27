@@ -107,6 +107,10 @@ struct StudioPage: View {
                 ForEach(page.sections) { section in
                     StudioPageSection(section: section, actions: actions)
                 }
+                // CC-60: a session's terminal, whose slot CC-61 fills.
+                if let terminal = page.terminal {
+                    StudioTerminalSlot(slot: terminal)
+                }
             }
             .padding(CCSpace.space6)
             .frame(maxWidth: .infinity, alignment: .leading)

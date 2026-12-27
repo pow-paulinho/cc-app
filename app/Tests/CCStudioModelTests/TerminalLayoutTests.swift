@@ -108,8 +108,9 @@ private let nb = "\u{00A0}"
         // for a Lead.
         #expect(rows.map(\.grant) == ["Not read yet", "2h 40m left", nil, nil, "3h 12m left", "Expired", nil])
         #expect(rows.map(\.grantTone) == [nil, nil, nil, nil, nil, .warning, nil])
-        // Each opens its board's agent sessions, the page that lists it.
-        #expect(rows.map(\.place) == rows.map { Place.sessions($0.board) })
+        // Each opens its board's agent sessions, the page that lists it, but CC-1428's, which CC
+        // started: its own place, as its row on the sessions page does (CC-60).
+        #expect(rows.map(\.place) == rows.map { $0.task == "CC-1428" ? Place.session($0.board, "CC-1428") : Place.sessions($0.board) })
         // The session in no board's folder is not listed, and is counted.
         #expect(screen(state).sessions.more == "1 more session on this Mac is not listed here")
         #expect(screen(state).sessions.line == nil)

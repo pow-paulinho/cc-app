@@ -40,18 +40,22 @@ public struct FindScreen: Equatable, Sendable {
 }
 
 /// One match in the panel: a task, a zone, a plan, or a pending access request, with the
-/// place inside the app it opens. The panel does nothing else with it.
+/// place inside the app it opens; or, under a task in Todo, the offer of its session's start
+/// (CC-60), which opens the confirmation sheet. The panel does nothing else with it.
 public struct FindRow: Equatable, Sendable, Identifiable {
     /// What a match is, across answers: the selection stays on it while it is still found.
     public struct Key: Hashable, Sendable {
         public let board: String
         public let kind: Find.Kind
         public let id: String
+        /// The row offers the task's session's start, under the task's own row (CC-60).
+        public let isOffer: Bool
 
-        public init(board: String, kind: Find.Kind, id: String) {
+        public init(board: String, kind: Find.Kind, id: String, isOffer: Bool = false) {
             self.board = board
             self.kind = kind
             self.id = id
+            self.isOffer = isOffer
         }
     }
 
@@ -71,6 +75,9 @@ public struct FindRow: Equatable, Sendable, Identifiable {
     public let voiceOver: String
     /// Where Return or a click goes: a page inside the app, never the console.
     public let place: Place
+    /// What Return or a click does in place of opening ``place`` (CC-60): a session's start,
+    /// proposed to the confirmation sheet, which sends nothing until the person confirms it.
+    public var offer: StudioAction? = nil
 
     public var id: Key { key }
 }
@@ -109,7 +116,8 @@ public struct FindState: Equatable, Sendable {
 }
 
 /// ⌘K's words: the panel's rows from the core's answer, and its lines when there is nothing
-/// to show. Each row opens a place inside the app through ``StudioActions/open``.
+/// to show. Each row opens a place inside the app through ``StudioActions/open``, but the offer
+/// of a session's start (CC-60), which proposes it through ``StudioActions/decide``.
 public enum FindPresenter {
     public static let placeholder = "Find tasks, zones and plans"
     public static let fieldLabel = "Find"
@@ -118,10 +126,12 @@ public enum FindPresenter {
     /// What the panel's keys do, in its foot.
     public static let keys = "↑ ↓ to choose · Return to open · Esc to close"
 
-    /// The panel. `core`: the core's state, which decides whether it can be asked.
-    public static func screen(_ state: FindState, core: StudioCore, context: StudioContext) -> FindScreen {
+    /// The panel. `core`: the core's state, which decides whether it can be asked. `mac`: what a
+    /// session's start needs on this Mac, whose offer follows each task in Todo while the core
+    /// runs (CC-60).
+    public static func screen(_ state: FindState, core: StudioCore, context: StudioContext, mac: MacSetup? = nil) -> FindScreen {
         let answer = state.answer
-        let rows = answer.map { Self.rows($0) } ?? []
+        let rows = answer.map { Self.rows($0, mac: core.isRunning ? mac : nil) } ?? []
         let selected = state.selected.flatMap { key in rows.contains { $0.key == key } ? key : nil } ?? rows.first?.key
         let isEmptyQuery = (state.answeredQuery ?? state.query).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return FindScreen(
@@ -137,9 +147,32 @@ public enum FindPresenter {
     }
 
     /// The rows of an answer, in its order: a match on a board that is not `tenant/repo`, which
-    /// the core never answers, has no place, and no row.
-    public static func rows(_ answer: Find.Answer) -> [FindRow] {
-        answer.matches.compactMap { row($0, showsBoard: answer.paired.count > 1) }
+    /// the core never answers, has no place, and no row. With `mac`, each task in Todo is
+    /// followed by the offer of its session's start (CC-60).
+    public static func rows(_ answer: Find.Answer, mac: MacSetup? = nil) -> [FindRow] {
+        answer.matches.flatMap { match -> [FindRow] in
+            guard let row = row(match, showsBoard: answer.paired.count > 1) else { return [] }
+            guard let mac, let offer = startOffer(match, under: row, mac: mac) else { return [row] }
+            return [row, offer]
+        }
+    }
+
+    /// Start a session…, under a task in Todo (CC-60): the confirmation sheet, or, while the app
+    /// lacks what a start needs, the sessions page, saying which. Nil for any other match.
+    static func startOffer(_ match: Find.Match, under row: FindRow, mac: MacSetup) -> FindRow? {
+        guard match.kind == .task, match.state == "Todo", let board = BoardName(match.board) else { return nil }
+        let write = SessionOfferPresenter.write(.start, board: board, task: match.id, title: match.title, mac: mac)
+        let detail =
+            write == nil
+            ? "First choose \(SessionOfferPresenter.needsWords(mac.startNeeds(board), board: board))" : "In a worktree of its own"
+        let spoken = write == nil ? "\(detail), on Agent sessions" : "\(detail), after \(WriteSheetPresenter.confirmation)"
+        let on = row.board.map { ", on \($0)" } ?? ""
+        var offer = FindRow(
+            key: FindRow.Key(board: match.board, kind: .task, id: match.id, isOffer: true), kind: .task, kindLabel: kindLabel(.task),
+            code: match.id, title: SessionOfferPresenter.start, detail: detail, board: row.board,
+            voiceOver: "Start a session for \(match.id), \(row.title)\(on). \(spoken)", place: write == nil ? .sessions(board) : row.place)
+        offer.offer = write.map { .decide($0) }
+        return offer
     }
 
     /// One match: its kind, id, title and state, the board while more than one is paired, and
