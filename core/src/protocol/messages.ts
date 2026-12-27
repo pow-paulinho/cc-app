@@ -571,6 +571,15 @@ export const SPEC_FIELDS = ["goal", "non_goals", "acceptance_criteria", "affecte
  * waits on its owner; or a task In Progress with no grant behind it.
  */
 export const STUCK_REASONS = ["spec", "zone", "approval", "grant"] as const;
+/**
+ * How near a task is to the gate (CC-85): the most UTF-16 code units of one of the gate's
+ * messages, which may name a zone, its owner twice, a request, the task and the board.
+ */
+export const READINESS_TEXT = { message: 1_000 } as const;
+/** Why the gate would refuse a zone a task declares (CC-85): not on the zone map, or not approved by its owner. */
+export const READINESS_ZONE_REASONS = ["zone", "approval"] as const;
+/** What the core has not read to check the zones of a complete spec (CC-85). */
+export const READINESS_UNREAD = ["zones", "requests"] as const;
 /** The most rows each list of the board's lists holds; each list says how many it left out. */
 export const BOARD_LIST_ROWS = {
   /** The rows of one column. */
@@ -1817,6 +1826,28 @@ const boardListFilters = object(
 /** The page of each column the board's lists show, from 0 (CC-72): a column it does not name shows its first. */
 const boardListPages = object(Object.fromEntries(STATE_COUNTS.map((key) => [key, count])), STATE_COUNTS);
 
+/**
+ * How near a task is to the gate, by the board's own rules (CC-85): PROTOCOL.md, "How near a
+ * task is to the gate".
+ */
+const gateMessage = str({ max: READINESS_TEXT.message });
+const readiness = object(
+  {
+    score: int({ min: 0, max: 5 }),
+    spec: array(object({ field: str({ values: SPEC_FIELDS }), message: gateMessage }), SPEC_FIELDS.length),
+    zones: array(
+      object(
+        { zone: viewText(VIEW_TEXT.id), why: str({ values: READINESS_ZONE_REASONS }), request: viewText(VIEW_TEXT.id), message: gateMessage },
+        ["request"],
+      ),
+      PAGE_ROWS.task_zones,
+    ),
+    unread: str({ values: READINESS_UNREAD }),
+    ready: bool(),
+  },
+  ["zones", "unread"],
+);
+
 /** One task in a column of the board's lists. */
 const boardListRow = object(
   {
@@ -2322,6 +2353,18 @@ export const params = {
   find: object({ query: str({ max: FIND_QUERY_MAX }), limit: int({ min: 1, max: FIND_ROWS }) }, ["limit"]),
   // CC-72: `pages`, the page of each column to list, from 0: its first page where it names none.
   "board.list": object({ board: boardId, revision, filters: boardListFilters, pages: boardListPages }, ["revision", "filters", "pages"]),
+  // CC-85: how near a task is to the gate with the answers a person is typing, from what the core holds.
+  "gate.readiness": object({
+    board: boardId,
+    task: plainId,
+    answers: object({
+      goal: str({ max: SPEC_TEXT.long }),
+      non_goals: str({ max: SPEC_TEXT.long }),
+      acceptance_criteria: array(str({ max: SPEC_TEXT.line, pattern: /\S/ }), SPEC_ROWS.criteria),
+      affected_zones: array(object({ id: plainId, mode }), SPEC_ROWS.zones),
+      quality_gate: str({ max: SPEC_TEXT.name }),
+    }),
+  }),
   // One option for each action of WRITE_ACTIONS, with its fields: a later action adds its own.
   "board.write": anyOf(
     object({
@@ -2639,6 +2682,8 @@ export const results = {
     object({ board: boardId, revision, list: boardList }),
     object({ board: boardId, revision, unchanged: literal(true) }),
   ),
+  // CC-85
+  "gate.readiness": object({ board: boardId, task: plainId, readiness }),
   "board.write": anyOf(
     object(
       {

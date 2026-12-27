@@ -13,8 +13,10 @@ import { Account, type AccountWriteFields } from "../auth/account.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { Exports } from "../board/export.ts";
 import { find } from "../board/find.ts";
+import { answersFrom } from "../board/gate-rules.ts";
 import type { ListFilters, ListPages } from "../board/list.ts";
 import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
+import { readinessOf } from "../board/readiness.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
 import { type WriteAction, Writes } from "../board/writes.ts";
@@ -150,6 +152,8 @@ export class Core {
       "pair.revoke": (params, signal) => this.revokeKey(params, signal),
       find: (params) => this.find(params),
       "board.list": (params) => this.boardList(params),
+      // CC-85
+      "gate.readiness": (params) => this.gateReadiness(params),
       "board.write": (params, signal) => this.write(params, signal),
       "page.more": (params) => this.morePage(params),
       // Pairing with an invite ticket, and the board's export (CC-36).
@@ -448,6 +452,27 @@ export class Core {
     if (!held) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     if (params.revision === held.revision) return { board: id, revision: held.revision, unchanged: true };
     return { board: id, revision: held.revision, list: held.list };
+  }
+
+  /**
+   * How near a task is to the gate with the answers a person is typing in its scope form (CC-85),
+   * by the board's rules the core holds a copy of (board/readiness.ts): from the zones the reader
+   * holds and the access requests the task's page read. It reads nothing and writes nothing, as
+   * find does, and logs nothing: the app asks as the person types, and the answers are theirs.
+   */
+  private gateReadiness(params: Record<string, unknown>) {
+    const board = params.board as string;
+    if (!this.registry.credential(board)) throw new Refusal("unknown_board", `This core holds no key for ${board}.`);
+    const task = params.task as string;
+    const readiness = readinessOf({
+      board,
+      task,
+      answers: answersFrom(params.answers as Record<string, unknown>),
+      zones: this.reader.held(board)?.zones,
+      requests: undefined,
+      now: new Date(this.runtime.now()),
+    });
+    return { board, task, readiness };
   }
 
   /**

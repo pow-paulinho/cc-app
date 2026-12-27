@@ -1,0 +1,126 @@
+import CCBoardView
+import Foundation
+import Testing
+@testable import CCCoreLink
+
+// How near a task is to the gate (CC-85): gate.readiness's answers as the core writes them, the
+// one at the top of the fixtures and those in its folder; the lists the app knows, against the
+// core's own; and the call through the real core, from what it read of the stub board, with no
+// request of its own to the board.
+
+@Suite struct GateReadinessTests {
+    static func resultFixtures() throws -> [String] {
+        let folder = try FileManager.default.contentsOfDirectory(atPath: ProtocolFiles.fixtures.appendingPathComponent("gate.readiness").path)
+            .filter { $0.hasSuffix(".result.json") }
+            .map { "gate.readiness/\($0.dropLast(".json".count))" }
+        return (["gate.readiness.result"] + folder).sorted()
+    }
+
+    /// One of core/src/protocol/messages.ts's lists, `export const <name> = [...] as const;`.
+    static func coreList(_ name: String) throws -> [String] {
+        let text = try String(contentsOf: ProtocolFiles.repository.appendingPathComponent("core/src/protocol/messages.ts"), encoding: .utf8)
+        let pattern = try NSRegularExpression(pattern: "export const \(name) = \\[([^\\]]*)\\] as const;")
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = pattern.firstMatch(in: text, range: range), let list = Range(match.range(at: 1), in: text) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return text[list].split(separator: ",").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"\n")) }
+            .filter { !$0.isEmpty }
+    }
+
+    @Test(arguments: try resultFixtures())
+    func eachAnswerDecodesStrictlyAndEncodesAgainToTheSameJSON(_ name: String) throws {
+        let fixture = try ProtocolFiles.fixture(name)
+        let answer = try CoreMessages.decode(CoreResult<GateReadiness>.self, from: fixture)
+        #expect(try ProtocolFiles.canonical(try CoreMessages.encode(answer)) == ProtocolFiles.canonical(fixture))
+        // Ready only with nothing missing and nothing unread; the zones only once the spec is complete.
+        let readiness = answer.result.readiness
+        #expect(readiness.ready == (readiness.spec.isEmpty && readiness.zones == [] && readiness.unread == nil), "\(name)")
+        if !readiness.spec.isEmpty { #expect(readiness.zones == nil && readiness.unread == nil, "\(name)") }
+        #expect((0...GateReadiness.Readiness.total).contains(readiness.score), "\(name)")
+    }
+
+    @Test func theFixturesHoldEveryStateTheAppDraws() throws {
+        let all = try Self.resultFixtures().map { try JSONDecoder().decode(CoreResult<GateReadiness>.self, from: ProtocolFiles.fixture($0)).result.readiness }
+        #expect(all.contains { !$0.spec.isEmpty })
+        #expect(all.contains { $0.ready })
+        #expect(all.contains { $0.waiting.contains { $0.request != nil } })
+        #expect(all.contains { $0.waiting.contains { $0.request == nil } })
+        #expect(Set(all.flatMap { $0.zones ?? [] }.map(\.why)) == Set(GateReadiness.ZoneCheck.Why.allCases))
+        #expect(Set(all.compactMap(\.unread)) == Set(GateReadiness.Unread.allCases))
+    }
+
+    @Test func theAppKnowsTheCoresListsAndNoOther() throws {
+        #expect(GateReadiness.Gap.Field.allCases.map(\.rawValue) == (try Self.coreList("SPEC_FIELDS")))
+        #expect(GateReadiness.ZoneCheck.Why.allCases.map(\.rawValue) == (try Self.coreList("READINESS_ZONE_REASONS")))
+        #expect(GateReadiness.Unread.allCases.map(\.rawValue) == (try Self.coreList("READINESS_UNREAD")))
+    }
+
+    @Test func theCallSendsTheWholeSpecAsTheBoardNamesIt() throws {
+        let answers = GateReadiness.Answers(
+            goal: "A goal.", nonGoals: "", acceptanceCriteria: ["It shows."], affectedZones: [.init(id: "core", mode: .write)],
+            qualityGate: "none")
+        let params = GateReadiness.Params(board: "pow/cc-app", task: "CC-85", answers: answers)
+        let json = String(decoding: try CoreMessages.encode(params), as: UTF8.self)
+        #expect(
+            try ProtocolFiles.canonical(Data(json.utf8))
+                == ProtocolFiles.canonical(
+                    Data(
+                        #"{"board":"pow/cc-app","task":"CC-85","answers":{"goal":"A goal.","non_goals":"","acceptance_criteria":["It shows."],"affected_zones":[{"id":"core","mode":"write"}],"quality_gate":"none"}}"#
+                            .utf8)))
+    }
+
+    @Test func aReasonThisAppDoesNotKnowFailsTheAnswer() throws {
+        let line = #"{"id":1,"result":{"board":"pow/cc-app","task":"CC-1","readiness":{"score":5,"spec":[],"zones":[{"zone":"x","why":"plan","message":"m"}],"ready":false}}}"#
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(CoreResult<GateReadiness>.self, from: Data(line.utf8)) }
+    }
+}
+
+extension BoardReaderTests {
+    /// gate.readiness through the real core, from the zone map it read of the stub board, as a
+    /// person types: no request of its own to the board, however often it is asked.
+    @Test(
+        .enabled(
+            if: Fixtures.realCore != nil && StubBoard.executable != nil,
+            "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func howNearATaskIsToTheGateComesThroughTheRealCoreFromWhatItRead() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let supervisor = try makeSupervisor(stub)
+        await supervisor.start()
+        #expect(try await supervisor.readerVisible(true) == true)
+        _ = try await waitForView(supervisor, stub.board) { $0.isRead }
+        let before = try await stub.requests().count
+
+        var answers = GateReadiness.Answers(goal: "", nonGoals: "", acceptanceCriteria: [], affectedZones: [], qualityGate: "none")
+        let empty = try await supervisor.gateReadiness(board: stub.board, task: "CC-4", answers: answers).readiness
+        #expect(empty.score == 2)
+        #expect(empty.spec.map(\.field) == [.goal, .nonGoals, .acceptanceCriteria])
+        #expect(empty.spec.first?.message == "Say what this should do. One sentence is enough.")
+
+        answers.goal = "Show how near a task is to the gate."
+        answers.nonGoals = "No board call."
+        answers.acceptanceCriteria = ["It shows."]
+        answers.affectedZones = [.init(id: "core", mode: .write)]
+        let ready = try await supervisor.gateReadiness(board: stub.board, task: "CC-4", answers: answers).readiness
+        #expect(ready == GateReadiness.Readiness(score: 5, zones: [], ready: true))
+
+        answers.affectedZones.append(.init(id: "ghost", mode: .read))
+        let ghost = try await supervisor.gateReadiness(board: stub.board, task: "CC-4", answers: answers).readiness
+        #expect(
+            ghost.zones == [
+                .init(zone: "ghost", why: .zone, message: #""ghost" is not a zone in this repository. Run `cycle sync` if the zone map changed."#)
+            ])
+        await #expect(
+            throws: CoreProcess.Failure.refused(CoreError(code: .unknownBoard, message: "This core holds no key for pow/other."))
+        ) { try await supervisor.gateReadiness(board: "pow/other", task: "CC-4", answers: answers) }
+
+        // Nothing went to the board for it: what the stub answered since the read is the reader's
+        // own schedule, reads of other things. The core's tests pin that gate.readiness sends no
+        // request at all, on a clock they move.
+        let since = try await stub.requests().dropFirst(before)
+        #expect(since.allSatisfy { $0.method == "GET" && !$0.path.contains("/tasks/CC-4") }, "\(Array(since))")
+        #expect(try await supervisor.readerVisible(false) == false)
+        #expect(supervisor.stopAndWait(timeout: .seconds(1)))
+    }
+}

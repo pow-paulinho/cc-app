@@ -17,11 +17,12 @@
 // the merged chip and filter appear once the facts have been read.
 //
 // Stuck is the console's: a Todo the gate would refuse, or a task In Progress with no grant
-// behind it, where an unread grant is not "no grant". The core has not read every reason the
-// gate refuses for: it reads the pending access requests and not the approved ones, so a Todo
-// whose high-risk zone has an access request pending is stuck, and one with none, which may
-// hold an approval the core has not read, is not. Zones are read only while a window shows
-// boards: until they are, a zone the zone map does not hold is not known as such.
+// behind it, where an unread grant is not "no grant". The gate's rules decide it, the board's
+// own, through the core's copy of them (CC-85, gate-rules.ts). The core has not read every
+// reason the gate refuses for: it reads the pending access requests and not the approved ones,
+// so a Todo whose high-risk zone has an access request pending is stuck, and one with none,
+// which may hold an approval the core has not read, is not. Zones are read only while a window
+// shows boards: until they are, a zone the zone map does not hold is not known as such.
 
 import { createHash } from "node:crypto";
 import {
@@ -33,6 +34,7 @@ import {
   type ViewStatus,
 } from "../protocol/messages.ts";
 import { fold } from "./find.ts";
+import { type AccessRequest, pendingRecordsOf, pendingRequest, type ZoneRecord, zoneRecordsOf, zoneRefusal } from "./gate-rules.ts";
 import {
   type GrantFacts,
   mergedInReview,
@@ -186,33 +188,36 @@ function capped<T>(list: readonly T[], max: number): Rows<T> {
 }
 
 /**
- * Why a task is stuck, if it is: a Todo whose spec misses an answer; or whose declared zone
- * the zone map, once read, does not hold; or whose high-risk zone, declared for writing, has
- * an access request pending; or a task In Progress whose grant the reader read and found none.
- * The gate's order: the spec, then each declared zone in turn (rules.ts, checkZoneApprovals).
+ * What the board's rules are asked with, for the lists: the zone map and the pending access
+ * requests the reader holds, in the copy's own types (gate-rules.ts), and the time of the read
+ * they are of. The requests are pending, so never decided, and no approval among them can run
+ * out: the lists do not change with the time.
  */
-export function stuckOf(
-  task: TaskFacts,
-  zones: ReadonlyMap<string, ZoneFacts> | undefined,
-  pending: ReadonlySet<string>,
-  grant: GrantFacts | null | undefined,
-): Stuck | undefined {
+type Rules = { board: string; zones: ZoneRecord[] | undefined; pending: AccessRequest[]; at: Date };
+
+/**
+ * Why a task is stuck, if it is, by the board's own rules (CC-85, through gate-rules.ts): a Todo
+ * whose spec misses an answer, as validateSpec says (the reader's facts, view.ts); or a zone it
+ * declares that checkZoneApprovals refuses, in the gate's order, each declared zone in turn: one
+ * the zone map, once read, does not hold, or a high-risk one declared for writing whose access
+ * request is pending. A refusal for want of an approval with no request pending is not counted:
+ * the reader does not read approved requests, so the task may hold one. Or a task In Progress
+ * whose grant the reader read and found none.
+ */
+export function stuckOf(task: TaskFacts, rules: Rules, grant: GrantFacts | null | undefined): Stuck | undefined {
   if (task.state === "In Progress") return grant === null ? { why: "grant" } : undefined;
   if (task.state !== "Todo") return undefined;
   const missing = task.missing ?? [];
   if (missing.length > 0) return { why: "spec", missing: [...missing] };
-  if (!zones) return undefined;
+  if (!rules.zones) return undefined;
   for (const declared of task.zones ?? []) {
-    const zone = zones.get(declared.id);
-    if (!zone) return { why: "zone", zone: declared.id };
-    if (zone.risk === "high" && declared.write && pending.has(pendingKey(task.id, declared.id))) {
-      return { why: "approval", zone: declared.id };
-    }
+    const mode = declared.write ? "write" : "read";
+    if (!zoneRefusal(rules.board, task.id, { id: declared.id, mode }, rules.zones, rules.pending, rules.at)) continue;
+    if (!rules.zones.some((zone) => zone.zone_id === declared.id)) return { why: "zone", zone: declared.id };
+    if (pendingRequest(rules.pending, task.id, declared.id)) return { why: "approval", zone: declared.id };
   }
   return undefined;
 }
-
-const pendingKey = (task: string, zone: string) => `${task}\u0000${zone}`;
 
 /** Whether a task is kept by every filter given. `text` is its id and title, folded; `merged`, whether its pull requests all merged in review. */
 function kept(task: TaskFacts, text: string, filters: ListFilters, needle: string, stuck: Stuck | undefined, merged: boolean): boolean {
@@ -266,8 +271,12 @@ export function buildList(input: ListInput, filters: ListFilters, pages?: ListPa
   const list: BoardList = { board: input.board, status: input.status, last_ok_at: iso(input.lastOkAt), filters, pages };
   if (!input.tasks) return withoutUndefined(list);
   const tasks = input.tasks.filter((task) => task.id !== "" && isState(task.state));
-  const zones = input.zones && new Map(input.zones.map((zone) => [zone.id, zone]));
-  const pending = new Set((input.requests ?? []).map((request) => pendingKey(request.taskId, request.zoneId)));
+  const rules: Rules = {
+    board: input.board,
+    zones: input.zones && zoneRecordsOf(input.zones),
+    pending: pendingRecordsOf(input.requests ?? []),
+    at: new Date(input.lastOkAt ?? 0),
+  };
   const needle = fold(filters.query ?? "");
 
   const byState = Object.fromEntries(BOARD_LIST_STATES.map((state) => [state, [] as TaskFacts[]])) as Record<State, TaskFacts[]>;
@@ -282,7 +291,7 @@ export function buildList(input: ListInput, filters: ListFilters, pages?: ListPa
       stats[KEYS[state] as "triage" | "todo" | "in_progress" | "in_review"] += 1;
       if (merged && stats.merged !== undefined) stats.merged += 1;
     }
-    const why = stuckOf(task, zones, pending, task.state === "In Progress" ? input.grant(task.id) : undefined);
+    const why = stuckOf(task, rules, task.state === "In Progress" ? input.grant(task.id) : undefined);
     if (why) stuck.set(task, why);
     const text = needle === "" ? "" : fold(`${task.id} ${task.title}`);
     if (kept(task, text, filters, needle, why, merged)) byState[state].push(task);

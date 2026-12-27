@@ -154,6 +154,8 @@ The message is plain English, fit to show a person.
 | `find.result` | core → app | no | The `matches`, best first, at most 50, how many it `left_out`, every board the core holds a key for, `paired`, those it could not search, `unread`, and those it searched in a read its later reads failed to replace, `stale`, each with its `status`. |
 | `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them, and `pages` name each column's page (CC-72). `revision`, when given, is the one the app holds. |
 | `board.list.result` | core → app | no | The lists' `revision` and the `list`, a page of every column's rows and the counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
+| `gate.readiness.request` | app → core | no | How near a task is to the gate with the answers a person is typing in its scope form: the `board`, the `task` and its `answers` (CC-85). See "How near a task is to the gate". |
+| `gate.readiness.result` | core → app | no | The `readiness` the board's own rules give those answers: the spec's `score` of 5, what the `spec` lacks and, once it is complete, the `zones` the gate would refuse it for, each in the gate's words, what the core has `unread` to tell, and whether it is `ready`. |
 | `board.write.request` | app → core | no | Send a board one write a person confirmed in the app: the `board`, an `action` from the closed list and its typed `fields`, never a method or a path (see "Writes"). |
 | `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one, what a task's write made (CC-38) or a plan's write (CC-39), and a `note`, what the board said beside it (CC-41); `refused`, with the board's `http` status and its own `message`, whole, and its `failures` field by field when it gave them; or `failed`, with the `message` and whether it was `sent`. A move of a task's `done` says more (see "Moving a task"). |
 | `pair.ticket.request` | app → core | **yes** | Collect the key of an invite `ticket` the console made, at `base` (`GET /v1/pair/<ticket>`). |
@@ -1048,8 +1050,9 @@ filters change.
   has read it, `{"state": "none"}`, or `{"state": "granted", "expires"?}`. `signals` and
   `open_prs` are the console's card flags, as in a view's rows (CC-72): every row of every
   column carries those that apply to it, once the task facts have been read.
-- **Stuck** is the console's: a Todo the gate would refuse, or a task In Progress with no
-  grant behind it. A stuck row has `stuck` `{why, zone?, missing?}`: `spec`, with the
+- **Stuck** is the console's: a Todo the gate would refuse, by the board's own rules through
+  the core's copy of them (CC-85, below, "How near a task is to the gate"), or a task In
+  Progress with no grant behind it. A stuck row has `stuck` `{why, zone?, missing?}`: `spec`, with the
   answers the gate asks for that the spec lacks, `missing` (`goal`, `non_goals`,
   `acceptance_criteria`, `affected_zones`, in the gate's order); `zone`, a zone it declares
   that the zone map does not hold; `approval`, a high-risk zone it declares for writing
@@ -1072,6 +1075,50 @@ Text is cut and cleaned as in a view: ids, zones, topics and plans 40, titles 12
 every row with the flags that take the most bytes, the filters and the pages at their
 longest and every text at its length in three-byte characters, is 401,910 bytes: under 512
 KiB, half the app's 1 MiB line. A test builds it.
+
+## How near a task is to the gate
+
+The console says of a task how near it is to the gate: "Spec for the gate: n/5", each
+question its spec leaves unanswered in the gate's own words and, once the spec is complete,
+the zones whose owner must still say yes (CC-85). The core says the same by the board's own
+rules. `core/vendor/commitcycle/` holds the board's `apps/api/src/rules.ts` whole, and the
+console's count of a spec, `specScoreOf` of `apps/dashboard/src/lib/task-panel.ts`, copied at
+the commit its `PROVENANCE.json` names, with the SHA-256 of every file; what the copies need
+of the board's types is an excerpt of its `store.ts`, line for line, and the record says which
+lines, and which line of each excerpt is the core's, and why. A core test fails when a file
+there changes without its record. The core hands the copy what the board would hand it and
+takes back its words as they are: no rule of the core's own, or of the app's, decides, and
+nothing asks the board to preview the gate.
+
+- **Readiness** is `{score, spec, zones?, unread?, ready}`. `score` is the spec counted as the
+  console counts it, 0 to 5: the goal, the non-goals, the risky areas, which always count, as
+  declaring none is an answer, the criteria, and a quality gate. `spec` is what `validateSpec`
+  refuses, each `{field, message}`, in its order (`goal`, `non_goals`,
+  `acceptance_criteria`, `affected_zones`) and in its words. Only once `spec` is empty, as the
+  console asks only then, `zones` lists each zone the task declares that `checkApprovals`
+  refuses it for, in the order it declares them, at most 30, each `{zone, why, request?,
+  message}`: `why` is `zone`, the zone map does not hold it, or `approval`, a high-risk zone
+  declared for writing that its owner has not approved; `request` is the access request that
+  already asks for it and waits on its owner; and `message` is the gate's own words, which
+  name the zone and its owner as the reader holds them, 60 and 100 characters. `unread` says
+  what the core has not read to check the zones: `zones`, the zone map, which the reader reads
+  while a window shows boards; or `requests`, the task's access requests, without which a
+  high-risk zone declared for writing is neither listed nor counted for the task, as an
+  approval the core has not read may exist. `ready` is true when `spec` and `zones` are empty
+  and nothing is unread: nothing the copy's rules ask is missing. The gate refuses for more
+  than the copy holds, a plan's hold or its stage gate, and zone ids stored before the board
+  checked them: so `ready` says the gate would take the task now by its spec and approval
+  rules, and the board decides; a refusal comes back in the board's words, as every refusal
+  does. Each message is cut at 1,000 characters, and cleaned as every text the core passes on.
+- **`gate.readiness`** `{board, task, answers}` answers `{board, task, readiness}` for the
+  answers a person is typing in the scope form of a task: `answers` is `{goal, non_goals,
+  acceptance_criteria, affected_zones, quality_gate}`, the whole spec as the task would stand
+  with the form sent: the goal and the non-goals up to 3,000 characters each, at most 40
+  criteria of up to 500, none blank, at most 30 zones `{id, mode}`, and the quality gate up to
+  100. The core answers from what it holds: the zone map the reader read, and the task's
+  access requests, of every state, when a page of the task read them. It sends no request to
+  any board, writes nothing, and logs nothing: the app asks again at every change to a field,
+  and what the person typed is theirs. A board the core holds no key for is `unknown_board`.
 
 ## Pairing
 

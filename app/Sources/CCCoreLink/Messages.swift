@@ -385,6 +385,8 @@ public enum CoreMessages {
         PairStart.self, PairWait.self, PairCancel.self, PairRevoke.self,
         Find.self,
         BoardList.self,
+        // CC-85: how near a task is to the gate, from what the core holds.
+        GateReadiness.self,
         BoardWrite.self,
         // CC-33
         PageMore.self,
