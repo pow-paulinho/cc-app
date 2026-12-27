@@ -166,8 +166,9 @@ test(
         void proc.stdin.flush();
       });
     /** Asks for the view every 100 ms until `done` holds, for at most `ms`. */
-    // 20 s a step: alone the whole run takes about 20 s, and on a machine busy with builds a
-    // step can take more than 10 (CC-35's related read adds a GET to each task page).
+    // 20 s a step: alone a step takes well under a second, and a machine busy with builds
+    // stretches it to a few. A page left waiting for the budget's room waits up to a minute,
+    // which no deadline here covers: the order the pages open in below keeps them all within it.
     const until = async (done: (view: any) => boolean, ms = 20_000) => {
       const deadline = performance.now() + ms;
       for (;;) {
@@ -209,12 +210,16 @@ test(
     // Pages: each reads what it shows, and holds it in memory only. The first read and its
     // grants took 7 requests; the pages' 8, the zone map's two among them (CC-34), fit under
     // the pages' 15. The plans' list, which the board's view holds too, is left out for it.
+    // The task's page opens last. Once it has read, it asks for its related tasks (CC-35) and
+    // its mentions (CC-42) in that room too, but only while no page is owed a read: opened
+    // first, they could go in a gap between two of the opens below, and the last page then
+    // waits for room until the first read's requests are a minute old (CC-58).
     const pages: Record<string, string> = {};
     for (const place of [
-      { kind: "task", id: "CC-1" },
       { kind: "requests" },
       { kind: "zones" },
       { kind: "plan", id: "P-1" },
+      { kind: "task", id: "CC-1" },
     ]) {
       const answer = await call("page.open", { board: BOARD, place });
       expect(answer.result.page).toMatch(/^page-\d+$/);
