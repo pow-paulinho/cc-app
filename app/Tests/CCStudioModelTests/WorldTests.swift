@@ -453,10 +453,11 @@ private let nb = "\u{00A0}"
             #expect((screen.room != nil) == (state.shown != nil), "\(name)")
             #expect((screen.empty != nil) == (state.shown == nil), "\(name)")
         }
-        // This build lists Rooms alone: the app's window is that one, with no switcher.
-        #expect(World.allCases == [.rooms])
+        // This build lists another world after Rooms (CC-56): the app's window shows the
+        // switcher over the same room.
+        #expect(World.allCases.first == .rooms && World.allCases.count > 1)
         let screen = StudioPresenter.screen(try state("counts"), appearance: .system, context: context)
-        #expect(screen.worlds == nil && screen.world == nil && screen.room != nil)
+        #expect(screen.worlds != nil && screen.world == nil && screen.room != nil)
     }
 
     @Test func theSwitcherListsTheWorldsAndShowsOnlyWhileThereAreTwoOrMore() throws {

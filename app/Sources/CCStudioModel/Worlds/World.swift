@@ -12,11 +12,15 @@ import Foundation
 public enum World: String, CaseIterable, Sendable {
     /// One room at a time, for the board shown: the Studio as it is.
     case rooms
+    /// The person at the centre, every board round them, what needs them sooner drawn closer
+    /// (CC-56).
+    case orbit
 
     /// Its name in the switcher: 'Rooms'.
     public var name: String {
         switch self {
         case .rooms: "Rooms"
+        case .orbit: "Orbit"
         }
     }
 
@@ -24,6 +28,7 @@ public enum World: String, CaseIterable, Sendable {
     public var voiceOver: String {
         switch self {
         case .rooms: "Rooms, one board at a time"
+        case .orbit: "Orbit, every board around you"
         }
     }
 }
