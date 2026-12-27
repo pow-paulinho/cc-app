@@ -140,8 +140,16 @@ osc() { # state [kind]
   # shellcheck disable=SC1003 # the last backslash is half of the string terminator, ESC \
   printf '\033]7501;state=%s:app=codex%s\033\\' "$1" "${2:+:kind=$2}"
 }
+b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
+# Canaries where a real TUI puts words of its own: the window title, the status's title
+# and message (base64, as OSC 7501 carries them), and a record whose id is not one the
+# source names.
+printf '\033]2;CANARY-TITLE %s\007' "$prompt"
 printf 'CANARY-SCREEN %s\r\n' "$prompt"
-osc working
+# shellcheck disable=SC1003 # as in osc
+printf '\033]7501;state=working:app=codex:title=%s:msg=%s\033\\' "$(b64 "CANARY-STATUS-TITLE")" "$(b64 "CANARY-STATUS-MSG $prompt")"
+# shellcheck disable=SC1003 # as in osc
+printf '\033]7501;state=working:app=codex:id=CANARY-record\033\\'
 pause 0.5
 if [[ "$prompt" == *"Create a file"* ]]; then
   osc blocked permission

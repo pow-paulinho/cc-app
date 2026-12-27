@@ -40,7 +40,13 @@ interface Receipt {
   fields: Field[];
   t_start: number | null;
   t_recv: number;
-  ms: { start_to_listener: number | null; start_to_code: number | null };
+  ms: {
+    start_to_listener: number | null;
+    start_to_code: number | null;
+    code_to_parsed?: number | null;
+    parsed_to_sent?: number | null;
+    sent_to_listener?: number | null;
+  };
   cwd_in_scratch: boolean | null;
 }
 
@@ -376,13 +382,14 @@ export function report(results: string): { markdown: string; summary: string } {
   out.push("## Runs\n");
   out.push(
     table(
-      ["Run", "Scenario", "Host", "-c notify", "Listener", "Exit", "Seconds", "Ended by", "Receipts", "What exec printed", "stderr bytes"],
+      ["Run", "Scenario", "Host", "Codex", "-c notify", "Listener", "Exit", "Seconds", "Ended by", "Receipts", "What exec printed", "stderr bytes"],
       runs.map((run) => {
         const types = eventsOf(run.run).flatMap((event) => (event.type !== null && /^(turn\.|error)/.test(event.type) ? [event.type] : []));
         return [
           run.run,
           run.scenario,
           run.host,
+          run.codex_version || "–",
           run.notify ? "yes" : "no",
           run.listener,
           String(run.exit ?? "–"),
@@ -417,6 +424,28 @@ export function report(results: string): { markdown: string; summary: string } {
     ),
   );
   out.push("\"Start-up\" is the program's own start, from its process starting to its first line of code.\n");
+  {
+    const parts: [string, keyof Receipt["ms"]][] = [
+      ["its process starting to its first line of code", "start_to_code"],
+      ["its first line of code to the payload parsed", "code_to_parsed"],
+      ["the payload parsed to its line sent", "parsed_to_sent"],
+      ["its line sent to the listener", "sent_to_listener"],
+      ["in all: its process starting to the listener", "start_to_listener"],
+    ];
+    out.push("Over every receipt, by part:\n");
+    out.push(
+      table(
+        ["From", "Receipts", "p50 / p95 / max"],
+        parts.map(([what, key]) => {
+          const values = receipts.flatMap((receipt) => {
+            const value = receipt.ms[key];
+            return typeof value === "number" ? [value] : [];
+          });
+          return [what, String(values.length), stats(values)];
+        }),
+      ),
+    );
+  }
 
   out.push("## The payload's fields: names and sizes, never values\n");
   out.push("Size is the field's JSON in bytes. A field in fewer receipts than its host's is optional, or new; one the source does not document is marked.\n");
@@ -463,7 +492,7 @@ export function report(results: string): { markdown: string; summary: string } {
   out.push("Each run's root OSC 7501 states as herdr-core kept them, in order, with the kind of a blocked state; the turn counter goes up each time the state leaves working.\n");
   out.push(
     table(
-      ["Run", "Scenario", "States, in order", "App", "Turns", "Reported", "Start-up records", "How it ended"],
+      ["Run", "Scenario", "States, in order", "App", "Turns", "Reported", "Other records (start-up dialogs)", "How it ended"],
       runs
         .filter((run) => run.host === "herdr-core")
         .map((run) => {

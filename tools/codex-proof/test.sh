@@ -221,6 +221,8 @@ check "the TUI turn under herdr-core brought one notify, by codex-tui" test "$(g
 check "herdr-core kept its state: working, then done" has "$results/herdr.jsonl" '"run":"herdr-turn-01","t":'
 check "and done" test "$(grep -F '"run":"herdr-turn-01"' "$results/herdr.jsonl" | grep -cF '"status":"done"')" -ge 1
 check "the wait for an approval showed as blocked, kind permission" has "$results/herdr.jsonl" '"status":"blocked","status_kind":"permission","app":"codex"'
+check "the status's title and message reached herdr-core, and were kept by size only" has "$results/herdr.jsonl" '"title_bytes":19,"msg_bytes":1'
+check "a record whose id the source does not name is kept as (other)" has "$results/herdr.jsonl" '"records":[{"id":"(other)","status":"working","kind":null}]'
 check "and brought no notify" test "$(count "$results/events.jsonl" '"run":"herdr-wait-01"')" = 0
 check "the herdr-core release was checked before it ran" has "$results/herdr-install.json" '"check": "executable checksum"'
 check "Codex's home was hashed five times" test "$(count "$results/codex-home.jsonl" '"kind":"snapshot"')" = 5
