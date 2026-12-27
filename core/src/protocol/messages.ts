@@ -287,12 +287,18 @@ export const AUDIT_KINDS = ["block", "reverted", "access_requested", "access_app
 export const AUDIT_SORTS = ["notable", "recent"] as const;
 /**
  * What page.more did: `reading`, the next page of the task's history is being read, or will
- * be; `none`, the board holds no older events, or the page has none read yet; `full`, the page
- * holds as much history as it can.
+ * be; `none`, the board holds no older events, or the page has none read yet; `full`, a Done
+ * task's records were read. CC-73: `shown`, the page shows another page of a list, or its
+ * newest events again, with no read.
  */
-export const MORE_OUTCOMES = ["reading", "none", "full"] as const;
-/** What page.more reads more of: a task's history, its next older page (the default); or a Done task's audit records. */
-export const MORE_PARTS = ["history", "audits"] as const;
+export const MORE_OUTCOMES = ["reading", "none", "full", "shown"] as const;
+/**
+ * What page.more reads more of: a task's history, its next older page (the default); or a Done
+ * task's audit records. CC-73: or what the page shows of what it holds, with no read: its
+ * newest events again (`newest`), or a page of one of its lists, the task's files, its related
+ * tasks and its overlaps, or the tasks that changed a file (`tasks`).
+ */
+export const MORE_PARTS = ["history", "audits", "newest", "files", "related", "overlaps", "tasks"] as const;
 /** The most rows each list of the audit trail's and the files' pages holds. */
 export const HISTORY_ROWS = {
   /** One page of the audit trail's tasks: the console's 25. */
@@ -305,7 +311,10 @@ export const HISTORY_ROWS = {
   file_paths: 8,
   /** A task's audit records: one for each close, and a task closes once. */
   audits: 3,
-  /** The lines of a task's history a page holds: its newest page and the older pages read on request. */
+  /**
+   * The lines of a task's history a page holds: its newest page and the older pages read on
+   * request. CC-73: past them, an older page read drops the newest the page holds.
+   */
   history_most: 200,
 } as const;
 /** The most UTF-16 code units each text of those pages holds, its ellipsis included. */
@@ -543,6 +552,34 @@ export const FIND_KINDS = ["task", "zone", "plan", "request"] as const;
 export const FIND_ROWS = 50;
 /** The longest query find takes, in UTF-16 code units. */
 export const FIND_QUERY_MAX = 200;
+
+// --- The task page complete, and the board's search from ⌘K (CC-73) ----------------------
+
+/**
+ * How an open task meets the files a task expects to touch (pow/commitcycle
+ * apps/api/src/overlap.ts, `Overlap.how`): it expects them too, or it touched them.
+ */
+export const OVERLAP_HOW = ["expected", "touched"] as const;
+/**
+ * The paths of one overlap a page names, as many as a related task's shared paths: the largest
+ * task page has room for no more (its test in core/test/board/pages.test.ts).
+ */
+export const OVERLAP_PATHS = 2;
+/**
+ * The most rows a page of each list shows at once, of every row the core holds of it: a
+ * task's files, its related tasks and its overlaps, and the tasks that changed a file. page.more
+ * shows another page of the list, with no read.
+ */
+export const WINDOW_ROWS = {
+  files: PAGE_ROWS.files,
+  related: TASK_PAGE_ROWS.related,
+  overlaps: TASK_PAGE_ROWS.related,
+  tasks: HISTORY_ROWS.file_tasks,
+} as const;
+/** The tasks GET related answers at most (routes/board-reads.ts:178): what a task's page asks for, and what ⌘K's search of a board shows. */
+export const RELATED_READ = 10;
+/** What GET related says of its search: by meaning, words and files, or by words and files alone. */
+export const SEARCH_MEANINGS = ["on", "off"] as const;
 
 // --- The board's lists (CC-31) ----------------------------------------------------------
 
@@ -799,6 +836,11 @@ const count = int({ min: 0, max: Number.MAX_SAFE_INTEGER });
 const revision = str({ max: 16, pattern: /^[0-9a-f]{16}$/ });
 const viewText = (max: number) => str({ max });
 const rows = (row: Schema, max: number): Schema => object({ rows: array(row, max), left_out: count });
+/**
+ * CC-73: a page of a list the core holds whole: its rows, how many it leaves out before and
+ * after them, and where they start, from 0, when not at the first.
+ */
+const windowRows = (row: Schema, max: number): Schema => object({ rows: array(row, max), left_out: count, from: count }, ["from"]);
 /** A list that carries the ids of the rows it left out, up to VIEW_LEFT_OUT_IDS (CC-7). */
 const rowsWithIds = (row: Schema, max: number): Schema =>
   object(
@@ -1130,7 +1172,8 @@ const taskPageComplete = {
   ),
   related: anyOf(
     object({ state: literal("unread") }),
-    object({ state: literal("read"), rows: rows(relatedRow, TASK_PAGE_ROWS.related) }),
+    // CC-73: a page of them, of the ten the core asks for.
+    object({ state: literal("read"), rows: windowRows(relatedRow, WINDOW_ROWS.related) }),
     object({ state: literal("failed"), message }),
   ),
   // CC-42: the mentions addressed to it that no acknowledgement discharged, newest first.
@@ -1146,6 +1189,31 @@ const taskPageComplete = {
   packet: reviewPacket,
 };
 const TASK_PAGE_OPTIONAL = ["time_box", "suggestion", "plan", "proof", "attention", "grant_details", "mentions", "base_sha", "record_state", "packet"];
+
+// --- The task page complete (CC-73) ----------------------------------------------------
+
+/**
+ * An open task that expects or touched the same files as the task, as GET tasks/<id>/overlaps
+ * and the intake's and scoping's answers give it: its id, title and state, the task's paths it
+ * meets, and how.
+ */
+const overlapRow = object({
+  task_id: viewText(VIEW_TEXT.id),
+  title: pageText(TASK_PAGE_TEXT.related),
+  state: pageText(TASK_PAGE_TEXT.state),
+  paths: rows(pageText(TASK_PAGE_TEXT.related), OVERLAP_PATHS),
+  how: str({ values: OVERLAP_HOW }),
+});
+/** What a task's page adds: the board's repository, beside a pull request it links, and the task's overlaps, a page of them. */
+const taskPageLinks = {
+  repo: str({ max: GITHUB_TEXT.repo, pattern: GITHUB_REPO }),
+  overlaps: anyOf(
+    object({ state: literal("unread") }),
+    object({ state: literal("read"), rows: windowRows(overlapRow, WINDOW_ROWS.overlaps) }),
+    object({ state: literal("failed"), message }),
+  ),
+};
+const TASK_PAGE_LINKS_OPTIONAL = ["repo", "overlaps"];
 
 const taskPage = object(
   {
@@ -1181,7 +1249,8 @@ const taskPage = object(
     ),
     zones: rows(object({ id: viewText(VIEW_TEXT.id), mode }), PAGE_ROWS.task_zones),
     grant: grantView,
-    files: rows(object({ path: pageText(PAGE_TEXT.path), status: viewText(VIEW_TEXT.id) }), PAGE_ROWS.files),
+    // CC-73: a page of them, of every file the core holds.
+    files: windowRows(object({ path: pageText(PAGE_TEXT.path), status: viewText(VIEW_TEXT.id) }), WINDOW_ROWS.files),
     note: object(
       {
         kind: str({ values: ["hand_in", "reply"] }),
@@ -1197,8 +1266,15 @@ const taskPage = object(
     ),
     prs: rows(
       object(
-        { number: int({ min: 0, max: Number.MAX_SAFE_INTEGER }), title: pageText(PAGE_TEXT.title), state: str({ values: PR_STATES }), verified: bool() },
-        ["verified"],
+        {
+          number: int({ min: 0, max: Number.MAX_SAFE_INTEGER }),
+          title: pageText(PAGE_TEXT.title),
+          state: str({ values: PR_STATES }),
+          verified: bool(),
+          // CC-73: its address is that number's pull request of the board's repository, on github.com.
+          linked: literal(true),
+        },
+        ["verified", "linked"],
       ),
       PAGE_ROWS.prs,
     ),
@@ -1212,10 +1288,11 @@ const taskPage = object(
           HISTORY_ROWS.history_most,
         ),
         more: bool(),
-        full: literal(true),
+        // CC-73: events newer than these are not listed: the page shows older ones.
+        newer: literal(true),
         reading: literal(true),
       },
-      ["full", "reading"],
+      ["newer", "reading"],
     ),
     audits: rows(
       object({ closed_at: isoTime, closed_by: pageText(PAGE_TEXT.person), text: pageText(HISTORY_TEXT.record) }, ["closed_at"]),
@@ -1226,6 +1303,7 @@ const taskPage = object(
     ...taskPageComplete,
     // CC-38: in Triage and Todo only.
     scope: taskScope,
+    ...taskPageLinks,
   },
   [
     "goal",
@@ -1244,6 +1322,7 @@ const taskPage = object(
     "cut",
     ...TASK_PAGE_OPTIONAL,
     "scope",
+    ...TASK_PAGE_LINKS_OPTIONAL,
   ],
 );
 
@@ -1639,7 +1718,7 @@ const recentFilesPage = object(
 const filePage = object({
   path: pageText(PAGE_TEXT.path),
   folder: bool(),
-  tasks: rows(
+  tasks: windowRows(
     object(
       {
         task_id: viewText(VIEW_TEXT.id),
@@ -1653,7 +1732,8 @@ const filePage = object({
       },
       ["title", "state", "goal", "recorded_at"],
     ),
-    HISTORY_ROWS.file_tasks,
+    // CC-73: a page of them, of every task the core holds.
+    WINDOW_ROWS.tasks,
   ),
 });
 
@@ -2267,7 +2347,8 @@ export const params = {
     // CC-41: the board's settings, members, machines and the pairing code.
     ...ADMIN_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: adminFields[action] })),
   ),
-  "page.more": object({ page: pageId, part: str({ values: MORE_PARTS }) }, ["part"]),
+  // CC-73: `from`, the row, from 0, whose page of a list to show.
+  "page.more": object({ page: pageId, part: str({ values: MORE_PARTS }), from: count }, ["part", "from"]),
   // Pairing with an invite ticket, and the board's export (CC-36).
   "pair.ticket": object({ base: baseUrl, ticket: pollToken }),
   "export.start": object({ board: boardId }),
@@ -2291,6 +2372,8 @@ export const params = {
   "admin.read": object({ board: boardId, list: adminList }),
   // CC-64: sessions on an SSH machine, from the hosts the person named.
   "hosts.view": object({ hosts: array(hostName, HOSTS_MAX), revision }, ["revision"]),
+  // CC-73: ⌘K's search of the boards the person chose, with their words.
+  "find.board": object({ query: str({ max: FIND_QUERY_MAX, pattern: /\S/ }), boards: array(boardId, MAX_BOARDS) }),
 } satisfies Record<string, Schema>;
 
 /**
@@ -2343,8 +2426,10 @@ function taskWriteResults(): Schema[] {
         item: viewText(VIEW_TEXT.id),
         request: plainId,
         draft: specDraft,
+        // CC-73: the open tasks that expect or touched the files the task expects, as the intake's and the scoping's answers say.
+        overlaps: rows(overlapRow, WINDOW_ROWS.overlaps),
       },
-      ["recorded_by", "task", "item", "request", "draft"],
+      ["recorded_by", "task", "item", "request", "draft", "overlaps"],
     ),
     object(
       {
@@ -2699,6 +2784,16 @@ export const results = {
   ),
   // CC-64: sessions on an SSH machine.
   "hosts.view": anyOf(object({ revision, view: hostsView }), object({ revision, unchanged: literal(true) })),
+  // CC-73: what each board's search found for the person's words, best first, or why it found nothing.
+  "find.board": object({
+    results: array(
+      anyOf(
+        object({ board: boardId, status: literal("found"), rows: array(relatedRow, RELATED_READ), meaning: str({ values: SEARCH_MEANINGS }) }),
+        object({ board: boardId, status: literal("failed"), message }),
+      ),
+      MAX_BOARDS,
+    ),
+  }),
 } satisfies Record<Method, Schema>;
 
 // --- Moving a task (CC-40) ----------------------------------------------------------------

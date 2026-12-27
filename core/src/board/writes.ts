@@ -108,6 +108,10 @@ import { couldNotReach } from "../network/unreachable.ts";
 import { abortError, redact, type Runtime } from "../runtime/index.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, boardUrl, outsidePerimeter } from "./client.ts";
 import { draftFrom, plainId, type SpecDraft } from "./page-view.ts";
+// CC-73
+import { overlapRowsFrom, type OverlapRow } from "./page-view.ts";
+import { WINDOW_ROWS } from "../protocol/messages.ts";
+import type { Rows } from "./view.ts";
 import {
   ADMIN_WRITES,
   type AdminAction,
@@ -282,6 +286,8 @@ export type WriteOutcome =
       failed?: { task_id: string; message: string }[];
       note?: string;
       minted?: { ticket: string; expires_at: string } | { url: string };
+      /** CC-73: the open tasks that expect or touched the files the task expects, as the intake's and the scoping's answers name them. */
+      overlaps?: Rows<OverlapRow>;
     }
   /**
    * The board answered with a refusal (a 4xx; the interview's 5xx too), in its own words, whole.
@@ -783,7 +789,7 @@ const READ_DONE: Partial<Record<WriteAction, (answer: Record<string, unknown>) =
   // 201 {task, overlaps?, …related}: the task, and who the board recorded as asking.
   "task.create": (answer) => {
     const task = taskOf(answer);
-    return task && withRecorder({ status: "done", task: task.id as string }, person(task.requested_by));
+    return task && withOverlaps(withRecorder({ status: "done", task: task.id as string }, person(task.requested_by)), answer);
   },
   // 201 {task, item, bound?}: the task, the item it was filed on as "P-1#2", and who asks.
   "task.file": (answer) => {
@@ -796,7 +802,7 @@ const READ_DONE: Partial<Record<WriteAction, (answer: Record<string, unknown>) =
   // 200 {task, overlaps, …related}.
   "task.scope": (answer) => {
     const task = taskOf(answer);
-    return task && { status: "done", task: task.id as string };
+    return task && withOverlaps({ status: "done", task: task.id as string }, answer);
   },
   // 200 {ok: true, task, …}.
   "task.todo": (answer) => {
@@ -823,6 +829,18 @@ const READ_DONE: Partial<Record<WriteAction, (answer: Record<string, unknown>) =
 
 function withRecorder(outcome: WriteOutcome & { status: "done" }, by: string | undefined): WriteOutcome {
   if (by !== undefined) outcome.recorded_by = by;
+  return outcome;
+}
+
+/**
+ * CC-73: the open tasks that expect or touched the files a task expects, as the intake's and
+ * the scoping's answers name them (pow/commitcycle apps/api/src/overlap.ts, overlapsFor), the
+ * first WINDOW_ROWS.overlaps and how many more; nothing when they name none.
+ */
+function withOverlaps(outcome: WriteOutcome, answer: Record<string, unknown>): WriteOutcome {
+  if (outcome.status !== "done" || outcome.task === undefined) return outcome;
+  const rows = overlapRowsFrom(answer.overlaps, outcome.task) ?? [];
+  if (rows.length > 0) outcome.overlaps = { rows: rows.slice(0, WINDOW_ROWS.overlaps), left_out: Math.max(rows.length - WINDOW_ROWS.overlaps, 0) };
   return outcome;
 }
 

@@ -43,7 +43,7 @@
 // for one with page.more: each a GET of its own, in the same line and under the same budget.
 
 import { abortError, redact, type Runtime } from "../runtime/index.ts";
-import { HISTORY_ROWS, PAGE_MAX_BYTES, PAGE_ROWS } from "../protocol/messages.ts";
+import { HISTORY_ROWS, MORE_PARTS, PAGE_MAX_BYTES, PAGE_ROWS, RELATED_READ, WINDOW_ROWS } from "../protocol/messages.ts";
 import type { BoardClient, BoardCredential, GetResult } from "./client.ts";
 import {
   type AuditRecord,
@@ -62,11 +62,14 @@ import {
   type Live,
   type Mentions,
   mentionsFrom,
+  type Overlaps,
+  overlapsFrom,
   ownersPageWith,
   type PageFacts,
   plainId,
   planPageFrom,
   plansPageFrom,
+  prUrlsFrom,
   recentFilesPageFrom,
   Refused,
   type Related,
@@ -78,10 +81,12 @@ import {
   type TaskBase,
   taskBaseFrom,
   taskPageWith,
+  windowOf,
+  windowStart,
   zoneMapFrom,
   zonesPageWith,
 } from "./page-view.ts";
-import { githubPageFrom, GITHUB_READS } from "./github-view.ts";
+import { githubPageFrom, GITHUB_READS, githubRepo, isPullRequestOf } from "./github-view.ts";
 import { READER, type Reader, type ReaderChange } from "./reader.ts";
 import type { Registry } from "./registry.ts";
 import { grantView, line, type Rows } from "./view.ts";
@@ -116,6 +121,13 @@ export const PAGES = {
   partsEveryMs: 60_000,
 } as const;
 
+/**
+ * CC-73: how long the core keeps a board's repository on GitHub, which its task pages link
+ * pull requests to, before it reads GET pr-policy again: one request in ten minutes, beyond
+ * the pages' share, and only while a task's page holds a pull request on github.com.
+ */
+export const PR_LINKS = { everyMs: 600_000 } as const;
+
 export type PlaceParam =
   | { kind: "task"; id: string }
   | { kind: "plan"; id: string }
@@ -148,9 +160,18 @@ type HeldHistory = {
   next?: string;
   /** An older page was read: a read of the newest page is merged in, not put in its place. */
   extended: boolean;
-  /** The page holds HISTORY_ROWS.history_most lines: no older page is read. */
-  full: boolean;
+  /**
+   * CC-73: events newer than those held are not among them: an older page read past
+   * HISTORY_ROWS.history_most lines dropped the newest held, or more events came than the
+   * page holds. A read of the newest page keeps it for `newest`, and leaves these as they are.
+   */
+  newer: boolean;
 };
+
+/** CC-73: what page.more shows more of. */
+type MorePart = (typeof MORE_PARTS)[number];
+/** CC-73: the lists a page shows a page of at a time, of every row it holds. */
+type WindowPart = keyof typeof WINDOW_ROWS;
 
 type PageState = "loading" | "content" | "not_found" | "unreachable" | "not_paired" | "refused";
 
@@ -216,8 +237,23 @@ type Page = {
   history?: HeldHistory;
   /** A task Done: the records its close wrote, read once, as no read changes them again (CC-33). */
   audits?: Rows<AuditRecord>;
-  /** The last view was cut to fit PAGE_MAX_BYTES: page.more reads no more (CC-33). */
-  cut: boolean;
+  // CC-73
+  /** A task's page: its pull requests' addresses, by number, from its last read: they link it, and are never shown. */
+  prUrls?: Map<number, string>;
+  /** A task's page: the newest page of its history its last read brought, which `newest` shows again. */
+  newest?: { rows: HistoryLine[]; next?: string };
+  /**
+   * A task's page: the open tasks that expect or touched the files it expects, as the last read
+   * of them found; `overlapsOwed` after each full read of the page that worked, and `overlapping`
+   * while they are read, which closing the page aborts.
+   */
+  overlaps?: Overlaps;
+  overlapsOwed: boolean;
+  overlapping: AbortController | null;
+  /** Where the page of each list the page shows starts, from 0: page.more moves it. */
+  windows: Record<WindowPart, number>;
+  /** The last view dropped the newest of the history it holds to fit: `newest` shows them again. */
+  historyCut: boolean;
   /**
    * The key the page was last read with, or found the board refusing: a page whose board
    * gets any other key is read again with it.
@@ -231,6 +267,10 @@ export class Pages {
   private readonly lines = new Map<string, { controller: AbortController; wake: (() => void) | null }>();
   /** When each request the pages sent a board went, retries included, on the monotonic clock. */
   private readonly sent = new Map<string, number[]>();
+  /** CC-73: each board's repository on GitHub, as GET pr-policy last named it, and when, on the monotonic clock. */
+  private readonly repos = new Map<string, { repo?: string; at: number }>();
+  /** CC-73: the read of a board's repository under way, which closing every page aborts. */
+  private readonly repoReads = new Map<string, AbortController>();
   private next = 0;
   private opened = 0;
 
@@ -278,7 +318,11 @@ export class Pages {
       olderReading: false,
       records: false,
       recordsReading: false,
-      cut: false,
+      // CC-73
+      overlapsOwed: false,
+      overlapping: null,
+      windows: { files: 0, related: 0, overlaps: 0, tasks: 0 },
+      historyCut: false,
     });
     this.serve(board);
     return id;
@@ -298,6 +342,9 @@ export class Pages {
     for (const page of [...this.pages.values()]) this.drop(page);
     for (const line of this.lines.values()) line.controller.abort();
     this.lines.clear();
+    // CC-73
+    for (const read of this.repoReads.values()) read.abort();
+    this.repoReads.clear();
   }
 
   /**
@@ -325,6 +372,7 @@ export class Pages {
     if (!page) return undefined;
     this.partsDue(page);
     this.githubDue(page);
+    this.linksDue(page); // CC-73
     let state = page.state;
     let message = page.message;
     // Not paired any more: the board refused the key, or the core holds none for it now.
@@ -343,7 +391,7 @@ export class Pages {
     if (page.lastOkAt !== undefined) view.last_ok_at = new Date(page.lastOkAt).toISOString();
     // What the last good read found, but for a page the board no longer has.
     if (page.facts && state !== "not_found" && state !== "not_paired") {
-      Object.assign(view, this.shown(page, this.withMentions(page, this.withRelated(page, this.withHistory(page, page.facts)))));
+      Object.assign(view, this.shown(page, this.completed(page, this.withMentions(page, this.withRelated(page, this.withHistory(page, page.facts))))));
     }
     const clean = this.fit(page, JSON.parse(JSON.stringify(view)) as Record<string, unknown>);
     const revision = createHash("sha256").update(JSON.stringify(clean)).digest("hex").slice(0, 16);
@@ -412,8 +460,8 @@ export class Pages {
     const history = held
       ? {
           rows: held.rows,
-          more: held.next !== undefined && !held.full,
-          full: held.full ? (true as const) : undefined,
+          more: held.next !== undefined,
+          newer: held.newer ? (true as const) : undefined,
           reading: page.older || page.olderReading ? (true as const) : undefined,
         }
       : facts.task.history;
@@ -423,22 +471,24 @@ export class Pages {
 
   /**
    * A view cut to PAGE_MAX_BYTES, less a KiB for the answer round it (CC-33): a task's page
-   * drops the oldest of its history beyond its newest page, then its oldest records, and
-   * says it was cut; then its scope's draft (CC-38); then its note's whole text where the
-   * note's parts show it, and rows of what the board saw, which say so (CC-51); and last its
-   * oldest mentions, which say so (CC-42). Every other page fits as it is: its lists are capped.
+   * drops the newest of its history beyond a page of it, and says newer events are not listed
+   * (CC-73: the oldest it holds stay, which the next page.more reads on from), then its oldest
+   * records, and says it was cut; then its scope's draft (CC-38); then its note's whole text
+   * where the note's parts show it, and rows of what the board saw, which say so (CC-51); and
+   * last its oldest mentions, which say so (CC-42). Every other page fits as it is: its lists
+   * are capped, or shown a page at a time (CC-73).
    */
   private fit(page: Page, view: Record<string, unknown>): Record<string, unknown> {
-    page.cut = false;
-    const task = view.task as { history: { rows: unknown[]; more: boolean; full?: true }; audits?: Rows<unknown>; cut?: true } | undefined;
+    page.historyCut = false;
+    const task = view.task as { history: { rows: unknown[]; more: boolean; newer?: true }; audits?: Rows<unknown>; cut?: true } | undefined;
     if (!task) return view;
     const most = PAGE_MAX_BYTES - 1_024;
     const bytes = () => Buffer.byteLength(JSON.stringify(view), "utf8");
     while (bytes() > most && task.history.rows.length > PAGE_ROWS.history) {
-      task.history.rows = task.history.rows.slice(0, Math.max(task.history.rows.length - PAGE_ROWS.history, PAGE_ROWS.history));
-      task.history.more = false;
-      task.history.full = true;
+      task.history.rows = task.history.rows.slice(PAGE_ROWS.history);
+      task.history.newer = true;
       task.cut = true;
+      page.historyCut = true;
     }
     while (bytes() > most && task.audits && task.audits.rows.length > 0) {
       task.audits = { rows: task.audits.rows.slice(0, -1), left_out: task.audits.left_out + 1 };
@@ -448,20 +498,25 @@ export class Pages {
     dropNoteTextToFit(view, most); // CC-51: the note's whole text, where its parts show it,
     cutPacketToFit(view, most); // and then rows of what the board saw.
     cutMentionsToFit(view, most); // CC-42: last, the oldest mentions.
-    page.cut = task.cut === true;
     return view;
   }
 
   /**
    * page.more: a task's page is owed the next older page of its history, read in the
-   * board's line under the budget, its rows put after those it holds. `none`: the board
-   * holds no older events, or the page is no task's, or has none read yet; `full`: it holds
-   * as many as it can. With `audits`, a Done task's page is owed a read of the records its
-   * close wrote: `none`, the page is of no task Done; `full`, they were read.
+   * board's line under the budget, its rows put after those it holds, and past
+   * HISTORY_ROWS.history_most the newest it holds dropped (CC-73). `none`: the board holds no
+   * older events, or the page is no task's, or has none read yet. With `audits`, a Done task's
+   * page is owed a read of the records its close wrote: `none`, the page is of no task Done;
+   * `full`, they were read. CC-73: with `newest`, the page shows its newest events again, and
+   * with a list's part the page of it that holds row `from`: `shown`, with no read; `none`,
+   * the page holds no such list, or already shows its newest events.
    */
-  more(id: string, part: "history" | "audits" = "history"): "reading" | "none" | "full" | undefined {
+  more(id: string, part: MorePart = "history", from = 0): "reading" | "none" | "full" | "shown" | undefined {
     const page = this.pages.get(id);
     if (!page) return undefined;
+    // CC-73
+    if (part === "newest") return this.showNewest(page);
+    if (part === "files" || part === "related" || part === "overlaps" || part === "tasks") return this.showPage(page, part, from);
     if (part === "audits") {
       const task = page.facts && "task" in page.facts ? page.facts.task : undefined;
       if (page.place.kind !== "task" || task?.state !== "Done") return "none";
@@ -474,7 +529,6 @@ export class Pages {
     }
     const held = page.history;
     if (page.place.kind !== "task" || !held) return "none";
-    if (held.full || page.cut) return "full";
     if (page.older || page.olderReading) return "reading";
     if (held.next === undefined) return "none";
     page.older = true;
@@ -490,6 +544,8 @@ export class Pages {
    * rereads its Settings page, and one to its zone map that page. `action`: the write's.
    */
   wrote(board: string, task?: string, plan?: string, action?: string): void {
+    // CC-73: the board's PR policy names its repository, which its pages link pull requests to.
+    if (action === "settings.pr_policy") this.repos.delete(board);
     let any = false;
     const settings = action?.startsWith("settings.") === true;
     const zones = action === "zones.edit";
@@ -559,6 +615,9 @@ export class Pages {
     page.relating = null;
     page.mentioning?.abort();
     page.mentioning = null;
+    // CC-73
+    page.overlapping?.abort();
+    page.overlapping = null;
     this.pages.delete(page.id);
   }
 
@@ -605,7 +664,10 @@ export class Pages {
           .sort((a, b) => b.order - a.order)[0];
       const relating = [...this.pages.values()].filter((candidate) => candidate.board === board && relatedDue(candidate)).sort((a, b) => b.order - a.order)[0];
       const mentioning = [...this.pages.values()].filter((candidate) => candidate.board === board && mentionsDue(candidate)).sort((a, b) => b.order - a.order)[0];
-      if (!owed() && !relating && !mentioning) return end();
+      // CC-73: a task's overlaps, and the board's repository its pull requests link to.
+      const overlapping = [...this.pages.values()].filter((candidate) => candidate.board === board && overlapsDue(candidate)).sort((a, b) => b.order - a.order)[0];
+      const linking = this.linkDue(board);
+      if (!owed() && !relating && !overlapping && !linking && !mentioning) return end();
       const credential = this.registry.credential(board);
       const blocked = this.client.blocked(board);
       if (!credential || blocked?.kind === "not_paired") {
@@ -625,14 +687,17 @@ export class Pages {
         await this.wait(line, blocked.resumeAt - this.runtime.monotonic(), signal);
         continue;
       }
-      if (!owed() && (relating || mentioning)) {
+      if (!owed() && (relating || overlapping || linking || mentioning)) {
         // Owed only a page's related tasks (CC-35) or its mentions (CC-42), which go only in the
         // room beyond the pages' share: a page opened meanwhile wakes the line, and is read
-        // first. The related tasks first; the mentions last of all, leaving one request of that
-        // room for what a person asks for next (CC-42).
-        const room = relating ? this.relatedRoom(board) : this.relatedRoom(board, 1);
+        // first. The related tasks first, then a task's overlaps and the board's repository
+        // (CC-73); the mentions last of all, leaving one request of that room for what a person
+        // asks for next (CC-42).
+        const room = relating || overlapping || linking ? this.relatedRoom(board) : this.relatedRoom(board, 1);
         if (room === undefined) await this.wait(line, PAGES.recheckMs, signal);
         else if (relating) await this.readRelated(relating, credential, room, signal);
+        else if (overlapping) await this.readOverlaps(overlapping, credential, room, signal);
+        else if (linking) await this.readRepo(board, credential, room, signal);
         else if (mentioning) await this.readMentions(mentioning, credential, room, signal);
         continue;
       }
@@ -836,11 +901,15 @@ export class Pages {
       page.facts = built.facts;
       if (built.base) page.held = built.base;
       if ("task" in built.facts) this.keepHistory(page, built.facts.task.history.rows, historyNext(held ? bodies[1] : bodies[3]));
+      // CC-73: its pull requests' addresses, which link them on the page and are never shown.
+      if (place.kind === "task") page.prUrls = prUrlsFrom(held ? bodies[0] : bodies[1]);
       page.lastOkAt = this.runtime.now();
       page.readAt = this.runtime.monotonic();
       this.settle(page, "content");
       // CC-42: its mentions, after it, beyond the pages' share.
       if (place.kind === "task") page.mentionsOwed = true;
+      // CC-73: and after a full read, its overlaps.
+      if (place.kind === "task" && !held) page.overlapsOwed = true;
     } finally {
       if (!signal.aborted) {
         const ms = Math.round(this.runtime.monotonic() - started);
@@ -858,16 +927,21 @@ export class Pages {
    * holds since the last read, and the history starts again from the newest page.
    */
   private keepHistory(page: Page, newest: HistoryLine[], next: string | undefined): void {
+    // CC-73: kept for `newest`, whatever the page shows.
+    page.newest = { rows: newest, next };
     const held = page.history;
+    // CC-73: older events stay as they are, under the newer ones the page does not list.
+    if (held?.newer) return;
     if (held?.extended) {
       const merged = mergeNewest(newest, held.rows);
       if (merged) {
-        held.rows = merged.slice(0, HISTORY_ROWS.history_most);
-        if (merged.length >= HISTORY_ROWS.history_most) held.full = true;
+        // CC-73: past what the page holds, it keeps what it holds, under events newer than them.
+        if (merged.length <= HISTORY_ROWS.history_most) held.rows = merged;
+        else held.newer = true;
         return;
       }
     }
-    page.history = { rows: newest, next, extended: false, full: false };
+    page.history = { rows: newest, next, extended: false, newer: false };
   }
 
   /**
@@ -914,7 +988,7 @@ export class Pages {
    */
   private async readOlder(page: Page, credential: BoardCredential, signal: AbortSignal): Promise<void> {
     const held = page.history;
-    if (page.place.kind !== "task" || !held || held.next === undefined || held.full) return;
+    if (page.place.kind !== "task" || !held || held.next === undefined) return;
     const path = `tasks/${page.place.id}/events?limit=${PAGE_ROWS.history}&order=newest&cursor=${strict(held.next)}`;
     const started = this.runtime.monotonic();
     let outcome = "ok";
@@ -943,9 +1017,10 @@ export class Pages {
       held.rows = [...held.rows, ...older.rows];
       held.next = older.next;
       held.extended = true;
-      if (held.rows.length >= HISTORY_ROWS.history_most) {
-        held.rows = held.rows.slice(0, HISTORY_ROWS.history_most);
-        held.full = true;
+      // CC-73: past what the page holds, the newest it holds go, and it pages on to the first event.
+      if (held.rows.length > HISTORY_ROWS.history_most) {
+        held.rows = held.rows.slice(held.rows.length - HISTORY_ROWS.history_most);
+        held.newer = true;
       }
     } finally {
       if (!signal.aborted) {
@@ -964,7 +1039,8 @@ export class Pages {
     const place = page.place;
     switch (place.kind) {
       case "task": {
-        const base = held ?? taskBaseFrom(place.id, { task: bodies[0], files: bodies[2] });
+        // CC-73: every file, a page of which the page shows.
+        const base = held ?? taskBaseFrom(place.id, { task: bodies[0], files: bodies[2] }, Number.POSITIVE_INFINITY);
         if (!base) return null;
         const parts = held ? { dossier: bodies[0], events: bodies[1] } : { dossier: bodies[1], events: bodies[3] };
         return { facts: { task: taskPageWith(base, parts, this.reader.grantOf(page.board, place.id)) }, base };
@@ -997,7 +1073,8 @@ export class Pages {
         return recent && { facts: { recent_files: recent } };
       }
       case "file": {
-        const file = filePageFrom(bodies[0], place.path);
+        // CC-73: every task, a page of which the page shows.
+        const file = filePageFrom(bodies[0], place.path, Number.POSITIVE_INFINITY);
         return file && { facts: { file } };
       }
       case "github": {
@@ -1038,7 +1115,8 @@ export class Pages {
         outcome = result.kind;
         return;
       }
-      const related = result.kind === "ok" && result.http >= 200 && result.http < 300 ? relatedFrom(result.body, id) : null;
+      // CC-73: the ten the board answers at most, a page of which the page shows.
+      const related = result.kind === "ok" && result.http >= 200 && result.http < 300 ? relatedFrom(result.body, id, RELATED_READ) : null;
       if (related) {
         page.related = related;
         return;
@@ -1130,6 +1208,203 @@ export class Pages {
     return sent < room ? room : undefined;
   }
 
+  // --- The task page complete (CC-73) ---------------------------------------------------
+
+  /**
+   * What CC-73 adds to a page's facts: on a task's page, each pull request whose address is
+   * that number's pull request of the board's repository on github.com marked linked, with the
+   * repository beside them; its overlaps as their last read found them; and a page of its files,
+   * its related tasks and its overlaps. On a file's page, a page of its tasks.
+   */
+  private completed(page: Page, facts: PageFacts): PageFacts {
+    if ("file" in facts) return { file: { ...facts.file, tasks: windowOf(facts.file.tasks, page.windows.tasks, WINDOW_ROWS.tasks) } };
+    if (!("task" in facts)) return facts;
+    const task = facts.task;
+    const repo = this.repos.get(page.board)?.repo;
+    let linked = false;
+    const prs = {
+      ...task.prs,
+      rows: task.prs.rows.map((pr) => {
+        const url = page.prUrls?.get(pr.number);
+        if (!repo || url === undefined || !isPullRequestOf(url, repo, pr.number)) return pr;
+        linked = true;
+        return { ...pr, linked: true as const };
+      }),
+    };
+    const related = task.related.state === "read" ? { state: "read" as const, rows: windowOf(task.related.rows, page.windows.related, WINDOW_ROWS.related) } : task.related;
+    const overlaps: Overlaps =
+      page.overlaps?.state === "read"
+        ? { state: "read", rows: windowOf(page.overlaps.rows, page.windows.overlaps, WINDOW_ROWS.overlaps) }
+        : (page.overlaps ?? { state: "unread" });
+    return {
+      task: { ...task, files: windowOf(task.files, page.windows.files, WINDOW_ROWS.files), prs, related, overlaps, repo: linked ? repo : undefined },
+    };
+  }
+
+  /**
+   * page.more's `newest`: a task's page whose history no longer lists its newest events, as it
+   * holds them or as its last view showed them, shows the newest page of them again, which its
+   * last read brought, and pages back from there.
+   */
+  private showNewest(page: Page): "shown" | "none" {
+    const held = page.history;
+    if (page.place.kind !== "task" || !held || !(held.newer || page.historyCut) || !page.newest) return "none";
+    page.history = { rows: page.newest.rows, next: page.newest.next, extended: false, newer: false };
+    page.older = false;
+    return "shown";
+  }
+
+  /**
+   * page.more with a list's part: the page shows the page of that list that holds row `from`,
+   * with no read. `none`: the page holds no such list.
+   */
+  private showPage(page: Page, part: WindowPart, from: number): "shown" | "none" {
+    const facts = page.facts;
+    const list =
+      facts && "task" in facts
+        ? part === "files"
+          ? facts.task.files
+          : part === "related"
+            ? page.related?.state === "read"
+              ? page.related.rows
+              : undefined
+            : part === "overlaps"
+              ? page.overlaps?.state === "read"
+                ? page.overlaps.rows
+                : undefined
+              : undefined
+        : facts && "file" in facts && part === "tasks"
+          ? facts.file.tasks
+          : undefined;
+    if (!list) return "none";
+    page.windows[part] = windowStart(list.rows.length, from, WINDOW_ROWS[part]);
+    return "shown";
+  }
+
+  /**
+   * A task's overlaps: GET tasks/<id>/overlaps, after each full read of its page that worked,
+   * in the room beyond the pages' share, after its related tasks. A task that expects no files
+   * meets none: the board answers none without looking (overlap.ts, overlapsFor), so it is not
+   * asked. What it meets is the overlaps' alone, as a task's mentions: the board's refusal, a
+   * route it has not, or an answer in another shape says so in their place; no answer keeps
+   * what the last read of them found. One the board's pause, a refused key or the budget
+   * stopped is asked again once the board takes requests again.
+   */
+  private async readOverlaps(page: Page, credential: BoardCredential, room: number, signal: AbortSignal): Promise<void> {
+    if (page.place.kind !== "task" || !page.held) return;
+    const id = page.place.id;
+    page.overlapsOwed = false;
+    if (page.held.expected_files.rows.length === 0 && page.held.expected_files.left_out === 0) {
+      page.overlaps = { state: "read", rows: { rows: [], left_out: 0 } };
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    page.overlapping = controller;
+    const started = this.runtime.monotonic();
+    let outcome = "ok";
+    try {
+      // Not counted in the pages' share, which it never takes (relatedRoom).
+      const result = await this.client.get(credential, `tasks/${id}/overlaps`, controller.signal, { limit: room, timeoutMs: READER.requestTimeoutMs });
+      if (controller.signal.aborted) throw abortError();
+      if (result.kind === "paused" || result.kind === "not_paired" || result.kind === "over_budget") {
+        page.overlapsOwed = true;
+        outcome = result.kind;
+        return;
+      }
+      if (result.kind === "unreachable" || result.kind === "outside_perimeter") {
+        outcome = result.kind;
+        if (page.overlaps?.state !== "read") page.overlaps = { state: "failed", message: line(result.message, 500) ?? "" };
+        return;
+      }
+      const read = result.kind === "ok" && result.http >= 200 && result.http < 300 ? overlapsFrom(result.body, id) : null;
+      if (read) {
+        page.overlaps = read;
+        page.windows.overlaps = windowStart(read.rows.rows.length, page.windows.overlaps, WINDOW_ROWS.overlaps);
+        return;
+      }
+      outcome = "refused";
+      const said =
+        result.kind === "ok" && result.http >= 200 && result.http < 300
+          ? `${page.board} answered overlaps in a shape this app cannot read.`
+          : (refusalOf(result, page.board, "overlaps")?.message ?? ("message" in result ? result.message : ""));
+      page.overlaps = { state: "failed", message: line(said, 500) ?? "" };
+    } catch (error) {
+      outcome = "aborted";
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
+      if (page.overlapping === controller) page.overlapping = null;
+      if (outcome !== "aborted") {
+        // The board and how it went: never which tasks or files.
+        this.runtime.log(`page ${page.board} task (overlaps): ${outcome}, ${Math.round(this.runtime.monotonic() - started)} ms`);
+      }
+    }
+  }
+
+  /**
+   * A task's page the app reads: the board's repository, once PR_LINKS.everyMs passed since its
+   * last read, while a page holds a pull request on github.com.
+   */
+  private linksDue(page: Page): void {
+    if (page.place.kind === "task" && this.linkDue(page.board)) this.serve(page.board);
+  }
+
+  /**
+   * Whether the board's repository is owed a read: an open task's page in content holds a
+   * pull request on github.com, and the board's repository was last read PR_LINKS.everyMs ago
+   * or never, and is not being read now.
+   */
+  private linkDue(board: string): boolean {
+    if (this.repoReads.has(board)) return false;
+    const known = this.repos.get(board);
+    if (known && this.runtime.monotonic() - known.at < PR_LINKS.everyMs) return false;
+    return [...this.pages.values()].some(
+      (page) => page.board === board && page.state === "content" && [...(page.prUrls?.values() ?? [])].some((url) => onGithub(url)),
+    );
+  }
+
+  /**
+   * The board's repository on GitHub, which its pages link pull requests to: GET pr-policy's
+   * `github_repo` (routes/board-config.ts), in the room beyond the pages' share, read again
+   * PR_LINKS.everyMs later, or at once after the board's PR policy was written. No answer, a
+   * refusal, or an answer in another shape links none until then. One the board's pause, a
+   * refused key or the budget stopped is asked again once the board takes requests again.
+   */
+  private async readRepo(board: string, credential: BoardCredential, room: number, signal: AbortSignal): Promise<void> {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    this.repoReads.set(board, controller);
+    const started = this.runtime.monotonic();
+    let outcome = "ok";
+    try {
+      // Not counted in the pages' share, which it never takes (relatedRoom).
+      const result = await this.client.get(credential, "pr-policy", controller.signal, { limit: room, timeoutMs: READER.requestTimeoutMs });
+      if (controller.signal.aborted) throw abortError();
+      if (result.kind === "paused" || result.kind === "not_paired" || result.kind === "over_budget") {
+        outcome = result.kind;
+        return;
+      }
+      const body = result.kind === "ok" && result.http >= 200 && result.http < 300 ? result.body : undefined;
+      const said = typeof body === "object" && body !== null && "github_repo" in body ? (body as { github_repo: unknown }).github_repo : undefined;
+      const repo = typeof said === "string" ? githubRepo(said) : undefined;
+      if (said !== null && repo === undefined) outcome = result.kind === "ok" || result.kind === "rejected" || result.kind === "not_found" ? "refused" : result.kind;
+      this.repos.set(board, { repo, at: this.runtime.monotonic() });
+    } catch (error) {
+      outcome = "aborted";
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
+      if (this.repoReads.get(board) === controller) this.repoReads.delete(board);
+      if (outcome !== "aborted") {
+        // The board and how it went: never its repository.
+        this.runtime.log(`page ${board} pr-policy (links): ${outcome}, ${Math.round(this.runtime.monotonic() - started)} ms`);
+      }
+    }
+  }
+
   private settle(page: Page, state: PageState, message?: string): void {
     page.state = state;
     page.message = message;
@@ -1138,6 +1413,10 @@ export class Pages {
       page.held = undefined;
       page.history = undefined;
       page.audits = undefined;
+      // CC-73
+      page.prUrls = undefined;
+      page.newest = undefined;
+      page.overlaps = undefined;
     }
   }
 
@@ -1248,7 +1527,7 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /** Text the core may put in a request: no control character, nothing half of a character, nothing shaped like a key. */
-function sendable(text: string): boolean {
+export function sendable(text: string): boolean {
   return !CONTROL.test(text) && !LONE_SURROGATE.test(text) && redact(text) === text;
 }
 
@@ -1328,6 +1607,21 @@ function mergeNewest(newest: HistoryLine[], held: HistoryLine[]): HistoryLine[] 
     if (meets) return [...newest.slice(0, start), ...held];
   }
   return newest.length === 0 ? held : null;
+}
+
+/** A task's page owed its overlaps (CC-73): after each full read of it that worked, and not while another read of it runs. */
+function overlapsDue(page: Page): boolean {
+  return page.overlapsOwed && page.state === "content" && page.held !== undefined && !page.reading && !page.overlapping;
+}
+
+/** An address on github.com, over https: the one kind a pull request's row can link (CC-73). */
+function onGithub(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname === "github.com";
+  } catch {
+    return false;
+  }
 }
 
 /** A task's page owed its mentions (CC-42): after each read of it that worked, and not while another read of it runs. */

@@ -358,7 +358,10 @@ export type BoardFacts = {
   planContexts: Map<string, Record<string, unknown>>;
   /** CC-51: the review packet each task's dossier carries, by task id; none, as a board older than it sends. */
   packets: Map<string, StubPacket>;
-  /** What GET related finds, by the task it is asked for (its `task`): none, and search off, for any other. */
+  /**
+   * What GET related finds, by the task it is asked for (its `task`), or asked for none, by its
+   * words (its `q`, trimmed: CC-73): none, and search off, for any other.
+   */
   related: Map<string, StubRelated[]>;
   /** A plan's revisions as GET plans/<id> gives them beside its view (routes/plans.ts:322), by plan id. */
   planRevisions: Map<string, unknown[]>;
@@ -754,6 +757,43 @@ export function stubPr(fields: Partial<StubPr> & { task_id: string; number: numb
   };
 }
 
+/**
+ * CC-73: the open tasks but `id` that expect the same files as `expected`, or touched them, as
+ * the board's overlap advice finds them (overlap.ts, overlapsFor) from its memory store's
+ * search of paths (store.ts:1550-1568): a folder, a path ending in `/`, meets what is under it;
+ * at most 50 touching rows a path, newest first; in task id order, numbers by their value.
+ */
+export function overlapsOf(facts: BoardFacts, id: string, expected: readonly string[]) {
+  const open = ["Triage", "Todo", "In Progress", "In Review"];
+  const meet = (a: string, b: string) => a === b || (a.endsWith("/") && b.startsWith(a)) || (b.endsWith("/") && a.startsWith(b));
+  const stateOf = (task: string) => facts.tasks.find((candidate) => candidate.id === task)?.state ?? "";
+  const wanted = expected.slice(0, 200);
+  const found = new Map<string, { task_id: string; paths: string[]; touched: boolean }>();
+  const add = (task: string, path: string, touched: boolean) => {
+    const hit = found.get(task) ?? { task_id: task, paths: [], touched: false };
+    found.set(task, hit);
+    if (!hit.paths.includes(path)) hit.paths.push(path);
+    hit.touched ||= touched;
+  };
+  const files = [...facts.files].sort((a, b) => b.recorded_at.localeCompare(a.recorded_at) || (a.task_id < b.task_id ? -1 : a.task_id > b.task_id ? 1 : 0));
+  for (const path of wanted) {
+    files.filter((file) => meet(path, file.path) && open.includes(stateOf(file.task_id))).slice(0, 50).forEach((file) => add(file.task_id, path, true));
+  }
+  for (const task of facts.tasks) {
+    if (!open.includes(task.state)) continue;
+    for (const path of wanted) if ((task.expected_files ?? []).some((other) => meet(path, other))) add(task.id, path, false);
+  }
+  return [...found.values()]
+    .slice(0, 100)
+    .filter((hit) => hit.task_id !== id)
+    .flatMap((hit) => {
+      const task = facts.tasks.find((candidate) => candidate.id === hit.task_id);
+      if (!task || !open.includes(task.state)) return [];
+      return [{ task_id: hit.task_id, title: task.title, state: task.state, paths: hit.paths, how: hit.touched ? "touched" : "expected" }];
+    })
+    .sort((a, b) => a.task_id.localeCompare(b.task_id, undefined, { numeric: true }));
+}
+
 /** routes/board-reads.ts:261-279: the zone map against the organization's members (CC-34). */
 function zoneOwners(facts: BoardFacts) {
   const reason =
@@ -1052,7 +1092,8 @@ export function startStubBoard(
       const paths = (query.get("paths") ?? "").split(",").map((path) => path.trim()).filter(Boolean).slice(0, 10);
       if (!q && !paths.length) return { status: 400, body: { error: '"q" (the request, in a sentence) or "paths" (comma-separated) is required' } };
       const limit = Math.min(Math.max(Number(query.get("limit") ?? 5) || 5, 1), 10);
-      const found = facts.related.get(query.get("task") ?? "");
+      // CC-73: asked for no task, as ⌘K's search asks, what it finds is by the words.
+      const found = facts.related.get(query.get("task") ?? q);
       return { body: found ? { related: found.slice(0, limit), meaning: "on" } : { related: [], meaning: "off" } };
     }
     // GET events: routes/board-reads.ts:48-93. `since` is inclusive and compared as text,
@@ -1113,6 +1154,12 @@ export function startStubBoard(
           ...facts.packets.get(second),
         },
       };
+    }
+    // CC-73: GET tasks/<id>/overlaps: routes/tasks.ts:598-606, of a task that exists.
+    if (first === "tasks" && second && third === "overlaps" && rest.length === 3) {
+      const task = facts.tasks.find((candidate) => candidate.id === second);
+      if (!task) return { status: 404, body: { error: "no such task" } };
+      return { body: { overlaps: overlapsOf(facts, task.id, task.expected_files ?? []) } };
     }
     // GET tasks/<id>/files: routes/tasks.ts:609-615, whether or not the task exists.
     if (first === "tasks" && second && third === "files" && rest.length === 3) {
@@ -1701,7 +1748,9 @@ export function startStubBoard(
       const title = typeof body.title === "string" ? body.title.trim() : "";
       if (!title) return { status: 400, body: { error: "a title is required — one line is enough" } };
       const task = intake(title, typeof body.requested_by === "string" ? body.requested_by : "unknown");
-      return { status: 201, body: { task: { ...task } } };
+      // CC-73: and the open tasks that expect or touched the files it was filed with, as the board answers.
+      const expected = Array.isArray(body.expected_files) ? body.expected_files.filter((path): path is string => typeof path === "string") : [];
+      return { status: 201, body: { task: { ...task }, overlaps: overlapsOf(facts, task.id, expected) } };
     }
 
     // POST plans/<id>/items/<key>/tasks: routes/plans.ts:458-463 and fileOnPlan, plans.ts:190-222.
@@ -1766,7 +1815,8 @@ export function startStubBoard(
         }
       }
       Object.assign(task, patch, { updated_at: at });
-      return { body: { task: { ...task }, overlaps: [] } };
+      // CC-73: the open tasks that expect or touched the files it expects, as the board answers.
+      return { body: { task: { ...task }, overlaps: overlapsOf(facts, task.id, task.expected_files ?? []) } };
     }
 
     // POST tasks/<id>/transition: routes/tasks.ts:376-440 and gate.ts:526-542, Triage to Todo
