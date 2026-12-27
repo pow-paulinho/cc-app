@@ -153,7 +153,8 @@ async function scratch(): Promise<Scratch | string> {
     { env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, stdin: "ignore", stdout: "ignore", stderr: "pipe" },
   );
   cleanups.push(() => sshd.kill(9));
-  const deadline = performance.now() + 5000;
+  // 15 s for each wait: a machine busy with builds stretches a start (CC-58).
+  const deadline = performance.now() + 15_000;
   while (!(await listening(ports.sshd))) {
     if (sshd.exitCode !== null || performance.now() > deadline) {
       sshd.kill(9);
@@ -167,7 +168,8 @@ async function scratch(): Promise<Scratch | string> {
     const child = Bun.spawn(["/usr/bin/ssh-agent", "-D", "-a", socket], { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     cleanups.push(() => child.kill(9));
     return async () => {
-      for (let tries = 0; !existsSync(socket) && tries < 100; tries++) await Bun.sleep(20);
+      const deadline = performance.now() + 15_000;
+      while (!existsSync(socket) && performance.now() < deadline) await Bun.sleep(20);
       sh(["/usr/bin/ssh-add", "-q", key], { PATH: "/usr/bin:/bin", SSH_AUTH_SOCK: socket });
     };
   };
@@ -303,7 +305,8 @@ class NamespacedCore {
     const stdin = this.process.stdin as import("bun").FileSink;
     stdin.write(`${JSON.stringify({ id, method: "hosts.view", params, timeout_ms: 30_000 })}\n`);
     await stdin.flush();
-    const deadline = performance.now() + 40_000;
+    // The core answers within 1.5 s of a request; 15 s leaves room for a busy machine (CC-58).
+    const deadline = performance.now() + 15_000;
     while (!this.answers.has(id)) {
       if (performance.now() > deadline) throw new Error(`the core never answered: ${await Promise.race([this.stderr, Bun.sleep(100).then(() => "")])}`);
       await Bun.sleep(10);
@@ -311,7 +314,11 @@ class NamespacedCore {
     return this.answers.get(id)!;
   }
 
-  /** Asks every 300 ms until no host is being read for the first time, and answers the last view. */
+  /**
+   * Asks every 300 ms until no host is being read for the first time, and answers the last view.
+   * Not the 15 s of other polls: the core reads one host at a time, and two of the hosts here
+   * take 5 s and 15 s by design, ssh's ConnectTimeout and the core's own limit.
+   */
   async settle(hosts: string[], limitMs = 45_000) {
     const deadline = performance.now() + limitMs;
     for (;;) {

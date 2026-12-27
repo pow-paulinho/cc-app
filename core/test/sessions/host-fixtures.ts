@@ -3,7 +3,7 @@
 // another, and a hash of a folder's every name, kind, mode, size, time and byte, which tells
 // whether anything at all was written.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Checkouts, git, makeCheckouts } from "./git-fixtures.ts";
 
@@ -84,14 +84,37 @@ export async function startAgents(root: string, checkouts: HostCheckouts): Promi
   };
   const lead = spawn([claude, taskFolder, childFile], checkouts.main);
   const others = [spawn([codex], checkouts.website), spawn([claude], checkouts.notRepo), spawn([claude], checkouts.linked)];
-  const deadline = performance.now() + 5000;
-  while (!(existsSync(childFile) && readFileSync(childFile, "utf8").trim() !== "")) {
-    if (performance.now() > deadline) throw new Error("the Lead's stand-in started no session");
-    await Bun.sleep(10);
-  }
+  // 15 s for each wait: a machine busy with builds stretches a stand-in's start (CC-58).
+  const until = async (what: string, check: () => boolean) => {
+    const deadline = performance.now() + 15_000;
+    while (!check()) {
+      if (performance.now() > deadline) throw new Error(what);
+      await Bun.sleep(10);
+    }
+  };
+  await until("the Lead's stand-in started no session", () => existsSync(childFile) && readFileSync(childFile, "utf8").trim() !== "");
   const task = Number(readFileSync(childFile, "utf8").trim());
-  // Long enough for ps to show each one by its own name.
-  await Bun.sleep(100);
+  // Until each has its own name and is in its own folder, as ps and /proc then show it.
+  const where = (pid: number) => {
+    try {
+      return [readFileSync(`/proc/${pid}/comm`, "utf8").trim(), realpathSync(`/proc/${pid}/cwd`)];
+    } catch {
+      return [];
+    }
+  };
+  const expected: Array<[number, string, string]> = [
+    [lead, "claude", checkouts.main],
+    [task, "claude", taskFolder],
+    [others[0]!, "codex", checkouts.website],
+    [others[1]!, "claude", checkouts.notRepo],
+    [others[2]!, "claude", checkouts.linked],
+  ];
+  for (const [pid, name, folder] of expected) {
+    await until(`the stand-in ${pid} is not ${name} in ${folder}: ${where(pid).join(" in ")}`, () => {
+      const [comm, cwd] = where(pid);
+      return comm === name && cwd === realpathSync(folder);
+    });
+  }
   return {
     lead,
     task,
