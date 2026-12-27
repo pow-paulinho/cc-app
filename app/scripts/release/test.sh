@@ -25,9 +25,13 @@
 # macOS runs them in its own bash 3.2, and RELEASE_TEST_BASH=<a bash 3.2> checks them there. The
 # test and the stand-ins keep the bash they run in.
 #
-# RELEASE_TEST_PLANT=<deep | app-first | no-timestamp | no-runtime | strip | upload | secret | env>
-# makes the full release run on a planted copy that breaks one rule, and the test must then fail:
-# a way to see that it does.
+# RELEASE_TEST_PLANT=<kind> makes the full release run on a planted copy that breaks one rule, and
+# the test must then fail: a way to see that it does. The kinds: deep, app-first, no-timestamp,
+# no-runtime, strip, upload, secret and env; for herdr-core and cc-hook (CC-52), herdr-entitled,
+# herdr-no-runtime, herdr-after-app, herdr-strip, hook-bare, hook-no-timestamp, hook-identifier and
+# hook-strip; and the copies of sign-and-notarize.sh whose zip breaks a rule after its own checks
+# passed, zip-herdr-unhardened, zip-herdr-entitled, zip-herdr-changed, zip-herdr-replaced,
+# zip-hook-bare, zip-hook-stripped, zip-hook-replaced and zip-hook-after-app.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
@@ -58,6 +62,10 @@ fi
 PLANT="${RELEASE_TEST_PLANT:-}"
 case "$PLANT" in
   "" | deep | app-first | no-timestamp | no-runtime | strip | upload | secret | env) ;;
+  herdr-entitled | herdr-no-runtime | herdr-after-app | herdr-strip) ;;
+  hook-bare | hook-no-timestamp | hook-identifier | hook-strip) ;;
+  zip-herdr-unhardened | zip-herdr-entitled | zip-herdr-changed | zip-herdr-replaced) ;;
+  zip-hook-bare | zip-hook-stripped | zip-hook-replaced | zip-hook-after-app) ;;
   *)
     echo "not ok - no such plant: $PLANT"
     exit 1
