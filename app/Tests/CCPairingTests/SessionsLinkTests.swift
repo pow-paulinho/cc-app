@@ -147,8 +147,7 @@ import Testing
         // A program that would leave a mark if it ran.
         let mark = folder.appendingPathComponent("ran")
         let claude = folder.appendingPathComponent("claude")
-        try Data("#!/bin/sh\ntouch '\(mark.path)'\n".utf8).write(to: claude)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        try Fixtures.executable("#!/bin/sh\ntouch '\(mark.path)'\n", at: claude)
         let text = folder.appendingPathComponent("plain/claude")
         try FileManager.default.createDirectory(at: text.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("not a program\n".utf8).write(to: text)

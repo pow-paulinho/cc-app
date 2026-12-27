@@ -17,19 +17,10 @@ import Testing
     }
 
     /// A stand-in for `claude agents --json`, named claude as the core requires: written, as
-    /// Fixtures.fakeCore writes its scripts, through a descriptor that closes on exec.
+    /// Fixtures.fakeCore writes its scripts, by another process (Fixtures.executable).
     static func standInClaude(_ script: String) throws -> URL {
         let url = try Fixtures.directory().appendingPathComponent("claude")
-        let bytes = Array(("#!/bin/sh\n" + script + "\n").utf8)
-        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o755)
-        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        defer { close(descriptor) }
-        var written = 0
-        while written < bytes.count {
-            let count = bytes[written...].withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
-            guard count > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            written += count
-        }
+        try Fixtures.executable("#!/bin/sh\n" + script + "\n", at: url)
         return url
     }
 
