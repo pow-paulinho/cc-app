@@ -370,13 +370,16 @@ export class LocalSessions {
     const takenAt = this.runtime.monotonic();
     this.parentsAt = takenAt;
     this.parentsReading = processParents(this.programs)
-      .then((parents) => {
-        if (parents !== null) {
-          this.parents = parents;
-          this.parentsRead = true;
-          this.parentsTakenAt = takenAt;
-        }
-      })
+      .then(
+        (parents) => {
+          if (parents !== null) {
+            this.parents = parents;
+            this.parentsRead = true;
+            this.parentsTakenAt = takenAt;
+          }
+        },
+        () => {},
+      )
       .finally(() => {
         this.parentsReading = undefined;
       });
@@ -390,9 +393,13 @@ export class LocalSessions {
     const entry = held ?? { at: -Infinity };
     entry.at = this.runtime.monotonic();
     entry.reading = bindingOf(this.programs, cwd)
-      .then((binding) => {
-        entry.binding = binding;
-      })
+      .then(
+        (binding) => {
+          entry.binding = binding;
+        },
+        // Never left unhandled, which would end the core: the folder keeps what it had.
+        () => {},
+      )
       .finally(() => {
         entry.reading = undefined;
       });

@@ -3,14 +3,14 @@
 // too, the compiled core runs from a bundle laid out as make-app.sh lays it out, and starts
 // the herdr-core beside it.
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
 import { MESSAGE_TYPES } from "../../src/protocol/messages.ts";
-import { problems } from "../../src/protocol/schema.ts";
+import { problems, rebuild } from "../../src/protocol/schema.ts";
 import type { Runtime } from "../../src/runtime/index.ts";
 import { herdrEnv, herdrHome } from "../../src/sessions/herdr.ts";
 import { LocalSessions } from "../../src/sessions/sessions.ts";
@@ -55,6 +55,22 @@ function standInClaude(entries: unknown[]): string {
 }
 
 const resultSchema = MESSAGE_TYPES["sessions.view.result"]!;
+
+describe("the sessions.view fixtures", () => {
+  const folder = join(CORE_DIR, "protocol", "fixtures", "sessions.view");
+  const files = readdirSync(folder).filter((file) => file.endsWith(".json"));
+
+  test("the folder holds the first answer, one unchanged, one with every source failing, and a request naming no claude", () => {
+    expect(files.sort()).toEqual(["failed.result.json", "first.result.json", "no-claude.request.json", "unchanged.result.json"]);
+  });
+
+  test.each(files)("%s decodes, and encodes again to the same JSON", (file) => {
+    const value = JSON.parse(readFileSync(join(folder, file), "utf8"));
+    const schema = MESSAGE_TYPES[file.endsWith(".request.json") ? "sessions.view.request" : "sessions.view.result"]!;
+    expect(problems(schema, value)).toEqual([]);
+    expect(rebuild(schema, value)).toEqual(value);
+  });
+});
 
 describe("sessions.view through the core's dispatch", () => {
   const fetched: string[] = [];
