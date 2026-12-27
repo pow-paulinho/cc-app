@@ -84,11 +84,10 @@ open_settings_with_the_keys() {
   system_events 'keystroke "," using command down' >/dev/null
 }
 
-# choose <System|Light|Dark>: clicks the appearance's card on Settings' General tab, a button
-# VoiceOver names as the card does.
-choose() {
-  : >"$errors"
-  if ! osascript >/dev/null 2>>"$errors" <<EOF
+# click_card <System|Light|Dark>: clicks the appearance's card on Settings' General tab, a
+# button VoiceOver names as the card does.
+click_card() {
+  osascript >/dev/null 2>>"$errors" <<EOF
 tell application "System Events" to tell process "CCForMac"
   set found to missing value
   repeat with anElement in (entire contents of window "Settings")
@@ -103,9 +102,17 @@ tell application "System Events" to tell process "CCForMac"
   click found
 end tell
 EOF
-  then
-    fail "Settings' General tab has no $1 that System Events can click: $(head -c 400 "$errors")"
-  fi
+}
+
+# choose <System|Light|Dark>: clicks the card, three times at most a second apart, while the
+# window that has just opened builds what System Events reads of it.
+choose() {
+  : >"$errors"
+  for _ in 1 2 3; do
+    if click_card "$1"; then return 0; fi
+    sleep 1
+  done
+  fail "Settings' General tab has no $1 that System Events can click: $(head -c 400 "$errors")"
 }
 
 # What the app's menu held, and its log, then fail.
