@@ -410,6 +410,8 @@ public enum CoreMessages {
         TerminalAttach.self,
         // CC-73
         FindBoard.self,
+        // CC-75: who the person signed in is, and a project or a repository, which only a confirmed write sends.
+        AccountRead.self, AccountWrite.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

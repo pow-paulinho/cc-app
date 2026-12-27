@@ -95,6 +95,8 @@ public struct WriteMade: Hashable, Sendable {
     /// CC-73: the open tasks that expect or touched the files the task expects, as a new task's
     /// or a scoping's answer names them; nil when it names none.
     public var overlaps: BoardView.Rows<PageView.OverlapTask>? = nil
+    /// CC-75: the project the board made, or the repository it added.
+    public var project: ProjectMade? = nil
 
     public init(
         task: String? = nil, item: String? = nil, request: String? = nil, draft: BoardWrite.Draft? = nil, branch: String? = nil,
@@ -116,7 +118,7 @@ public struct WriteMade: Hashable, Sendable {
 
     public var isEmpty: Bool {
         task == nil && item == nil && request == nil && draft == nil && branch == nil && expires == nil && noteKept == nil && plan == nil
-            && rev == nil && proposal == nil && failed.isEmpty && session == nil && overlaps == nil
+            && rev == nil && proposal == nil && failed.isEmpty && session == nil && overlaps == nil && project == nil
     }
 }
 

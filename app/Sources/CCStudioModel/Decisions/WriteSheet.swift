@@ -43,6 +43,9 @@ public struct WriteSheet: Equatable, Sendable {
     /// CC-65: what a session's start runs, Claude Code or Codex, one chosen, while the app names
     /// both. Empty on every other sheet.
     public var engines: [WriteSheetEngine] = []
+    /// CC-75: the next step once a new project or repository was made, which the person
+    /// chooses: the repository added, or this Mac paired with the board. Nil on every other sheet.
+    public var offer: WriteSheetOffer? = nil
 }
 
 /// One engine a session's start may run (CC-65): the claude or the codex the app names.
@@ -171,6 +174,7 @@ public enum WriteSheetPresenter {
             if case .plan = write.kind { return planSheet(write, recorder: recorder, state: state) }
             if case .admin = write.kind { return AdminSheetPresenter.sheet(write, state: state) }
             if case .session = write.kind { return SessionStartSheetPresenter.sheet(write, state: state) }
+            if case .project = write.kind { return ProjectSheetPresenter.sheet(write, state: state) }  // CC-75
             return taskSheet(write, recorder: recorder, state: state)
         }
         let approve = decision == .approved

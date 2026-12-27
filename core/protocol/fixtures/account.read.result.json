@@ -1,0 +1,1 @@
+{"id":75,"result":{"status":"read","email":"owner@example.com","projects":{"rows":[{"id":"pow","name":"pow","role":"owner","repos":{"rows":[{"id":"cc-app","name":"cc-app"},{"id":"commitcycle","name":"commitcycle"}],"left_out":0}},{"id":"acme","name":"Acme","role":"member","repos":{"rows":[],"left_out":0}}],"left_out":0},"read_at":"2026-12-27T09:00:00.000Z"}}

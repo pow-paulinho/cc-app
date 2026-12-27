@@ -1,3 +1,4 @@
+import AppKit
 import CCCoreLink
 import CCForMacUI
 import CCPairing
@@ -103,6 +104,8 @@ struct KeychainSessionStore: SessionStore {
 final class AppAccount {
     let flow: AccountFlow
     private let windows: CCWindowController
+    /// CC-75: the Account window's close, which ends the asking for the person's projects.
+    private var closing: (any NSObjectProtocol)?
 
     init(core: CoreModel, store: any SessionStore, studio: StudioModel, windows: CCWindowController) {
         self.windows = windows
@@ -113,12 +116,26 @@ final class AppAccount {
     }
 
     /// Opens the Account window, or brings it forward: from CC's menu. Signed in, the
-    /// person's sessions are read again.
+    /// person's sessions are read again, and their projects are asked for while it shows (CC-75).
     func show() {
         let model = flow
-        windows.show(CCAccountPage.screen) { CCAccountView(model: model) }
+        let window = windows.show(CCAccountPage.screen) { CCAccountView(model: model) }
         flow.shown()
+        if closing == nil {
+            // Posted on the main thread as the window closes, whoever closes it.
+            closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.closed() }
+            }
+        }
         log.notice("account: the window opened")
+    }
+
+    /// CC-75: the window closed, so the person's projects are asked for no more.
+    private func closed() {
+        if let closing { NotificationCenter.default.removeObserver(closing) }
+        closing = nil
+        flow.hidden()
     }
 }
 
@@ -145,6 +162,11 @@ struct NoAccountCore: AccountCore {
     }
 
     func sessionsChanged(timeout: Duration) async throws -> [String] {
+        throw CoreSupervisor.Failure.notStarted
+    }
+
+    // CC-75
+    func accountRead(base: String, timeout: Duration) async throws -> AccountRead.Answer {
         throw CoreSupervisor.Failure.notStarted
     }
 }

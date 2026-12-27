@@ -101,6 +101,12 @@
 //
 //   {"plan": "solo"|"team"|"lapsed"}       → {"ok": true}; the organization's plan from now on
 //
+// And who a person is, and the projects and repositories they make (CC-75, stub-board-account.ts):
+// GET /v1/me, POST /v1/projects and POST /v1/projects/<project>/repos answer a person's session.
+// pow is a project to begin with, with cc-app its one repository:
+//
+//   {"projects": true}                     → {"projects": [{"id", "name", "repos": ["cc-app", …]}, …]}
+//
 // It exits when its stdin closes.
 
 import {
@@ -442,6 +448,11 @@ const answer = (line: string) => {
         collected: p.collected,
       })),
     });
+    return;
+  }
+  // CC-75: every project, and its repositories, as the board holds them.
+  if (command.projects === true) {
+    write({ projects: stub.projects.map((p) => ({ id: p.id, name: p.name, repos: p.repos.map((repo) => repo.repo_id) })) });
     return;
   }
   const named = (field: string) => command[field] as Record<string, unknown> | undefined;

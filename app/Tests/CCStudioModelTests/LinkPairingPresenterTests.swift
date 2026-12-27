@@ -40,7 +40,7 @@ import Testing
         for text in ["cycle connect pair_3f9c", "pair_" + String(repeating: "a", count: 201), "cycle connect \(link) \(link)", "cycle \(link) now"] {
             let invalid = screen(.invalidBoard(text), text: text)
             let error = invalid.field?.error ?? ""
-            #expect(error == "That is not the whole one-time link. Copy the line the console gives again: cycle connect, then the link.", "\(text)")
+            #expect(error == "That is not the whole one-time link. Copy it again, whole, from where it was shown.", "\(text)")
             #expect(!error.contains("pair_"))
             #expect(invalid.announcement?.contains("pair_") != true)
         }
@@ -67,7 +67,8 @@ import Testing
         let used = screen(.ticketRefused(message: "That link has already been used or has expired", used: true), text: "")
         #expect(used.notices.map(\.title) == ["That link can no longer be used."] && used.notices.first?.tone == .info)
         #expect(used.notices.first?.detail
-            == "That link has already been used or has expired. Get a new link in the console: Settings › Connect a machine, From the board.")
+            == "That link has already been used or has expired. An owner of the board makes a new link on its Machines page in CC, "
+            + "with Make an invite ticket. Or ask for a code instead.")
         #expect(used.field != nil && used.actions.map(\.operation) == [.askForCode])
 
         let refused = screen(.ticketRefused(message: "That link is not a connection invite.", used: false), text: "")
@@ -79,8 +80,9 @@ import Testing
         #expect(lost.notices.first?.title == "The key never reached this Mac." && lost.notices.first?.tone == .danger)
         #expect(lost.notices.first?.detail
             == "The board made a key for this Mac, and the answer carrying it was lost. The board says: “That pairing was already collected.” "
-            + "That key still opens the board. If the board the link was for lists “a machine” under Machines, in the Studio or in the "
-            + "console's Settings › Connect a machine, revoke it there, then get a new link.")
+            + "That key still opens the board. If the board the link was for lists “a machine” under Machines, an owner revokes it on the "
+            + "board's Machines page in CC: on this Mac once it is paired with the board, or on another Mac that is. "
+            + "Then pair again, with a code or a new link.")
         // CC-41: no console link any more: Pair a board is the one button.
         #expect(lost.actions.map(\.operation) == [.pairAnother] && lost.actions.first?.role == .primary)
         #expect(lost.actions.allSatisfy { $0.place == nil })
