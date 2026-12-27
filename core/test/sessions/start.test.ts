@@ -1259,7 +1259,17 @@ describe.skipIf(!HC)("a start against a scratch herdr-core (CC_HC_BIN)", () => {
         clock.mono += 3000;
         v = await view(sessions);
       }
-      expect(sessions.terminals.find((t) => t.address === terminal)).toEqual({ address: terminal, labels: codexLabelsOf("CC-85"), pid, live: true, cwd: worktree });
+      // With its size in cells, as herdr-core gives it (CC-61).
+      const { cols, rows } = JSON.parse(cli(["get", terminal, "--json"])) as { cols: number; rows: number };
+      expect(sessions.terminals.find((t) => t.address === terminal)).toEqual({
+        address: terminal,
+        labels: codexLabelsOf("CC-85"),
+        pid,
+        live: true,
+        cols,
+        rows,
+        cwd: worktree,
+      });
       expect(v.sessions.rows.find((r) => r.id === id)).toEqual({
         id,
         engine: "codex",
