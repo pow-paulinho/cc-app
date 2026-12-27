@@ -117,7 +117,7 @@ Swift file for a type it names whose module it does not import (CC-27):
 bun test ./tools/guards/imports && bun tools/guards/imports/guard.ts app
 ```
 
-Four more checks read the code and the generated files as text. Every hand-in runs them
+Five more checks read the code and the generated files as text. Every hand-in runs them
 from the repository root, after the imports guard:
 
 - Every colour, font, size, radius, shadow and duration under `app/Sources` comes from a
@@ -132,6 +132,13 @@ bun test ./tools/guards/no-raw-values && bun tools/guards/no-raw-values/guard.ts
 
 ```bash
 tools/guards/no-network-in-app/test.sh && tools/guards/no-network-in-app/check.sh
+```
+
+- Nothing under `app/` or `core/` types into a session (CC-8): the guard proves it fails on one
+  planted call of each kind, then reads the repository:
+
+```bash
+tools/guards/no-typing/test.sh && tools/guards/no-typing/check.sh
 ```
 
 - The Swift that `tools/tokens` generates, and `vendor/hugeicons`, are what the checked copy
