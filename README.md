@@ -474,7 +474,9 @@ minimum size, in light and in dark: the window as it opens, then after each pres
 round the window's controls once, until focus is back on the first, or, for the Studio's
 warning line, as far as its Retry. Each picture is `<screen>-<state>-<theme>-focus-<n>.png`,
 n the Tabs pressed, and the log says where focus is in each. Every stop shows the design
-system's focus outline ([Keyboard focus](#keyboard-focus)). It fails unless the window is
+system's focus outline ([Keyboard focus](#keyboard-focus)): the walk is the keyboard's from
+the stop the window opens with, while the catalog's other pictures, as windows that open,
+show none round the focus they open with (CC-76). It fails unless the window is
 key, each Tab moves focus, focus lies inside the window, the scroll view it lies in shows
 its outline whole, and each round comes back to its first stop, within the Tabs its walk
 counts for it (a plan's page, 43) or 40, and it needs keyboard
@@ -562,11 +564,12 @@ swift test --package-path app --filter CCForMacUITests
 
 ## Keyboard focus
 
-Every control that takes focus draws the design system's focus when it has it, from macOS
-14: the 2-point `primary` outline, 2 points out from the control, its corners the control's
-grown by as much (ui-craft.md, The craft floor; app.css `:focus-visible`), in the place of
-the system's ring, which measures 2.15:1 in light, under the 3:1 focus needs (CC-20). It is
-an outline, never `shadow-glow`.
+Every control that takes focus draws the design system's focus when it has it and the
+outline shows ([When the outline shows](#when-the-outline-shows)), from macOS 14: the
+2-point `primary` outline, 2 points out from the control, its corners the control's grown by
+as much (ui-craft.md, The craft floor; app.css `:focus-visible`), in the place of the
+system's ring, which measures 2.15:1 in light, under the 3:1 focus needs (CC-20). It is an
+outline, never `shadow-glow`.
 
 - One modifier draws it, in CCDesign: `.ccFocusRing(cornerRadius:)` on the control itself,
   which follows its focus, or `.ccFocusRing(cornerRadius:isFocused:)` where the view already
@@ -605,6 +608,34 @@ an outline, never `shadow-glow`.
   in dark, so their button draws it in `primary-hover` (`.ccFocusRingColor`), the purple
   fill the design system lifts for a dark surface, 3.01:1 and 3.39:1 there; not
   `primary-text`, which is for text.
+
+### When the outline shows
+
+It shows only where the keyboard moves focus (CC-76), as `:focus-visible` matches in the
+console and as macOS draws its own ring:
+
+- Tab and Shift-Tab, and the arrow keys where a list, a grid or a world takes them, show it
+  round whatever has focus, and it goes with focus as focus moves on.
+- A click hides it: the left, the right or another mouse button going down in any of CC's
+  windows. The next Tab, Shift-Tab or arrow brings it back, round the control that has focus.
+- A text being edited, a field or an editor, keeps it however it got focus, as macOS keeps a
+  field's ring: a field clicked into shows it, and typing in a field keeps it.
+- No window of CC's shows it as it opens: the Studio, the onboarding, the pairing window, Find,
+  the sheets, the Notifications and the Account windows. Their first focus stays where it
+  was, for the keyboard, and shows once a key moves it; a field a window gives focus to too,
+  so Find opens ready to type in, with no outline round its field.
+- Every other key changes nothing: a shortcut with ⌘; Return, Space and Escape, which act on
+  what has focus, or on the window, and move no focus; a letter typed, or one of the Terminal
+  world's; an arrow that moves a field's caret; and the keys a session's terminal and the
+  Island take for their own. The Island's chosen row is its own, not focus.
+- One model decides: `FocusVisibility`, in CCStudioModel, which Linux tests. In CCForMacUI,
+  `CCFocusVisibility` hears every key and click of CC's windows with a local monitor, which
+  the app starts at launch, and is told by the window controller, the find panel and the
+  sheets as a window opens; it hands what the model decides to CCDesign's `CCFocusOutline`,
+  which every `.ccFocusRing` follows. A view can fix where the outline shows with the
+  `ccFocusOutline` environment value, as the design's tests do. RenderScreens tells it that
+  each of the catalog's pictures is a window that opens, and that a focus walk is the
+  keyboard's, so that every stop of it shows the outline.
 
 ## Pair a board
 
