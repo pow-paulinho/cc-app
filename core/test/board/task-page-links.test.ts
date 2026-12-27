@@ -131,6 +131,19 @@ describe("a pull request's link (CC-73)", () => {
     const second = await t.open({ kind: "task", id: "CC-9" });
     await t.clock.advance(0);
     const policy = () => t.reads().filter((path) => path === "pr-policy").length;
+    // Two pages took twelve requests of the minute: the repository is read only while the room
+    // beyond the pages' share has their five to spare, so it keeps no page opened next waiting.
+    // Their pull requests are text meanwhile.
+    expect(t.reads()).toHaveLength(12);
+    expect(policy()).toBe(0);
+    expect((await t.task(second)).prs.rows[0]?.linked).toBeUndefined();
+    const third = await t.open({ kind: "plans" });
+    await t.clock.advance(0);
+    expect((await t.page(third)).state).toBe("content");
+    expect(policy()).toBe(0);
+    // Once the minute's requests age, it goes.
+    await t.clock.advance(60_000);
+    await t.clock.advance(0);
     expect(policy()).toBe(1);
     expect((await t.task(second)).prs.rows[0]?.linked).toBe(true);
     // The repository changes on the board: the pages link to the old one until ten minutes on.

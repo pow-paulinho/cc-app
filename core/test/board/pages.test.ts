@@ -247,10 +247,10 @@ describe("a task's page", () => {
       // Its related tasks, once it shows (CC-35): its title, the task itself left out; the ten
       // the board answers at most, a page of which the page shows (CC-73).
       "related?q=Every%20click%20opens%20inside%20the%20app&task=CC-7&limit=10",
-      // The board's repository, which its pull requests on github.com link to (CC-73).
-      "pr-policy",
-      // Its mentions, after each read of it that worked, last (CC-42).
+      // Its mentions, after each read of it that worked (CC-42).
       "tasks/CC-7/mentions",
+      // The board's repository, which its pull requests on github.com link to, last (CC-73).
+      "pr-policy",
     ]);
     const view = await t.page(id);
     expect(view.state).toBe("content");
@@ -329,9 +329,9 @@ describe("a task's page", () => {
     expect(lines).toHaveLength(4);
     expect(lines[0]).toMatch(/^page pow\/cc-app task: ok, 4 of 4 reads, \d+ ms$/);
     expect(lines[1]).toMatch(/^page pow\/cc-app task \(related\): ok, \d+ ms$/);
-    // CC-73: and the board's repository, never what it is.
-    expect(lines[2]).toMatch(/^page pow\/cc-app pr-policy \(links\): ok, \d+ ms$/);
-    expect(lines[3]).toMatch(/^page pow\/cc-app task \(mentions\): ok, \d+ ms$/);
+    expect(lines[2]).toMatch(/^page pow\/cc-app task \(mentions\): ok, \d+ ms$/);
+    // CC-73: and the board's repository, last, never what it is.
+    expect(lines[3]).toMatch(/^page pow\/cc-app pr-policy \(links\): ok, \d+ ms$/);
     for (const message of t.logged) expect(message).not.toContain("Every click");
   });
 

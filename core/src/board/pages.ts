@@ -124,9 +124,11 @@ export const PAGES = {
 /**
  * CC-73: how long the core keeps a board's repository on GitHub, which its task pages link
  * pull requests to, before it reads GET pr-policy again: one request in ten minutes, beyond
- * the pages' share, and only while a task's page holds a pull request on github.com.
+ * the pages' share, and only while a task's page holds a pull request on github.com. `spare`:
+ * the requests of that room it leaves, the pages' own five, so that it never takes one a page
+ * opened next would need: in a busy minute it waits for the minute's oldest requests to age.
  */
-export const PR_LINKS = { everyMs: 600_000 } as const;
+export const PR_LINKS = { everyMs: 600_000, spare: PAGES.share } as const;
 
 export type PlaceParam =
   | { kind: "task"; id: string }
@@ -690,15 +692,16 @@ export class Pages {
       if (!owed() && (relating || overlapping || linking || mentioning)) {
         // Owed only a page's related tasks (CC-35) or its mentions (CC-42), which go only in the
         // room beyond the pages' share: a page opened meanwhile wakes the line, and is read
-        // first. The related tasks first, then a task's overlaps and the board's repository
-        // (CC-73); the mentions last of all, leaving one request of that room for what a person
-        // asks for next (CC-42).
-        const room = relating || overlapping || linking ? this.relatedRoom(board) : this.relatedRoom(board, 1);
+        // first. The related tasks first, then a task's overlaps (CC-73); the mentions after
+        // them, leaving one request of that room for what a person asks for next (CC-42); the
+        // board's repository last of all, leaving the pages' five (CC-73). Each leaves more of
+        // the room than the one before it, so while one waits for room, so does the rest.
+        const room = relating || overlapping ? this.relatedRoom(board) : mentioning ? this.relatedRoom(board, 1) : this.relatedRoom(board, PR_LINKS.spare);
         if (room === undefined) await this.wait(line, PAGES.recheckMs, signal);
         else if (relating) await this.readRelated(relating, credential, room, signal);
         else if (overlapping) await this.readOverlaps(overlapping, credential, room, signal);
-        else if (linking) await this.readRepo(board, credential, room, signal);
         else if (mentioning) await this.readMentions(mentioning, credential, room, signal);
+        else if (linking) await this.readRepo(board, credential, room, signal);
         continue;
       }
       try {
@@ -1367,10 +1370,11 @@ export class Pages {
 
   /**
    * The board's repository on GitHub, which its pages link pull requests to: GET pr-policy's
-   * `github_repo` (routes/board-config.ts), in the room beyond the pages' share, read again
-   * PR_LINKS.everyMs later, or at once after the board's PR policy was written. No answer, a
-   * refusal, or an answer in another shape links none until then. One the board's pause, a
-   * refused key or the budget stopped is asked again once the board takes requests again.
+   * `github_repo` (routes/board-config.ts), in the room beyond the pages' share less
+   * PR_LINKS.spare, read again PR_LINKS.everyMs later, or at once after the board's PR policy
+   * was written. No answer, a refusal, or an answer in another shape links none until then. One
+   * the board's pause, a refused key or the budget stopped is asked again once the board takes
+   * requests again.
    */
   private async readRepo(board: string, credential: BoardCredential, room: number, signal: AbortSignal): Promise<void> {
     const controller = new AbortController();

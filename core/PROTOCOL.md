@@ -657,9 +657,10 @@ task's moved `updated_at` calls for. Page reads wait their turn, one at a time p
 the page opened last first; a page closed before its turn is never read. A task's page
 costs four requests, and one for its related tasks once, two for its parts, and one for its
 mentions after each of those reads, beyond the pages' five as its related tasks are, with
-one request of that room left (CC-42); one for its overlaps after each full read, and one in
-ten minutes for the board's repository, beyond the pages' five as its related tasks are, before
-its mentions (CC-73); the zone map
+one request of that room left (CC-42); one for its overlaps after each full read, beyond the
+pages' five as its related tasks are, before its mentions, and one in ten minutes for the
+board's repository, after them, with the pages' five of that room left, so that it never takes
+a request a page opened next would need (CC-73); the zone map
 and its owners' page two each, and the settings four (CC-34); the GitHub page three
 (CC-36); any other page one.
 
@@ -951,10 +952,12 @@ related tasks.
   repository the board names in `GET pr-policy`'s `github_repo` (routes/board-config.ts), and
   the page then carries that `repo`, `owner/name`. The core reads it once in ten minutes for
   every page of the board, and again at once after the board's PR policy is written from this
-  Mac, only while a page holds a pull request on github.com, beyond the pages' five; one the
-  board refuses, or names no repository GitHub could have, links none until the next. No
-  address reaches the app: it makes the github.com address from `repo` and the number, as for
-  the GitHub page.
+  Mac, only while a page holds a pull request on github.com, beyond the pages' five, last of a
+  page's reads and with five requests of that room left: in a busy minute it waits for the
+  minute's oldest requests to age, and the pull requests are text until then. One the board
+  refuses, or names no repository GitHub could have, links none until the next. No address
+  reaches the app: it makes the github.com address from `repo` and the number, as for the
+  GitHub page.
 - **The overlaps.** `overlaps`: `{"state": "unread"}` until read, `{"state": "read", "rows"}`,
   a page of them `{task_id, title, state, paths, how}` in the board's order, or `{"state":
   "failed", "message"}`. The board's overlap advice (pow/commitcycle apps/api/src/overlap.ts,
