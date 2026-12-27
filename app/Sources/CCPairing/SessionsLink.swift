@@ -131,7 +131,14 @@ public final class SessionsLink {
     /// Choose…: the open panel, then the choice it gave is checked, and kept once it passes. A
     /// press while the core checks the board's last choice opens nothing.
     public func choose(_ choice: MacChoice) {
-        guard let panel, mac.checking[choice] == nil else { return }
+        guard let panel else { return }
+        choose(choice, panel: panel)
+    }
+
+    /// Choose… with an open panel of the caller's: the onboarding's, over its own window (CC-68).
+    /// The choice is checked and kept as the sessions page's is.
+    public func choose(_ choice: MacChoice, panel: @escaping @MainActor (MacChoice) async -> String?) {
+        guard mac.checking[choice] == nil else { return }
         Task { [weak self] in
             guard let path = await panel(choice) else { return }
             await self?.choose(choice, path: path)
@@ -209,6 +216,12 @@ public final class SessionsLink {
                 mac.programs[program] = files.find(program, home: home)
             }
         }
+    }
+
+    /// Looks for claude and cycle again, as the window's events do as it opens and comes
+    /// forward: the onboarding's, as its tools show (CC-68).
+    public func lookForProgramsAgain() async {
+        await programsMayHaveChanged()
     }
 
     private func programsMayHaveChanged() async {

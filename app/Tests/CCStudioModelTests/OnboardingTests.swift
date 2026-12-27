@@ -2,9 +2,10 @@ import Foundation
 import Testing
 @testable import CCStudioModel
 
-/// The onboarding's step machine: Continue on the pair step waits for a board's key, Back
-/// keeps what was entered, Open CC writes the flag and hands over to the Studio, a launch
-/// with a board paired opens the Studio instead, and Set up CC for Mac… starts again at step 1.
+/// The onboarding's step machine: six steps (CC-68), of which only the pair step waits, for a
+/// board's key; Back keeps what was entered, Open CC writes the flag and hands over to the
+/// Studio, a launch with a board paired opens the Studio instead, and Set up CC for Mac… starts
+/// again at step 1.
 @Suite @MainActor struct OnboardingTests {
     let ccApp = BoardName(tenant: "pow", repo: "cc-app")!
     let now = Date(timeIntervalSince1970: 1_796_000_000)
@@ -28,24 +29,26 @@ import Testing
 
     func model(
         pairing: any PairingViewModel = FixedPairing(), boards: [BoardName] = [],
-        appearance: AppearanceStore = AppearanceStore(holding: .system),
+        appearance: AppearanceStore = AppearanceStore(holding: .system), world: WorldStore? = nil, mac: MacSetup = MacSetup(),
         defaults: UserDefaults? = nil, actions: OnboardingActions = .none
     ) -> OnboardingModel {
         OnboardingModel(
-            pairing: pairing, boards: boards, appearance: appearance, copy: try! OnboardingCopy(contentsOf: OnboardingCopy.file!),
-            defaults: defaults, actions: actions)
+            pairing: pairing, boards: boards, appearance: appearance, world: world, mac: mac,
+            copy: try! OnboardingCopy(contentsOf: OnboardingCopy.file!), defaults: defaults, actions: actions)
     }
 
-    @Test func theStepsGoWelcomePairDecisionsAppearance() {
-        #expect(OnboardingStep.allCases.map(\.name) == ["welcome", "pair", "decisions", "appearance"])
-        #expect(OnboardingStep.allCases.map(\.rawValue) == [1, 2, 3, 4])
+    @Test func theSixStepsGoWelcomePairToolsRepositoriesDecisionsWorld() {
+        #expect(OnboardingStep.allCases.map(\.name) == ["welcome", "pair", "tools", "repositories", "decisions", "world"])
+        #expect(OnboardingStep.allCases.map(\.rawValue) == [1, 2, 3, 4, 5, 6])
         let onboarding = model()
         #expect(onboarding.step == .welcome)
         #expect(
             onboarding.footer
                 == OnboardingFooter(step: .welcome, back: nil, next: .footerContinue, nextEnabled: true, nextIsPrimary: true, reason: nil))
-        #expect(onboarding.copy.step(.welcome) == "Step 1 of 4")
-        #expect(onboarding.copy.step(.appearance) == "Step 4 of 4")
+        #expect(onboarding.copy.step(.welcome) == "Step 1 of 6")
+        #expect(onboarding.copy.step(.tools) == "Step 3 of 6")
+        #expect(onboarding.copy.step(.repositories) == "Step 4 of 6")
+        #expect(onboarding.copy.step(.world) == "Step 6 of 6")
     }
 
     @Test func continueOnThePairStepStaysDisabledUntilABoardsKeyIsCollected() {
@@ -57,9 +60,10 @@ import Testing
             #expect(!onboarding.canContinue, "\(phase)")
             #expect(onboarding.footer.reason == .footerPairFirst, "\(phase)")
             #expect(onboarding.copy[.footerPairFirst] == "Pair a board to continue")
-            // Nothing pressed moves it on: not Continue, not Return, not the appearance.
+            // Nothing pressed moves it on: not Continue, not Return, not the appearance or the world.
             onboarding.next()
             onboarding.choose(.dark)
+            onboarding.choose(.office)
             #expect(onboarding.step == .pair, "\(phase)")
         }
         // The board handed over its key, and the Keychain holds it: paired, revoking the
@@ -71,7 +75,7 @@ import Testing
         }
         #expect(everyPhase.filter(\.keyIsStored).count == 4)
         onboarding.next()
-        #expect(onboarding.step == .decisions)
+        #expect(onboarding.step == .tools)
     }
 
     @Test func aBoardTheKeychainHeldBeforeLetsAPersonContinueExceptWhileAKeyIsBeingStored() {
@@ -141,11 +145,12 @@ import Testing
         #expect(onboarding.continueIsPrimary && onboarding.returnPressesContinue)
         flow.boardText = "pow/commitcycle"
         #expect(!onboarding.returnPressesContinue, "a name typed: Return asks for its code")
-        // The other steps: Continue, then Open CC.
-        onboarding.next()
-        #expect(onboarding.returnPressesContinue)
-        onboarding.next()
-        #expect(onboarding.returnPressesContinue && onboarding.footer.next == .footerOpen)
+        // The other steps: Continue, then Open CC on the last.
+        for step in OnboardingStep.allCases.dropFirst(2) {
+            onboarding.next()
+            #expect(onboarding.step == step && onboarding.returnPressesContinue, "\(step)")
+        }
+        #expect(onboarding.footer.next == .footerOpen)
     }
 
     @Test func backKeepsWhatWasEnteredTheBoardsNameIncluded() {
@@ -162,21 +167,19 @@ import Testing
         #expect(onboarding.step == .pair)
         #expect(onboarding.pairing.boardText == "pow/cc-app")
         onboarding.pairingChanged(.paired(ccApp, typed: ccApp, replaced: 0))
-        onboarding.next()
-        onboarding.next()
-        #expect(onboarding.step == .appearance)
+        for _ in 0..<4 { onboarding.next() }
+        #expect(onboarding.step == .world)
         #expect(
             onboarding.footer
-                == OnboardingFooter(step: .appearance, back: .footerBack, next: .footerOpen, nextEnabled: true, nextIsPrimary: true, reason: nil))
+                == OnboardingFooter(step: .world, back: .footerBack, next: .footerOpen, nextEnabled: true, nextIsPrimary: true, reason: nil))
         onboarding.choose(.dark)
-        onboarding.back()
-        onboarding.back()
+        onboarding.choose(.orbit)
+        for _ in 0..<4 { onboarding.back() }
         #expect(onboarding.step == .pair)
         #expect(onboarding.pairing.boardText == "pow/cc-app")
         #expect(onboarding.canContinue)
-        onboarding.next()
-        onboarding.next()
-        #expect(store.appearance == .dark)
+        for _ in 0..<4 { onboarding.next() }
+        #expect(store.appearance == .dark && onboarding.world.world == .orbit)
         #expect(pairing.performed.isEmpty, "Back and Continue pressed nothing in the pairing view")
     }
 
@@ -193,7 +196,7 @@ import Testing
             onboarding.next()
             #expect(finished.flags.isEmpty, "Continue finished nothing before the last step")
         }
-        #expect(onboarding.step == .appearance)
+        #expect(onboarding.step == .world)
         #expect(defaults.object(forKey: AppDefaults.onboardingFinished) == nil)
         onboarding.next()
         // The flag was written before the app was asked to open the Studio, once.
@@ -241,7 +244,7 @@ import Testing
         let onboarding = model(boards: [ccApp], defaults: defaults)
         onboarding.next()
         onboarding.next()
-        #expect(onboarding.step == .decisions)
+        #expect(onboarding.step == .tools)
         onboarding.restart()
         #expect(onboarding.step == .welcome)
         for _ in OnboardingStep.allCases {
@@ -298,7 +301,7 @@ extension OnboardingTests {
         #expect(onboarding.step == .pair && onboarding.canContinue)
         #expect(onboarding.boardsLine == nil, "the pairing view says Paired itself")
         onboarding.next()
-        #expect(onboarding.step == .decisions)
+        #expect(onboarding.step == .tools)
 
         // On step 3, pow/cc-app is unpaired in CC's menu: the flow says so, and the Keychain
         // holds no key in use. Continue can still be pressed, and takes the person back.
@@ -306,7 +309,7 @@ extension OnboardingTests {
         onboarding.pairingChanged(.unpairing(ccApp))
         onboarding.pairingChanged(.unpaired(ccApp))
         onboarding.paired([])
-        #expect(onboarding.step == .decisions && onboarding.canContinue && onboarding.footer.nextEnabled)
+        #expect(onboarding.step == .tools && onboarding.canContinue && onboarding.footer.nextEnabled)
         #expect(onboarding.boardsLine == nil, "the line is the pair step's")
         onboarding.next()
         #expect(onboarding.step == .pair, "Continue on step 3 with no board")
@@ -323,11 +326,10 @@ extension OnboardingTests {
         #expect(onboarding.boardsLine == .pairedWith([ccApp]) && !onboarding.canContinue, "the key on its way")
         onboarding.pairingChanged(.paired(ccApp, typed: ccApp, replaced: 0))
         #expect(onboarding.canContinue && onboarding.boardsLine == nil)
-        onboarding.next()
-        onboarding.next()
-        #expect(onboarding.step == .appearance)
+        for _ in 0..<4 { onboarding.next() }
+        #expect(onboarding.step == .world)
 
-        // On step 4, unpaired again: Open CC goes back to the pair step, writes nothing and
+        // On step 6, unpaired again: Open CC goes back to the pair step, writes nothing and
         // opens no Studio.
         onboarding.pairingChanged(.unpaired(ccApp))
         onboarding.paired([])
@@ -360,17 +362,16 @@ extension OnboardingTests {
         onboarding.next()
         onboarding.pairingChanged(.unpaired(commitcycle))
         onboarding.paired([ccApp])
-        onboarding.next()
-        #expect(onboarding.step == .appearance)
+        for _ in 0..<3 { onboarding.next() }
+        #expect(onboarding.step == .world)
         onboarding.next()
         #expect(finished.flags == [true])
         // A key just stored counts before the Keychain's list says so.
         let storing = model()
         storing.next()
         storing.pairingChanged(.paired(ccApp, typed: ccApp, replaced: 0))
-        storing.next()
-        storing.next()
-        #expect(storing.step == .appearance)
+        for _ in 0..<4 { storing.next() }
+        #expect(storing.step == .world)
     }
 
     @Test func aReopenWithNoBoardOpensTheOnboardingAtStepTwoOnceFinishedAndAtStepOneBefore() throws {
@@ -468,7 +469,7 @@ extension OnboardingTests {
         #expect(onboarding.boardsLine == .pairedWith(three))
         #expect(onboarding.copy.line(.pairedWith(three)) == "This Mac is paired with 3 boards.")
         onboarding.next()
-        #expect(onboarding.step == .decisions && onboarding.boardsLine == nil)
+        #expect(onboarding.step == .tools && onboarding.boardsLine == nil)
     }
 }
 

@@ -1,9 +1,10 @@
-/* The onboarding's copy (CC-15): every word its window shows, and the items of CC's menu
-   that open it again and set the appearance. OnboardingCopy loads this file, and the views
-   ask it for each word by key (OnboardingText); OnboardingCopyTests checks that every key
-   is here and that nothing else is. The product is written CC, and nothing here sounds as
-   if this app governed agents: the tests fail on each word OnboardingCopy.forbidden
-   lists, as a whole word in its own case. */
+/* The onboarding's copy (CC-15, CC-68): every word its window shows, and the items of CC's
+   menu that open it again and set the appearance. OnboardingCopy loads this file, and the views
+   ask it for each word by key (OnboardingText); OnboardingCopyTests checks that every key is
+   here and that nothing else is. The rows the tools and the repositories show are each board's
+   Agent sessions page's, in its words, as the pair step's view is the pairing view's. The
+   product is written CC, and nothing here sounds as if this app governed agents: the tests
+   fail on each word OnboardingCopy.forbidden lists, as a whole word in its own case. */
 
 /* The window, and CC's menu. */
 "window.title" = "Set up CC for Mac";
@@ -19,16 +20,13 @@
 
 /* Step 1: welcome. The logo stands over it. */
 "welcome.title" = "Your agents work. You hold the keys.";
-"welcome.lede" = "This version shows what each paired board holds. You make decisions in it, each after Touch ID or your Mac's password.";
+"welcome.lede" = "This version shows what each paired board holds, and this Mac's agent sessions with the tasks they work on. You make decisions in it, each after Touch ID or your Mac's password.";
 "welcome.cycle" = "The cycle";
 "welcome.cycle.task" = "Task";
 "welcome.cycle.gate" = "Gate";
 "welcome.cycle.grant" = "Grant";
 "welcome.cycle.handIn" = "Hand-in";
 "welcome.cycle.close" = "Close";
-"welcome.notYet" = "Not in this version yet";
-"welcome.notYet.sessions" = "Agent sessions on this Mac";
-"welcome.notYet.worlds" = "Worlds other than Studio";
 
 /* Step 2: pair. The pairing view, as the menu's Pair a board… shows it, says the rest. */
 "pair.keychain" = "The keys are kept in your Keychain. This app reads with them, and sends only what you confirm.";
@@ -41,21 +39,51 @@
    or opening CC again brought the person back to it. */
 "pair.noLongerPaired" = "This Mac is no longer paired with a board.";
 
-/* Step 3: how decisions work. */
+/* Step 3: the tools. Each program's row is the one each board's Agent sessions page shows,
+   where it is and Choose…, and these two lines stand under its name: what it is for, then what
+   cannot be done without it. */
+"tools.title" = "Tools";
+"tools.lede" = "CC looks for each program in the usual install places, or you choose it. It checks the file, and does not run it to find it.";
+"tools.claude" = "Lists this Mac's agent sessions, and starts a task's session.";
+"tools.claude.without" = "Without it, CC lists only the sessions whose hooks tell it of them, and starts no session.";
+"tools.cycle" = "Starts a task's session, and closes a task or sends it back in its own checkout.";
+"tools.cycle.without" = "Without it, CC starts no session, and closes or sends back a task on the board instead.";
+"tools.later" = "None is needed to continue. You can choose them later on any board's Agent sessions page.";
+
+/* Step 4: the repositories. Each paired board's row is the checkout its Agent sessions page
+   shows, under the board's name. "repositories.none" stands in their place while no board is
+   paired, before Continue takes the person back to the pair step. */
+"repositories.title" = "Repositories";
+"repositories.lede" = "Choose the top folder of each paired board's checkout on this Mac. CC starts a task's session in a worktree beside it.";
+"repositories.none" = "No board is paired with this Mac.";
+"repositories.later" = "None is needed to continue. Without one, CC starts no session for that board, and closes or sends back its tasks on the board. You can choose it later on the board's Agent sessions page.";
+
+/* Step 5: how decisions work. */
 "decisions.title" = "How decisions work";
 "decisions.grant" = "A grant opens a task's zones and branch for up to 8 hours.";
 "decisions.ask" = "An agent that needs more asks, with a reason and an alternative.";
 "decisions.confirm" = "You make decisions in CC, one at a time, each after Touch ID or your Mac's password. Nothing is sent before.";
 "decisions.never" = "This Mac's key answers an access request on a board with one member. On any other, you answer it as yourself, signed in to CC on this Mac.";
 
-/* Step 4: appearance. The three choices are the Studio's, and CC's menu offers them too. */
+/* Step 6: pick a world, beside the appearance. The four worlds are named as the Studio's
+   switcher names them, each over what VoiceOver reads for it there after its name. The three
+   appearances are the Studio's control's, and CC's menu offers them too. */
+"world.title" = "Pick a world";
+"world.lede" = "Choose how the Studio shows your boards, and how CC looks. Every window changes at once.";
+"world.choices" = "World";
+"world.rooms" = "Rooms";
+"world.rooms.detail" = "One board at a time";
+"world.office" = "Office";
+"world.office.detail" = "Every board as a room";
+"world.orbit" = "Orbit";
+"world.orbit.detail" = "Every board around you";
+"world.terminal" = "Terminal";
+"world.terminal.detail" = "Every board's sessions in one table";
 "appearance.title" = "Appearance";
-"appearance.lede" = "Choose how CC looks. Every window changes at once.";
 "appearance.system" = "System";
 "appearance.system.detail" = "Follows this Mac's setting";
 "appearance.light" = "Light";
 "appearance.light.detail" = "Always light";
 "appearance.dark" = "Dark";
 "appearance.dark.detail" = "Always dark";
-"appearance.later" = "Change it later in CC's menu, under Appearance.";
-"appearance.world" = "Studio is the only world in this version.";
+"world.later" = "Change the world later in the Studio's sidebar, and the appearance there or in CC's menu, under Appearance.";
