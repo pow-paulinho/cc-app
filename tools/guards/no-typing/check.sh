@@ -11,14 +11,18 @@
 # - CGEventPost and the other ways to post key events, NSAppleScript, osascript and
 #   System Events, TIOCSTI, and tmux's send-keys or screen's stuff;
 # - herdr-core input frames (terminal.attach without observe, `hc attach`, a viewer's
-#   automatic input) outside the one terminal view module that guard.conf names.
+#   automatic input) outside the one terminal view module that guard.conf names;
+# - inside that view (CC-61), any byte the person did not type: a send or a feed other than
+#   SwiftTerm's own pass-through, a paste, text or a key command of the view's own, a write to
+#   a descriptor, an answer to a session's clipboard read, or a program the core did not name.
 #
 #   tools/guards/no-typing/check.sh [repository root]
 #
 # The match is on the text, comments included: a comment that names one of these fails
 # too. Say it in a README instead: Markdown is not read. It reads text, not Swift or
 # TypeScript: a method name put together at run time from pieces names nothing here,
-# and is not caught. What it reads, and the one exception it keeps, are in guard.conf.
+# and is not caught. What it reads, the exceptions it keeps, and the files that name CC's own
+# terminal.attach (CC-61), are in guard.conf.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -37,6 +41,7 @@ view=""
 scans=()
 skips=()
 allows=()
+methods=()
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in '' | '#'*) continue ;; esac
   read -r keyword value rest <<<"$line"
@@ -51,6 +56,14 @@ while IFS= read -r line || [ -n "$line" ]; do
         exit 2
       fi
       allows+=(--allow "${value%/}=$rule")
+      ;;
+    cc-method)
+      # CC's own method `value`, which the file `rest` names (CC-61).
+      if [ -z "$value" ] || [ -z "$rest" ] || [ "${rest% *}" != "$rest" ]; then
+        echo "guard.conf: a cc-method line names a method and one file: $line" >&2
+        exit 2
+      fi
+      methods+=(--cc-method "$rest=$value")
       ;;
     *)
       echo "guard.conf: unknown setting $keyword" >&2
@@ -111,7 +124,7 @@ if [ "${#files[@]}" -eq 0 ]; then
 fi
 
 status=0
-found="$(perl "$here/rules.pl" --root "$root" --view "$view" ${allows[@]+"${allows[@]}"} -- "${files[@]}")" || status=$?
+found="$(perl "$here/rules.pl" --root "$root" --view "$view" ${allows[@]+"${allows[@]}"} ${methods[@]+"${methods[@]}"} -- "${files[@]}")" || status=$?
 if [ "$status" -ne 0 ]; then
   echo "perl could not read the sources (status $status)." >&2
   exit 2

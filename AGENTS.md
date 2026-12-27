@@ -94,8 +94,13 @@ These hold in every task, whatever it touches.
   sessions.** The app watches and shows; it does not drive. A session the person starts
   from the app (CC-60) gets no prompt: it finds its task in `CLAUDE.local.md`, which
   `cycle start` writes.
-  The same holds for their Codex sessions, and a Codex session the app starts gets no prompt,
-  no `--trust`, and no sandbox or approval flag either (CC-65).
+  In a session's terminal (CC-61) the person types: only their keys and paste reach the
+  session, with a terminal's standard answers to what the attach asks of it, such as device
+  attributes, the cursor's position, its colours and focus reports. It sends no mouse report
+  and no arrow key for the wheel, answers no OSC 52 or kitty clipboard read, and opens no link.
+  Their Codex sessions are held to the same (CC-65): a Codex session the app starts gets no
+  prompt, no `--trust`, and no sandbox or approval flag, and its terminal is the person's to
+  type in, as a Claude Code session's is.
 - **Keys and the person's session live in the Keychain**: never in a file, a log, the
   environment or a message other than the one that hands them to the core. A machine key
   is a full key to the board and does not expire; a person's session opens their boards
@@ -111,6 +116,9 @@ These hold in every task, whatever it touches.
   `PATH`, `HOME` and the agent's `SSH_AUTH_SOCK`, and runs one fixed command on each host.
   So too the codex the app names (CC-65), for a session's start, and `/usr/sbin/lsof`, which
   tells the folder a codex the app did not start works in (CC-65).
+  The one program the app starts besides the core is the attach the core names for a session's
+  terminal (CC-61): herdr-core by its absolute path, in a pseudo-terminal, with the environment
+  the core built whole, the app's herdr-core's and `TERM`, and none of the app's descriptors.
 - **`SSH_AUTH_SOCK` is in `CoreEnvironment`'s allowlist as an absolute path, and the core
   gives it to these programs and no other: `/usr/bin/git`'s fetch of origin's main (CC-60),
   and `/usr/bin/ssh`'s read of the hosts the person names, for `hosts.view` (CC-64).**

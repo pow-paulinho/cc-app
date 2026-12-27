@@ -70,24 +70,29 @@ extension StudioState {
     }
 }
 
-/// Where a session's terminal goes on its page (CC-60). CC-61 fills this slot with the terminal
-/// itself, which the core attaches; until then it says where the terminal will be and where
-/// claude runs meanwhile. The person types in it; CC for Mac never does.
+/// Where a session's terminal goes on its page (CC-60). Since CC-61 the slot holds the terminal
+/// itself, which the core attaches, while the core lists a session in it; otherwise it says
+/// where claude runs. The person types in it; CC for Mac never does.
 public struct SessionTerminalSlot: Equatable, Sendable {
     /// herdr-core's address of the terminal claude runs in, as `t3`: nil while the session runs
     /// in none of CC's.
     public let terminal: String?
     /// 'You can type here; CC for Mac never does.'
     public let typing: String
-    /// Until CC-61: where the terminal will be, and where claude runs meanwhile.
+    /// Where claude runs, and when its terminal shows here.
     public let text: String
     public let voiceOver: String
+    /// CC-61: the terminal the slot shows, which the core attaches: the one a session the core
+    /// lists runs in, until the session ends. Nil while the core lists none in it, as while
+    /// claude has just started and has not told CC of it: the core attaches no other.
+    public let live: String?
 
-    public init(terminal: String?, typing: String, text: String, voiceOver: String) {
+    public init(terminal: String?, typing: String, text: String, voiceOver: String, live: String? = nil) {
         self.terminal = terminal
         self.typing = typing
         self.text = text
         self.voiceOver = voiceOver
+        self.live = live
     }
 }
 
@@ -232,21 +237,29 @@ public enum SessionPlacePresenter {
         ]
     }
 
-    /// The terminal's slot: where the terminal will be, and where claude, or codex, runs meanwhile.
+    /// The terminal's slot: the terminal itself while the core lists a session in it (CC-61),
+    /// and where claude, or codex (CC-65), runs.
     static func terminalSlot(session: SessionsView.Session?, ending: SessionStartEnding?) -> SessionTerminalSlot {
         let answer = ending?.answer
         let terminal = session?.terminal ?? (answer?.status == .started ? answer?.terminal : nil)
+        // CC-61: the core attaches only a terminal a session it lists runs in, until it ends.
+        let live = session?.state == .ended ? nil : session?.terminal
+        // CC-65: the program the session runs, or the one a start that started runs.
         let program = SessionsPresenter.programName(session?.engine ?? answer?.engine ?? .claude)
         let text: String
-        if let terminal {
+        if let live {
             text =
-                "The session's terminal will be here, in a later version of CC for Mac. Until then \(program) runs in herdr-core's terminal \(terminal), which CC started for it."
+                "\(program) runs in herdr-core's terminal \(live), which CC started for it. The session runs on in herdr-core when you leave this page or quit CC for Mac."
+        } else if session?.state == .ended {
+            text = "The session has ended. A session's terminal shows here while it runs in the worktree."
+        } else if let terminal {
+            text = "\(program) runs in herdr-core's terminal \(terminal), which CC started for it. Its terminal shows here once Agent sessions lists it."
         } else if let session, session.startedBy != .cc {
             text = "This session runs in no terminal of CC's: type in the terminal it runs in."
         } else {
             text = "The session's terminal will be here once a session runs in the worktree."
         }
-        return SessionTerminalSlot(terminal: terminal, typing: typing, text: text, voiceOver: "Terminal. \(text) \(typing)")
+        return SessionTerminalSlot(terminal: terminal, typing: typing, text: text, voiceOver: "Terminal. \(text) \(typing)", live: live)
     }
 }
 

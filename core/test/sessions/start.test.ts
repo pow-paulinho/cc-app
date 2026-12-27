@@ -1127,7 +1127,9 @@ describe.skipIf(!HC)("a start against a scratch herdr-core (CC_HC_BIN)", () => {
         v = await view(sessions);
       }
       const listed = sessions.terminals.find((t) => t.address === terminal);
-      expect(listed).toEqual({ address: terminal, labels: labelsOf("CC-76"), pid, live: true });
+      // CC-61: with its size in cells, as herdr-core gives it.
+      const { cols, rows } = JSON.parse(cli(["get", terminal, "--json"])) as { cols: number; rows: number };
+      expect(listed).toEqual({ address: terminal, labels: labelsOf("CC-76"), pid, live: true, cols, rows });
 
       // Its hooks tell the core of it, from its process: the view shows it started through CC, on the task.
       sessions.hear(message("SessionStart", "started-through-cc", worktree, pid));

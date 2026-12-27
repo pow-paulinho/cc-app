@@ -41,7 +41,8 @@ public struct PageScreen: Equatable, Sendable {
     public var actions: [ActionButton] = []
     /// The plans' page's and a plan's steps (CC-39): nil on every other page.
     public var plan: PlanControls? = nil
-    /// A task's session's terminal (CC-60), whose slot CC-61 fills: nil on every other page.
+    /// A task's session's terminal (CC-60), its slot holding the terminal itself (CC-61): nil on every
+    /// other page.
     public var terminal: SessionTerminalSlot? = nil
 }
 
