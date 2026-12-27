@@ -185,8 +185,8 @@ import Testing
     }
 
     /// Return, Enter and Space press the control that has focus, Escape goes back or closes, a
-    /// letter is typed or opens what a line of the Terminal names, Delete and Page Down move no
-    /// focus: none of them shows the outline, nor hides it.
+    /// letter is typed or is the Terminal world's shortcut on a line, Delete and Page Down move
+    /// no focus: none of them shows the outline, nor hides it.
     @Test func theKeysThatMoveNoFocusChangeNothing() {
         let still = Self.letters + [Self.returnKey, Self.enter, Self.space, Self.escape, Self.delete, Self.pageDown]
         for before in Self.starts {
