@@ -34,7 +34,7 @@ import Testing
         #expect(flow.boardText.isEmpty)
         try await waitUntil(flow) { $0 == .collecting(pairing: "pairing-1") }
         // The flow shows the pairing first, then waits on it: the wait comes a moment later.
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit
         while !core.calls.contains("pair.wait pairing-1") {
             try #require(ContinuousClock.now < deadline, "the core was never asked to wait: \(core.calls)")
             try await Task.sleep(for: .milliseconds(5))

@@ -38,17 +38,6 @@ import Testing
         let writes: [Write]
     }
 
-    /// Waits until `condition` holds, letting the main actor run meanwhile.
-    func until(
-        within limit: Duration = .seconds(30), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
-    ) async throws {
-        let deadline = ContinuousClock.now + limit
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            try await Task.sleep(for: .milliseconds(20))
-        }
-    }
-
     /// The rows of the pending part of the board's access requests' page, as the Studio shows it.
     func pending(_ studio: StudioModel) -> [PageRow] {
         guard let page = studio.screen.page, page.place == .requests(board), let part = page.sections.first,
@@ -202,6 +191,7 @@ import Testing
         confirmation.confirm()
         try await until { confirmation.state == .ready(note: "Touch ID was cancelled, so nothing was sent.") }
         confirmation.cancel()
+        // A fixed wait, for nothing to happen in it: no write reaches the board once the person cancelled.
         try await Task.sleep(for: .milliseconds(300))
         let writes = try JSONDecoder().decode(Writes.self, from: Data(try await stub.send(#"{"writes":true}"#).utf8)).writes
         #expect(writes.isEmpty)
@@ -343,11 +333,7 @@ import Testing
         let confirmation = WriteConfirmation(
             WriteFixtures.approve, recorder: nil, authenticator: Passes(), sender: CoreWriter(core: core))
         confirmation.confirm()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !confirmation.state.isOver {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { confirmation.state.isOver }
         return confirmation.state
     }
 
@@ -398,11 +384,7 @@ import Testing
         let confirmation = WriteConfirmation(
             WriteFixtures.deny, recorder: nil, authenticator: Passes(), sender: CoreWriter(core: nil))
         confirmation.confirm()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !confirmation.state.isOver {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { confirmation.state.isOver }
         #expect(confirmation.state == .failed(message: "CC's core is not running, so nothing was sent.", sent: false))
     }
 }

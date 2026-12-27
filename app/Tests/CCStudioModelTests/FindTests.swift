@@ -229,7 +229,7 @@ import Testing
 
         /// Waits until `condition` holds, letting the model's asks and answers run.
         func until(
-            within limit: Duration = .seconds(5), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
+            within limit: Duration = waitLimit, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
         ) async throws {
             let deadline = ContinuousClock.now + limit
             while !condition() {

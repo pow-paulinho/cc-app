@@ -32,7 +32,7 @@ const names = readdirSync(FIXTURES)
 /** The actions in the order the fixtures are sent: each one's board state follows from the last. */
 const ORDER = ["task.create", "task.file", "task.scope", "task.todo", "task.interview", "access.request"] as const;
 
-/** A core in this process, reading the stub board, its waits cut short. */
+/** A core in this process, reading the stub board, its waits cut short and each request's own 10 s whole. */
 function inProcessCore() {
   const logged: string[] = [];
   const runtime: Runtime = {
@@ -42,7 +42,10 @@ function inProcessCore() {
     sleep: (ms, signal) => sleep(Math.min(ms, 5), signal),
     log: (message) => logged.push(message),
   };
-  const client = new BoardClient(runtime);
+  // A read keeps its own 10 s as a write does: cut to 5 ms, an answer a busy machine gives
+  // later is tried again, and the tries spend the board's budget until the page's next read
+  // waits a minute for room (CC-58).
+  const client = new BoardClient({ ...runtime, sleep });
   const registry = new Registry(client, runtime);
   const writes = new Writes({ ...runtime, sleep }, client);
   return { core: new Core(runtime, client, registry, undefined, undefined, undefined, writes), logged };
@@ -133,8 +136,10 @@ describe("a task's page in Triage", () => {
       expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
       return answer.result.view.task;
     };
+    // 15 s: room for a busy machine, and short of the reader's 20 s floor, so what shows the
+    // scope is the page's own read after the write, not the reader's next full read.
     const until = async (check: (task: TaskView | undefined) => boolean) => {
-      const deadline = performance.now() + 4_000;
+      const deadline = performance.now() + 15_000;
       while (!check(await view())) {
         if (performance.now() > deadline) throw new Error(JSON.stringify(await view()));
         await Bun.sleep(10);
@@ -162,7 +167,7 @@ describe("a task's page in Triage", () => {
     expect(sent).toEqual({ id: 5, result: { board: "pow/cc-app", action: "task.scope", status: "done", task: "CC-3" } });
     expect((await until((task) => task?.goal === "Shows a banner."))?.goal).toBe("Shows a banner.");
     core.abortAll();
-  });
+  }, 40_000);
 
   test("names the fields it could not show whole, and a task past the gate has no scope", () => {
     const task = (fields: Partial<Parameters<typeof stubTask>[1]>) =>

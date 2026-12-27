@@ -200,14 +200,4 @@ import Testing
         #expect(done.status?.text == "pow/cc-app closed CC-14: it is Done, recorded as \(email).")
         #expect(done.confirm == nil && done.cancel == "Close")
     }
-
-    /// Lets the confirmation's work run until `condition` holds.
-    func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
 }

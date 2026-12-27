@@ -37,7 +37,7 @@ extension WindowTests {
         try #require(isKey, "the pairing view's window never became key: \(keys.diagnosis)")
 
         // The board's field has focus when the view opens.
-        _ = await poll(within: .seconds(3)) { keys.focus.element == "text field" }
+        _ = await poll(within: waitLimit) { keys.focus.element == "text field" }
         try #require(keys.focus.element == "text field", "\(keys.diagnosis)")
         #expect(keys.focus.text == "")
 
@@ -45,7 +45,7 @@ extension WindowTests {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("pow/cc-app", forType: .string)
         await keys.press(.v, modifiers: .command)
-        _ = await poll(within: .seconds(2)) { flow.boardText == "pow/cc-app" }
+        _ = await poll(within: waitLimit) { flow.boardText == "pow/cc-app" }
         #expect(flow.boardText == "pow/cc-app", "⌘V did not paste the board's name: \(keys.diagnosis)")
         #expect(keys.focus.text == "pow/cc-app", "\(keys.diagnosis)")
 
@@ -61,12 +61,12 @@ extension WindowTests {
             await keys.press(.tab)
             #expect(stop(keys.focus) == button, "Tab went elsewhere: \(keys.diagnosis)")
             await keys.press(.space)
-            _ = await poll(within: .seconds(3)) { flow.screen.code != nil }
+            _ = await poll(within: waitLimit) { flow.screen.code != nil }
             #expect(core.labels == [RecordingCore.label], "Space on the button did not ask for a code: \(keys.diagnosis)")
             if core.labels == [RecordingCore.label] { report("Space on the button at \(describe(button)) asked for a code") }
             // Escape takes the code back, and the field is there to type in again.
             await keys.press(.escape)
-            _ = await poll(within: .seconds(3)) { flow.screen.field?.isEnabled == true && !core.canceled.isEmpty }
+            _ = await poll(within: waitLimit) { flow.screen.field?.isEnabled == true && !core.canceled.isEmpty }
             #expect(core.canceled == ["pairing-1"], "Escape did not take the code back: \(flow.phase)")
             #expect(flow.boardText == "pow/cc-app")
         }
@@ -75,7 +75,7 @@ extension WindowTests {
         // the view shows the code the board gave.
         let asked = core.labels.count
         await keys.press(.return)
-        _ = await poll(within: .seconds(3)) { flow.screen.code != nil }
+        _ = await poll(within: waitLimit) { flow.screen.code != nil }
         #expect(core.labels.count == asked + 1, "Return did not ask for a code once: \(keys.diagnosis)")
         #expect(core.labels.last == RecordingCore.label)
         #expect(flow.screen.code?.code == RecordingCore.code, "\(flow.phase)")
@@ -97,13 +97,13 @@ extension WindowTests {
             // confirmation, which the Studio's sheet sends behind Touch ID.
             await tab(to: places[0], with: keys)
             await keys.press(.space)
-            _ = await poll(within: .seconds(2)) { !proposed.writes.isEmpty }
+            _ = await poll(within: waitLimit) { !proposed.writes.isEmpty }
             #expect(proposed.writes == [flow.codeConfirmation].compactMap { $0 }, "Space on the left button: \(proposed.writes)")
             #expect(flow.screen.code != nil, "\(flow.phase)")
             // The second, on the right, is Cancel: Space there takes the code back.
             await tab(to: places[1], with: keys)
             await keys.press(.space)
-            _ = await poll(within: .seconds(2)) { core.canceled.count == 2 }
+            _ = await poll(within: waitLimit) { core.canceled.count == 2 }
             #expect(core.canceled == ["pairing-1", "pairing-2"], "Space on the right button: \(flow.phase)")
             #expect(flow.screen.code == nil, "\(flow.phase)")
             if core.canceled.count == 2 && proposed.writes.count == 1 {
