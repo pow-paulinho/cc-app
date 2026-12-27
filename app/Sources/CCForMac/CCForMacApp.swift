@@ -25,7 +25,8 @@ private func catchSignal(_: Int32) {}
 /// board, and shows each paired board's parts, 'N waiting · M working', with the requests
 /// and tasks that wait or are under way, each opening its page of the console; then Pair a
 /// board… and Unpair; Set up CC for Mac… opens the onboarding again, and Appearance sets
-/// how every window looks.
+/// how every window looks. The Island, at the top of the screen, shows what waits until Show
+/// the Island is turned off.
 /// Quitting closes the core's input and waits for it to exit before the app goes.
 @main
 struct CCForMacApp: App {
@@ -35,7 +36,7 @@ struct CCForMacApp: App {
         MenuBarExtra {
             CoreMenu(
                 core: appDelegate.core, menu: appDelegate.menu, onboarding: appDelegate.onboarding,
-                appearance: appDelegate.appearance)
+                appearance: appDelegate.appearance, island: appDelegate.island)
         } label: {
             MenuBarLabel(icon: MenuBarIcon.image)
         }
@@ -80,7 +81,10 @@ struct MenuBarLabel: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Where the machine keys live: the login keychain, and nowhere else.
     let keys = KeychainKeyStore()
-    lazy var core: CoreModel = CoreModel(keys: keys)
+    /// Where the person's session lives once they sign in (CC-37): the login keychain, an item
+    /// of its own, and nowhere else.
+    let sessions = KeychainSessionStore()
+    lazy var core: CoreModel = CoreModel(keys: keys, sessions: sessions)
     /// Every window the app opens, and the activation policy that goes with them.
     let windows = CCWindowController()
     /// The pairing view's window, and the flow behind it.
@@ -92,6 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A key a board refused is not still said to be once a pairing again stores another.
         pairing.flow.keyStored = { [weak self] board in self?.studio.model.keyStored(board) }
+        // CC-41: Confirm the code opens the Studio's confirmation sheet, and Open Machines the
+        // board's machines; who is signed in is the Account's to say (below).
+        pairing.flow.confirmCode = { [weak self] write in self?.studio.propose(write) }
+        pairing.flow.open = { [weak self] place in self?.studio.open(place) }
         pairing.flow.coreChanged(model.availability)
         model.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
         return pairing
@@ -116,7 +124,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clickedAtLaunch: Place?
     private var launched = false
     /// CC's menu, from the Studio's model: one state for the window and the menu.
-    lazy var menu: AppMenu = AppMenu(core: core, studio: studio, pairing: pairing, notifications: notifications)
+    lazy var menu: AppMenu = AppMenu(
+        core: core, studio: studio, pairing: pairing, notifications: notifications, island: island, account: account)
+    /// The Account window (CC-37): sign in with an emailed code, and the person's sessions. Made
+    /// at launch, so that the Studio decides as the person kept in the Keychain from the start.
+    lazy var account: AppAccount = {
+        let account = AppAccount(core: self.core, store: self.sessions, studio: self.studio.model, windows: self.windows)
+        // CC-41: the pairing view confirms a code as the person signed in, as the Studio's
+        // pages change a board's settings, members and machines as them.
+        let flow = account.flow
+        self.pairing.flow.signedIn = flow.person
+        flow.observe { [weak self, weak flow] in self?.pairing.flow.signedIn = flow?.person }
+        return account
+    }()
+    /// The Island (CC-28), on the Studio's model, at the top of the screen with the menu bar.
+    lazy var island: AppIsland = AppIsland(studio: studio, defaults: .standard)
     /// The onboarding's window: at launch while no board is paired, and from the menu's
     /// Set up CC for Mac…. Its Open CC opens the Studio.
     lazy var onboarding: AppOnboarding = AppOnboarding(
@@ -168,9 +190,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = pairing
         _ = studio
         _ = notifications
+        _ = island
+        _ = account
         _ = menu
         _ = onboarding
         core.start()
+        island.start()
         // A launch while a board is paired opens the Studio; one while none is, the
         // onboarding, whether or not it ran to its end before. Paired is a key in use, as the
         // Studio lists them, so the Studio never opens on "No board is paired".
@@ -340,22 +365,33 @@ final class CoreModel: ObservableObject {
     let supervisor: CoreSupervisor?
     private let keys: any KeyStore
 
-    init(keys: any KeyStore) {
+    init(keys: any KeyStore, sessions: any SessionStore) {
         self.keys = keys
         // Each core the supervisor starts gets every paired board's key in use, read from
-        // the Keychain as it starts: at launch, and again after each restart.
+        // the Keychain as it starts: at launch, and again after each restart. And the person's
+        // session, once they signed in (CC-37), after it answered hello.
         supervisor = Self.coreExecutable().map { executable in
-            CoreSupervisor(executable: executable) {
-                do {
-                    return try PairedBoards.credentials(in: keys) { entry, error in
-                        keysLog.error(
-                            "the key of \(entry.board.description, privacy: .public) was left out: \(String(describing: error), privacy: .public)")
+            CoreSupervisor(
+                executable: executable,
+                boards: {
+                    do {
+                        return try PairedBoards.credentials(in: keys) { entry, error in
+                            keysLog.error(
+                                "the key of \(entry.board.description, privacy: .public) was left out: \(String(describing: error), privacy: .public)")
+                        }
+                    } catch {
+                        keysLog.error("the Keychain did not list the keys, and the core was not handed them: \(String(describing: error), privacy: .public)")
+                        throw error
                     }
-                } catch {
-                    keysLog.error("the Keychain did not list the keys, and the core was not handed them: \(String(describing: error), privacy: .public)")
-                    throw error
-                }
-            }
+                },
+                sessions: {
+                    do {
+                        return try SessionHandOver.credentials(from: sessions)
+                    } catch {
+                        keysLog.error("the Keychain did not hand over the session, and the core holds none: \(String(describing: error), privacy: .public)")
+                        throw error
+                    }
+                })
         }
         if supervisor == nil {
             availability = .notRunning("The core is missing from this build.")

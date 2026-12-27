@@ -32,6 +32,9 @@ public final class Notifier {
     private var decided: Set<BoardName> = []
     /// The grants' identifiers handed to the center to schedule since the app started.
     private var registered: Set<String> = []
+    /// The decisions this Mac sent that the ledger has had (CC-37), in memory: the Studio keeps
+    /// them only while the app runs.
+    private var handedOver: Set<SentWrite> = []
     /// The boards paired at the last decision: one that leaves is forgotten.
     private var paired: Set<BoardName>?
     /// Whether the person was asked since the app started.
@@ -100,12 +103,14 @@ public final class Notifier {
 
     /// Turns a kind on or off for a board, from the next decision, which it makes now. Turning
     /// one on asks the person whether CC may notify them, if macOS has not asked yet and
-    /// `mayAsk` says it may.
+    /// `mayAsk` says it may. Turning one off also drops what of it waits for the person's
+    /// answer: it stops at once.
     public func set(_ kind: NotificationKind, on: Bool, for board: BoardName) {
         var next = settings.settings
         next.set(kind, on: on, for: board)
         guard next != settings.settings else { return }
         settings.settings = next
+        if !on { waiting?.removeAll { $0.notification.kind == kind && $0.notification.board == board } }
         if on, authorization == .notDetermined, !asked, mayAsk() { ask() }
         decide()
         changed()
@@ -158,9 +163,12 @@ public final class Notifier {
             guard let held = state.views[board], !held.isNotPaired else { continue }
             views[board] = held.view
         }
+        // The decisions this Mac sent that the ledger has not had yet (CC-37): their events are its own.
+        let sent = state.sent.filter { !handedOver.contains($0) }
         let decision = NotificationPresenter.decide(
             views, ledger: ledger, settings: settings.settings, launching: pairedNow.subtracting(decided),
-            registered: registered, now: now)
+            registered: registered, now: now, sent: sent)
+        handedOver.formUnion(sent)
         decided.formUnion(decision.decided)
         // Kept before anything is posted: a notification posted is never posted again.
         keep(decision.ledger)
@@ -175,8 +183,14 @@ public final class Notifier {
         waiting?.removeAll { $0.notification.board == board }
         decided.remove(board)
         let record = ledger.boards[board.description]
-        let pending = (record?.grants ?? [:]).filter { $0.value.fires > now }.keys.sorted()
+        let expiredOn = settings.settings.isOn(.expired, for: board)
+        let pending =
+            (record?.grants ?? [:]).filter { $0.value.fires > now }.keys.sorted()
             .map { NotificationPresenter.grantID(board, $0) }
+            // The grants expired still to show that were handed to the center (CC-32).
+            + (record?.ends ?? [:]).filter { $0.value.fires > now }.keys.sorted()
+            .map { NotificationPresenter.expiredID(board, $0) }
+            .filter { expiredOn || registered.contains($0) }
         if record != nil {
             var next = ledger
             next.boards[board.description] = nil

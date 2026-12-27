@@ -1,0 +1,1 @@
+{"id":62,"method":"board.write","params":{"board":"pow/cc-app","action":"task.send_back","fields":{"task":"CC-5","reason":"The menu does not close on Escape."}},"timeout_ms":20000}

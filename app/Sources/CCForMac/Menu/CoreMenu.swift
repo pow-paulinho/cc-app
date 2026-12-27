@@ -12,12 +12,19 @@ final class AppMenu: ObservableObject {
     private let studio: AppStudio
     private let pairing: AppPairing
     private let notifications: AppNotifications
+    private let island: AppIsland
+    private let account: AppAccount
     private var keyed: [BoardName]
 
-    init(core: CoreModel, studio: AppStudio, pairing: AppPairing, notifications: AppNotifications) {
+    init(
+        core: CoreModel, studio: AppStudio, pairing: AppPairing, notifications: AppNotifications, island: AppIsland,
+        account: AppAccount
+    ) {
         self.studio = studio
         self.pairing = pairing
         self.notifications = notifications
+        self.island = island
+        self.account = account
         keyed = core.boards
         screen = studio.model.menu(keyed: core.boards, notificationsDenied: notifications.notifier.authorization == .denied)
         studio.model.observe { [weak self] in self?.update() }
@@ -40,20 +47,23 @@ final class AppMenu: ObservableObject {
         switch action {
         case .openStudio: studio.show()
         case .find: studio.find()
+        case .openIsland: island.openFromTheKeyboard()
         case .open(let place): studio.open(place)
         case .showPairing: pairing.showPairing()
         case .unpair(let board): pairing.showUnpair(board)
         case .showNotifications: notifications.show()
         case .openNotificationSettings: AppNotifications.openSystemSettings()
+        case .showAccount: account.show()
         case .quit: NSApplication.shared.terminate(nil)
+        case .compose(let kind): studio.compose(kind)
         }
     }
 }
 
 /// The menu of CC's menu bar item: Open CC first; a section per board, its row opening the
-/// board, its parts and what stops them being current, and its rows; Pair a board… and
-/// Unpair; the core's state, Set up CC for Mac…, Notifications…, with a line while System
-/// Settings has them off, and Appearance; and Quit CC. macOS draws it
+/// board, its parts and what stops them being current, its rows and its Board page; Pair a
+/// board… and Unpair; the core's state, Set up CC for Mac…, Notifications…, with a line while
+/// System Settings has them off, Show the Island and Appearance; and Quit CC. macOS draws it
 /// and moves through it with the keyboard and VoiceOver; every word comes from the
 /// presenter, tested on Linux.
 struct CoreMenu: View {
@@ -61,6 +71,7 @@ struct CoreMenu: View {
     @ObservedObject var menu: AppMenu
     let onboarding: AppOnboarding
     @ObservedObject var appearance: AppAppearance
+    @ObservedObject var island: AppIsland
 
     var body: some View {
         let screen = menu.screen
@@ -70,6 +81,11 @@ struct CoreMenu: View {
         // works while the menu is open; it is no shortcut outside the app.
         row(screen.find)
             .keyboardShortcut("k")
+        // Open the Island, while it shows (CC-28): its shortcut works wherever the keyboard is.
+        if island.isShown {
+            row(screen.openIsland)
+                .keyboardShortcut("i", modifiers: [.command, .option, .control])
+        }
         Divider()
         if let empty = screen.empty {
             Text(empty)
@@ -85,6 +101,14 @@ struct CoreMenu: View {
             ForEach(Array(section.rows.enumerated()), id: \.offset) { _, item in
                 row(item)
             }
+            // The board's Board page, every column with the console's filters (CC-31).
+            if let board = section.boardPage {
+                row(board)
+            }
+            // New task…: the Studio, forward, with the form (CC-38).
+            if let newTask = section.newTask {
+                row(newTask)
+            }
             Divider()
         }
         row(screen.pairBoard)
@@ -97,11 +121,15 @@ struct CoreMenu: View {
         }
         Divider()
         Text(core.status)
+        // Sign in…, or who is signed in: the Account window (CC-37).
+        row(screen.account)
         Button(copy[.menuSetUp]) { onboarding.showFromTheStart() }
         row(screen.notifications)
         if let off = screen.notificationsOff {
             row(off)
         }
+        // Checked while the Island shows; turned off, the panel goes at once.
+        Toggle(screen.showIsland, isOn: $island.choice)
         // A submenu of the three appearances, the one chosen checked.
         Picker(copy[.menuAppearance], selection: $appearance.choice) {
             ForEach(Appearance.allCases, id: \.self) { choice in

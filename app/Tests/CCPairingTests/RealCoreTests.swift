@@ -163,7 +163,7 @@ import Testing
         let notice = try #require(rig.flow.screen.notices.first)
         #expect(notice.title == "The key never reached this Mac.")
         #expect(notice.detail.contains("revoke “\(Self.label)”"))
-        #expect(rig.flow.screen.actions.map(\.label) == ["Open Connect a machine", "Ask for a new code", "Pair another board"])
+        #expect(rig.flow.screen.actions.map(\.label) == ["Open Machines", "Ask for a new code", "Pair another board"])
         // The board made the key, and the Keychain never got it.
         #expect(try await rig.stub.pairings() == [.init(code: code, label: Self.label, board: "pow/cc-app", collected: true)])
         #expect(rig.store.values.isEmpty)

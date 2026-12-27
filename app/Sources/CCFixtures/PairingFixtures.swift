@@ -11,6 +11,8 @@ public enum PairingFixtures {
         public let phase: PairingPhase
         public let boardText: String
         public let core: CoreAvailability
+        /// Whether a person is signed in, who confirms the code in the app (CC-41).
+        public var signedIn = false
     }
 
     /// The time the fixtures are drawn at: the code's minutes are counted from it.
@@ -31,6 +33,10 @@ public enum PairingFixtures {
         state("no-code-offline", .noCode(board, message: offline)),
         state(
             "code",
+            .waiting(board, code: "KX7P-M3QH", expiresAt: now + 9 * 60 + 30, pairing: "0b7e4c1a-5d2f-4e8b-9a61-3f2c7d9e1b40", label: label)),
+        // CC-41: signed in, the code is confirmed in the app, behind Touch ID.
+        signedIn(
+            "code-signed-in",
             .waiting(board, code: "KX7P-M3QH", expiresAt: now + 9 * 60 + 30, pairing: "0b7e4c1a-5d2f-4e8b-9a61-3f2c7d9e1b40", label: label)),
         state(
             "canceling",
@@ -65,7 +71,22 @@ public enum PairingFixtures {
             core: .notRunning(
                 "The core stopped (status 3): cc-core: something broke. It was started again 3 times in a minute, and CC for Mac stopped trying."
             )),
+        // A one-time link from the console's From the board (CC-36).
+        state("link-pasted", .empty, boardText: "cycle connect \(link)"),
+        state("link-not-whole", .invalidBoard("cycle connect pair_3f9c"), boardText: "cycle connect pair_3f9c"),
+        state("collecting-the-key", .collecting(pairing: "7d1e9a40-2c6b-4f3e-8a15-9b0c4d2e6f71"), boardText: ""),
+        state(
+            "link-used",
+            .ticketRefused(message: "That link has already been used or has expired. Mint a new one from the board.", used: true),
+            boardText: ""),
+        state(
+            "link-refused", .ticketRefused(message: "That link is not a connection invite. Copy it again from the board.", used: false),
+            boardText: ""),
+        state("link-key-lost", .ticketLost(.answerLost("That pairing was already collected.")), boardText: ""),
     ]
+
+    /// A one-time link as the console gives it, made up: it opens no board.
+    public static let link = "pair_3f9c2a7d1e8b4c6a9d0e5f1a2b3c4d5e"
 
     private static func state(
         _ name: String, _ phase: PairingPhase, boardText: String = "pow/cc-app", core: CoreAvailability = .running
@@ -73,6 +94,13 @@ public enum PairingFixtures {
         State(name: name, phase: phase, boardText: boardText, core: core)
     }
 
-    /// The console the fixtures' Open Connect a machine names.
+    /// A state with a person signed in (CC-41).
+    private static func signedIn(_ name: String, _ phase: PairingPhase) -> State {
+        var state = state(name, phase)
+        state.signedIn = true
+        return state
+    }
+
+    /// The console the fixtures' words name, where the code is typed without signing in.
     public static let console = StudioLinks(base: "https://dash.commitcycle.com")
 }

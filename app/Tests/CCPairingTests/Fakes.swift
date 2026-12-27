@@ -116,6 +116,8 @@ final class ScriptedPairingCore: PairingCore, @unchecked Sendable {
     private var cancelBrings: PairWait.Result?
     private var held: Set<String> = []
     private var boardsRefusal: (any Error)?
+    private var ticket: Result<PairTicket.Result, any Error> = .success(PairTicket.Result(status: .waiting, pairing: "pairing-1"))
+    private var ticketsHanded: [String] = []
 
     /// What pair.start answers next.
     func answerStart(_ answer: Result<PairStart.Result, any Error>) {
@@ -177,6 +179,25 @@ final class ScriptedPairingCore: PairingCore, @unchecked Sendable {
         return try lock.locked { start }.get()
     }
 
+    /// What pair.ticket answers next: the core takes the link, as pairing-1, unless the test
+    /// says otherwise. The call is noted without the ticket, which nothing records.
+    func answerTicket(_ answer: Result<PairTicket.Result, any Error>) {
+        lock.locked { ticket = answer }
+    }
+
+    /// The tickets pair.ticket was handed, in order: kept apart from ``calls``, so that a test
+    /// can check the one place it went.
+    var tickets: [String] {
+        lock.locked { ticketsHanded }
+    }
+
+    func pairTicket(base: String, ticket: String, timeout: Duration) async throws -> PairTicket.Result {
+        note("pair.ticket \(base)")
+        lock.locked { ticketsHanded.append(ticket) }
+        try await waitWhileHeld("pair.ticket")
+        return try lock.locked { self.ticket }.get()
+    }
+
     func pairWait(_ pairing: String, timeout: Duration) async throws -> PairWait.Result {
         note("pair.wait \(pairing)")
         let deadline = ContinuousClock.now + timeout
@@ -214,10 +235,14 @@ final class ScriptedPairingCore: PairingCore, @unchecked Sendable {
     }
 }
 
-/// Waits until `condition` holds of the flow, letting the main actor run meanwhile.
+/// Waits until `condition` holds of the flow, letting the main actor run meanwhile. The limit
+/// only stops a hang: a flow that gets there returns at once. It is 20 s because every test
+/// in the package shares the main actor, and the link walk over every screen (LinkTests)
+/// holds it for seconds at a time: a fake core's unpair, a few hops on the main actor,
+/// took 3.5 to 4.4 s beside it on main and passed 5 s once the walk grew (CC-41).
 @MainActor
 func waitUntil(
-    _ flow: PairingFlow, within limit: Duration = .seconds(5), sourceLocation: SourceLocation = #_sourceLocation,
+    _ flow: PairingFlow, within limit: Duration = .seconds(20), sourceLocation: SourceLocation = #_sourceLocation,
     _ condition: (PairingPhase) -> Bool
 ) async throws {
     let deadline = ContinuousClock.now + limit

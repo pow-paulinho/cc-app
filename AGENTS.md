@@ -68,12 +68,21 @@ repository ships stops a write; whether a machine checks anyway is what
 
 These hold in every task, whatever it touches.
 
-- **CC is read-only from here** unless a task says otherwise. The app shows what
-  the board holds; changing the board is a decision for a task to make.
+- **The app reads, and makes the decisions its tasks name**, each confirmed by the
+  person behind Touch ID or the Mac's password before it is sent, one at a time. It
+  shows what the board holds; any other change to the board is a decision for a task to
+  make.
+- **One kind of web address opens in the browser, and no other**: a pull request or a
+  commit of the repository a board names, on github.com (the owner, 2026-12-25). The app
+  opens no console page: it makes its decisions itself (CC-41). The one file the app
+  writes from a board is its export, where the person chooses in a save panel; the core
+  writes nothing to disk.
 - **Never type into the owner's terminals, and never send to their Claude Code
   sessions.** The app watches and shows; it does not drive.
-- **Keys live in the Keychain**: never in a file, a log, the environment or a
-  message. A machine key is a full key to the board and does not expire.
+- **Keys and the person's session live in the Keychain**: never in a file, a log, the
+  environment or a message other than the one that hands them to the core. A machine key
+  is a full key to the board and does not expire; a person's session opens their boards
+  for 30 days.
 - **The core never inherits the app's environment.** `CoreEnvironment` allowlists
   what it gets: `BUN_BE_BUN` turns the core into the bun CLI, and `BUN_OPTIONS`
   runs code before it, both under the core's own signature.
@@ -100,6 +109,13 @@ CC_CORE_BIN="$PWD/core/dist/cc-core" CC_STUB_BOARD_BIN="$PWD/core/dist/stub-boar
 ```
 
 Without `CC_STUB_BOARD_BIN`, the board reader's Swift tests are skipped.
+
+Nothing on Linux compiles the targets declared on macOS only, so a guard reads every
+Swift file for a type it names whose module it does not import (CC-27):
+
+```bash
+bun test ./tools/guards/imports && bun tools/guards/imports/guard.ts app
+```
 
 A task that changes what a screen shows draws the catalog on a Mac, or takes `screens/`
 from the owner's run of `tools/mac-check.sh`, and looks at every picture it changed:

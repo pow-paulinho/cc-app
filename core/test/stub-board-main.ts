@@ -2,7 +2,8 @@
 // not installed: CI compiles it next to the core (`bun run build:stub`).
 //
 // It serves one board, pow/cc-app, on this machine's loopback, with a few of every
-// fact the reader reads, and what the app's pages read of CC-4 and P-1, and writes one line to stdout: where it listens, the board, and
+// fact the reader reads, and what the app's pages read of CC-4 and P-1, the record CC-1's
+// close wrote, CC-4's file and the audit trail its events make (CC-33), and writes one line to stdout: where it listens, the board, and
 // the key it accepts. Then it reads commands from stdin, one JSON object a line, and
 // answers each with one line:
 //
@@ -18,12 +19,59 @@
 //   {"set_grant": {"task": "CC-2", "expires": "…", "zones"?: [{"id", "mode", "expires"?}]}}
 //                                                      → {"ok": true}; the task's grant, and the
 //                                                        board's gate_passed event (CC-7)
+//   {"board_event": {"task", "type", "reason", "state"?, "request"?: {"id", "state"}, "ago_ms"?}}
+//                                                      → {"ok": true}; one of the board's own
+//                                                        events, as escalation.ts and gate.ts
+//                                                        word it, dated ago_ms before now
+//                                                        (CC-32). The task moves to `state`
+//                                                        first, its grant gone once it leaves
+//                                                        In Progress; the request named is
+//                                                        decided, approved or denied.
 //
 // And the board's state as the menu shows it (CC-6), for every request to the board's routes:
 //
 //   {"hold": true|false}    → {"ok": true}; while true, no answer comes until it is false again
 //   {"down": true|false}    → {"ok": true}; while true, every answer is a 503: cannot be reached
 //   {"revoke": true}        → {"ok": true}; the key stops working: every answer is a 401
+//
+// And the one write the core sends (CC-29), POST access-requests/<id>/resolve, which
+// decides REQ-1 and any request added, in the name of owner@example.com, who paired KEY:
+//
+//   {"members": 2}          → {"ok": true}; the board counts this many members: more than one
+//                              is a team board, which refuses a paired machine's decision
+//                              with its own 403 sentence; 1 again decides
+//   {"writes": true}        → {"writes": [{"method", "path", "body"}, …]}: every request to the
+//                              board's routes that was not a GET, with the body it carried
+//
+// And CC-38's writes, as stub-board.ts answers them: POST tasks, POST plans/<id>/items/<key>/tasks,
+// PUT tasks/<id>, POST tasks/<id>/transition, POST interview (no model configured: its 501)
+// and POST access-requests, which `{"writes": true}` lists with the rest.
+// And the writes of plans (CC-39, stub-plans.ts): with the paired machine's key, a draft from
+// Markdown, which is P-2 first; a change of a draft or its preview; a proposal; a task linked
+// or taken out. P-1 is active, so its change from the key is refused with the board's 403, as
+// every person's step is; with the session of a person signed in (CC-37, below), who belongs to
+// the board's organization, the stub takes each of a person's steps.
+//
+// And signing a person in (CC-37), which do what the person's mail and their other sessions do.
+// owner@example.com is an owner of pow to begin with; the board takes a session of a member of
+// pow on pow/cc-app, and decides REQ-1 in its person's name:
+//
+//   {"code": {"email"}}                    → {"code": "123456" | null}: the newest code mailed to
+//                                            the address and not yet used, as the person reads it
+//   {"expire_code": {"email"}}             → {"ok": true}; the 10 minutes of its codes end now
+//   {"end_sessions": {"email"}}            → {"ok": true}; every session of the person ends, as a
+//                                            revoke from another of their sessions does
+//   {"user": {"email", "orgs"}}            → {"ok": true}; a person and their role in each
+//                                            organization, {"pow": "member"}, replacing any before
+//   {"zone_owner": {"zone", "owner"}}      → {"ok": true}; the zone's owner in the zone map
+//   {"sessions": true}                     → {"sessions": [{"email", "label"}, …]}: every live
+//                                            session, never its token
+//
+// And the moves of a task the core sends (CC-40), POST tasks/<id>/transition and POST
+// tasks/<id>/grant/renew, as the gate answers them (stub-board-moves.ts): CC-5 in Todo has
+// no spec, so the gate refuses to start it in its own words; CC-2 is In Progress, with a grant.
+// A reviewer's two, PUT tasks/<id>/criteria/<n> and POST tasks/<id>/close, answer only a
+// person's session: CC-4 is In Review, with two criteria and a pull request still open.
 //
 // And pairing's, which do what the person and the network do (stub-board.ts):
 //
@@ -35,9 +83,38 @@
 //   {"live": {"key"}}                      → {"live": true|false}: whether the key opens a board
 //   {"next": {"path", "method"?, "status", "body"?}} → {"ok": true}; answers the next such request
 //
+// And what CC-36 reads: the GitHub page and the proof queue of pow/cc-app, its export, and
+// an invite ticket as the console mints one:
+//
+//   {"invite": {"board"}}                  → {"ticket": "pair_…"}: a pairing approved into
+//                                            that board, which GET /v1/pair/<ticket> collects
+//   {"export": {"text"}}                   → {"ok": true}; GET export answers this Markdown
+//
+// And what CC-42 reads: CC-4 has one mention no acknowledgement discharged, from CC-2, and an
+// older one CC-4 acknowledged, which GET tasks/CC-4/mentions leaves out; the organization is on
+// the Team plan, which GET entitlement shows a person's session and refuses the key with the
+// board's 403:
+//
+//   {"plan": "solo"|"team"|"lapsed"}       → {"ok": true}; the organization's plan from now on
+//
 // It exits when its stdin closes.
 
-import { type StubGrant, startStubBoard, stubEvent, stubGrant, stubNote, stubPlan, stubPr, stubRequest, stubTask, stubZone } from "./stub-board.ts";
+import {
+  type StubGrant,
+  startStubBoard,
+  stubEvent,
+  stubGithubItem,
+  stubGrant,
+  stubMention,
+  stubMentionAck,
+  stubNote,
+  stubPlan,
+  stubPr,
+  stubQueuedProof,
+  stubRequest,
+  stubTask,
+  stubZone,
+} from "./stub-board.ts";
 
 const BOARD = "pow/cc-app";
 const KEY = "ccm_stubboard0123456789abcdef";
@@ -98,7 +175,20 @@ facts.notes.push(
 facts.checks.push({ task_id: "CC-4", idx: 1, checked_by: "owner@example.com", checked_at: at(-4e5), text_hash: null });
 facts.files.push({ task_id: "CC-4", path: "app/Sources/Studio.swift", status: "added", source: "diff", recorded_at: at(-5e5) });
 facts.prs.push(stubPr({ task_id: "CC-4", number: 4, title: "CC-4: The window", state: "OPEN" }));
+facts.audits.push({
+  task_id: "CC-1",
+  closed_at: at(-9e6),
+  closed_by: "owner@example.com",
+  body: "---\ntask: CC-1\ntitle: \"The zones\"\n---\n\n# CC-1 — audit record\n\n## What was asked\n\nThe zones, as the board keeps them.",
+});
 facts.events.push(stubEvent({ task_id: "CC-4", t: at(-5e5), type: "transition", reason: "In Progress → In Review — handed in", actor: "agent" }));
+// CC-42: CC-4's mentions, older than its hand-in, so its history still starts with it; and the plan.
+facts.events.push(
+  stubMention({ from: "CC-3", to: "CC-4", fact: "the access request for core is still pending", t: at(-8e5) }),
+  stubMentionAck({ task: "CC-4", mention: at(-8e5), t: at(-7e5) }),
+  stubMention({ from: "CC-2", to: "CC-4", fact: "the reader's schedule changed under you", zone: "core", t: at(-6e5) }),
+);
+facts.plan = "team";
 facts.planViews.set("P-1", {
   id: "P-1",
   title: "CC for Mac",
@@ -118,10 +208,59 @@ facts.planViews.set("P-1", {
       heading: "Phase 2 · The window",
       complete: false,
       items: [{ key: "window", text: "The window", state: "in_review", tasks: [{ task_id: "CC-4", title: "The window", state: "In Review", current: true }] }],
+      // What the rest of a plan's page shows (CC-30).
+      exit: [{ text: "The owner opened it", hash: "h", checked_by: "owner@example.com", checked_at: at(-4e5) }],
+      not_yet: ["Deciding from the app"],
     },
   ],
   unplanned: [],
+  holds: [],
+  proposals: [],
 });
+facts.planRevisions.set("P-1", [
+  { rev: 1, author: "owner@example.com", at: at(-9e5), note: null, impact: [] },
+  { rev: 2, author: "owner@example.com", at: at(-6e5), note: "The window is its own item.", impact: [{ task_id: "CC-4", why: "changed", default: "rebind", chosen: "rebind", move_to: null }] },
+]);
+
+// The GitHub page and the proof queue (CC-36): the board wired to its repository, one task
+// whose merge the closing gate refused, and one waiting for proof.
+facts.github = {
+  repo: "pow/cc-app",
+  app: {
+    configured: true,
+    slug: "commitcycle",
+    install_url: "https://github.com/apps/commitcycle/installations/new",
+    installed: true,
+    installation_id: 4242,
+    account: "pow",
+    manage_url: "https://github.com/settings/installations/4242",
+  },
+  webhook: { last_received_at: at(-9e4) },
+  counts: { needs_you: 1, closed_on_merge: 3, paused: 0, waiting_pr: 0, unverified: 0 },
+};
+facts.githubItems.push(
+  stubGithubItem({
+    task_id: "CC-4",
+    title: "The window",
+    state: "In Review",
+    at: at(-6e4),
+    reason: 'merged, and the closing gate refused it: the quality gate is "tests" and nothing has been attached as evidence.',
+    pr_number: 4,
+    pr_url: "https://github.com/pow/cc-app/pull/4",
+    pr_verified: true,
+  }),
+);
+facts.proofQueue.push(
+  stubQueuedProof({
+    id: "CC-1",
+    title: "The zones",
+    acceptance_criteria: ["The zones are agreed."],
+    quality_gate: "manual",
+    who: "person",
+    prs: [{ number: 1, url: "https://github.com/pow/cc-app/pull/1", head_sha: "0123456789abcdef0123456789abcdef01234567", merged_at: at(-8e6) }],
+  }),
+);
+facts.exportText = "# pow/cc-app\n\n## CC-1 · The zones\n\nDone\n";
 
 const write = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
 write({ base: stub.base, board: BOARD, key: KEY });
@@ -172,6 +311,39 @@ const answer = (line: string) => {
     write({ ok: true });
     return;
   }
+  const happened = command.board_event as
+    | { task?: unknown; type?: unknown; reason?: unknown; state?: unknown; request?: { id?: unknown; state?: unknown }; ago_ms?: unknown }
+    | undefined;
+  if (happened && typeof happened.task === "string" && typeof happened.type === "string" && typeof happened.reason === "string") {
+    const now = Date.now();
+    const task = facts.tasks.find((candidate) => candidate.id === happened.task);
+    if (typeof happened.state === "string") {
+      if (!task) {
+        write({ error: `no task ${happened.task}` });
+        return;
+      }
+      task.state = happened.state;
+      task.updated_at = new Date(now).toISOString();
+      if (happened.state !== "In Progress") facts.grants.delete(task.id);
+    }
+    const decided = happened.request;
+    if (decided && typeof decided.id === "string" && (decided.state === "approved" || decided.state === "denied")) {
+      const request = facts.requests.find((candidate) => candidate.id === decided.id);
+      if (!request) {
+        write({ error: `no request ${decided.id}` });
+        return;
+      }
+      request.state = decided.state;
+      request.decided_by = "owner@example.com";
+      request.decided_at = new Date(now).toISOString();
+    }
+    const ago = typeof happened.ago_ms === "number" ? happened.ago_ms : 0;
+    facts.events.push(
+      stubEvent({ task_id: happened.task, t: new Date(now - ago).toISOString(), type: happened.type, reason: happened.reason, actor: "owner@example.com" }),
+    );
+    write({ ok: true });
+    return;
+  }
   const granted = command.set_grant as { task?: unknown; expires?: unknown; zones?: unknown } | undefined;
   if (granted && typeof granted.task === "string" && typeof granted.expires === "string") {
     const zones = Array.isArray(granted.zones) ? (granted.zones as StubGrant["zones"]) : [];
@@ -197,6 +369,17 @@ const answer = (line: string) => {
     write({ ok: true });
     return;
   }
+  if (typeof command.members === "number" && Number.isInteger(command.members) && command.members >= 1) {
+    facts.members = command.members;
+    write({ ok: true });
+    return;
+  }
+  if (command.writes === true) {
+    write({
+      writes: stub.requests.filter((r) => r.method !== "GET").map(({ method, path, body }) => ({ method, path, body: body ?? null })),
+    });
+    return;
+  }
   if (command.requests === true) {
     write({ requests: stub.requests.map(({ method, path }) => ({ method, path })) });
     return;
@@ -213,6 +396,48 @@ const answer = (line: string) => {
     return;
   }
   const named = (field: string) => command[field] as Record<string, unknown> | undefined;
+  // Signing a person in (CC-37).
+  if (command.sessions === true) {
+    write({ sessions: stub.sessions.map(({ email, label }) => ({ email, label })) });
+    return;
+  }
+  const mail = named("code");
+  if (mail && typeof mail.email === "string") {
+    write({ code: stub.code(mail.email) });
+    return;
+  }
+  for (const [field, act] of [
+    ["expire_code", stub.expireCode],
+    ["end_sessions", stub.endSessions],
+  ] as const) {
+    const target = named(field);
+    if (target && typeof target.email === "string") {
+      act(target.email);
+      write({ ok: true });
+      return;
+    }
+  }
+  const person = named("user");
+  if (person && typeof person.email === "string" && typeof person.orgs === "object" && person.orgs !== null) {
+    const orgs: Record<string, "owner" | "member"> = {};
+    for (const [org, role] of Object.entries(person.orgs)) if (role === "owner" || role === "member") orgs[org] = role;
+    const known = stub.users.find((user) => user.email === person.email);
+    if (known) known.orgs = orgs;
+    else stub.users.push({ email: person.email as string, orgs });
+    write({ ok: true });
+    return;
+  }
+  const owned = named("zone_owner");
+  if (owned && typeof owned.zone === "string" && typeof owned.owner === "string") {
+    const zone = facts.zones.find((z) => z.zone_id === owned.zone);
+    if (!zone) {
+      write({ error: "no such zone" });
+      return;
+    }
+    zone.owner = owned.owner;
+    write({ ok: true });
+    return;
+  }
   const approve = named("approve");
   if (approve && typeof approve.code === "string" && typeof approve.board === "string") {
     const refused = stub.approve(approve.code, approve.board);
@@ -234,9 +459,26 @@ const answer = (line: string) => {
       return;
     }
   }
+  const invite = named("invite");
+  if (invite && typeof invite.board === "string") {
+    write({ ticket: stub.invite(invite.board) });
+    return;
+  }
+  const exported = named("export");
+  if (exported && typeof exported.text === "string") {
+    facts.exportText = exported.text;
+    write({ ok: true });
+    return;
+  }
   const live = named("live");
   if (live && typeof live.key === "string") {
     write({ live: stub.opens(live.key) !== null });
+    return;
+  }
+  // CC-42: the organization's plan.
+  if (command.plan === "solo" || command.plan === "team" || command.plan === "lapsed") {
+    facts.plan = command.plan;
+    write({ ok: true });
     return;
   }
   const next = named("next");

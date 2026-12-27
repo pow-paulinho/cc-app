@@ -1,0 +1,1 @@
+{"id":74,"method":"board.write","params":{"board":"pow/cc-app","action":"settings.proof","fields":{"notes":"Staging deploys from main.","ci_required":["test","typecheck"],"add_url":{"label":"Staging","url":"https://staging.example.com"},"remove_url":"Old staging"}},"timeout_ms":20000}

@@ -7,7 +7,7 @@ import Foundation
 public protocol StudioViewModel: AnyObject {
     /// The window's content now.
     var screen: StudioScreen { get }
-    /// The five things the window's controls do.
+    /// The nine things the window's controls do.
     var actions: StudioActions { get }
     /// Shows a board's room: the window's own way between its boards, which leaves it for
     /// nothing.
@@ -16,6 +16,9 @@ public protocol StudioViewModel: AnyObject {
     func showMore(_ list: BoardView.GrowingList, of board: BoardName)
     /// Goes back from the page shown, to the page under it or the room: Back, ⌘[ and Escape.
     func back()
+    /// Narrows a board's Board page to the filters a person chose (CC-31): the window's own
+    /// way through the board's lists, which writes nothing.
+    func filter(_ board: BoardName, _ filters: BoardList.Filters)
     /// Called after every change of the screen: the view's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
 }
@@ -23,6 +26,9 @@ public protocol StudioViewModel: AnyObject {
 extension StudioViewModel {
     /// A model that shows no page has none to go back from.
     public func back() {}
+
+    /// A model that shows no Board page has nothing to filter.
+    public func filter(_ board: BoardName, _ filters: BoardList.Filters) {}
 }
 
 /// The Studio's model: it holds what the app hands it, the Keychain's boards, the board
@@ -82,6 +88,11 @@ public final class StudioModel: StudioViewModel {
         MenuPresenter.screen(state, keyed: keyed, context: context, notificationsDenied: notificationsDenied)
     }
 
+    /// The Island (CC-28), from the same state as the window and the menu.
+    public func island() -> IslandScreen {
+        IslandPresenter.screen(state, context: context)
+    }
+
     /// Calls `observer` after every change of the state, from now on.
     public func observe(_ observer: @escaping @MainActor () -> Void) {
         observers.append(observer)
@@ -96,7 +107,8 @@ public final class StudioModel: StudioViewModel {
                 self?.appearance.appearance = appearance
                 app.setAppearance(appearance)
                 self?.onChange?()
-            }, showNotifications: app.showNotifications)
+            }, showNotifications: app.showNotifications, decide: app.decide, showMore: app.showMore, copy: app.copy,
+            exportBoard: app.exportBoard, compose: app.compose, plan: app.plan)
     }
 
     public func select(_ board: BoardName) {
@@ -108,13 +120,17 @@ public final class StudioModel: StudioViewModel {
     }
 
     /// Shows a place inside the app: a room, or a page over the room of its board. The app's
-    /// ``StudioActions/open`` comes here for every place but the console.
+    /// ``StudioActions/open`` comes here for every place but github.com's.
     public func open(_ place: Place) {
         state.open(place)
     }
 
     public func back() {
         state.back()
+    }
+
+    public func filter(_ board: BoardName, _ filters: BoardList.Filters) {
+        state.filter(board, filters)
     }
 
     /// The appearance was set elsewhere, in the onboarding or in CC's menu: the control
@@ -138,6 +154,34 @@ public final class StudioModel: StudioViewModel {
     /// What the core read of a page, from the board reader.
     public func received(_ page: PageView.Snapshot) {
         state.receive(page)
+    }
+
+    /// A board's lists, from the board reader (CC-31).
+    public func received(_ list: BoardList.Snapshot) {
+        state.receive(list)
+    }
+
+    /// How a decision sent from this Mac ended (CC-29): its board's pages say it at once. One
+    /// the board did, or may have, is kept with the time it was sent, so that the notifications
+    /// do not announce it back (CC-37). A person's session the board no longer takes ends the
+    /// sign-in: ``onSessionEnded`` hears it.
+    public func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome) {
+        state.wrote(write, outcome, at: clock())
+        if write.decider != .pairedMac, case .refused(401, let message, _) = outcome {
+            onSessionEnded?(message)
+        }
+    }
+
+    // MARK: Signing in (CC-37)
+
+    /// Called when a board refused a decision, or a plan's step (CC-39), made as the signed-in
+    /// person with 401: the
+    /// app's Account, which forgets the session and says so.
+    public var onSessionEnded: (@MainActor (String) -> Void)?
+
+    /// Who is signed in on this Mac, as the app's Account holds them: nil once nobody is.
+    public func signedIn(_ person: SignedInPerson?) {
+        state.signedIn = person
     }
 
     /// The core holds a board no more.
@@ -174,5 +218,19 @@ public final class StudioModel: StudioViewModel {
     /// The core answered the ask without a read to show for it.
     public func answered(_ board: BoardName) {
         state.answered(board)
+    }
+
+    /// What a board's export came to (CC-36): under way, failed, saved, or nothing to say.
+    public func exportChanged(_ board: BoardName, _ status: BoardExportStatus?) {
+        state.exportChanged(board, status)
+    }
+
+    // MARK: - An owner's administration (CC-41)
+
+    /// What the core answered of one of a board's lists, read with the person's session. A
+    /// session the board no longer takes ends the sign-in, as a decision's 401 does (CC-37).
+    public func receivedAdmin(_ answer: AdminRead.Answer) {
+        state.receivedAdmin(answer)
+        if answer.status == .refused, answer.http == 401, state.signedIn != nil { onSessionEnded?(answer.message ?? "") }
     }
 }

@@ -1,0 +1,141 @@
+{
+  "plan": {
+    "id": "P-2",
+    "title": "The board's first release",
+    "state": "closed",
+    "outcome": "achieved",
+    "rev": 1,
+    "goal": "The board's first release.",
+    "stage_gate": "advise",
+    "owner": "owner@example.com",
+    "created_by": "owner@example.com",
+    "created_at": "2026-11-01T09:00:00.000Z",
+    "updated_at": "2026-11-30T17:00:00.000Z",
+    "closed_at": "2026-11-30T17:00:00.000Z",
+    "summary": "Shipped to the first two boards.\nThe grant's renewal moved to P-3.",
+    "current_phase": null,
+    "counts": {
+      "unfiled": 0,
+      "open": 0,
+      "in_progress": 0,
+      "in_review": 0,
+      "stale": 0,
+      "declared": 1,
+      "proved": 1,
+      "items": 2,
+      "unplanned": 0,
+      "holds": 0,
+      "proposals": 0
+    },
+    "not_yet": [],
+    "phases": [
+      {
+        "key": "f1",
+        "title": "Phase 1 — The gate",
+        "heading": "Phase 1 — The gate",
+        "goal": null,
+        "items": [
+          {
+            "key": "1",
+            "ref": "P-2#1",
+            "text": "The gate refuses an incomplete spec",
+            "consumer": null,
+            "state": "proved",
+            "why": "CC-2 closed through the gate; #2 merged, verified by GitHub.",
+            "tasks": [
+              {
+                "task_id": "CC-2",
+                "title": "The gate",
+                "state": "Done",
+                "current": true,
+                "unbound": false,
+                "hold": null,
+                "proof": {
+                  "proved": true,
+                  "missing": [],
+                  "closed_at": "2026-11-20T10:00:00.000Z",
+                  "closed_by": "owner@example.com",
+                  "override": null,
+                  "prs": [
+                    {
+                      "number": 2,
+                      "url": "https://github.com/pow-paulinho/cc-app/pull/2",
+                      "state": "MERGED",
+                      "verified": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "key": "2",
+            "ref": "P-2#2",
+            "text": "A grant for each task",
+            "consumer": null,
+            "state": "declared",
+            "why": "CC-3's merge is claimed, not verified by GitHub",
+            "tasks": [
+              {
+                "task_id": "CC-3",
+                "title": "The grant",
+                "state": "Done",
+                "current": true,
+                "unbound": false,
+                "hold": null,
+                "proof": {
+                  "proved": false,
+                  "missing": [
+                    "CC-3's merge is claimed, not verified by GitHub"
+                  ],
+                  "closed_at": "2026-11-25T10:00:00.000Z",
+                  "closed_by": "owner@example.com",
+                  "override": null,
+                  "prs": [
+                    {
+                      "number": 3,
+                      "url": "https://github.com/pow-paulinho/cc-app/pull/3",
+                      "state": "MERGED",
+                      "verified": false
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "exit": [
+          {
+            "text": "A task without four answers cannot start",
+            "hash": "fdf2e0af11ae6a7abf3c038fd738f99d",
+            "checked_by": "owner@example.com",
+            "checked_at": "2026-11-29T15:00:00.000Z"
+          }
+        ],
+        "not_yet": [],
+        "complete": false,
+        "counts": {
+          "unfiled": 0,
+          "open": 0,
+          "in_progress": 0,
+          "in_review": 0,
+          "stale": 0,
+          "declared": 1,
+          "proved": 1
+        }
+      }
+    ],
+    "unplanned": [],
+    "holds": [],
+    "proposals": []
+  },
+  "revisions": [
+    {
+      "rev": 1,
+      "author": "owner@example.com",
+      "at": "2026-11-01T09:00:00.000Z",
+      "note": null,
+      "impact": []
+    }
+  ]
+}
