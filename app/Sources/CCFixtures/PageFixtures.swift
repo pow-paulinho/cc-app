@@ -31,7 +31,9 @@ public enum PageFixtures {
     /// The task page's own states, after those every page has (CC-35): a spike in its time
     /// box, a task its plan holds, a task whose proof failed, and one in Triage with what
     /// auto-triage drafted; and the review page, a task In Review with its hand-in (CC-40).
-    public static let taskStateNames = ["spike", "held", "failed-proofs", "triage", "review"]
+    /// CC-51: what the board saw beside the hand-in, of a task In Review whose pull requests are
+    /// on main, of one the hook never watched, and of a task closed.
+    public static let taskStateNames = ["spike", "held", "failed-proofs", "triage", "review", "review-merged", "review-unwatched", "done"]
 
     /// The states the access requests' page is drawn in besides, after the others (CC-37): a
     /// board that refused the paired Mac's decision, and the same with the zone's owner signed in.
@@ -393,7 +395,8 @@ public enum PageFixtures {
 
     // MARK: - A task's page, complete (CC-35)
 
-    /// The task page's own states: `spike`, `held`, `failed-proofs` and `triage`.
+    /// The task page's own states: `spike`, `held`, `failed-proofs`, `triage`, `review`, and CC-51's
+    /// `review-merged`, `review-unwatched` and `done`.
     public static func completeTask(_ name: String) -> PageView.TaskPage {
         switch name {
         case "spike": spikeTask()
@@ -401,6 +404,10 @@ public enum PageFixtures {
         case "failed-proofs": failedTask()
         case "triage": triageTask()
         case "review": reviewTask()
+        // CC-51
+        case "review-merged": mergedReviewTask()
+        case "review-unwatched": unwatchedReviewTask()
+        case "done": closedTask()
         default: preconditionFailure("no task state \(name)")
         }
     }
@@ -488,7 +495,11 @@ public enum PageFixtures {
     }
 
     /// The review page (CC-40): a task In Review with its hand-in note, one criterion of three
-    /// checked, and its pull request open: Close, Send back and Check on each criterion.
+    /// checked, and its pull request open: Close, Send back and Check on each criterion. CC-51:
+    /// what the hand-in says is different from the ask, the note whole, where the task left main,
+    /// a record the last move did not update, and what the board saw: a file only the agent
+    /// named, one in a zone the task did not declare, a claim for a criterion it does not have,
+    /// and an amendment of the ask.
     static func reviewTask() -> PageView.TaskPage {
         var task = task()
         task.state = "In Review"
@@ -504,8 +515,116 @@ public enum PageFixtures {
             kind: .handIn, at: iso(-40 * 60), author: "agent",
             parts: [
                 .init(part: .done, items: .init(rows: ["The room, its rows and its notices.", "The sidebar's boards, with what waits."])),
+                .init(part: .different, items: .init(rows: ["The sidebar counts each board's tasks from the view, not from a page of its own."])),
                 .init(part: .verification, items: .init(rows: ["swift test on Linux: 107 tests pass."])),
-            ])
+            ],
+            text: """
+                ## Done
+                - The room, its rows and its notices.
+                - The sidebar's boards, with what waits.
+
+                ## Different from the ask
+                - The sidebar counts each board's tasks from the view, not from a page of its own.
+
+                ## Verification
+                - swift test on Linux: 107 tests pass.
+                """)
+        task.baseSha = "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39"
+        task.recordState = "In Progress"
+        task.packet = .init(
+            files: .init(rows: [
+                .init(path: "docs/studio.md", status: "A", label: .asserted),
+                .init(path: "tools/tokens/icons.txt", status: "M", zone: "brand", label: .observed, events: 1),
+                .init(path: "app/Sources/CCForMacUI/Studio/StudioView.swift", status: "A", zone: "app", declared: .write, label: .observed, events: 6),
+                .init(path: "app/Sources/CCStudioModel/StudioPresenter.swift", status: "A", zone: "app", declared: .write, label: .observed, events: 3),
+                .init(path: "app/Package.swift", status: "M", zone: "app", declared: .write, label: .observed, events: 1),
+            ]),
+            asserted: 1, unwitnessed: 1, unwatched: 2,
+            orphanClaims: .init(rows: [.init(n: 4, claim: "The Island opens the room of its board.")]),
+            amended: .init(rows: [
+                .init(at: iso(-26 * 3600), by: "owner@example.com", reason: "Ask amended — the goal was \"A window that shows each paired board.\"")
+            ]),
+            decisions: .init(rows: ["D-12", "D-69"]))
+        return task
+    }
+
+    /// CC-51: a task In Review whose two pull requests GitHub confirmed on main, so what is left
+    /// is the check at close; one criterion declared in the hand-in note alone, and what the board
+    /// saw all observed.
+    static func mergedReviewTask() -> PageView.TaskPage {
+        var task = reviewTask()
+        task.criteria = .init(rows: [
+            .init(
+                text: "Each state of the room is drawn, light and dark, at both sizes.", checkedBy: "owner@example.com", checkedAt: iso(-20 * 60),
+                evidence: "RenderScreens draws 14 states at both sizes."),
+            .init(text: "Tab reaches every control in reading order.", checkedBy: "owner@example.com", checkedAt: iso(-15 * 60)),
+            .init(text: "Nothing read from the board is written to disk."),
+        ])
+        task.note?.parts.removeAll { $0.part == .different }
+        task.note?.text = """
+            ## Done
+            - The room, its rows and its notices.
+            - The sidebar's boards, with what waits.
+
+            ## Verification
+            - swift test on Linux: 107 tests pass.
+            """
+        task.prs = .init(rows: [
+            .init(number: 41, title: "CC-14: The Studio window", state: .merged, verified: true),
+            .init(number: 44, title: "CC-14: Tab order on the room", state: .merged, verified: true),
+        ])
+        task.signals = [.merged]
+        task.recordState = "In Review"
+        task.packet = .init(
+            files: .init(rows: [
+                .init(path: "app/Sources/CCForMacUI/Studio/StudioView.swift", status: "A", zone: "app", declared: .write, label: .observed, events: 6),
+                .init(path: "app/Sources/CCStudioModel/StudioPresenter.swift", status: "A", zone: "app", declared: .write, label: .observed, events: 3),
+                .init(path: "app/Package.swift", status: "M", zone: "app", declared: .write, label: .observed, events: 1),
+            ]),
+            decisions: .init(rows: ["D-69"]))
+        return task
+    }
+
+    /// CC-51: a task In Review the hook never watched, on a board in memory mode, with no pull
+    /// request linked: its criteria declared in the agent's last reply, and every file of its
+    /// diff asserted, its zones placed and none judged.
+    static func unwatchedReviewTask() -> PageView.TaskPage {
+        var task = reviewTask()
+        task.criteria = .init(rows: [
+            .init(text: "Each state of the room is drawn, light and dark, at both sizes."),
+            .init(text: "Tab reaches every control in reading order."),
+            .init(text: "Nothing read from the board is written to disk."),
+        ])
+        task.note = .init(
+            kind: .reply, at: iso(-40 * 60), author: "agent",
+            text: "The room and the sidebar are drawn in every state. swift test passes on Linux; the pictures wait for the Mac.")
+        task.prs = .init(rows: [])
+        task.baseSha = nil
+        task.recordState = nil
+        task.packet = .init(
+            watched: false, zonesJudged: false,
+            files: .init(rows: [
+                .init(path: "app/Sources/CCForMacUI/Studio/StudioView.swift", status: "A", zone: "app", label: .asserted),
+                .init(path: "app/Sources/CCStudioModel/StudioPresenter.swift", status: "A", zone: "app", label: .asserted),
+                .init(path: "tools/tokens/icons.txt", status: "M", zone: "brand", label: .asserted),
+            ]),
+            asserted: 3)
+        return task
+    }
+
+    /// CC-51: a task closed: one criterion a person checked, one the hand-in declared and one met
+    /// at close; its pull requests on main, and what the board saw of its hand-in.
+    static func closedTask() -> PageView.TaskPage {
+        var task = mergedReviewTask()
+        task.state = "Done"
+        task.criteria = .init(rows: [
+            .init(text: "Each state of the room is drawn, light and dark, at both sizes.", checkedBy: "owner@example.com", checkedAt: iso(-3 * 3600)),
+            .init(text: "Tab reaches every control in reading order.", evidence: "StudioTests walks every state."),
+            .init(text: "Nothing read from the board is written to disk."),
+        ])
+        task.signals = []
+        task.recordState = "Done"
+        task.updatedAt = iso(-2 * 3600)
         return task
     }
 

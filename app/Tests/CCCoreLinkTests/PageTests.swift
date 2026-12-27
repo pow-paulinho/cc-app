@@ -120,6 +120,59 @@ import Testing
         #expect(plan.phases.rows.flatMap(\.items.rows).flatMap(\.tasks.rows).allSatisfy { $0.state != "Canceled" })
     }
 
+    /// The task-review fixture (CC-51): a task In Review as the core builds it from the stub
+    /// board, with the meta and what the board saw beside its hand-in.
+    @Test func theTaskReviewFixtureDecodesWithWhatTheBoardSaw() throws {
+        let fixture = try ProtocolFiles.fixture("page.view/task-review.result")
+        let decode = try #require(CoreMessages.types["page.view.result"])
+        #expect(try ProtocolFiles.canonical(try decode(fixture)) == ProtocolFiles.canonical(fixture))
+        let task = try #require(try CoreMessages.result(of: PageView.self, from: fixture).view?.task)
+        #expect(task.state == "In Review")
+        #expect(task.baseSha == "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39" && task.recordState == "In Progress")
+        // A note read by its headings keeps its whole text beside its parts.
+        #expect(task.note?.parts.map(\.part) == [.done, .different])
+        #expect(task.note?.text == "## Done\n- The cards block.\n\n## Different from the ask\n- No carousel (D-7).")
+        let packet = try #require(task.packet)
+        #expect(packet.watched && packet.zonesJudged)
+        #expect(packet.files.rows == [
+            PageView.PacketFile(path: "docs/cards.md", status: "A", label: .asserted),
+            PageView.PacketFile(path: "src/api/count.ts", status: "M", zone: "api", label: .observed, events: 1),
+            PageView.PacketFile(path: "src/ui/cards.ts", status: "A", zone: "ui", declared: .write, label: .observed, events: 2),
+            PageView.PacketFile(path: "src/ui/list.ts", status: "M", zone: "ui", declared: .write, label: .observed),
+        ])
+        #expect([packet.asserted, packet.unwitnessed, packet.unwatched] as [Int] == [1, 1, 2])
+        #expect(packet.orphanClaims.rows == [PageView.OrphanClaim(n: 4, claim: "a claim for a criterion the task does not have")])
+        #expect(packet.amended.rows == [
+            PageView.Amendment(at: "2026-12-11T17:58:00.000Z", by: "owner@example.com", reason: "Ask amended — the goal was \"Ship the cards block (see D-12)\"")
+        ])
+        #expect(packet.decisions.rows == ["D-3", "D-7", "D-12", "D-69"])
+    }
+
+    /// A task's page from a core before CC-51 carries none of it, and one with a label this app
+    /// does not know fails the answer.
+    @Test func aPacketIsOptionalAndItsLabelsAreTheProtocols() throws {
+        let fixture = try ProtocolFiles.fixture("page.view/task-review.result")
+        var answer = try #require(try JSONSerialization.jsonObject(with: fixture) as? [String: Any])
+        var result = try #require(answer["result"] as? [String: Any])
+        var view = try #require(result["view"] as? [String: Any])
+        var task = try #require(view["task"] as? [String: Any])
+        let packet = try #require(task["packet"] as? [String: Any])
+        for key in ["packet", "base_sha", "record_state"] { task.removeValue(forKey: key) }
+        view["task"] = task
+        result["view"] = view
+        answer["result"] = result
+        let old = try JSONSerialization.data(withJSONObject: answer)
+        let read = try #require(try CoreMessages.result(of: PageView.self, from: old).view?.task)
+        #expect(read.packet == nil && read.baseSha == nil && read.recordState == nil)
+        var files = try #require(packet["files"] as? [String: Any])
+        var rows = try #require(files["rows"] as? [[String: Any]])
+        rows[0]["label"] = "verified"
+        files["rows"] = rows
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(PageView.ReviewPacket.self, from: JSONSerialization.data(withJSONObject: packet.merging(["files": files]) { $1 }))
+        }
+    }
+
     @Test func aPageTheCoreNoLongerHoldsIsUnknownPage() throws {
         let line = Data(#"{"id":7,"error":{"code":"unknown_page","message":"This core holds no page page-3: it was closed."}}"#.utf8)
         #expect(throws: CoreError(code: .unknownPage, message: "This core holds no page page-3: it was closed.")) {
@@ -171,6 +224,17 @@ import Testing
         #expect(facts.files.rows == [PageView.File(path: "app/Sources/Studio.swift", status: "added")])
         #expect(facts.prs.rows.map(\.state) == [.open])
         #expect(facts.history.rows.first?.head == "In Progress → In Review")
+        // CC-51: the note whole, where the task left main, its record, and what the board saw.
+        #expect(facts.note?.text == "## Done\n- The window.\n\n## Verification\n- swift test")
+        #expect(facts.baseSha == "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39" && facts.recordState == "In Progress")
+        let packet = try #require(facts.packet)
+        #expect(packet.files.rows == [
+            PageView.PacketFile(path: "core/src/reader.ts", status: "M", zone: "core", declared: .read, label: .asserted),
+            PageView.PacketFile(path: "app/Sources/Studio.swift", status: "A", label: .observed, events: 1),
+        ])
+        #expect([packet.asserted, packet.unwitnessed, packet.unwatched] as [Int] == [1, 1, 0])
+        #expect(packet.orphanClaims.rows == [PageView.OrphanClaim(n: 3, claim: "It opens from the menu bar.")])
+        #expect(packet.decisions.rows == ["D-69"] && packet.amended.rows.isEmpty)
 
         let plan = try await supervisor.openPage(.plan("P-1"), on: stub.board)
         let planView = try await waitForPage(supervisor, plan) { $0.state == .content }
@@ -196,6 +260,31 @@ import Testing
         await #expect(
             throws: CoreProcess.Failure.refused(CoreError(code: .unknownBoard, message: "This core holds no key for pow/other."))
         ) { try await supervisor.openPage(.zones, on: "pow/other") }
+        #expect(try await stub.requests().allSatisfy { $0.method == "GET" })
+        #expect(supervisor.stopAndWait(timeout: .seconds(1)))
+    }
+
+    /// A task whose dossier carries no packet and no meta, as a board before CC-51 sends it:
+    /// its page carries none of them, through the real core.
+    @Test(
+        .enabled(
+            if: Fixtures.realCore != nil && StubBoard.executable != nil,
+            "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func aTaskWithNoPacketReadsNoneOfItThroughTheRealCore() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let board = stub.credential
+        let executable = try #require(Fixtures.realCore)
+        let supervisor = CoreSupervisor(
+            policy: CoreSupervisor.Policy(startTimeout: .seconds(20)), boards: { [board] }, now: { ContinuousClock.now }
+        ) { CoreProcess(executable: executable) }
+        await supervisor.start()
+        #expect(try await supervisor.readerVisible(true) == true)
+        let page = try await supervisor.openPage(.task("CC-2"), on: stub.board)
+        let task = try #require(try await waitForPage(supervisor, page) { $0.state == .content }.task)
+        #expect(task.title == "The core")
+        #expect(task.packet == nil && task.baseSha == nil && task.recordState == nil)
+        #expect(try await supervisor.closePage(page))
         #expect(try await stub.requests().allSatisfy { $0.method == "GET" })
         #expect(supervisor.stopAndWait(timeout: .seconds(1)))
     }

@@ -395,6 +395,9 @@ func pageTexts(in state: StudioState) -> [String] {
             texts += [task.title] + [task.goal, task.nonGoals].compactMap { $0 } + task.criteria.rows.map(\.text)
             texts += task.files.rows.map(\.path) + task.history.rows.compactMap(\.note)
             texts += task.note?.parts.flatMap(\.items.rows) ?? []
+            // CC-51: the note whole, and what the board saw of the hand-in.
+            texts += [task.note?.text].compactMap { $0 }
+            texts += task.packet.map { $0.files.rows.map(\.path) + $0.orphanClaims.rows.map(\.claim) + $0.amended.rows.map(\.reason) } ?? []
         }
         texts += page.requests?.rows.map(\.reason) ?? []
         texts += page.zones?.rows.map(\.name) ?? []
