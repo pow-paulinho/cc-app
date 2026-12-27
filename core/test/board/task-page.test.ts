@@ -4,20 +4,35 @@
 // schedule, on the room's rows In Review.
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { Pages } from "../../src/board/pages.ts";
-import { relatedFrom, relatedPath, type TaskPage, taskBaseFrom } from "../../src/board/page-view.ts";
+import {
+  cutPacketToFit,
+  dropNoteTextToFit,
+  packetFrom,
+  relatedFrom,
+  relatedPath,
+  type TaskPage,
+  taskBaseFrom,
+  taskPageFrom,
+} from "../../src/board/page-view.ts";
 import { READER, Reader } from "../../src/board/reader.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { reviewsFrom, signalsOf } from "../../src/board/view.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
-import { MESSAGE_TYPES, TASK_PAGE_ROWS } from "../../src/protocol/messages.ts";
+import { MESSAGE_TYPES, PACKET_ROWS, PACKET_TEXT, PAGE_MAX_BYTES, PAGE_ROWS, PAGE_TEXT, TASK_PAGE_ROWS } from "../../src/protocol/messages.ts";
 import { problems } from "../../src/protocol/schema.ts";
 import {
   type StubBoard,
   type StubProof,
   startStubBoard,
+  stubEvent,
   stubGrant,
+  stubNote,
+  stubPacket,
   stubPlan,
   stubPr,
   stubTask,
@@ -179,6 +194,9 @@ describe("a task's page, complete", () => {
     expect(task.attention).toBe("The closing gate refused the merge: a check failed.");
     expect(task.prs.rows).toEqual([{ number: 7, title: "CC-43: the menu", state: "merged", verified: true }]);
     expect(task.signals).toEqual(["merged", "attention"]);
+    // CC-51: the meta's commit the branch left main at, and what the .md record says.
+    expect(task.base_sha).toBe("abc1234");
+    expect(task.record_state).toBe("In Review");
   });
 
   test("a task In Progress: the grant's branch, its holder, who issued it and when", async () => {
@@ -254,9 +272,386 @@ describe("a task's page, complete", () => {
       // Search off: the board finds none.
       related: { state: "read", rows: { rows: [], left_out: 0 } },
     });
-    for (const key of ["time_box", "plan", "proof", "attention", "grant_details", "suggestion"]) expect(Object.hasOwn(task, key)).toBe(false);
+    for (const key of ["time_box", "plan", "proof", "attention", "grant_details", "suggestion", "base_sha", "record_state", "packet"]) {
+      expect(Object.hasOwn(task, key)).toBe(false);
+    }
   });
 });
+
+describe("what the board saw (CC-51)", () => {
+  const A = "The story renders three cards.";
+  const B = "Tab reaches each card.";
+  const C = "The cards fit a phone.";
+  const STRAY = "a claim for a criterion the task does not have";
+  const AMENDED = 'Ask amended — the goal was "Ship the cards block (see D-12)"';
+
+  /** CC-60 handed in, with the packet the board would build of it (pow/commitcycle apps/api/test/review-packet.test.ts). */
+  function handedIn(t: Setup, packet: Partial<Parameters<typeof stubPacket>[0]> = {}) {
+    t.facts.tasks.push(
+      stubTask(BOARD, {
+        id: "CC-60",
+        title: "Cards",
+        state: "In Review",
+        goal: "Ship the cards block, keyboard first (see D-12)",
+        acceptance_criteria: [A, B, C],
+        affected_zones: [{ id: "ui", mode: "write" }],
+      }),
+    );
+    t.facts.notes.push(
+      stubNote({
+        task_id: "CC-60",
+        body: "## Done\n- The cards block.\n\n## Different from the ask\n- No carousel (D-7).",
+        summary: { done: ["The cards block."], extra: [], different: ["No carousel (D-7)."], verification: [] },
+        criteria: { 0: "the story renders three cards", 1: "tab reaches each card", 3: STRAY },
+        at: t.at(-60_000),
+      }),
+    );
+    t.facts.packets.set(
+      "CC-60",
+      stubPacket({
+        ask: {
+          goal: "Ship the cards block, keyboard first (see D-12)",
+          criteria: [
+            { n: 1, text: A, claim: "the story renders three cards" },
+            { n: 2, text: B, claim: "tab reaches each card" },
+            { n: 3, text: C, claim: null },
+          ],
+          orphan_claims: [{ n: 4, claim: STRAY }],
+          zones: [{ id: "ui", mode: "write" }],
+          amended: [{ t: t.at(-120_000), actor: "owner@example.com", reason: AMENDED }],
+        },
+        files: {
+          recorded_at: t.at(-60_000),
+          watched: true,
+          zones_judged: true,
+          rows: [
+            // In the board's order, by path: one nothing stands behind, one in a zone the task did not declare.
+            { path: "docs/cards.md", status: "A", zone: null, declared: null, events: [], on_board: false },
+            { path: "src/api/count.ts", status: "M", zone: "api", declared: null, events: [{ t: t.at(-90_000), tool: "Edit" }], on_board: true },
+            { path: "src/ui/cards.ts", status: "A", zone: "ui", declared: "write", events: [{ t: t.at(-90_000), tool: "Edit" }, { t: t.at(-80_000), tool: "Write" }], on_board: true },
+            { path: "src/ui/list.ts", status: "M", zone: "ui", declared: "write", events: [], on_board: true },
+          ],
+        },
+        labels: {
+          criteria: [
+            { n: 1, label: "asserted", by: null },
+            { n: 2, label: "asserted", by: null },
+            { n: 3, label: null, by: null },
+          ],
+          files: [
+            { path: "docs/cards.md", label: "asserted" },
+            { path: "src/api/count.ts", label: "observed" },
+            { path: "src/ui/cards.ts", label: "observed" },
+            { path: "src/ui/list.ts", label: "observed" },
+          ],
+        },
+        counts: { unwitnessed: 1, unwatched: 2 },
+        plan: { id: "P-1", title: "Cards", rev: 2, item: { ref: "P-1#1", text: "A Cards block, as D-3 says", state: "in_review", why: "CC-60 is In Review" } },
+        decisions: ["D-3", "D-7", "D-12", "D-69"],
+        ...packet,
+      }),
+    );
+  }
+
+  test("a recorded packet: each file with its zone, declared or not, its label and its events, the flagged first; the counts, a stray claim, an amendment and the decisions cited", async () => {
+    const t = setup();
+    handedIn(t);
+    await t.pair();
+    const id = await t.open("CC-60");
+    await t.clock.advance(0);
+    const task = await t.task(id);
+    expect(task.packet).toEqual({
+      watched: true,
+      zones_judged: true,
+      files: {
+        rows: [
+          // Asserted, then in a zone the task did not declare: the console flags both.
+          { path: "docs/cards.md", status: "A", label: "asserted", events: 0 },
+          { path: "src/api/count.ts", status: "M", zone: "api", label: "observed", events: 1 },
+          { path: "src/ui/cards.ts", status: "A", zone: "ui", declared: "write", label: "observed", events: 2 },
+          { path: "src/ui/list.ts", status: "M", zone: "ui", declared: "write", label: "observed", events: 0 },
+        ],
+        left_out: 0,
+      },
+      asserted: 1,
+      unwitnessed: 1,
+      unwatched: 2,
+      orphan_claims: { rows: [{ n: 4, claim: STRAY }], left_out: 0 },
+      amended: { rows: [{ at: t.at(-120_000), by: "owner@example.com", reason: AMENDED }], left_out: 0 },
+      decisions: { rows: ["D-3", "D-7", "D-12", "D-69"], left_out: 0 },
+    });
+    // The criteria's labels are the criteria's checks and evidence, and the packet's plan the page's own: neither twice.
+    expect(task.criteria.rows.map((row) => row.evidence)).toEqual(["the story renders three cards", "tab reaches each card", undefined]);
+    expect(JSON.stringify(task.packet)).not.toContain("A Cards block");
+    // A structured note keeps its parts, and its whole text beside them.
+    expect(task.note?.parts.map((part) => part.part)).toEqual(["done", "different"]);
+    expect(task.note?.text).toBe("## Done\n- The cards block.\n\n## Different from the ask\n- No carousel (D-7).");
+  });
+
+  test("no new request: the packet comes with the dossier the page reads, and comes again with its parts a minute on", async () => {
+    const t = setup();
+    handedIn(t);
+    await t.pair();
+    const id = await t.open("CC-60");
+    await t.clock.advance(0);
+    expect(t.reads()).toEqual(["tasks/CC-60", "tasks/CC-60/dossier", "tasks/CC-60/files", "tasks/CC-60/events?limit=25&order=newest", "related?q=Cards&task=CC-60&limit=5", "tasks/CC-60/mentions"]);
+    expect((await t.task(id)).packet?.unwatched).toBe(2);
+    // The board counts a tool call more that nothing watched: the parts' minute brings it, with the same two reads as before.
+    t.facts.packets.get("CC-60")!.counts.unwatched = 3;
+    const before = t.reads().length;
+    await t.clock.advance(MINUTE);
+    await t.page(id);
+    await t.clock.advance(0);
+    expect(t.reads().slice(before)).toEqual(["tasks/CC-60/dossier", "tasks/CC-60/events?limit=25&order=newest", "tasks/CC-60/mentions"]);
+    expect((await t.task(id)).packet?.unwatched).toBe(3);
+  });
+
+  test("a board that sends no packet, or not all four of its parts the console needs, gives the page nothing of it", async () => {
+    const t = setup();
+    handedIn(t);
+    t.facts.tasks.push(stubTask(BOARD, { id: "CC-61", title: "Older board", state: "In Review" }));
+    await t.pair();
+    const none = await t.open("CC-61");
+    await t.clock.advance(0);
+    expect(Object.hasOwn(await t.task(none), "packet")).toBe(false);
+    // Each of ask, files, labels and counts, missing or in another shape.
+    const whole = { ...stubPacket() } as Record<string, unknown>;
+    expect(packetFrom(whole)).toBeDefined();
+    for (const part of ["ask", "files", "labels", "counts"]) {
+      expect(packetFrom({ ...whole, [part]: undefined })).toBeUndefined();
+      expect(packetFrom({ ...whole, [part]: [] })).toBeUndefined();
+    }
+    // Plan and decisions are not needed: a packet without them has no decisions.
+    expect(packetFrom({ ...whole, plan: undefined, decisions: undefined })?.decisions).toEqual({ rows: [], left_out: 0 });
+  });
+
+  test("a hook that never watched, and memory mode: zones are placed, not judged, so a file in an undeclared zone is not flagged", async () => {
+    const t = setup();
+    handedIn(t);
+    const packet = t.facts.packets.get("CC-60")!;
+    packet.files.watched = false;
+    packet.files.zones_judged = false;
+    await t.pair();
+    const id = await t.open("CC-60");
+    await t.clock.advance(0);
+    const shown = (await t.task(id)).packet!;
+    expect(shown.watched).toBe(false);
+    expect(shown.zones_judged).toBe(false);
+    // Only the asserted file first; the rest in the board's order.
+    expect(shown.files.rows.map((file) => file.path)).toEqual(["docs/cards.md", "src/api/count.ts", "src/ui/cards.ts", "src/ui/list.ts"]);
+    expect(shown.files.rows[1]).toEqual({ path: "src/api/count.ts", status: "M", zone: "api", label: "observed", events: 1 });
+  });
+
+  test("page.view's task-review fixture is the page the core builds of a task handed in with its packet, and its revision is its view's", async () => {
+    const t = setup();
+    handedIn(t);
+    t.facts.checks.push({ task_id: "CC-60", idx: 0, checked_by: "owner@example.com", checked_at: t.at(-30_000), text_hash: null });
+    t.facts.prs.push(stubPr({ task_id: "CC-60", number: 61, title: "CC-60: the cards block", state: "OPEN", verified: true }));
+    // The task's .md record still says In Progress: the move into review did not update it.
+    t.facts.metas.push({
+      task_id: "CC-60",
+      base_sha: "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+      record_state: "In Progress",
+      record_owner: null,
+      record_seen_at: null,
+    });
+    t.facts.events.push(stubEvent({ task_id: "CC-60", t: t.at(-60_000), type: "transition", reason: "In Progress → In Review — handed in", actor: "agent" }));
+    for (const file of t.facts.packets.get("CC-60")!.files.rows) {
+      t.facts.files.push({ task_id: "CC-60", path: file.path, status: file.status, source: "git", recorded_at: t.at(-60_000) });
+    }
+    await t.pair();
+    const id = await t.open("CC-60");
+    await t.clock.advance(0);
+    const answer = await t.call("page.view", { page: id });
+    const path = join(import.meta.dir, "..", "..", "protocol", "fixtures", "page.view", "task-review.result.json");
+    const fixture = JSON.parse(readFileSync(path, "utf8"));
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, fixture)).toEqual([]);
+    expect(fixture.result.view).toEqual(answer.result.view);
+    const revision = createHash("sha256").update(JSON.stringify(fixture.result.view)).digest("hex").slice(0, 16);
+    expect(fixture.result.revision).toBe(revision);
+  });
+
+  test("each list capped and each text cut: its flagged files kept first, its newest amendments; a file with no label of its own reads asserted", () => {
+    const many = <T,>(n: number, make: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => make(i));
+    const rows = many(PACKET_ROWS.files + 5, (i) => ({ path: `src/f${String(i).padStart(3, "0")}.ts`, status: "M", zone: "ui", declared: "write", events: [], on_board: true }));
+    const packet = packetFrom({
+      ask: {
+        orphan_claims: [...many(PACKET_ROWS.orphan_claims + 2, (i) => ({ n: 10 + i, claim: "x".repeat(PACKET_TEXT.claim + 5) })), { n: "5", claim: "a number as text" }, { n: 6, claim: "" }],
+        amended: [...many(PACKET_ROWS.amended + 3, (i) => ({ t: `2026-12-0${(i % 9) + 1}T00:00:00.000Z`, actor: `p${i}@example.com`, reason: `Amendment ${i}` })), { t: "x", actor: "a", reason: "" }],
+      },
+      files: { watched: true, zones_judged: true, rows: [...rows, { path: "", status: "A" }, { status: "A" }] },
+      // The last three labelled asserted, one with a label this core does not know, which reads asserted too.
+      labels: {
+        files: rows.map((row, i) => ({ path: row.path, label: i < PACKET_ROWS.files + 2 ? "observed" : i === PACKET_ROWS.files + 4 ? "verified" : "asserted" })),
+      },
+      counts: { unwitnessed: -1, unwatched: "2" },
+      decisions: [...many(PACKET_ROWS.decisions + 3, (i) => `D-${i + 1}`), "", 7],
+    })!;
+    expect(packet.files.rows).toHaveLength(PACKET_ROWS.files);
+    expect(packet.files.left_out).toBe(5);
+    expect(packet.files.rows.slice(0, 3).map((file) => [file.path, file.label])).toEqual([
+      ["src/f102.ts", "asserted"],
+      ["src/f103.ts", "asserted"],
+      ["src/f104.ts", "asserted"],
+    ]);
+    expect(packet.files.rows[3]!.path).toBe("src/f000.ts");
+    expect(packet.asserted).toBe(3);
+    // Counts the board did not give as whole numbers read none.
+    expect([packet.unwitnessed, packet.unwatched]).toEqual([0, 0]);
+    expect(packet.orphan_claims.rows).toHaveLength(PACKET_ROWS.orphan_claims);
+    expect(packet.orphan_claims.left_out).toBe(2);
+    expect(packet.orphan_claims.rows[0]).toEqual({ n: 10, claim: `${"x".repeat(PACKET_TEXT.claim - 1)}…` });
+    expect(packet.amended.rows.map((row) => row.reason)).toEqual(many(PACKET_ROWS.amended, (i) => `Amendment ${i + 3}`));
+    expect(packet.amended.left_out).toBe(3);
+    expect(packet.amended.rows[0]).toEqual({ at: "2026-12-04T00:00:00.000Z", by: "p3@example.com", reason: "Amendment 3" });
+    expect(packet.decisions.rows).toHaveLength(PACKET_ROWS.decisions);
+    expect(packet.decisions.left_out).toBe(3);
+    const view = { page: "page-1", board: BOARD, place: { kind: "task", id: "CC-1" }, state: "content", updating: false, task: { ...bare(), packet } };
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, { id: 1, result: { page: "page-1", revision: "0123456789abcdef", view } })).toEqual([]);
+  });
+
+  test("to fit its line, a page gives up its note's whole text where its parts show it, then rows of what the board saw, its clean files first, and says it was cut", () => {
+    const page = { ...bare(), note: { kind: "hand_in" as const, parts: [{ part: "done" as const, items: { rows: ["Done."], left_out: 0 } }], text: "n".repeat(PAGE_TEXT.note) } } as TaskPage;
+    page.packet = packetFrom({
+      ask: { orphan_claims: [{ n: 4, claim: STRAY }], amended: [{ t: "2026-12-01T00:00:00.000Z", actor: "a", reason: "Older" }, { t: "2026-12-02T00:00:00.000Z", actor: "a", reason: "Newer" }] },
+      files: {
+        watched: true,
+        zones_judged: true,
+        rows: [
+          { path: "src/a.ts", status: "M", zone: "ui", declared: "write" },
+          { path: "src/b.ts", status: "M", zone: "api", declared: null },
+          { path: "src/c.ts", status: "M", zone: "ui", declared: "write" },
+        ],
+      },
+      labels: { files: [{ path: "src/a.ts", label: "observed" }, { path: "src/b.ts", label: "observed" }, { path: "src/c.ts", label: "observed" }] },
+      counts: { unwitnessed: 1, unwatched: 2 },
+      decisions: ["D-1", "D-2"],
+    });
+    const view = { task: page } as Record<string, unknown>;
+    const bytes = () => Buffer.byteLength(JSON.stringify(view), "utf8");
+    // Under the line, nothing goes.
+    expect(dropNoteTextToFit(view, bytes())).toBe(false);
+    expect(cutPacketToFit(view, bytes())).toBe(false);
+    expect(page.cut).toBeUndefined();
+    // A byte over: the note's whole text goes first, and then the packet need give up nothing.
+    expect(dropNoteTextToFit(view, bytes() - 1)).toBe(true);
+    expect(page.note?.text).toBeUndefined();
+    expect(page.note?.parts).toHaveLength(1);
+    expect(page.cut).toBe(true);
+    // A note with no parts keeps its text: it is all the note shows.
+    const plain = { task: { ...bare(), note: { kind: "hand_in", parts: [], text: "The note." } } } as Record<string, unknown>;
+    expect(dropNoteTextToFit(plain, 0)).toBe(false);
+    // Then the packet, a row at a time while it is a byte over, least telling first: the clean
+    // files, the last first (the file in an undeclared zone came first, and stays); the oldest
+    // amendment; the decisions and the claims, the last first; and last the file it flags.
+    delete page.cut;
+    const packet = page.packet!;
+    expect(packet.files.rows.map((file) => file.path)).toEqual(["src/b.ts", "src/a.ts", "src/c.ts"]);
+    const gone: string[] = [];
+    while (cutPacketToFit(view, bytes() - 1)) {
+      gone.push(
+        [
+          packet.files.rows.map((file) => file.path).join(" "),
+          packet.amended.rows.map((row) => row.reason).join(" "),
+          packet.decisions.rows.join(" "),
+          packet.orphan_claims.rows.map((row) => row.n).join(" "),
+        ].join(" | "),
+      );
+    }
+    expect(gone).toEqual([
+      "src/b.ts src/a.ts | Older Newer | D-1 D-2 | 4",
+      "src/b.ts | Older Newer | D-1 D-2 | 4",
+      "src/b.ts | Newer | D-1 D-2 | 4",
+      "src/b.ts |  | D-1 D-2 | 4",
+      "src/b.ts |  | D-1 | 4",
+      "src/b.ts |  |  | 4",
+      "src/b.ts |  |  | ",
+      " |  |  | ",
+    ]);
+    expect(view.task).toMatchObject({ cut: true });
+    // What it counts, and whether the hook watched, stay.
+    expect(page.packet).toEqual({
+      watched: true,
+      zones_judged: true,
+      files: { rows: [], left_out: 3 },
+      asserted: 0,
+      unwitnessed: 1,
+      unwatched: 2,
+      orphan_claims: { rows: [], left_out: 1 },
+      amended: { rows: [], left_out: 2 },
+      decisions: { rows: [], left_out: 2 },
+    });
+    expect(cutPacketToFit(view, 0)).toBe(false);
+  });
+
+  test("a page that would pass 512 KiB through the core gives up its note's whole text and rows of what the board saw before its history's newest page, and says it was cut", async () => {
+    const t = setup();
+    const wide = (n: number) => "€".repeat(n);
+    const many = <T,>(n: number, make: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => make(i));
+    t.facts.tasks.push(
+      stubTask(BOARD, {
+        id: "CC-62",
+        title: "Wide",
+        state: "In Review",
+        goal: wide(PAGE_TEXT.long),
+        non_goals: wide(PAGE_TEXT.long),
+        acceptance_criteria: many(PAGE_ROWS.criteria, (i) => `${wide(PAGE_TEXT.line - 3)}${i}`),
+      }),
+    );
+    for (let i = 0; i < PAGE_ROWS.files; i++) {
+      t.facts.files.push({ task_id: "CC-62", path: `${wide(PAGE_TEXT.path - 3)}${i}`, status: "M", source: "git", recorded_at: t.at(-60_000) });
+    }
+    const items = many(PAGE_ROWS.note_items, () => wide(PAGE_TEXT.line));
+    t.facts.notes.push(
+      stubNote({
+        task_id: "CC-62",
+        body: wide(PAGE_TEXT.note),
+        summary: { done: items, extra: items, different: items, verification: items },
+        criteria: Object.fromEntries(many(PAGE_ROWS.criteria, (i) => [i, wide(PAGE_TEXT.line)])),
+      }),
+    );
+    for (let i = 0; i < PAGE_ROWS.history; i++) {
+      t.facts.events.push(stubEvent({ task_id: "CC-62", t: t.at(-(i + 1) * 1_000), type: "transition", reason: `${wide(PAGE_TEXT.line)} — ${wide(PAGE_TEXT.line)}`, actor: "agent" }));
+    }
+    const paths = many(PACKET_ROWS.files, (i) => `${wide(PAGE_TEXT.path - 3)}${i}`);
+    t.facts.packets.set(
+      "CC-62",
+      stubPacket({
+        ask: { amended: many(PACKET_ROWS.amended, (i) => ({ t: t.at(-i), actor: "owner@example.com", reason: wide(PACKET_TEXT.amended) })) },
+        files: { rows: paths.map((path) => ({ path, status: "M", zone: "core", declared: "write" as const, events: [], on_board: true })) },
+        labels: { files: paths.map((path, i) => ({ path, label: i % 10 === 0 ? ("asserted" as const) : ("observed" as const) })) },
+        counts: { unwitnessed: 4, unwatched: 5 },
+      }),
+    );
+    await t.pair();
+    const id = await t.open("CC-62");
+    await t.clock.advance(0);
+    const answer = await t.call("page.view", { page: id });
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeLessThanOrEqual(PAGE_MAX_BYTES);
+    const task = answer.result.view.task as TaskPage;
+    expect(task.cut).toBe(true);
+    // The note's whole text went, its parts stay; the newest page of history stays whole.
+    expect(task.note?.text).toBeUndefined();
+    expect(task.note?.parts).toHaveLength(4);
+    expect(task.history.rows).toHaveLength(PAGE_ROWS.history);
+    // What the board saw gave up clean files from the last: the ten asserted ones lead, and stay,
+    // and so do its amendments, while a clean file can give way.
+    const packet = task.packet!;
+    expect(packet.files.left_out).toBeGreaterThan(0);
+    expect(packet.files.rows.length).toBeGreaterThan(10);
+    expect(packet.files.rows.length + packet.files.left_out).toBe(PACKET_ROWS.files);
+    expect(packet.files.rows.slice(0, 10).every((file) => file.label === "asserted")).toBe(true);
+    expect(packet.amended.rows).toHaveLength(PACKET_ROWS.amended);
+    expect([packet.asserted, packet.unwitnessed, packet.unwatched]).toEqual([10, 4, 5]);
+    // A page cut to fit holds no more history: page.more says it is full.
+    expect((await t.call("page.more", { page: id })).result).toEqual({ page: id, outcome: "full" });
+  });
+});
+
+/** A task's page with nothing in it but its task. */
+function bare(): TaskPage {
+  return taskPageFrom("CC-1", { task: { task: { id: "CC-1", title: "T", state: "In Review" } }, dossier: {}, files: { files: [] }, events: { events: [] } }, null)!;
+}
 
 describe("related tasks", () => {
   /** A task with two related tasks on the board, and itself among them as the board would never put it. */

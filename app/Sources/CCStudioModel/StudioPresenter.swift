@@ -24,21 +24,35 @@ public enum StudioPresenter {
     // MARK: - The window
 
     /// The whole window: the sidebar's boards, This Mac, the appearance, and the room of the
-    /// board shown, or what the window says while no board is paired.
+    /// board shown, or what the window says while no board is paired. In a world other than
+    /// Rooms (CC-50), the world's screen takes the room's place; the switcher shows while there
+    /// are two worlds or more.
     public static func screen(_ state: StudioState, appearance: Appearance, context: StudioContext) -> StudioScreen {
+        screen(state, appearance: appearance, context: context, worlds: World.allCases)
+    }
+
+    /// The window with `worlds` in the switcher, and every world but those in `rooms` drawn from
+    /// its ``WorldScreen``: the app's are this build's worlds, Rooms drawn one room at a time.
+    /// Tests only pass others. This build has one world, so they show the switcher with Rooms
+    /// listed twice, and a world drawn from its screen with no world drawn as rooms.
+    static func screen(
+        _ state: StudioState, appearance: Appearance, context: StudioContext, worlds: [World], rooms: Set<World> = [.rooms]
+    ) -> StudioScreen {
         let shown = state.shown
+        // CC-50: a world other than Rooms shows every board at once, in the room's place.
+        let world = rooms.contains(state.world) ? nil : WorldPresenter.screen(state, context: context)
         let boards = state.boards.map { board in
             boardRow(
                 board, view: state.views[board]?.view, isNotPaired: state.isNotPaired(board), isSelected: board == shown,
                 context: context)
         }
-        let shownRoom = shown.map { board in
+        let shownRoom = world != nil ? nil : shown.map { board in
             Self.room(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
                 rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
         }
         // The page over the room, if one is open: Back shows the page under it, or the room.
-        let page = state.page.flatMap { place -> PageScreen? in
+        var page = state.page.flatMap { place -> PageScreen? in
             guard let board = place.board else { return nil }
             // The Board page, which the board's lists draw (CC-31).
             if case .board = place {
@@ -53,9 +67,12 @@ public enum StudioPresenter {
             if let admin = AdminPagePresenter.screen(place, state: state, around: around, context: context) { return admin }
             return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
         }
+        // The page a world opened goes back to the world, by its name (CC-50).
+        if let world, state.stack.count == 1 { page?.back = WorldPresenter.back(to: world.world) }
         return StudioScreen(
             boards: boards, room: shownRoom, page: page, empty: shown == nil ? emptyRoom : nil, thisMac: thisMac(state.core),
-            appearance: appearance, focusOnReturn: page == nil ? state.closedToRoom : nil)
+            appearance: appearance, focusOnReturn: page == nil ? state.closedToRoom : nil, world: world,
+            worlds: WorldPresenter.switcher(worlds, chosen: state.world))
     }
 
     /// The window while no board is paired.
@@ -237,8 +254,15 @@ public enum StudioPresenter {
     /// The pending access requests, as one row: '2 access requests', which opens the board's
     /// requests page. Nil while there are none.
     public static func requestsRow(_ view: BoardView.Snapshot, context: StudioContext) -> LinkRow? {
-        guard let requests = view.requests, requests.total > 0, let board = BoardName(view.board) else { return nil }
-        let count = "\(number(requests.total, context)) access \(requests.total == 1 ? "request" : "requests")"
+        guard let requests = view.requests, let board = BoardName(view.board) else { return nil }
+        return requestsRow(requests.total, board: board, context: context)
+    }
+
+    /// `total` pending access requests of the board, as one row: nil at none. A world says it of
+    /// one task's requests (CC-50).
+    static func requestsRow(_ total: Int, board: BoardName, context: StudioContext) -> LinkRow? {
+        guard total > 0 else { return nil }
+        let count = "\(number(total, context)) access \(total == 1 ? "request" : "requests")"
         return LinkRow(text: count, voiceOver: "\(count), waiting on a decision", place: .requests(board))
     }
 

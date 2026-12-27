@@ -270,6 +270,20 @@ while IFS= read -r line; do
 done
 EOF
         chmod +x dist/cc-core-darwin-arm64
+        # cc-hook, which the same build compiles beside the core (CC-52).
+        printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >dist/cc-hook-darwin-arm64
+        chmod +x dist/cc-hook-darwin-arm64
+        ;;
+      "tools/herdr-core/fetch.ts")
+        # herdr-core's fetch (CC-52), into the cache make-app.sh takes it from.
+        fail_if fetch.ts
+        folder="$PWD/build/herdr-core/cache/hc-0.1.23-macos-aarch64"
+        mkdir -p "$folder"
+        printf '%s\n' '#!/usr/bin/env bash' 'echo 0.1.23' >"$folder/herdr-core"
+        chmod +x "$folder/herdr-core"
+        echo "Apache License" >"$folder/LICENSE"
+        echo "Third-party notices" >"$folder/THIRD-PARTY-NOTICES"
+        echo "$folder"
         ;;
       "run build:stub:darwin-arm64")
         mkdir -p dist
@@ -281,10 +295,13 @@ EOF
     ;;
   codesign)
     fail_if codesign
-    case "${1:-}" in
-      --display) echo "Identifier=com.commitcycle.mac" ;;
+    case "$*" in
+      # No entitlements, as herdr-core is signed with none (CC-52).
+      --display*--entitlements*) ;;
+      --display*) echo "Identifier=com.commitcycle.mac" ;;
     esac
     ;;
+  otool) echo "      segname __BUN" ;;
   security)
     case "${1:-}" in
       find-generic-password)
@@ -347,7 +364,11 @@ EOF
     # A copy of bash, so that every ps names a process of it by its path in the bundle.
     cp "$(command -v bash)" "$app/Contents/MacOS/CCForMac"
     cp "$1" "$app/Contents/MacOS/cc-core"
-    chmod +x "$app/Contents/MacOS/CCForMac" "$app/Contents/MacOS/cc-core"
+    # cc-hook from beside the core, and herdr-core from its fetch, as make-app.sh takes them (CC-52).
+    cp "$(dirname "$1")/cc-hook-darwin-arm64" "$app/Contents/MacOS/cc-hook" || exit 1
+    cp build/herdr-core/cache/hc-0.1.23-macos-aarch64/herdr-core "$app/Contents/MacOS/herdr-core" || exit 1
+    chmod +x "$app/Contents/MacOS/CCForMac" "$app/Contents/MacOS/cc-core" "$app/Contents/MacOS/cc-hook" \
+      "$app/Contents/MacOS/herdr-core"
     echo '<plist/>' >"$app/Contents/Info.plist"
     : >"$app/Contents/Resources/AppIcon.icns"
     cp app/Sources/CCStudioModel/Resources/Onboarding.strings "$app/Contents/Resources/"

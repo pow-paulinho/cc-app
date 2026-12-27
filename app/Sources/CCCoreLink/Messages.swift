@@ -396,6 +396,8 @@ public enum CoreMessages {
         BoardPreview.self, PlanBodyRead.self,
         // CC-41
         BoardMint.self, AdminRead.self,
+        // CC-52
+        SessionsView.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

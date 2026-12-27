@@ -125,6 +125,10 @@ fresh() {
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$app/Contents/MacOS/CCForMac"
   chmod +x "$app/Contents/MacOS/CCForMac"
   write_core "$app/Contents/MacOS/cc-core"
+  # cc-hook and herdr-core, beside the core since CC-52.
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$app/Contents/MacOS/cc-hook"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo 0.1.23' >"$app/Contents/MacOS/herdr-core"
+  chmod +x "$app/Contents/MacOS/cc-hook" "$app/Contents/MacOS/herdr-core"
   echo '<plist/>' >"$app/Contents/Info.plist"
   printf '%s\n' "/build/" >"$tree/.gitignore"
   if command -v git >/dev/null 2>&1; then
@@ -173,6 +177,20 @@ core_before_app() {
   last="$(calls | grep -nE '^codesign .*--sign .*CC for Mac\.app$' | tail -1 | cut -d: -f1)"
   [ -n "$core" ] && [ -n "$first" ] && [ "$core" -lt "$first" ] &&
     ! calls | sed -n "$((last + 1)),\$p" | grep -qE '^codesign .*--sign'
+}
+# herdr-core and cc-hook are signed before the app's core (CC-52), and so before the app.
+nested_before_core() {
+  local core herdr hook
+  core="$(calls | grep -nE '^codesign .*--sign .*CC for Mac\.app/Contents/MacOS/cc-core$' | head -1 | cut -d: -f1)"
+  herdr="$(calls | grep -nE '^codesign .*--sign .*CC for Mac\.app/Contents/MacOS/herdr-core$' | tail -1 | cut -d: -f1)"
+  hook="$(calls | grep -nE '^codesign .*--sign .*CC for Mac\.app/Contents/MacOS/cc-hook$' | tail -1 | cut -d: -f1)"
+  [ -n "$core" ] && [ -n "$herdr" ] && [ -n "$hook" ] && [ "$herdr" -lt "$core" ] && [ "$hook" -lt "$core" ]
+}
+# herdr-core under the app's identifier for it and no entitlements; cc-hook under its own, with the core's set.
+nested_as_asked() {
+  signings | grep -E '/herdr-core$' | grep -q -- "--identifier com.commitcycle.mac.herdr-core " &&
+    ! signings | grep -E '/herdr-core$' | grep -q -e --entitlements &&
+    signings | grep -E '/cc-hook$' | grep -q -- "--identifier com.commitcycle.mac.hook .*--entitlements .*core-allow-jit\.plist"
 }
 never_deep() { ! calls | grep -qE '(^| )--deep( |$)'; }
 every_signing_hardened() {
@@ -362,6 +380,8 @@ sign CC_NOTARY_PASSWORD=wxyz-wxyz-wxyz-wxyz APPLE_ID=owner@example.com CC_SIGNIN
 folder="$(run_folder)"
 check "it exits 0" [ "$status" = 0 ]
 check "it signs the app's core before the app, and nothing after the app" core_before_app
+check "it signs herdr-core and cc-hook before the core" nested_before_core
+check "herdr-core with its own identifier and no entitlements, cc-hook with its own and the core's set" nested_as_asked
 check "it never signs with --deep" never_deep
 check "every signing has --timestamp and -o runtime" every_signing_hardened
 check "every core is signed with its own identifier, com.commitcycle.mac.core" cores_have_own_identifier
@@ -567,6 +587,14 @@ plant "${core_line/--identifier com.commitcycle.mac.core /}" "$app_line"
 check "a core signed without its own identifier is caught" refused_on_planted cores_have_own_identifier
 plant "$core_line" "$app_line" "xcrun notarytool submit z --keychain-profile P --password abcd"
 check "a password given to notarytool is caught" refused_on_planted names_only
+herdr_line="codesign --force --sign 2222 --identifier com.commitcycle.mac.herdr-core --timestamp -o runtime /x/CC for Mac.app/Contents/MacOS/herdr-core"
+hook_line="codesign --force --sign 2222 --identifier com.commitcycle.mac.hook --timestamp -o runtime --entitlements core-allow-jit.plist /x/CC for Mac.app/Contents/MacOS/cc-hook"
+plant "$herdr_line" "$hook_line" "$core_line" "$app_line"
+check "herdr-core and cc-hook signed before the core pass" on_planted nested_before_core
+plant "$hook_line" "$core_line" "$herdr_line" "$app_line"
+check "herdr-core signed after the core is caught" refused_on_planted nested_before_core
+plant "${herdr_line/--timestamp/--entitlements herdr.plist --timestamp}" "$hook_line" "$core_line" "$app_line"
+check "herdr-core signed with entitlements is caught" refused_on_planted nested_as_asked
 
 echo
 if [ "$failures" -gt 0 ]; then

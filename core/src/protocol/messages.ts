@@ -169,7 +169,7 @@ export const PAGE_TEXT = {
    * alternative, a line of history, a phase's goal, why an item is in its state.
    */
   line: 500,
-  /** A hand-in note the board could not read by its headings, whole. */
+  /** A hand-in note whole, whether the board read it by its headings or not (CC-51). */
   note: 8_000,
   /** A file's path. */
   path: 300,
@@ -229,6 +229,39 @@ export const TASK_PAGE_TEXT = {
   related: 120,
   /** A related task's state. */
   state: 40,
+} as const;
+
+// --- What the board saw, on a task's page (CC-51) ----------------------------------------
+
+/**
+ * How the board knows a file of the hand-in's diff (pow/commitcycle apps/api/src/packet.ts,
+ * `labels.files`): observed, an event of the task's own, or of any task, stands behind it;
+ * asserted, only the agent said so.
+ */
+export const FILE_LABELS = ["observed", "asserted"] as const;
+
+/** The most rows each list of the review packet holds on a task's page (CC-51). */
+export const PACKET_ROWS = {
+  /** The hand-in's diff, its asserted and undeclared files first: as many as the task's own files. */
+  files: 100,
+  /** Claims for criteria the task does not have. */
+  orphan_claims: 12,
+  /** The ask's amendments, the newest. */
+  amended: 12,
+  /** The decisions cited. */
+  decisions: 30,
+} as const;
+
+/** The most UTF-16 code units each text the review packet adds holds, its ellipsis included (CC-51). */
+export const PACKET_TEXT = {
+  /** A claim for a criterion the task does not have: as long as a criterion's evidence. */
+  claim: 500,
+  /** An amendment, which quotes what the ask said before it: as long as a goal. */
+  amended: 3_000,
+  /** A decision cited: D-69. */
+  decision: 20,
+  /** The commit the task's branch left main at (the dossier's meta): a SHA-256 commit's 64. */
+  base_sha: 64,
 } as const;
 
 // --- The zones' owners and the board's settings (CC-34) ---------------------------------
@@ -1007,6 +1040,45 @@ const mentionRow = object(
   { at: isoTime, from_task: viewText(VIEW_TEXT.id), words: pageText(TASK_MENTIONS.words), by: pageText(PAGE_TEXT.person) },
   ["at", "from_task", "by"],
 );
+/**
+ * What the board saw (CC-51): the review packet the dossier carries beside the hand-in, as the
+ * console's "What the board saw" shows it. Each file of the hand-in's diff, its asserted and
+ * undeclared files first, with its zone, the mode the task declared that zone in, how the
+ * board knows it and how many of the task's own events stand behind it; whether the hook
+ * watched the task, and whether zones are judged (false: memory mode); the files labelled
+ * asserted, the files nothing witnessed and the tool calls let through unwatched, counted;
+ * claims for criteria the task does not have; the ask's amendments; the decisions cited.
+ */
+const reviewPacket = object({
+  watched: bool(),
+  zones_judged: bool(),
+  files: rows(
+    object(
+      {
+        path: pageText(PAGE_TEXT.path),
+        status: viewText(VIEW_TEXT.id),
+        zone: viewText(VIEW_TEXT.id),
+        declared: mode,
+        label: str({ values: FILE_LABELS }),
+        events: count,
+      },
+      ["zone", "declared"],
+    ),
+    PACKET_ROWS.files,
+  ),
+  asserted: count,
+  unwitnessed: count,
+  unwatched: count,
+  orphan_claims: rows(
+    object({ n: int({ min: 1, max: Number.MAX_SAFE_INTEGER }), claim: pageText(PACKET_TEXT.claim) }),
+    PACKET_ROWS.orphan_claims,
+  ),
+  amended: rows(
+    object({ at: isoTime, by: pageText(PAGE_TEXT.person), reason: pageText(PACKET_TEXT.amended) }, ["at", "by"]),
+    PACKET_ROWS.amended,
+  ),
+  decisions: rows(pageText(PACKET_TEXT.decision), PACKET_ROWS.decisions),
+});
 /** What a task's page adds to the console's drawer of CC-21: each part the board returns (CC-35). */
 const taskPageComplete = {
   mode: str({ values: TASK_MODES }),
@@ -1067,8 +1139,13 @@ const taskPageComplete = {
     object({ state: literal("read"), rows: rows(mentionRow, TASK_MENTIONS.rows) }),
     object({ state: literal("failed"), message }),
   ),
+  // CC-51: from the dossier's meta, the commit the branch left main at, and the state the
+  // task's .md record says; and what the board saw, from a dossier that carries the packet.
+  base_sha: pageText(PACKET_TEXT.base_sha),
+  record_state: pageText(PAGE_TEXT.name),
+  packet: reviewPacket,
 };
-const TASK_PAGE_OPTIONAL = ["time_box", "suggestion", "plan", "proof", "attention", "grant_details", "mentions"];
+const TASK_PAGE_OPTIONAL = ["time_box", "suggestion", "plan", "proof", "attention", "grant_details", "mentions", "base_sha", "record_state", "packet"];
 
 const taskPage = object(
   {
@@ -1857,6 +1934,56 @@ const entitlement = object(
 );
 
 /** A request's envelope around its method's params, which hello and boards.status may leave out. */
+// --- This Mac's Claude Code sessions (CC-52) ---------------------------------------------
+//
+// Local, not the board's: the core learns them from cc-hook, from `claude agents --json` and
+// from the app's own herdr-core, and sends the board nothing of them. See PROTOCOL.md,
+// "This Mac's sessions".
+
+/** The most sessions a sessions view lists, its newest states first; it says how many it left out. */
+export const SESSIONS_ROWS = 50;
+export const SESSION_STATES = ["started", "working", "waiting", "turn_ended", "ended"] as const;
+export const SESSION_WAITS = ["permission", "question", "plan", "form"] as const;
+/** Who started a session: the person through CC, the person elsewhere, or a Lead (a session with no task). */
+export const SESSION_STARTERS = ["cc", "you", "lead"] as const;
+export const SESSION_SOURCES = ["hooks", "agents"] as const;
+export const HERDR_STATUSES = ["starting", "running", "missing", "failed"] as const;
+export const HOOKS_STATUSES = ["listening", "failed"] as const;
+export const AGENTS_STATUSES = ["off", "polling", "failed"] as const;
+/** The most UTF-16 code units of each text of a session. */
+export const SESSION_TEXT = { id: 160, path: 1024, branch: 255, name: 120, terminal: 40 } as const;
+
+const localPath = str({ max: SESSION_TEXT.path, pattern: /^\/[^\0]*$/ });
+const localSessionId = str({ max: SESSION_TEXT.id, pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]*$/ });
+/** The claude the app names: an absolute path to a program named claude. */
+const claudePath = str({ max: SESSION_TEXT.path, pattern: /^\/(?:[^\0\n]*\/)?claude$/ });
+const sessionRow = object(
+  {
+    id: localSessionId,
+    engine: literal("claude"),
+    cwd: localPath,
+    branch: str({ max: SESSION_TEXT.branch }),
+    board: boardId,
+    task: str({ max: VIEW_TEXT.id, pattern: /^[A-Z]+-\d+$/ }),
+    started_by: str({ values: SESSION_STARTERS }),
+    lead: localSessionId,
+    terminal: str({ max: SESSION_TEXT.terminal }),
+    state: str({ values: SESSION_STATES }),
+    waiting_for: str({ values: SESSION_WAITS }),
+    since: isoTime,
+    pid: int({ min: 2, max: 2_147_483_647 }),
+    name: str({ max: SESSION_TEXT.name }),
+    heard_from: str({ values: SESSION_SOURCES }),
+  },
+  ["branch", "board", "task", "lead", "terminal", "waiting_for", "pid", "name"],
+);
+const sessionsView = object({
+  sessions: rows(sessionRow, SESSIONS_ROWS),
+  herdr: object({ status: str({ values: HERDR_STATUSES }), message }, ["message"]),
+  hooks: object({ status: str({ values: HOOKS_STATUSES }), socket: localPath, message }, ["socket", "message"]),
+  agents: object({ status: str({ values: AGENTS_STATUSES }), message }, ["message"]),
+});
+
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
     { id: requestId, method: literal(method), params, timeout_ms: int({ min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS }) },
@@ -1892,6 +2019,8 @@ export const params = {
     ["revision", "in_progress_rows", "in_review_rows"],
   ),
   "board.refresh": object({ board: boardId }),
+  // CC-52: this Mac's sessions.
+  "sessions.view": object({ claude: claudePath, revision }, ["claude", "revision"]),
   "page.open": object({ board: boardId, place }),
   "page.view": object({ page: pageId, revision }, ["revision"]),
   "page.close": object({ page: pageId }),
@@ -2048,6 +2177,8 @@ export const results = {
     object({ board: boardId, revision, unchanged: literal(true) }),
   ),
   "board.refresh": object({ board: boardId, outcome: str({ values: REFRESH_OUTCOMES }) }),
+  // CC-52: this Mac's sessions.
+  "sessions.view": anyOf(object({ revision, view: sessionsView }), object({ revision, unchanged: literal(true) })),
   "page.open": object({ page: pageId }),
   "page.view": anyOf(
     object({ page: pageId, revision, view: pageView }),

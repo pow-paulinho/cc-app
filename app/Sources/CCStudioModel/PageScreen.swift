@@ -8,8 +8,8 @@ import Foundation
 public struct PageScreen: Equatable, Sendable {
     /// The place the page is of.
     public let place: Place
-    /// Back, to the page under it or the room.
-    public let back: BackButton
+    /// Back, to the page under it or the room, or to the world a page opened from (CC-50).
+    public var back: BackButton
     /// What the page is, over its title: 'CC-14 · Task', 'pow/cc-app · Access requests'.
     public let eyebrow: String
     /// The page's title: the first thing focus lands on, and its first heading.
@@ -201,7 +201,7 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     public let code: [String]
     /// A state on the row's trailing edge.
     public let chip: Chip?
-    /// A criterion's mark: checked by a person, or not yet.
+    /// A criterion's mark: checked by a person, declared in the hand-in (CC-51), or not yet.
     public let mark: PageMark?
     /// The row sits under the row before it: a plan item's tasks.
     public let isIndented: Bool
@@ -217,6 +217,12 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     /// The row's forms: an active plan's item's File a task… (CC-38). Each opens its form;
     /// none sends anything itself.
     public var actions: [ActionButton] = []
+    // CC-51: what the board saw, as the console tags and flags it.
+    /// A second state, before the chip: the zone a file of the diff landed in.
+    public var tag: Chip?
+    /// The title's own tone, where the console flags the line: an item different from the ask,
+    /// a claim for a criterion the task does not have. Nil: the primary text colour.
+    public var titleTone: PageTone?
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,
@@ -265,8 +271,10 @@ public struct DecisionButton: Equatable, Sendable, Identifiable {
 
 /// A criterion's mark.
 public enum PageMark: String, Sendable {
-    /// A person checked it.
+    /// A person checked it, or the task closed with it met.
     case checked
     /// Nobody has checked it yet.
     case open
+    /// The hand-in declared it, and nobody has checked it yet (CC-51).
+    case declared
 }

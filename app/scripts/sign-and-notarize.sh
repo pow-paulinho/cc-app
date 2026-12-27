@@ -44,13 +44,19 @@
 # docs/proofs/signing.md.
 #
 # The rules it keeps: never --deep, which would sign the core again under the app's identifier;
-# never strip or patch the core, whose program is a section of its own (__BUN); inside out, the
-# core and then the app, whose signature seals the core's. It is written for macOS's own bash 3.2.
+# never strip or patch the core, whose program is a section of its own (__BUN); inside out,
+# herdr-core and cc-hook (CC-52), then the core, then the app, whose signature seals theirs.
+# herdr-core is signed under the app's own identifier for it, with no entitlements: none of
+# Herdr's; cc-hook, a bun executable as the core is, with the core's set. It is written for
+# macOS's own bash 3.2.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 ENTITLEMENTS="$ROOT/app/entitlements"
 CORE_ID=com.commitcycle.mac.core
+# The executables beside the core (CC-52), each signed before it under an identifier of its own.
+HERDR_ID=com.commitcycle.mac.herdr-core
+HOOK_ID=com.commitcycle.mac.hook
 DEFAULT_PROFILE=CC-for-Mac
 # The requests the timed run sends: enough for JavaScriptCore to compile the hot paths, and for a
 # core without its JIT to show in the time (on Linux, 0.3 s with the JIT and 0.8 s without).
@@ -151,9 +157,11 @@ SRC="${SRC:-$ROOT/app/build/CC for Mac.app}"
 SRC="${SRC%/}"
 # --prerequisites signs nothing, and so needs no app.
 if [ "$DRY" = 0 ] && [ "$CHECK_ONLY" = 0 ]; then
-  if [ ! -d "$SRC" ] || [ ! -x "$SRC/Contents/MacOS/cc-core" ] || [ ! -x "$SRC/Contents/MacOS/CCForMac" ]; then
-    warn "no app at $SRC that holds Contents/MacOS/CCForMac and cc-core: build it first, with"
+  if [ ! -d "$SRC" ] || [ ! -x "$SRC/Contents/MacOS/cc-core" ] || [ ! -x "$SRC/Contents/MacOS/CCForMac" ] ||
+    [ ! -x "$SRC/Contents/MacOS/cc-hook" ] || [ ! -x "$SRC/Contents/MacOS/herdr-core" ]; then
+    warn "no app at $SRC that holds Contents/MacOS/CCForMac, cc-core, cc-hook and herdr-core: build it first, with"
     warn "  (cd core && bun install --frozen-lockfile && bun run build:darwin-arm64)"
+    warn "  bun tools/herdr-core/fetch.ts"
     warn "  app/scripts/make-app.sh core/dist/cc-core-darwin-arm64"
     exit "$EXIT_USAGE"
   fi
@@ -176,6 +184,8 @@ else
 fi
 APP="$OUT/CC for Mac.app"
 APP_CORE="$APP/Contents/MacOS/cc-core"
+APP_HOOK="$APP/Contents/MacOS/cc-hook"
+APP_HERDR="$APP/Contents/MacOS/herdr-core"
 # A folder of the run's own for what it reads back, removed at the end only if it holds its mark.
 WORK="$(mktemp -d)" || exit 1
 if [ -z "$WORK" ] || [ ! -d "$WORK" ]; then
@@ -421,8 +431,9 @@ keys_of() {
 # --- Signing ---
 
 SIGN_AS="" IDENTITY_NAME=""
-# sign_core <set> <core>: the core signed first: with its own identifier, a secure timestamp, the
-# hardened runtime and the set's entitlements, or none.
+# sign_core <set> <core> [<identifier>]: the core signed first: with its own identifier, a secure
+# timestamp, the hardened runtime and the set's entitlements, or none. cc-hook, a bun executable
+# too, is signed the same way under its own identifier.
 sign_core() {
   local file
   local -a ent
@@ -432,7 +443,7 @@ sign_core() {
     run plutil -lint "$file" || return 1
     ent=(--entitlements "$file")
   fi
-  run codesign --force --sign "$SIGN_AS" --identifier "$CORE_ID" --timestamp -o runtime ${ent[@]+"${ent[@]}"} "$2"
+  run codesign --force --sign "$SIGN_AS" --identifier "${3:-$CORE_ID}" --timestamp -o runtime ${ent[@]+"${ent[@]}"} "$2"
 }
 # signed_as_asked <path> <identifier>: the last codesign --display shows the hardened runtime, the
 # identifier, a Developer ID and a secure timestamp.
@@ -747,18 +758,33 @@ the_core_as_built() {
 CDHASH="" SUBMISSION="" NOTARY_STATUS=""
 sign_the_app() {
   SIGNING_BEGAN=1
-  step "Sign the core, then the app: inside out, never --deep"
+  step "Sign herdr-core and cc-hook, then the core, then the app: inside out, never --deep"
+  # herdr-core first, with no entitlements: --force replaces Herdr's signature, and none of its
+  # entitlements is kept, as none is passed.
+  run codesign --force --sign "$SIGN_AS" --identifier "$HERDR_ID" --timestamp -o runtime "$APP_HERDR" ||
+    failed "codesign did not sign herdr-core"
+  run codesign --display --entitlements - --verbose=2 "$APP_HERDR"
+  signed_as_asked "$APP_HERDR" "$HERDR_ID" ||
+    failed "herdr-core's signature lacks the hardened runtime, its identifier, the Developer ID or the timestamp"
+  entitlements_as_asked none || failed "herdr-core's signature holds entitlements, and it carries none"
+  sign_core "$CORE_SET" "$APP_HOOK" "$HOOK_ID" || failed "codesign did not sign cc-hook"
+  run codesign --display --entitlements - --verbose=2 "$APP_HOOK"
+  signed_as_asked "$APP_HOOK" "$HOOK_ID" ||
+    failed "cc-hook's signature lacks the hardened runtime, its identifier, the Developer ID or the timestamp"
+  entitlements_as_asked "$CORE_SET" || failed "cc-hook's signature does not hold exactly the entitlements of $CORE_SET"
   sign_core "$CORE_SET" "$APP_CORE" || failed "codesign did not sign the core"
   run codesign --display --entitlements - --verbose=2 "$APP_CORE"
   signed_as_asked "$APP_CORE" "$CORE_ID" ||
     failed "the core's signature lacks the hardened runtime, its identifier, the Developer ID or the timestamp"
   entitlements_as_asked "$CORE_SET" || failed "the core's signature does not hold exactly the entitlements of $CORE_SET"
   run codesign --force --sign "$SIGN_AS" --timestamp -o runtime "$APP" || failed "codesign did not sign the app"
-  passed "the core with $CORE_SET, then the app"
+  passed "herdr-core with none, cc-hook and the core with $CORE_SET, then the app"
 
   step "Verify the signatures"
   run codesign --verify --strict --verbose=2 "$APP" || failed "the app's signature does not verify"
   run codesign --verify --strict --verbose=2 "$APP_CORE" || failed "the core's signature does not verify"
+  run codesign --verify --strict --verbose=2 "$APP_HOOK" || failed "cc-hook's signature does not verify"
+  run codesign --verify --strict --verbose=2 "$APP_HERDR" || failed "herdr-core's signature does not verify"
   run codesign --display --verbose=4 "$APP" || failed "codesign cannot show the app's signature"
   signed_as_asked "$APP" com.commitcycle.mac ||
     failed "the app's signature lacks the hardened runtime, its identifier, the Developer ID or the timestamp"
@@ -766,6 +792,10 @@ sign_the_app() {
   # The app's signature must not have replaced the core's: --deep would have.
   run codesign --display --verbose=2 "$APP_CORE"
   out_has "^Identifier=$CORE_ID\$" || failed "the core no longer carries its own identifier: it was signed again with the app"
+  run codesign --display --verbose=2 "$APP_HOOK"
+  out_has "^Identifier=$HOOK_ID\$" || failed "cc-hook no longer carries its own identifier: it was signed again with the app"
+  run codesign --display --verbose=2 "$APP_HERDR"
+  out_has "^Identifier=$HERDR_ID\$" || failed "herdr-core no longer carries its own identifier: it was signed again with the app"
   passed "${CDHASH:+CDHash $CDHASH}"
 
   step "The signed core answers, before it goes to Apple"

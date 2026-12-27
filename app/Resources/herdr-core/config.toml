@@ -1,0 +1,8 @@
+# The config of the herdr-core the app carries (CC-52). The core points its herdr-core at
+# this copy in the app's bundle (XDG_CONFIG_HOME is Contents/Resources), and writes no
+# config of its own: without this file, herdr-core would type notes into terminals.
+#
+# Notes off: herdr-core never types a note about a terminal into the terminal that
+# started it. restore_screen stays off, as herdr-core starts it: no session's screen is
+# kept on disk. Every other setting is herdr-core's own.
+notes = false

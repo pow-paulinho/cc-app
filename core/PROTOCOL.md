@@ -41,9 +41,11 @@ Protocol version: **1**. It changes when any message changes shape.
   other answer; the app sends nothing else until both are answered. Two other messages
   carry a key: `pair.revoke`, which hands the core a key to revoke, and the `pair.wait`
   answer that ends a pairing, which hands the app the key the board made (see
-  "Pairing"). The core holds keys and poll tokens in memory only. It reads no file, no
-  environment variable and no keychain, and writes nothing to disk: not even the board's
-  export, which the app writes where the person chooses (see "The board's export").
+  "Pairing"). The core holds keys and poll tokens in memory only. It reads no keychain, no
+  environment variable but `HOME`, `TMPDIR` and the locale, and no file but a checkout's
+  `.zones/board.json`, and it writes nothing to disk but the hooks' socket, in a 0700 folder
+  of this Mac user's own (see "This Mac's sessions"): not even the board's export, which the
+  app writes where the person chooses (see "The board's export").
 - **Secret messages are never logged by either side.** The table marks them. The core
   never echoes a key it was handed: no answer, error or stderr line carries one. The one
   answer that carries a key is the `pair.wait` answer that hands over a new one. No
@@ -111,6 +113,8 @@ The message is plain English, fit to show a person.
 | `board.view.result` | core → app | no | The board's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `board.refresh.request` | app → core | no | Read a board now: ⌘R, or Retry. |
 | `board.refresh.result` | core → app | no | What the core did, as `outcome`. |
+| `sessions.view.request` | app → core | no | This Mac's Claude Code sessions. `claude`, when given, is the absolute path of the claude the app names, which the core runs as `claude agents --json`; `revision`, when given, is the one the app holds. |
+| `sessions.view.result` | core → app | no | The sessions' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
 | `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; its `audit` trail, its recently changed `files`, or one `file`'s history; or its `github` page. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
 | `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
@@ -582,7 +586,8 @@ the task's `updated_at`, and leaves no event for the notes, the checks or the pu
 autopilot.ts). Its files are recorded only with a move, which sets `updated_at` (store.ts
 and d1.ts, `commitMove`): the reader's reads show those. So no signal the reader holds
 covers the rest, and no single GET does: the dossier holds the notes, the checks and the pull
-requests, and the history is its own route. The cheapest cover is those two: once a minute
+requests, and the review packet of a board that keeps one (CC-51), and the history is its own
+route. The cheapest cover is those two: once a minute
 has passed since the page's last read, the next `page.view` of a task's page owes it
 `GET tasks/<id>/dossier` and `GET tasks/<id>/events?limit=25&order=newest`, which it shows
 with the task and the files its last full read brought. The app reads with `page.view` only
@@ -651,7 +656,7 @@ What each holds, each list `{rows, left_out}` as in a view:
 
 | Page | Holds |
 | --- | --- |
-| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?, n?}`: who checked it, and what the hand-in note said of it; `n`, its place on the board from 1, which a check names, only when it is not its place in the list (a blank criterion before it was left out, CC-40); `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
+| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?, n?}`: who checked it, and what the hand-in note said of it; `n`, its place on the board from 1, which a check names, only when it is not its place in the list (a blank criterion before it was left out, CC-40); `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), none when it has none of them, and its whole `text` either way (CC-51), which the console's "See the full note" opens; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
 | `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
 | `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. And what is live on it, from what the reader holds (CC-34): `resolution`, whether its owner is a member as GET zone-owners says it (`member`, `stranger`, `unowned`, or `unknown` when the board could not say); `open`, the tasks In Progress whose grant names it; `waiting`, its pending requests; `owner_zones` and `owner_waiting`, the zones its owner answers for and the requests pending across them; `declared` (3) `{task_id, title, state, mode, granted, waiting}`, the tasks that declared it, those holding write access first, then those waiting, then in the board's order. |
 | `zone_owners` | `{determined, reason?, seats?}`: whether the board could say who is a member, why not when it could not, as the board or the console words it, and the organization's seats when it could (CC-34). |
@@ -689,6 +694,10 @@ A task's page also holds, from the same reads (CC-35):
   or `{"state": "failed", "message"}`.
 - `mentions?`, the mentions addressed to it that no acknowledgement discharged (CC-42):
   see "A task's mentions and the organization's plan".
+- From the dossier's meta (CC-51): `base_sha?`, the commit the task left main at, cut to 64;
+  and `record_state?`, the state the task's `.md` record says, cut to 100, which the console
+  sets beside the board's when the two disagree. And `packet?`, what the board saw: see "What
+  the board saw" below.
 
 Text is cut and cleaned as in a view: ids 40; titles, headings and items' text 300 (a
 plan's tasks' titles 120); goals and non-goals 3,000; criteria and their evidence, a
@@ -699,11 +708,13 @@ why a task is on hold, a proposal, why a proposal was decided and a revision's n
 closed plan's summary 2,000. Goals, non-goals, reasons, alternatives, a note shown whole, a
 proposal and a plan's summary keep their line breaks. The largest task page, every list
 full and every text at its length in three-byte characters, its `scope` too but for its
-draft, is 513,657 bytes with its newest 25 lines of history and none of its records (more
-of either is cut to fit, as "The audit trail and the files' history" says, and then the
-scope's draft, CC-38, and last its oldest mentions, CC-42: with its ten at their length, it
-keeps the newest 2), and the largest plan page, every part full, 508,895: both under
-512 KiB, half the app's 1 MiB line. Tests build them, and the largest list of requests;
+draft, is 523,036 bytes with its newest 25 lines of history and none of its records, its
+note by its parts without its whole text, and of what the board saw only the first 7 of the
+files it flags (the rest is cut to fit: history and records as "The audit trail and the
+files' history" says, then the scope's draft, CC-38, then the note's whole text and the
+packet's rows, CC-51, and last its oldest mentions, CC-42: with its ten at their length, it
+gives up the packet's other files and keeps the newest 2), and the largest plan page, every
+part full, 508,895: both under 512 KiB, half the app's 1 MiB line. Tests build them, and the largest list of requests;
 and the largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings,
 27,788 (CC-34).
 
@@ -725,6 +736,53 @@ one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/p
 `core/protocol/fixtures/page.view/plan.result.json` is a plan's page with every part: the
 page the core builds of an active plan, from an answer the board's own `planView` gave,
 recorded in `core/test/board/recorded/`.
+
+### What the board saw (CC-51)
+
+The board's review packet (pow/commitcycle D-69, `apps/api/src/packet.ts`) rides in the
+dossier the page already reads, beside the hand-in: `ask`, `files`, `labels` and `counts`,
+with `plan` and `decisions`. The console's review shows it only when those four are there
+(`apps/dashboard/src/lib/task-panel.ts`, `packetOf`), and so the page carries `packet` only
+then: a board older than the packet sends none, and the page reads as it did. No request is
+added and none moves: the packet comes with the dossier, at the minute of the page's own
+reads (above).
+
+`packet` is `{watched, zones_judged, files, asserted, unwitnessed, unwatched, orphan_claims,
+amended, decisions}`:
+
+- `watched`, whether the hook watched the task at all; `zones_judged`, false in memory
+  mode, where zones are placed, not judged.
+- `files` (100) `{path, status, zone?, declared?, label, events}`, the diff the board
+  recorded: the files the console flags first (`asserted`, or in a zone the task did not
+  declare while zones are judged), then the rest, each in the board's order. `status` is the
+  board's (`A`, `M`, …), `zone` the zone the path landed in, `declared` the mode the task
+  declared that zone in (`read`, `write`), `label` `observed` or `asserted`, and `events` how
+  many of the task's tool calls touched it. A file the board gave no label of its own reads
+  `asserted`, as the console reads it.
+- `asserted`, how many of the diff's files read `asserted`, shown or not; `unwitnessed` and
+  `unwatched`, the board's counts: files nothing witnessed, and tool calls the hook let
+  through unwatched.
+- `orphan_claims` (12) `{n, claim}`: what the hand-in claims for criteria the task does not
+  have, by the number it gave them.
+- `amended` (12) `{at?, by?, reason}`: the newest amendments of the ask, in the order the
+  board wrote them, `reason` in its words (`Ask amended — the goal was "…"`).
+- `decisions` (30), the decisions the task cites (`D-3`, …).
+
+Neither the criteria's labels nor the packet's plan is carried twice: each criterion's
+`checked_by` and `evidence` and the task's state say what the labels say, and the page's
+`plan` is read from the `plan_context` the board builds the packet's with
+(`plan-read.ts`, `planContextFor`). Text is cut as above: a path 300, a status and a zone
+40, a claim 500, a reason 3,000, a decision 20, each on one line as the console shows them.
+
+The note's whole text and the packet are what a page gives up to fit its line after its
+history, its records and its scope's draft, and before only its oldest mentions: first the
+note's whole text, where its parts show the note (one with no parts keeps it, for it is all
+the note shows); then the packet's rows, least telling first: its clean files from the last,
+its oldest amendments, its decisions and its claims from the last, and last the files it
+flags, from the last. Each row goes into its list's `left_out`, what the packet counts stays,
+and the page says it was `cut`. Beside the fixtures of `page.view`,
+`core/protocol/fixtures/page.view/task-review.result.json` is a task In Review with its
+packet, as the core builds it from the stub board.
 
 ### The audit trail and the files' history
 
@@ -1531,3 +1589,95 @@ is signed in; signed out, the page says how to sign in, and the core is not aske
 
 `core/protocol/fixtures/admin/` holds `admin.read.request.entitlement`, and its answers on
 the Team plan, on a lapse and signed out; `page.view.result.json`'s task carries a mention.
+
+## This Mac's sessions
+
+`sessions.view` (CC-52) answers `{revision, view}`, or `{revision, unchanged: true}` when the
+request's `revision` is the view's current one: the first 16 hex digits of the SHA-256 of the
+view's JSON, as for a board's view. The sessions are this Mac's Claude Code sessions, not a
+board's: the core learns them on the Mac and sends the board nothing of them, so they cost no
+board's budget.
+
+Nothing of it starts before the first `sessions.view`. Then the core opens the hooks' socket,
+starts the app's herdr-core, and, once a request names `claude`, reads `claude agents --json`.
+Each answer comes at once with what the core holds, after waiting 1.5 seconds at most for
+the reads it was due; a read still under way lands in a later answer. The app asks again,
+as for a board's view, while it shows sessions. A `claude` that is not an absolute path to a
+program named `claude` is `invalid_params`.
+
+Three sources, none of which writes anything of the person's:
+
+- **The hooks.** Claude Code runs `cc-hook <socket>`, which the app carries beside the core,
+  for each hook the core relies on (docs/proofs/claude-code-hooks.md). cc-hook sends the
+  socket one line, `{v: 1, event, session_id, cwd, tool?, notification?, pid}`: the event, the
+  session's id and folder, `AskUserQuestion` or `ExitPlanMode` when it is about to use one,
+  the notification's type, and the process that ran it, Claude Code's own. No other value of
+  the hook's input leaves cc-hook, and a line that is not exactly one is dropped. It prints
+  nothing and exits 0 within 2 seconds, whatever happens. The socket is `hook.sock` in
+  `cc-for-mac`, a folder of this Mac user's own at mode 0700 under the core's `TMPDIR`: the
+  core makes it at 0700 when it is not there, and refuses it, changing nothing, when it is a
+  link, is not a folder, belongs to another user or lets anyone else in. The core removes the
+  socket when it exits. `hooks` is `{status: "listening", socket}`, or `{status: "failed",
+  message}` saying why.
+- **`claude agents --json`**, run from the claude the request names, by that path, with
+  those two arguments and no other, from `/`, with `HOME`, `PATH=/usr/bin:/bin`,
+  `NO_COLOR=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and nothing else: at the
+  first request that names it, and every 30 seconds after while the app asks. It adds the
+  sessions no hook reported, matched to the ones the core holds by their session id, else by
+  their process, so that none is listed twice. A request that names no claude stops it: the
+  core runs no claude, and the sessions only the list knew leave the view. `agents` is
+  `{status: "polling"}`, `{status: "off", message}` while the last request named no claude,
+  or `{status: "failed", message}`.
+- **The app's herdr-core**, `herdr-core` beside the core in `Contents/MacOS`, hc 0.1.23
+  (docs/proofs/herdr-core.md). The core starts it, or finds it running, with an environment
+  it builds whole: `HC_SESSION=cc-for-mac`, a core of its own beside any of the person's;
+  `SHELL=/bin/zsh`; `HOME`, `TMPDIR` and the locale from the core's; the system's `PATH`;
+  the account's `USER` and `LOGNAME`; `XDG_STATE_HOME` and `XDG_DATA_HOME` in
+  `~/Library/Application Support/CC for Mac/herdr/`; `XDG_CONFIG_HOME`, the bundle's
+  `Contents/Resources`, whose `herdr-core/config.toml` turns notes off; and `HC_SOCKET`,
+  `hc.sock` in the core's folder under `TMPDIR`, which keeps the socket's path under the 103
+  bytes macOS allows. hc makes what it needs in those folders. The core says `hello` at
+  generation 1, refuses a herdr-core that is not 0.1.23, and lists the terminals with their
+  labels and parent: it calls nothing else, attaches to no terminal and sends nothing into
+  one. It never stops it either, so the terminals outlive the app. `herdr` is `{status}`:
+  `starting`, `running`, `missing` when the bundle has no herdr-core beside the core, or
+  `failed`, with `message` saying why, tried again a minute later.
+
+The view is `{sessions, herdr, hooks, agents}`. `sessions` is a list, `{rows, left_out}`: at
+most 50 sessions, the newest state first, and how many it left out. An ended session stays
+10 minutes.
+
+| Field | What it is |
+| --- | --- |
+| `id` | Claude Code's session id; for a session the list gave without one, `pid:<its process>` or `agent:<its short id>`. |
+| `engine` | `claude`. |
+| `cwd` | The session's folder, 1,024 at most. |
+| `branch?` | The branch its folder's checkout is on, read with `/usr/bin/git -C <cwd>` `rev-parse --show-toplevel` and `symbolic-ref --short -q HEAD`, with none of the person's git settings. |
+| `board?` | `tenant/repo`, as the checkout's `.zones/board.json` names it: the one file of a checkout the core reads, and none when it or `.zones` is a link, or it holds more than 16 KiB. |
+| `task?` | The task the branch binds on that board, by the board's own parser (pow/commitcycle `packages/contracts/src/branch.ts`): `task/`, `spike/`, `fix/` or `feat/`, then the task's id. A session on main, or on a branch that binds none, has no task: it is a Lead. |
+| `started_by` | `cc` when the herdr-core terminal it runs in carries the label the core puts on its own (`cc-for-mac=session`); `lead` when the session it was started from has no task, found through herdr-core's parent terminal, else through its processes' parents (`/bin/ps`); else `you`. |
+| `lead?` | With `lead`: that session's `id`. |
+| `terminal?` | The herdr-core terminal it runs in, as `t7`. |
+| `state` | `started`, `working`, `waiting`, `turn_ended` or `ended`, below. |
+| `waiting_for?` | With `waiting`, when known: `permission`, `question`, `plan` or `form`. |
+| `since` | When it took that state. |
+| `pid?` | Its process. |
+| `name?` | Its name, when Claude Code's list gives one; 120 at most. |
+| `heard_from` | `hooks` once a hook told of it, else `agents`. |
+
+| State | From the hooks | From the list |
+| --- | --- | --- |
+| Started, `started` | `SessionStart` | |
+| Working, `working` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `PreToolUse` of another tool | `status` `busy`; `state` `working` |
+| Waits for you, `waiting` | `PermissionRequest` (permission), `PreToolUse` on `AskUserQuestion` (question) and on `ExitPlanMode` (plan), `Elicitation` (form) | `status` `waiting`, with `waitingFor` `permission prompt`, `sandbox request` or `worker request` (permission), `input needed` (question) or `dialog open` (form); `state` `blocked` |
+| Turn ended, `turn_ended` | `Stop`, `StopFailure`, `Interrupt` | `status` `idle`; `state` `done` |
+| Ended, `ended` | `SessionEnd` | neither, or `state` `failed` or `stopped` |
+
+A `Notification` is a hint, not a state: `permission_prompt` reads as waiting for a
+permission, `elicitation_dialog` as a form and `idle_prompt` as a turn ended, but only for a
+session no hook has placed yet. The list places only the sessions the hooks have not: the
+hooks are fresher. A session the list alone knew ends when the list no longer holds it, and
+any session ends once its process has gone, read with `ps` after it was last heard from.
+
+`core/protocol/fixtures/sessions.view/` holds the first answer, one that is unchanged, one
+with every source failing, and a request that names no claude.

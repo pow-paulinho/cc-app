@@ -1,0 +1,1 @@
+{"id":1,"result":{"revision":"7a0e44c1d9b25f63","view":{"sessions":{"rows":[],"left_out":0},"herdr":{"status":"starting"},"hooks":{"status":"listening","socket":"/var/folders/xy/abcdefghijklmnop0123456789/T/cc-for-mac/hook.sock"},"agents":{"status":"off","message":"The app named no claude, so the core does not run claude agents --json."}}}}

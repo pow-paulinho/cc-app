@@ -48,10 +48,29 @@ plan P-1 "CC for Mac".
   app to ask for: while a window shows boards, as the window needs, and while none does,
   from the board's events feed, as the menu needs (`core/PROTOCOL.md`, "The board
   reader" and "Following the events feed").
+- The core also learns this Mac's Claude Code sessions (CC-52), for the app to ask for
+  in `sessions.view`: each one's folder, its branch, the board its checkout's
+  `.zones/board.json` names and the task the branch binds, who started it, and its
+  state since when (`core/PROTOCOL.md`, "This Mac's sessions"). `cc-hook`, compiled from
+  `core/src/hook/` into an executable of its own, is the hook Claude Code runs: it tells
+  the core's socket each event and prints nothing. The core listens for it in a 0700
+  folder of this Mac user's own under `TMPDIR`, and removes the socket as it exits:
+  that socket is all it writes to disk, and `.zones/board.json` all it reads. The
+  programs it runs are the claude the app names, as `claude agents --json`,
+  `/usr/bin/git`, `/bin/ps` and the app's own herdr-core, hc 0.1.23, whose terminals it
+  lists and never types into: each by its absolute path, in an environment the core
+  builds whole. That herdr-core keeps its own state and data in
+  `~/Library/Application Support/CC for Mac/herdr/` and its socket in the core's folder,
+  and starts itself through launchd, so its terminals outlive the app; the person's own
+  hc is never read or touched.
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
-- The app bundle carries the core at `Contents/MacOS/cc-core`.
+- The app bundle carries the core at `Contents/MacOS/cc-core`, and beside it `cc-hook` and `herdr-core`,
+  which `tools/herdr-core/fetch.ts` fetches from releases.herdr.dev and refuses unless it matches
+  CC-8's pins (`tools/herdr-proof/pins.json`). herdr-core's licence and notices are in
+  `Contents/Resources/Licenses`, and its config, which turns its notes off, in
+  `Contents/Resources/herdr-core`.
 - `vendor/design-system/` holds byte-for-byte copies of the design system's files
   the app uses, and `PROVENANCE.json` records where each came from. `tools/brand/`
   renders the icons from them into `app/Resources/`; nothing in the app draws the
@@ -72,6 +91,10 @@ plan P-1 "CC for Mac".
   part of the app links: it replays a Claude Code session recorded with `script -r` into
   SwiftTerm's view and measures it, and runs a program in that view for CC-8.
   `docs/proofs/terminal.md` states the thresholds, the method and how to run it.
+- `tools/codex-proof/` is CC-54's Codex notify proof, which no part of the app or the core
+  uses: it runs Codex sessions with a notify program given only on the command line, some
+  under herdr-core, and reports what reaches a listener and whether `~/.codex` changed.
+  `docs/proofs/codex.md` states the thresholds, the method and how to run it.
 - `CCStudioModel` holds what the screens show: their states, and the words, notices and
   buttons of each, which a presenter makes from the state. `CCPairing` pairs this Mac
   with a board through the core and keeps the keys through a `KeyStore`: the Keychain
@@ -164,14 +187,14 @@ up that Mac user once:
   the last one when the run starts).
 
 It runs what CI's `App on macOS` job ran, a step at a time and in the same order: it
-builds the core and the stub board for darwin-arm64, runs the Swift tests against
-them, draws and compares the pictures, builds the app and signs it ad hoc, checks the
+builds the core, cc-hook and the stub board for darwin-arm64, fetches herdr-core and checks
+it against CC-8's pins, runs the Swift tests against them, draws and compares the pictures, builds the app and signs it ad hoc, checks the
 bundle, runs the smoke tests, `tools/check-no-keys.test.sh` and the menu captures,
 then the focus pictures and the UI tests with keyboard navigation on, and zips the
 app. It keeps the Mac awake with `caffeinate` while it runs, and uploads, pushes and
 sends nothing. `--dry-run` lists every step with what it runs and runs nothing, and
-`--prebuilt-cores` takes the core and the stub board already in `core/dist` and
-builds none. `--step <name>` runs one step alone, as CI runs it: it writes
+`--prebuilt-cores` takes the core, cc-hook and the stub board already in `core/dist` and
+builds none; herdr-core's fetch still runs on bun. `--step <name>` runs one step alone, as CI runs it: it writes
 `screens/`, `capture/` and the zip at the repository root, and does not check that
 the steps before it passed. One run at a time holds `build/mac-check/.lock`.
 
@@ -285,10 +308,11 @@ From source, with no bundle, the app finds the core through `CC_CORE_BIN`:
 CC_CORE_BIN="$PWD/core/dist/cc-core" swift run --package-path app CCForMac
 ```
 
-To build the app itself, signed ad hoc, at `app/build/CC for Mac.app`:
+To build the app itself, signed ad hoc, at `app/build/CC for Mac.app`, with the herdr-core it
+carries fetched first (`bun run build` leaves `cc-hook` beside the core, where make-app.sh takes it):
 
 ```bash
-app/scripts/make-app.sh core/dist/cc-core
+bun tools/herdr-core/fetch.ts && app/scripts/make-app.sh core/dist/cc-core
 ```
 
 A bundled app only ever runs the core inside it, and never reads `CC_CORE_BIN`. It
@@ -1074,6 +1098,15 @@ the board has, so its input stays open a moment):
   send_key, CGEventPost, AppleScript and osascript, TIOCSTI, tmux and screen send-keys, and
   input frames outside the terminal view, `app/Sources/CCTerminal/`, which is not written
   yet. It reads text, so it is a tripwire, not a proof.
+- A world reads the Studio's state and emits intents, a place to open or a world to show,
+  and nothing else (CC-50). `bun tools/guards/worlds/guard.ts app` reads every Swift file in
+  a folder named `Worlds` under `app/Sources`, and no other, and fails on an import of any
+  module but Foundation, SwiftUI, CCStudioModel, CCBoardView, CCDesign and CCTokens, or with
+  `@testable`, `@_spi` or `@_exported`, and on a name that reaches the network, a process or
+  another app, the Keychain, the disk, the defaults, the browser, the pasteboard, the
+  notification centers, the core, a decision, or code found by name. What the Studio does
+  for a world, the action an intent maps to and the world kept in the defaults, lives
+  outside those folders. It reads text, so it is a tripwire, not a proof.
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.
