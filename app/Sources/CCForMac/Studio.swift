@@ -73,7 +73,7 @@ final class AppStudio {
             exportBoard: { exports.exporter?.export($0) },
             compose: { composer.open?($0) },
             plan: { steps.perform?($0) })
-        // The world a person chose, kept in the app's defaults (CC-50): Rooms, in this build.
+        // The world a person chose, kept in the app's defaults (CC-50): Rooms until they choose another.
         let model = StudioModel(links: links, appearance: appearance.store, world: WorldStore(defaults: .standard), actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model

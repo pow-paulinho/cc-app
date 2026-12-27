@@ -45,6 +45,9 @@ enum StudioFocus: Hashable {
     case board(BoardName)
     case title(Place)
     case row(Place)
+    /// A control of the Office (CC-55), by what it is and the item it is of, never by the place
+    /// it opens: a board's bubbles all open its access requests.
+    case office(OfficeSpot)
 }
 
 /// Where a focusable control lies in its window, to give it keyboard focus as Tab does.
@@ -370,18 +373,13 @@ public struct CCStudioContent: View {
         return screen.boards.first.map { StudioFocus.board($0.board) }
     }
 
-    /// The canvas, with no background of its own: the logo, the worlds' switcher while there
-    /// are two worlds or more (CC-50), the boards, and at its foot the This Mac card and the
+    /// The canvas, with no background of its own: the logo, the boards, and at its foot the
+    /// This Mac card, the worlds' switcher while there are two worlds or more (CC-50), and the
     /// appearance control.
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             StudioLogo()
                 .padding(CCSpace.space4)
-            if let worlds = screen.worlds {
-                StudioWorldControl(switcher: worlds) { actions.perform($0) }
-                    .padding(.horizontal, CCSpace.space3)
-                    .padding(.bottom, CCSpace.space3)
-            }
             // No title over an empty list: the room says no board is paired.
             if !screen.boards.isEmpty {
                 Text(StudioScreen.boardsTitle)
@@ -409,10 +407,16 @@ public struct CCStudioContent: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    /// The This Mac card and the appearance control.
+    /// The This Mac card, the worlds' switcher and the appearance control. The switcher is a
+    /// choice of how the window draws the boards, as the appearance is of its colours, and lies
+    /// beside it (CC-55): after the boards, so that the window opens with focus on the first board
+    /// and Tab goes round the sidebar in reading order from there.
     private var footer: some View {
         VStack(alignment: .leading, spacing: CCSpace.space3) {
             StudioThisMac(card: screen.thisMac, pair: { actions.showPairing() }, notifications: { actions.showNotifications() })
+            if let worlds = screen.worlds {
+                StudioWorldControl(switcher: worlds) { actions.perform($0) }
+            }
             StudioAppearanceControl(selected: screen.appearance) { actions.setAppearance($0) }
         }
         .padding(CCSpace.space3)

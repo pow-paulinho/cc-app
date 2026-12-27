@@ -8,7 +8,8 @@ import SwiftUI
 /// every file in this folder for what it imports and names.
 ///
 /// Rooms draws nothing here: the window draws the room of the board shown, as it always has.
-/// Each world this build has draws itself here, in its own view beside this one.
+/// Each world this build has draws itself here, in its own view beside this one: the Office in
+/// Office/ (CC-55).
 struct StudioWorld: View {
     let screen: WorldScreen
     let emit: @MainActor (WorldIntent) -> Void
@@ -22,6 +23,8 @@ struct StudioWorld: View {
     var body: some View {
         switch screen.world {
         case .rooms: EmptyView()
+        // CC-55: every paired board as a room on one floor, and the person's own office.
+        case .office: StudioOffice(screen: screen, emit: emit, focus: $focus, returnTo: returnTo)
         }
     }
 }
