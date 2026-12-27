@@ -125,6 +125,8 @@ public struct TerminalLayout: Equatable, Sendable {
         /// What VoiceOver reads: the words the room, the sessions page or the notifications say
         /// for the same thing.
         public let voiceOver: String
+        /// Its words whole, every column's, those cut and those left out, for the pointer.
+        public let help: String
         public let place: Place
         /// The board it is on, whose pages b, r and s open.
         public let board: BoardName
@@ -218,6 +220,18 @@ public struct TerminalLayout: Equatable, Sendable {
             }
         }
 
+        /// What VoiceOver offers it as on a line, among the line's actions: 'Open its task'. Nil
+        /// for the arrows, Return and c, which VoiceOver's own keys do.
+        public var actionName: String? {
+            switch self {
+            case .move, .open, .command: nil
+            case .task: "Open its task"
+            case .board: "Open its board's Board page"
+            case .requests: "Open its board's access requests"
+            case .sessions: "Open its board's agent sessions"
+            }
+        }
+
         /// The letter a person presses for it, on a line that has focus. Nil for the arrows and
         /// Return, which reach every control of the window already.
         public var letter: Character? {
@@ -290,7 +304,13 @@ public struct TerminalLayout: Equatable, Sendable {
 
     /// The footer's words for VoiceOver: 'Keys: Up and down arrows move from line to line, …'.
     public var keysVoiceOver: String {
-        "\(Self.keysTitle): \(keys.map(\.voiceOver).joined(separator: ", "))"
+        Self.voiceOver(of: keys)
+    }
+
+    /// A footer's words for VoiceOver, with `keys` in it: the footer of a Mac whose SwiftUI
+    /// gives a control no letter pressed lists the arrows and Return alone.
+    public static func voiceOver(of keys: [Key]) -> String {
+        "\(keysTitle): \(keys.map(\.voiceOver).joined(separator: ", "))"
     }
 
     // MARK: - Laying it out
@@ -365,7 +385,7 @@ public struct TerminalLayout: Equatable, Sendable {
             Line(
                 stop: entry.stop,
                 cells: lay(texts, widths: widths, spans: spans, inks: [.chip(entry.ink), .secondary, .primary, .primary, .secondary]),
-                voiceOver: entry.voiceOver, place: entry.place, board: entry.board, task: entry.task)
+                voiceOver: entry.voiceOver, help: help(texts), place: entry.place, board: entry.board, task: entry.task)
         }
         return Section(
             title: waitingTitle, count: total > 0 ? number(total, screen.locale) : nil, lines: lines,
@@ -388,7 +408,7 @@ public struct TerminalLayout: Equatable, Sendable {
         let lines = zip(sessions.rows, texts).map { session, texts in
             Line(
                 stop: .session(session.key), cells: lay(texts, widths: found, spans: spans, inks: order.map { ink(of: session, in: $0) }),
-                voiceOver: session.voiceOver, place: session.place, board: session.board, task: session.task)
+                voiceOver: session.voiceOver, help: help(texts), place: session.place, board: session.board, task: session.task)
         }
         let columns = zip(order, found).compactMap { column, width in width.map { ColumnWidth(column: column, width: $0) } }
         let empty = sessions.line.map { line in
@@ -442,7 +462,7 @@ public struct TerminalLayout: Equatable, Sendable {
             Line(
                 stop: .event(event.key),
                 cells: lay(texts, widths: widths, spans: spans, inks: [.secondary, .secondary, .primary, .secondary]),
-                voiceOver: event.voiceOver, place: event.place, board: event.board, task: event.task)
+                voiceOver: event.voiceOver, help: help(texts), place: event.place, board: event.board, task: event.task)
         }
         let total = events.rows.count + events.leftOut
         return Section(
@@ -460,9 +480,9 @@ public struct TerminalLayout: Equatable, Sendable {
     /// The widths of columns whose words are `texts`, a row of them a line, in `cells`
     /// characters, ``gap`` apart. A column drawn whole takes its widest words, at most its span's
     /// most; one that cuts its words takes at least its span's least. The columns least needed,
-    /// the last of `need` first, are left out until the rest fit; then the room left goes a
-    /// character at a time to each column in turn that cuts its words, the most needed first, as
-    /// far as its widest words. Nil for a column left out.
+    /// the last of `need` first, are left out until the rest fit; then the room left goes to the
+    /// columns that cut their words, the most needed first, each as far as its widest words. Nil
+    /// for a column left out.
     static func fit(_ texts: [[String]], spans: [Span], need: [Int], cells: Int) -> [Int?] {
         let widest = spans.indices.map { column in
             max(min(texts.map { $0.indices.contains(column) ? $0[column].count : 0 }.max() ?? 0, spans[column].most), 1)
@@ -480,15 +500,17 @@ public struct TerminalLayout: Equatable, Sendable {
             widths[only] = max(cells, 1)
             spare = 0
         }
-        var growing = shown.filter { spans[$0].least != nil && (widths[$0] ?? 0) < widest[$0] }
-        while spare > 0, !growing.isEmpty {
-            for column in growing where spare > 0 {
-                widths[column] = (widths[column] ?? 0) + 1
-                spare -= 1
-            }
-            growing = growing.filter { (widths[$0] ?? 0) < widest[$0] }
+        for column in shown where spans[column].least != nil {
+            let grow = min(max(widest[column] - (widths[column] ?? 0), 0), spare)
+            widths[column] = (widths[column] ?? 0) + grow
+            spare -= grow
         }
         return widths
+    }
+
+    /// A line's words whole, for the pointer: every column's that has any, a dot between.
+    static func help(_ texts: [String]) -> String {
+        texts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// A line's cells: its words in each column there is room for, cut to the column's width.
@@ -568,6 +590,22 @@ public struct TerminalLayout: Equatable, Sendable {
         case .requests: return .open(.requests(line.board))
         case .sessions: return .open(.sessions(line.board))
         }
+    }
+
+    /// What VoiceOver offers on a line besides pressing it: each letter's page, by the letter's
+    /// action name, where the letter opens one there. On every Mac, letters or none.
+    public func actions(on stop: Stop) -> [Action] {
+        Key.allCases.compactMap { key in
+            guard let name = key.actionName, let intent = intent(for: key, on: stop) else { return nil }
+            return Action(name: name, intent: intent)
+        }
+    }
+
+    /// One of VoiceOver's actions on a line: its name, and what it emits.
+    public struct Action: Equatable, Sendable, Identifiable {
+        public let name: String
+        public let intent: WorldIntent
+        public var id: String { name }
     }
 
     /// The line that takes focus again as Back closes a page a line opened: the first that opens

@@ -20,12 +20,13 @@ private let nb = "\u{00A0}"
     let ccApp = StudioFixtures.ccApp
     let long = StudioFixtures.long
 
-    /// How many characters of the world's type the panel holds across, inside its margins: in a
-    /// window at its smallest, 960 by 640, and at the catalog's wide size, 1440 by 960, the type
-    /// 13 points and about 7.8 across. The catalog's tests check the same on the Mac
+    /// How many characters of the world's type a line holds across: in a window at its smallest,
+    /// 960 by 640, and at the catalog's wide size, 1440 by 960, where the panel is 698 and 1178
+    /// points wide, inside the grid's margin and a line's inset, 24 points on each side, the type
+    /// 13 points and 7.8 across. The catalog's tests check the same on the Mac
     /// (CCStudioTerminal.cells).
-    static let narrow = 85
-    static let wide = 146
+    static let narrow = 83
+    static let wide = 144
 
     func state(_ name: String) throws -> StudioState {
         try #require(TerminalFixtures.state(named: name))
@@ -364,14 +365,16 @@ private let nb = "\u{00A0}"
     }
 
     @Test func narrowTheTableLeavesOutTheColumnsLeastNeededAndCutsLongNamesInTheMiddle() throws {
-        // At the window's smallest, three boards: the engine is left out, and the boards' and
-        // the agents' names share what is left, each keeping its end.
+        // At the window's smallest, three boards: the engine is left out, and what is left goes
+        // to the agents' names before the boards', each cut in the middle to keep its end.
         let three = try layout("three-boards", cells: Self.narrow)
         #expect(three.columns.map(\.column) == [.board, .agent, .task, .state, .grant, .waiting])
-        #expect(three.columns.map(\.width) == [13, 13, 7, 15, 12, 15])
+        #expect(three.columns.map(\.width) == [10, 14, 7, 15, 12, 15])
         #expect(three.columns.map(\.width).reduce(0, +) + TerminalLayout.gap * 5 == Self.narrow)
         let first = three.sessions.lines[4]
-        #expect(first.cells.map(\.text) == ["pow/co…tcycle", "commit…C-1431", "CC-1431", "Working 6\(nb)min", "3h 12m left", ""])
+        #expect(first.cells.map(\.text) == ["pow/c…ycle", "commitc…C-1431", "CC-1431", "Working 6\(nb)min", "3h 12m left", ""])
+        // The pointer shows its words whole.
+        #expect(first.help == "pow/commitcycle · commitcycle-CC-1431 · Claude Code · CC-1431 · Working 6\(nb)min · 3h 12m left")
         // One board: every row names it, so its column goes first, and the rest are whole.
         let one = try layout("one-board", cells: Self.narrow)
         #expect(one.columns.map(\.column) == [.agent, .engine, .task, .state, .grant, .waiting])
@@ -425,10 +428,14 @@ private let nb = "\u{00A0}"
         #expect(events.lines.map(\.place) == world.events.rows.prefix(5).map(\.place))
         #expect(events.lines.map(\.voiceOver) == world.events.rows.prefix(5).map(\.voiceOver))
         #expect(events.lines.map(\.task) == ["CC-1402", "CC-1440", "CC-12", "CC-1398", "CC-14"])
-        // With one board, its column goes first.
-        let one = try layout("one-board", cells: Self.narrow).events
+        // With one board, its column goes first; at the window's smallest, what is left goes to
+        // the detail, which is cut where it runs over.
+        let one = try layout("one-board", cells: Self.wide).events
         #expect(one.lines[0].cells.map(\.text) == closed)
         #expect(one.count == "11" && one.more == TerminalLayout.Note(text: "6 more not listed here"))
+        let small = try layout("one-board", cells: Self.narrow).events
+        #expect(small.lines[0].cells.map(\.text) == ["12\(nb)min ago", "pow/commitcycle", "CC-1402 was closed", "Count the zones on the board p…"])
+        #expect(small.lines[0].help == "12\(nb)min ago · pow/commitcycle · CC-1402 was closed · Count the zones on the board page")
     }
 
     // MARK: - The keys
@@ -443,6 +450,30 @@ private let nb = "\u{00A0}"
             grid.keysVoiceOver
                 == "Keys: Up and down arrows move from line to line, Return opens the line, t opens its task, b opens its board's Board page, "
                 + "r opens its board's access requests, s opens its board's agent sessions, c goes to the command line")
+    }
+
+    @Test func aMacWhoseSwiftUIGivesNoLetterListsTheArrowsAndReturnAlone() {
+        let keys = TerminalLayout.Key.allCases.filter { $0.letter == nil }
+        #expect(keys == [.move, .open])
+        #expect(TerminalLayout.voiceOver(of: keys) == "Keys: Up and down arrows move from line to line, Return opens the line")
+    }
+
+    @Test func voiceOverOffersEachLettersPageAsAnActionOfTheLine() throws {
+        let grid = try layout("three-boards")
+        let session = try #require(grid.sessions.lines.first { $0.task == "CC-14" })
+        #expect(
+            grid.actions(on: session.stop) == [
+                TerminalLayout.Action(name: "Open its task", intent: .open(.task(ccApp, "CC-14"))),
+                TerminalLayout.Action(name: "Open its board's Board page", intent: .open(.board(ccApp))),
+                TerminalLayout.Action(name: "Open its board's access requests", intent: .open(.requests(ccApp))),
+                TerminalLayout.Action(name: "Open its board's agent sessions", intent: .open(.sessions(ccApp))),
+            ])
+        // A Lead names no task: no action opens one.
+        let lead = try #require(grid.sessions.lines.first { $0.task == nil })
+        let boardsPages = ["Open its board's Board page", "Open its board's access requests", "Open its board's agent sessions"]
+        #expect(grid.actions(on: lead.stop).map(\.name) == boardsPages)
+        #expect(grid.actions(on: .command).isEmpty)
+        #expect(TerminalLayout.Key.allCases.map(\.actionName) == [nil, nil, "Open its task"] + boardsPages + [nil])
     }
 
     @Test func aLetterIsTheKeyInEitherCaseAndWithNoCommandControlOrOption() {
