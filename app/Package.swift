@@ -14,6 +14,12 @@
 // and on Linux it must see none that needs Apple's frameworks. RenderScreens is a tool
 // for CI and the repository, and so is VirtualDisplay, the display it draws on;
 // make-app.sh builds only CCForMac, and never puts either in the app.
+//
+// CC-61: CCTerminal, a session's terminal in the app, runs the attach the core names in
+// SwiftTerm, pinned to one exact version, as CC-4's harness measured it. It is declared on
+// macOS only, and only it uses SwiftTerm's product; the package is a dependency on every
+// platform all the same, so that Package.resolved is the same file on macOS and on Linux,
+// and Linux resolves SwiftTerm and never builds it.
 
 import PackageDescription
 
@@ -64,6 +70,14 @@ targets.append(
 targets.append(
     .executableTarget(
         name: "CCForMac", dependencies: ["CCCoreLink", "CCDesign", "CCForMacUI", "CCStudioModel", "CCPairing"]))
+// CC-61: a session's terminal, SwiftTerm's view running the attach the core names. Never the
+// core: it is handed the attach, and links no CCCoreLink.
+targets.append(
+    .target(
+        name: "CCTerminal",
+        dependencies: [
+            "CCStudioModel", "CCSessions", "CCDesign", "CCTokens", .product(name: "SwiftTerm", package: "SwiftTerm"),
+        ]))
 // RenderScreens' own display: a virtual one at 2x, made with CoreGraphics' private
 // CGVirtualDisplay, whose interface Objective-C declares. Only RenderScreens links it.
 targets.append(.target(name: "VirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics")]))
@@ -76,5 +90,9 @@ let package = Package(
     name: "CCForMac",
     platforms: [.macOS(.v13)],
     products: products,
+    dependencies: [
+        // CC-61: one exact version, the one CC-4's harness measured (tools/term-harness).
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.6")
+    ],
     targets: targets
 )
