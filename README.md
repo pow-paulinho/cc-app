@@ -164,10 +164,12 @@ bun test ./tools/release
 `test.sh` makes releases on stand-ins for Apple's tools, in bash 5, and in bash 3.2 with
 `RELEASE_TEST_BASH=<a bash 3.2>`, and checks that its checks catch planted copies that
 break the signing rules, for herdr-core and cc-hook too, strip the core or cc-hook, upload or
-log a secret, or zip an app whose executables are not as they were signed. `tools/release` checks
-the version and each refusal, against reports `tools/mac-check.sh` itself wrote on its
-stand-ins; when it changes its steps, record them again with
-`tools/release/record-fixtures.sh`.
+log a secret, or zip an app whose executables are not as they were signed. It also publishes
+on stand-ins for gh and git that reach nothing, and checks each refusal of `--publish` before
+anything is published (CC-59). `tools/release` checks the version and each refusal, against
+reports `tools/mac-check.sh` itself wrote on its stand-ins, and the cask
+`tools/release/cask.ts` writes for a recorded release; when `tools/mac-check.sh` changes its
+steps, record them again with `tools/release/record-fixtures.sh`.
 
 What only a Mac can check, the owner checks after the merge, from a clean clone at the
 merged commit, with one command:
@@ -1054,12 +1056,16 @@ nothing. It refuses a tree with changes, a HEAD that is not origin/main, version
 disagree, a `core-risk-*` entitlement set and a Mac check report that is not a passing
 `tools/mac-check.sh --app-steps` run at HEAD; without `--mac-check` it asks for
 `--no-mac-check` to go on. `--dry-run` prints every command in order and runs none.
+Publishing it is a run of its own, which only `--publish` starts (CC-59):
+`app/scripts/release.sh --publish --releases-repo <owner/name> --tap <owner/name>` puts the
+zip and its SHA-256 on a GitHub release and the cask in the owner's tap, from which people
+[install](#install) it.
 
 The version has one source: `CFBundleShortVersionString` is core/package.json's
 `version`, which the core answers hello with, and `CFBundleVersion` the count of commits
 at HEAD, both written by `make-app.sh`. [docs/releasing.md](docs/releasing.md) says what
-the owner needs first, how to run it, what it writes, and how to check the zip on a
-second Mac.
+the owner needs first, how to run it, what it writes, how to check the zip on a second
+Mac, and how to publish it.
 
 ## The core's protocol
 
