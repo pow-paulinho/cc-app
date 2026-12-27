@@ -225,8 +225,17 @@ import Testing
     @Test func runningTheSheetWaitsAndCannotBeCancelled() throws {
         let sheet = try #require(MoveFixtures.state(named: "close-cycle-running")).screen
         #expect(sheet.isBusy && !sheet.canCancel)
-        #expect(sheet.status?.text == "Running cycle verify --close in \(worktree)…")
+        #expect(sheet.status == WriteSheetStatus(
+            tone: .busy, text: "Running cycle verify --close in \(worktree)…",
+            detail: "cycle checks the work, then asks pow/cc-app. It can take a few minutes: the sheet waits until it ends."))
         #expect(sheet.voiceOver.hasPrefix("Running cycle verify --close in \(worktree)…"))
+        // A send-back only asks the board.
+        let sendBack = onWay(move(.sendBack, typed: [.reason: "Again."]), .cycle(place, worktree: worktree))
+        let sending = WriteSheetPresenter.sheet(sendBack, recorder: nil, state: .sending)
+        #expect(sending.status == WriteSheetStatus(
+            tone: .busy, text: "Running cycle start CC-14 --reason in \(worktree)…",
+            detail: "cycle asks pow/cc-app to send it back. The sheet waits until it ends."))
+        #expect(sending.isBusy && !sending.canCancel)
     }
 
     @Test func cyclesEndIsShownInItsOwnWordsWithHowItEnded() throws {

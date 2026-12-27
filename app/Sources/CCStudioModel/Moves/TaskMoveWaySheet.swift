@@ -120,9 +120,12 @@ extension WriteSheetPresenter {
         let command = move.cycleCommand
         switch state {
         case .sending:
-            return WriteSheetStatus(
-                tone: .busy, text: "Running \(command) in \(worktree)…",
-                detail: "cycle checks the work, then asks \(write.board). It can take a few minutes: the sheet waits until it ends.")
+            // A close checks the work first, and can run the task's checks; a send-back only asks.
+            let detail =
+                move.step == .close
+                ? "cycle checks the work, then asks \(write.board). It can take a few minutes: the sheet waits until it ends."
+                : "cycle asks \(write.board) to send it back. The sheet waits until it ends."
+            return WriteSheetStatus(tone: .busy, text: "Running \(command) in \(worktree)…", detail: detail)
         case .ran(let ran):
             let next = "The page shows it after the board's next read."
             switch ran.end {
