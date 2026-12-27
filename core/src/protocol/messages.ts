@@ -2214,6 +2214,30 @@ const terminalAddress = str({ max: SESSION_TEXT.terminal, pattern: /^[^\0\n\r]+$
 /** A terminal's size, in cells. */
 const terminalCells = int({ min: 1, max: 10_000 });
 
+// --- Who you are, and a new project or repository (CC-75) ---------------------------------
+//
+// What the Account window reads with the person's session, GET /v1/me, and the two writes it
+// proposes as the person: a new project and a repository added to one. See PROTOCOL.md, "Who
+// you are, and a new project or repository".
+
+/** The writes account.write sends: POST /v1/projects and POST /v1/projects/<project>/repos. */
+export const ACCOUNT_ACTIONS = ["project.create", "project.repo"] as const;
+export type AccountAction = (typeof ACCOUNT_ACTIONS)[number];
+/** The most projects account.read names, and repositories of each. */
+export const ACCOUNT_ROWS = { projects: 50, repos: 50 } as const;
+/** The most UTF-16 code units of a project's or a repository's name, as the person types it and the board shows it. */
+export const ACCOUNT_TEXT = { name: 200 } as const;
+/** A name the person typed: something in it, as the board takes it (auth.ts:446, 479). */
+const accountName = str({ max: ACCOUNT_TEXT.name, pattern: /\S/ });
+const accountRole = str({ values: ROLES });
+const accountProject = object({
+  id: boardName,
+  name: accountName,
+  role: accountRole,
+  repos: rows(object({ id: boardName, name: accountName }), ACCOUNT_ROWS.repos),
+});
+const accountAction = str({ values: ACCOUNT_ACTIONS });
+
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
     { id: requestId, method: literal(method), params, timeout_ms: int({ min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS }) },
@@ -2341,6 +2365,12 @@ export const params = {
   "admin.read": object({ board: boardId, list: adminList }),
   // CC-64: sessions on an SSH machine, from the hosts the person named.
   "hosts.view": object({ hosts: array(hostName, HOSTS_MAX), revision }, ["revision"]),
+  // CC-75: who the person signed in is, and a project or a repository made as them.
+  "account.read": object({ base: baseUrl }),
+  "account.write": anyOf(
+    object({ base: baseUrl, action: literal("project.create"), fields: object({ name: accountName }) }),
+    object({ base: baseUrl, action: literal("project.repo"), fields: object({ project: boardName, repo: accountName }) }),
+  ),
 } satisfies Record<string, Schema>;
 
 /**
@@ -2749,6 +2779,28 @@ export const results = {
   ),
   // CC-64: sessions on an SSH machine.
   "hosts.view": anyOf(object({ revision, view: hostsView }), object({ revision, unchanged: literal(true) })),
+  // CC-75
+  "account.read": anyOf(
+    object({ status: literal("read"), email, projects: rows(accountProject, ACCOUNT_ROWS.projects), read_at: isoTime }),
+    signedOut,
+    authRefused,
+    authFailed,
+  ),
+  "account.write": anyOf(
+    object({ action: literal("project.create"), status: literal("done"), project: object({ id: boardName, name: accountName }) }),
+    object({ action: literal("project.repo"), status: literal("done"), repo: object({ project: boardName, id: boardName, name: accountName }) }),
+    object(
+      {
+        action: accountAction,
+        status: literal("refused"),
+        http: int({ min: 400, max: 499 }),
+        message: str({ max: WRITE_REFUSAL_MAX }),
+        failures: array(object({ field: str({ max: 40 }), message: str({ max: WRITE_REFUSAL_MAX }) }), WRITE_FAILURES_MAX),
+      },
+      ["failures"],
+    ),
+    object({ action: accountAction, status: literal("failed"), sent: bool(), message }),
+  ),
 } satisfies Record<Method, Schema>;
 
 // --- Moving a task (CC-40) ----------------------------------------------------------------

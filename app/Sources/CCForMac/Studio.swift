@@ -235,6 +235,22 @@ final class AppStudio {
         _ = desk.propose(write)
     }
 
+    // MARK: - CC-75
+
+    /// Proposes a write from the Account window, a new project or a repository: the window comes
+    /// forward with the confirmation sheet over it. True when the desk took it, and then
+    /// `closed` is called as its sheet closes; false while another write's sheet is open.
+    func propose(_ write: ProposedWrite, closed: @escaping @MainActor (WriteOutcome?) -> Void) -> Bool {
+        window.show()
+        return desk.propose(write, closed: closed) != nil
+    }
+
+    /// Where a sheet's offer to pair this Mac with a board it made goes, once the person chose
+    /// it: the app's Pair a board, with the board typed in.
+    func pairOffered(_ pair: @escaping @MainActor (BoardName) -> Void) {
+        desk.onPair = pair
+    }
+
     // MARK: - CC-68
 
     /// Shows a world, as the switcher does: the onboarding's last step, so that Open CC opens

@@ -1,3 +1,4 @@
+import AppKit
 import CCCoreLink
 import CCForMacUI
 import CCPairing
@@ -143,6 +144,11 @@ struct NoAccountCore: AccountCore {
     }
 
     func sessionsChanged(timeout: Duration) async throws -> [String] {
+        throw CoreSupervisor.Failure.notStarted
+    }
+
+    // CC-75
+    func accountRead(base: String, timeout: Duration) async throws -> AccountRead.Answer {
         throw CoreSupervisor.Failure.notStarted
     }
 }

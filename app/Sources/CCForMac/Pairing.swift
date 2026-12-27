@@ -49,6 +49,13 @@ final class AppPairing {
         show()
     }
 
+    /// CC-75: Pair a board with `board` typed in, from a sheet's offer once the board was made:
+    /// the person still asks for a code.
+    func showPairing(_ board: BoardName) {
+        flow.showPairing(board)
+        show()
+    }
+
     /// The menu's Unpair… for a board.
     func showUnpair(_ board: BoardName) {
         flow.showUnpair(board)

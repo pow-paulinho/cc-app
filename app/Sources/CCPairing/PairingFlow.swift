@@ -131,6 +131,14 @@ public final class PairingFlow: PairingViewModel {
         if !staysAsItStands { phase = .empty }
     }
 
+    /// CC-75: Pair a board with `board` typed in, from a sheet's offer once the board was made,
+    /// unless the view stays as it stands. Nothing is asked: the person asks for a code.
+    public func showPairing(_ board: BoardName) {
+        guard !staysAsItStands else { return }
+        phase = .empty
+        boardText = board.description
+    }
+
     /// The menu's Unpair for a board: asks to confirm, unless the view stays as it stands.
     /// The menu brings the view forward either way.
     public func showUnpair(_ board: BoardName) {

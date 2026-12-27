@@ -7,8 +7,9 @@ import Foundation
 /// core's `board.write`, and only with a ``ConfirmedWrite``, which only the confirmation
 /// makes, once the person's Touch ID or the Mac's password passed. Since CC-60 it is also the
 /// one place that calls the core's `session.start`, the same way, and since CC-62 the one place
-/// that asks the core to run cycle, for a close or a send-back confirmed to go that way. A test
-/// reads every source file of the app to hold it so.
+/// that asks the core to run cycle, for a close or a send-back confirmed to go that way; and
+/// since CC-75 the one place that calls the core's `account.write`. A test reads every source
+/// file of the app to hold it so.
 public struct CoreWriter: WriteSending {
     private let core: (any CoreCalling)?
     /// How long a close or a send-back run as cycle is waited for (CC-62): the core ends cycle
@@ -39,6 +40,59 @@ public struct CoreWriter: WriteSending {
             } catch {
                 return Self.startOutcome(of: error)
             }
+        case .accountWrite(let params):
+            // CC-75: a new project, or a repository added to one, as the person signed in.
+            do {
+                return Self.accountOutcome(try await core.sendAccountWrite(params))
+            } catch {
+                return Self.accountOutcome(of: error)
+            }
+        }
+    }
+
+    // MARK: - A project or a repository (CC-75)
+
+    /// What the core's answer to a project write means: done, what the board made, which the
+    /// sheet's next step needs; refused, in the board's words; failed, whether it left the Mac.
+    static func accountOutcome(_ answer: AccountWrite.Answer) -> WriteOutcome {
+        switch answer.status {
+        case .done:
+            var made = WriteMade()
+            switch (answer.action, answer.project, answer.repo) {
+            case (.projectCreate, let project?, _):
+                made.project = .project(id: project.id, name: project.name)
+            case (.projectRepo, _, let repo?):
+                // A board CC reads none under, which it offers no pairing of: the window shows it.
+                guard let board = BoardName(tenant: repo.project, repo: repo.id) else { return .done(recordedBy: nil, made: nil) }
+                made.project = .repo(board, name: repo.name)
+            default:
+                return .failed(message: "The board answered without what it made, so there is nothing to show.", sent: true)
+            }
+            return .done(recordedBy: nil, made: made)
+        case .refused:
+            return .refused(http: answer.http ?? 400, message: answer.message ?? "The board refused it.", failures: answer.failures ?? [])
+        case .failed:
+            return .failed(message: answer.message ?? "The core could not send it.", sent: answer.sent ?? true)
+        }
+    }
+
+    /// What an error a project write's call met means: whether it may have left the Mac.
+    static func accountOutcome(of error: any Error) -> WriteOutcome {
+        let mayHave = "The board may have done it: the Account window shows it after its next read."
+        switch error {
+        case CoreProcess.Failure.refused(let refusal):
+            switch refusal.code {
+            case .timeout, .internal:
+                return .failed(message: "\(refusal.message) \(mayHave)", sent: true)
+            default:
+                // The core refused the request before it sent anything: params it does not take.
+                return .failed(message: refusal.message, sent: false)
+            }
+        case CoreProcess.Failure.notStarted, CoreSupervisor.Failure.notStarted, CoreSupervisor.Failure.notReady:
+            return .failed(message: "\(CoreTrouble.describe(error)) Nothing was sent.", sent: false)
+        default:
+            // The core went away, or did not answer, while it held the write.
+            return .failed(message: "\(CoreTrouble.describe(error)) \(mayHave)", sent: true)
         }
     }
 

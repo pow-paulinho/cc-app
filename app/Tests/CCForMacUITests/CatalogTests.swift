@@ -155,10 +155,11 @@ import Testing
         #expect(entry.showsFocus && entry.screen.isResizable)
         #expect(entry.screen.title == "Account")
         // CC-41's two, an owner's administration, follow it, CC-57's, this Mac's sessions,
-        // CC-60's two, a session's start, and CC-61's, a session's terminal.
+        // CC-60's two, a session's start, CC-61's, a session's terminal, and CC-75's, the sheet
+        // of a new project or repository.
         let after = [
             CCAdminPages.screen.id, CCAdminSheetPage.screen.id, CCSessionsPages.screen.id, CCSessionStartPages.sheetScreen.id,
-            CCSessionStartPages.screen.id, CCSessionTerminalPages.screen.id,
+            CCSessionStartPages.screen.id, CCSessionTerminalPages.screen.id, CCProjectSheetPage.screen.id,
         ]
         #expect(CCCatalog.entries.last { !after.contains($0.id) }?.id == CCAccountPage.screen.id)
         // The team board's decision is the sheet's, as the signed-in zone's owner.
@@ -201,6 +202,22 @@ import Testing
         let ids = CCCatalog.entries.map(\.id)
         let index = try #require(ids.firstIndex(of: CCSettingsPage.screen.id))
         #expect(ids[index + 1] == CCAccountPage.screen.id)
+    }
+
+    @Test func theAccountWindowsProjectsAndTheSheetsOfANewProjectAndRepositoryAreDrawn() throws {
+        // CC-75: the projects read, being read and failed, the forms, and each sheet, the offer to
+        // pair among them; the sheet's entry right after the Account window's.
+        let account = try #require(CCCatalog.entry(CCAccountPage.screen.id))
+        #expect(
+            ["projects", "reading-projects", "projects-failed", "new-project", "new-project-proposed", "new-repository", "new-repository-refused"]
+                .allSatisfy { account.state(named: $0) != nil })
+        let sheets = try #require(CCCatalog.entry(CCProjectSheetPage.screen.id))
+        #expect(sheets.states.map(\.name) == ProjectFixtures.sheets.map(\.name))
+        #expect(["project-create", "project-made", "project-repo", "project-repo-added"].allSatisfy { sheets.state(named: $0) != nil })
+        #expect(sheets.showsFocus && !sheets.screen.isResizable && sheets.screen.minimumSize == CCWriteSheetPage.size)
+        #expect(sheets.ground == .bgSolid)
+        let ids = CCCatalog.entries.map(\.id)
+        #expect(ids.firstIndex(of: CCAccountPage.screen.id).map { ids[$0 + 1] } == CCProjectSheetPage.screen.id)
     }
 
     @Test func anOwnersAdministrationIsDrawnPageByPageAndSheetBySheet() throws {
@@ -371,6 +388,8 @@ import Testing
                 "plan-sheet", "plan-write-sheet",
                 // CC-77: Settings, as a Mac app's Settings window, one size.
                 "settings",
+                // CC-75: a new project or repository, after the Account window.
+                "project-sheet",
                 // CC-41.
                 "admin-sheet",
                 // CC-60: a session's start.

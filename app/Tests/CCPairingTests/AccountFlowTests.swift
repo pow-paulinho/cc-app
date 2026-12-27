@@ -73,6 +73,23 @@ import Testing
             handOvers += 1
             return []
         }
+
+        // CC-75: who the person is, which the window asks for while it shows, on a clock of its
+        // own: counted apart from the calls above. The last answer queued is answered again, as
+        // the core answers its last read.
+        private var accountAnswers: [AccountRead.Answer] = []
+        private(set) var accountReads = 0
+
+        func queue(reads: [AccountRead.Answer]) {
+            accountAnswers += reads
+        }
+
+        func accountRead(base: String, timeout: Duration) async throws -> AccountRead.Answer {
+            accountReads += 1
+            guard let first = accountAnswers.first else { throw Unanswered() }
+            if accountAnswers.count > 1 { accountAnswers.removeFirst() }
+            return first
+        }
     }
 
     final class Clock {

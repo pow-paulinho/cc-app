@@ -134,6 +134,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let flow = account.flow
         self.pairing.flow.signedIn = flow.person
         flow.observe { [weak self, weak flow] in self?.pairing.flow.signedIn = flow?.person }
+        // CC-75: a new project or repository is confirmed in the Studio's sheet, as every write
+        // is; its offer to pair the board made opens Pair a board with it typed in.
+        flow.propose = { [weak self] write, closed in self?.studio.propose(write, closed: closed) ?? false }
+        self.studio.pairOffered { [weak self] board in self?.pairing.showPairing(board) }
         return account
     }()
     /// The Island (CC-28), on the Studio's model, at the top of the screen with the menu bar.
