@@ -95,3 +95,5 @@ What the app's windows and pictures taught, learned one close at a time.
 - The smoke script greps the app's log for the onboarding's 'step 1 of N', so a change to the number of steps changes it too (app/scripts/smoke.sh) (CC-68)
 - A world's own count of what waits must be the Island's, so each list a world shows under a count lists exactly what that count adds, and a test checks the two agree in every state a world is drawn in (app/Tests/CCStudioModelTests/WorldTests.swift) (CC-67)
 - Swift 6.3 gives up type-checking one long sum of fixture lists that 6.4 accepts: build such a list one part at a time (app/Tests/CCStudioModelTests/WorldTests.swift) (CC-67)
+- The Island's shape is computed in the model and tested on Linux, for a display with a notch and one without; the macOS views only draw the shape they are given (app/Sources/CCStudioModel/Island/IslandGeometry.swift) (CC-78)
+- Apple's values are allowed in the Island alone, written once in IslandStyle, each with its no-raw-values reason (app/Sources/CCForMacUI/Island/IslandView.swift) (CC-78)
