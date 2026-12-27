@@ -88,6 +88,7 @@ public enum CCIcon: String, CaseIterable, Sendable {
     case arrowLeft01 = "arrow-left-01"
     case copy01 = "copy-01"
     case computerTerminal01 = "computer-terminal-01"
+    case notification01 = "notification-01"
 
     /// The drawing, element by element, as the set has it.
     public var art: CCVectorArt {
@@ -225,6 +226,10 @@ public enum CCIcon: String, CaseIterable, Sendable {
             CCVectorArt(width: 24, height: 24, elements: [
                 CCVectorElement(geometry: .path("m7.5 7.5l1.227 1.057c.515.445.773.667.773.943s-.258.498-.773.943L7.5 11.5m4 1h4"), fill: nil, stroke: CCVectorStroke(paint: .currentColor, width: 1.5, lineCap: .round, lineJoin: .round)),
                 CCVectorElement(geometry: .path("M12 21c3.75 0 5.625 0 6.939-.955a5 5 0 0 0 1.106-1.106C21 17.625 21 15.749 21 12s0-5.625-.955-6.939a5 5 0 0 0-1.106-1.106C17.625 3 15.749 3 12 3s-5.625 0-6.939.955A5 5 0 0 0 3.955 5.06C3 6.375 3 8.251 3 12s0 5.625.955 6.939a5 5 0 0 0 1.106 1.106C6.375 21 8.251 21 12 21"), fill: nil, stroke: CCVectorStroke(paint: .currentColor, width: 1.5, lineCap: .round, lineJoin: .round)),
+            ])
+        case .notification01:
+            CCVectorArt(width: 24, height: 24, elements: [
+                CCVectorElement(geometry: .path("M15.5 18a3.5 3.5 0 1 1-7 0m10.731 0H4.77a1.769 1.769 0 0 1-1.25-3.02l.602-.603A3 3 0 0 0 5 12.256V9.5a7 7 0 0 1 14 0v2.756a3 3 0 0 0 .879 2.121l.603.603a1.77 1.77 0 0 1-1.25 3.02"), fill: nil, stroke: CCVectorStroke(paint: .currentColor, width: 1.5, lineCap: .round, lineJoin: .round)),
             ])
         }
     }

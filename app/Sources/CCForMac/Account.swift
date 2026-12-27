@@ -1,14 +1,12 @@
-import AppKit
 import CCCoreLink
-import CCForMacUI
 import CCPairing
 import CCStudioModel
 import Foundation
 import os
 import Security
 
-/// What the app says of signing in: that the window opened, and whether somebody is signed
-/// in. Never an address, a code or a session.
+/// What the app says of signing in: that Settings showed its Account tab or left it, and whether
+/// somebody is signed in. Never an address, a code or a session.
 @MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "account")
 
 /// The person's session, in the login keychain (CC-37): one generic password item a service,
@@ -96,46 +94,36 @@ struct KeychainSessionStore: SessionStore {
     }
 }
 
-/// The Account window (CC-37), and the flow behind it: sign in at CC's service with an
-/// emailed code, through the core; the session in the Keychain, handed to the core at each
-/// start and after each change; the person's sessions, and Sign out. The Studio's pages
-/// decide as the person signed in, on the boards of their organizations.
+/// The account (CC-37), the flow behind Settings' Account tab (CC-77): sign in at CC's service
+/// with an emailed code, through the core; the session in the Keychain, handed to the core at
+/// each start and after each change; the person's sessions, and Sign out. The Studio's pages
+/// decide as the person signed in, on the boards of their organizations. CC's menu's account
+/// row opens Settings at the tab, which shows the Account window's view on this flow, as the
+/// window did, and reads the person's sessions again each time it shows.
 @MainActor
 final class AppAccount {
     let flow: AccountFlow
-    private let windows: CCWindowController
-    /// CC-75: the Account window's close, which ends the asking for the person's projects.
-    private var closing: (any NSObjectProtocol)?
 
-    init(core: CoreModel, store: any SessionStore, studio: StudioModel, windows: CCWindowController) {
-        self.windows = windows
+    init(core: CoreModel, store: any SessionStore, studio: StudioModel) {
         let link: any AccountCore = if let supervisor = core.supervisor { supervisor } else { NoAccountCore() }
         flow = AccountFlow(core: link, store: store, base: CCAddress.base, studio: studio)
         let who = flow.person == nil ? "nobody is signed in" : "somebody is signed in"
         log.notice("account: \(who, privacy: .public) at launch")
     }
 
-    /// Opens the Account window, or brings it forward: from CC's menu. Signed in, the
-    /// person's sessions are read again, and their projects are asked for while it shows (CC-75).
-    func show() {
-        let model = flow
-        let window = windows.show(CCAccountPage.screen) { CCAccountView(model: model) }
+    /// Settings shown at its Account tab (CC-77): signed in, the person's sessions are read again,
+    /// as the Account window read them as it opened, and their projects are asked for while the
+    /// tab shows (CC-75).
+    func shown() {
         flow.shown()
-        if closing == nil {
-            // Posted on the main thread as the window closes, whoever closes it.
-            closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) {
-                [weak self] _ in
-                MainActor.assumeIsolated { self?.closed() }
-            }
-        }
-        log.notice("account: the window opened")
+        log.notice("account: shown in Settings")
     }
 
-    /// CC-75: the window closed, so the person's projects are asked for no more.
-    private func closed() {
-        if let closing { NotificationCenter.default.removeObserver(closing) }
-        closing = nil
+    /// The Account tab stopped showing, for another tab or as Settings closed (CC-77): the
+    /// person's projects are asked for no more, as when the Account window closed (CC-75).
+    func hidden() {
         flow.hidden()
+        log.notice("account: no longer shown in Settings")
     }
 }
 

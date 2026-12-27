@@ -22,7 +22,7 @@ public struct MenuScreen: Equatable, Sendable {
     public let unpair: [MenuRow]
     /// The submenu that holds the Unpair rows.
     public let unpairTitle: String
-    /// Notifications…: the Notifications window (CC-7).
+    /// Notifications…: Settings, at its Notifications tab (CC-7, CC-77).
     public let notifications: MenuRow
     /// While notifications are off for CC in System Settings, one line that says so and opens
     /// System Settings at Notifications: never the console.
@@ -32,8 +32,11 @@ public struct MenuScreen: Equatable, Sendable {
     public let showIsland: String
     /// Quit CC.
     public let quit: MenuRow
-    /// Sign in…, or who is signed in (CC-37): the Account window.
+    /// Sign in…, or who is signed in (CC-37): Settings, at its Account tab (CC-77).
     public var account: MenuRow = MenuRow(text: AccountPresenter.menuSignIn, voiceOver: "Sign in to CC", action: .showAccount)
+    /// CC-77: Settings…, with ⌘,: the Settings window, at the tab it showed last.
+    public var settings: MenuRow = MenuRow(
+        text: SettingsPresenter.menuText, voiceOver: SettingsPresenter.title, action: .showSettings)
 }
 
 /// One board in the menu: the board's row, its parts, its state when it is not current,
@@ -86,7 +89,7 @@ public enum MenuAction: Equatable, Sendable {
     case showPairing
     /// Unpair…: the pairing window, at the board's unpairing.
     case unpair(BoardName)
-    /// Notifications…: the Notifications window.
+    /// Notifications…: Settings, at its Notifications tab (CC-77).
     case showNotifications
     /// The system's Notifications settings, a pane of the Mac's own: not a place, and not the
     /// console.
@@ -95,13 +98,34 @@ public enum MenuAction: Equatable, Sendable {
     case quit
     /// New task…: the Studio, forward, with the form (CC-38).
     case compose(TaskFormKind)
-    /// The Account window: sign in, who is signed in, the person's sessions (CC-37).
+    /// The Account window: sign in, who is signed in, the person's sessions (CC-37), now
+    /// Settings, at its Account tab (CC-77).
     case showAccount
+    /// CC-77: Settings…, with ⌘,: the Settings window, at the tab it showed last.
+    case showSettings
 
     /// The place the row opens, if it opens one.
     public var place: Place? {
         if case .open(let place) = self { return place }
         return nil
+    }
+
+    // MARK: - CC-77
+
+    /// The tab of Settings the row opens: the account row's Account, and Notifications…'s
+    /// Notifications. Nil for Settings…, which opens at the tab shown last, and for every row
+    /// that opens no Settings.
+    public var settingsTab: SettingsTab? {
+        switch self {
+        case .showAccount: .account
+        case .showNotifications: .notifications
+        default: nil
+        }
+    }
+
+    /// Whether the row opens Settings, at a tab of its own or at the tab shown last.
+    public var opensSettings: Bool {
+        self == .showSettings || settingsTab != nil
     }
 }
 

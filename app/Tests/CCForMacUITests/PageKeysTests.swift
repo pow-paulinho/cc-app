@@ -330,7 +330,8 @@ func tabAtOnce(_ keys: WindowKeys) async -> QuickTab {
 
 /// Every control of a page's screen, in reading order, by what pressing it does, and nil for
 /// the title, which takes focus and does nothing: the sidebar, with the worlds' switcher
-/// after This Mac's buttons while it shows (CC-50, CC-55), then the page's top bar,
+/// after This Mac's buttons while it shows (CC-50, CC-55), and no appearance control since
+/// Settings took it (CC-77), then the page's top bar,
 /// Back and its console button, the title, the line's button, the plans' steps (CC-39), and
 /// each part's links, rows, console buttons, a pending request's Approve and Deny and a plan
 /// row's steps from the top. A page's own buttons (CC-38) come after the title, and an item's
@@ -341,7 +342,6 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
     stops.append(.action(.showPairing))
     stops.append(.action(.showNotifications))
     stops += (screen.worlds?.options ?? []).map { StudioPress.action($0.intent.action) }
-    stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     guard let page = screen.page else { return stops }
     stops.append(.back)
     stops.append(nil)

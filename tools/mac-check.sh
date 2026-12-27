@@ -140,7 +140,7 @@ step smoke - "make-app" "open pgrep log admin osascript screencapture defaults" 
 step fonts-log - "smoke" "log admin" "" "" \
   "The signed app registered its bundled fonts at launch"
 step appearance-smoke 5 "make-app" "open pgrep log admin osascript defaults" "accessibility automation" "app desktop" \
-  "An appearance chosen in CC's menu applies to the open window at once and survives a restart, and System follows the Mac's setting"
+  "An appearance chosen in Settings applies to every open window at once and survives a restart, and System follows the Mac's setting"
 step check-no-keys 5 "" "security swiftc uuidgen plutil log admin" "" "" \
   "tools/check-no-keys.sh names a machine key, a poll token and a stored key's value in each place it searches, and prints nothing when none is there"
 step finder-icon - "make-app" "plutil open screencapture" "screen" "desktop capture" \

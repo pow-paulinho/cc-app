@@ -3,13 +3,14 @@ import CCStudioModel
 import CCTokens
 import SwiftUI
 
-/// The worlds' switcher (CC-50), at the sidebar's foot over the appearance control (CC-55): one
-/// option for each world, as the appearance control has one for each appearance, and drawn as
-/// it is, its border and its options space-2 apart. It shows only while there are two worlds or
-/// more, as the screen says (``StudioScreen/worlds``): Rooms, the Office, Orbit and the Terminal
-/// in this build, four names the sidebar's width holds only with each option as wide as its own
-/// (``StudioOptionsLayout``, CC-63). Tab reaches it after the boards and This Mac's buttons,
-/// before the appearances; VoiceOver reads it as one group, the world chosen selected. An option
+/// The worlds' switcher (CC-50), at the sidebar's foot under the This Mac card (CC-55): one
+/// option for each world, its border and its options space-2 apart, so that the focus outline
+/// of one, which reaches space-1 out, touches neither the border nor the next. It shows only
+/// while there are two worlds or more, as the screen says (``StudioScreen/worlds``): Rooms, the
+/// Office, Orbit and the Terminal in this build, four names the sidebar's width holds only with
+/// each option as wide as its own (``StudioOptionsLayout``, CC-63). Tab reaches it after the
+/// boards and This Mac's buttons, last in the sidebar since the appearance control under it went
+/// to Settings (CC-77); VoiceOver reads it as one group, the world chosen selected. An option
 /// emits its world's intent, which the Studio does: the model keeps the choice and shows the
 /// world.
 struct StudioWorldControl: View {
@@ -30,7 +31,8 @@ struct StudioWorldControl: View {
     }
 }
 
-/// One world of the switcher, drawn as an appearance is in the appearance control.
+/// One world of the switcher: its name, the world chosen in text-primary on a raised card inside
+/// the border.
 struct StudioWorldButton: View {
     let option: WorldSwitcher.Option
     let choose: () -> Void
@@ -58,8 +60,8 @@ struct StudioWorldButton: View {
     }
 }
 
-/// Options side by side, `spacing` apart, as the appearance control's HStack lays its own: each as
-/// wide as the others, while every option's name fits so. Where one would not, the Terminal's
+/// Options side by side, `spacing` apart: each as wide as the others, while every option's name
+/// fits so. Where one would not, the Terminal's
 /// beside three others in the sidebar's width (CC-63), each is as wide as its name and an equal
 /// share of the room left, so that no name is cut; and where the names together would not fit,
 /// each gives up the same part of its width.

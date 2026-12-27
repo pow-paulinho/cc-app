@@ -321,7 +321,7 @@ final class StudioObserver: ObservableObject {
 ///
 /// The sidebar and the room are each a focus section, so Tab reads the window a column at a
 /// time, as the console's sidebar and page do: the sidebar from the top, its boards, then
-/// the This Mac card and the appearance control at its foot, then the room from its top bar
+/// the This Mac card and the worlds' switcher at its foot, then the room from its top bar
 /// down. Without them SwiftUI orders the window's keys by position across both columns, and
 /// the sidebar's foot fell among the room's rows.
 ///
@@ -397,8 +397,7 @@ public struct CCStudioContent: View {
     }
 
     /// The canvas, with no background of its own: the logo, the boards, and at its foot the
-    /// This Mac card, the worlds' switcher while there are two worlds or more (CC-50), and the
-    /// appearance control.
+    /// This Mac card and the worlds' switcher while there are two worlds or more (CC-50).
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             StudioLogo()
@@ -430,17 +429,17 @@ public struct CCStudioContent: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    /// The This Mac card, the worlds' switcher and the appearance control. The switcher is a
-    /// choice of how the window draws the boards, as the appearance is of its colours, and lies
-    /// beside it (CC-55): after the boards, so that the window opens with focus on the first board
-    /// and Tab goes round the sidebar in reading order from there.
+    /// The This Mac card and the worlds' switcher, a choice of how the window draws the boards
+    /// (CC-55): after the boards, so that the window opens with focus on the first board and Tab
+    /// goes round the sidebar in reading order from there. The appearance control under the
+    /// switcher went to Settings' General tab (CC-77), and This Mac's Notifications… opens
+    /// Settings at its Notifications tab.
     private var footer: some View {
         VStack(alignment: .leading, spacing: CCSpace.space3) {
             StudioThisMac(card: screen.thisMac, pair: { actions.showPairing() }, notifications: { actions.showNotifications() })
             if let worlds = screen.worlds {
                 StudioWorldControl(switcher: worlds) { actions.perform($0) }
             }
-            StudioAppearanceControl(selected: screen.appearance) { actions.setAppearance($0) }
         }
         .padding(CCSpace.space3)
     }
@@ -626,56 +625,6 @@ struct StudioThisMac: View {
         Button(card.notifications, action: notifications)
             .buttonStyle(.cc(.outline, size: .small))
             .fixedSize()
-    }
-}
-
-/// System, Light and Dark: the appearance of every window of the app, as the console's
-/// theme toggle sets the console's. Its border and its options lie space-2 apart, so that the
-/// focus outline of one, which reaches space-1 out, touches neither the border nor the next;
-/// the border's corners are the options' grown by as much, so that they run parallel.
-struct StudioAppearanceControl: View {
-    let selected: Appearance
-    let choose: (Appearance) -> Void
-
-    var body: some View {
-        let outer = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
-        HStack(spacing: CCSpace.space2) {
-            ForEach(Appearance.allCases, id: \.self) { appearance in
-                StudioAppearanceButton(appearance: appearance, isSelected: appearance == selected) { choose(appearance) }
-            }
-        }
-        .padding(CCSpace.space2)
-        .overlay { outer.strokeBorder(CCColor.border) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(StudioScreen.appearanceTitle)
-    }
-}
-
-struct StudioAppearanceButton: View {
-    let appearance: Appearance
-    let isSelected: Bool
-    let choose: () -> Void
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: CCRadius.radiusMd)
-        Button(action: choose) {
-            Text(appearance.label)
-                .ccTextStyle(.small, color: isSelected ? CCColor.textPrimary : CCColor.textSecondary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, CCSpace.space1)
-                .background {
-                    if isSelected {
-                        shape.fill(CCColor.bgElev1).ccShadow(.shadowSm, in: shape)
-                    }
-                }
-                .overlay { shape.strokeBorder(isSelected ? CCColor.border : Color.clear) }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .ccFocusRing(cornerRadius: CCRadius.radiusMd)
-        .accessibilityLabel(appearance.label)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

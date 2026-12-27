@@ -155,7 +155,7 @@ import Testing
         let timeout = Core(error: CoreProcess.Failure.refused(CoreError(code: .timeout, message: "Took too long.")))
         #expect(
             try await confirmed(through: timeout)
-                == .failed(message: "Took too long. The board may have done it: the Account window shows it after its next read.", sent: true))
+                == .failed(message: "Took too long. The board may have done it: Settings' Account tab shows it after its next read.", sent: true))
 
         guard case .failed(_, let sent) = try await confirmed(through: Core(error: CoreProcess.Failure.ended(status: 1))) else {
             Issue.record("not failed")
