@@ -36,6 +36,8 @@ public final class CCWriteSheet {
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.backgroundColor = CCNSColor.bgSolid
+        // A sheet that opens shows no focus outline until a key moves its focus (CC-76).
+        CCFocusVisibility.shared.windowOpened()
         window.contentView = NSHostingView(rootView: CCWriteSheetView(model: model))
         self.window = window
         if let parent = anchor() {

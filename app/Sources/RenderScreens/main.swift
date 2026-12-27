@@ -42,11 +42,14 @@ import VirtualDisplay
 // its minimum size, light and dark: it takes the window as it opens, then presses Tab and
 // takes the window after each press, round the window's controls once, until focus is back
 // on the first, or for as many Tabs as the walk gives: <screen>-<state>-<theme>-focus-<n>.png,
-// where n is the Tabs pressed. Each stop shows the design system's focus outline (CC-20). It
-// says where focus was in each, and fails when the window was not key in the active app,
-// when a Tab left focus where it was or on nothing, when focus lay outside the window, when
-// the scroll view the control lies in cuts its outline, or when a round did not come back to
-// its first stop within the Tabs its walk counts for it, or `roundLimit` where it counts none.
+// where n is the Tabs pressed. Each stop shows the design system's focus outline (CC-20): a
+// walk is the keyboard's from the stop the window opens with, as RenderScreens tells the app's
+// focus visibility, while the catalog's pictures show no outline round the focus a window
+// gives as it opens, as the app shows none (CC-76). It says where focus was in each, and
+// fails when the window was not key in the active app, when a Tab left focus where it was or
+// on nothing, when focus lay outside the window, when the scroll view the control lies in
+// cuts its outline, or when a round did not come back to its first stop within the Tabs its
+// walk counts for it, or `roundLimit` where it counts none.
 
 @MainActor
 final class RenderScreensDelegate: NSObject, NSApplicationDelegate {
@@ -344,6 +347,8 @@ enum RenderScreens {
     static func take(
         _ spec: CCPictureSpec, entry: CCCatalogEntry, state: CCCatalogState, on stage: Stage, scratch: URL
     ) async throws -> Taken {
+        // As the app opens a window: no focus outline until a key moves focus (CC-76).
+        CCFocusVisibility.shared.windowOpened()
         let window = CCScreenRenderer.window(
             entry.screen, theme: spec.theme, size: spec.points, on: stage.screen, content: state.view())
         defer { CCScreenRenderer.nested { window.close() } }
@@ -419,6 +424,7 @@ enum RenderScreens {
             return 2
         }
         let size = entry.screen.minimumSize
+        CCFocusVisibility.shared.windowOpened()
         let window = CCScreenRenderer.window(
             entry.screen, theme: options.theme, size: size, on: stage.screen, content: state.view())
         await CCScreenRenderer.settle(for: .seconds(1))
@@ -579,6 +585,8 @@ enum RenderScreens {
     ) async -> (pictures: Int, problems: [String]) {
         let name = "\(walk.screen)-\(walk.state)-\(theme.rawValue)"
         let size = entry.screen.minimumSize
+        // The keyboard's walk: the outline round every stop, the window's first included (CC-76).
+        CCFocusVisibility.shared.keyboardWalk()
         let window = CCScreenRenderer.window(entry.screen, theme: theme, size: size, on: stage.screen, content: state.view())
         defer { CCScreenRenderer.nested { window.close() } }
         await CCScreenRenderer.settle(for: .milliseconds(600))

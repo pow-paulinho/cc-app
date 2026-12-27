@@ -18,6 +18,13 @@ import SwiftUI
 /// the outline is cut. In a scroll view that takes `ccScrollsToFocus()`, the control that
 /// takes focus is scrolled into sight, outline and all. tools/tokens/pairs.json measures it
 /// on every ground the app draws it on, at 3:1 in both themes.
+///
+/// It shows only where the keyboard moved focus (CC-76), as `:focus-visible` matches: once
+/// Tab, Shift-Tab or an arrow moves focus, not after a click, and not round the control a
+/// window gives focus to as it opens. A text being edited keeps it however it got focus, as
+/// macOS keeps a field's ring. The app decides where it shows, from the person's keys and
+/// clicks (CCStudioModel's `FocusVisibility`), and hands that to ``CCFocusOutline``, which
+/// every `ccFocusRing` follows.
 public enum CCFocusRing {
     /// The outline's width: app.css `outline: 2px`.
     public static let width: CGFloat = 2 // no-raw-values: app.css focus outline is 2px, which no token names
@@ -49,6 +56,75 @@ public enum CCFocusRing {
         editor.focusRingType = .none
         field.noteFocusRingMaskChanged()
         editor.noteFocusRingMaskChanged()
+    }
+
+    /// Whether the key window's first responder is a text being edited: the field's editor,
+    /// which AppKit makes the first responder of a field that has focus, or an editor's own
+    /// text view. As a control takes focus, the control is that text.
+    @MainActor static func textIsBeingEdited() -> Bool {
+        NSApp?.keyWindow?.firstResponder is NSText
+    }
+}
+
+extension CCFocusRing {
+    /// Round which of the controls that have focus the outline shows (CC-76). The app's focus
+    /// visibility decides it from the person's keys and clicks, and ``CCFocusOutline`` holds it.
+    public struct Showing: Sendable, Hashable {
+        /// Round a control that has focus and is no text being edited: a button, a row, a
+        /// world's control, a page's title.
+        public var roundControls: Bool
+        /// Round a text being edited that has focus: a field, or an editor.
+        public var roundText: Bool
+
+        public init(roundControls: Bool, roundText: Bool) {
+            self.roundControls = roundControls
+            self.roundText = roundText
+        }
+
+        /// Round whatever has focus: as CC-20 drew it, where nothing says otherwise, as in the
+        /// design's own tests, and as the keyboard moves focus.
+        public static let everywhere = Showing(roundControls: true, roundText: true)
+        /// Round nothing.
+        public static let nowhere = Showing(roundControls: false, roundText: false)
+
+        /// Whether a control draws the outline: it has focus, and the outline shows round a
+        /// control of its kind.
+        public func shows(hasFocus: Bool, isText: Bool) -> Bool {
+            hasFocus && (isText ? roundText : roundControls)
+        }
+    }
+}
+
+/// Where the focus outline shows now, which every `ccFocusRing` follows (CC-76). The app hands
+/// it what its focus visibility decides (CCForMacUI's `CCFocusVisibility`, on CCStudioModel's
+/// `FocusVisibility`) as the person presses keys and clicks, and as its windows open. Until the
+/// app hands it anything, the outline shows round whatever has focus, as CC-20 drew it.
+@MainActor
+public final class CCFocusOutline: ObservableObject {
+    /// The app's one.
+    public static let shared = CCFocusOutline()
+
+    /// Round which of the controls that have focus the outline shows now.
+    @Published public private(set) var showing = CCFocusRing.Showing.everywhere
+
+    /// Shows the outline round the controls `showing` says from now on. Only a change draws
+    /// the outlines again.
+    public func show(_ showing: CCFocusRing.Showing) {
+        guard showing != self.showing else { return }
+        self.showing = showing
+    }
+}
+
+private struct CCFocusOutlineKey: EnvironmentKey {
+    static let defaultValue: CCFocusRing.Showing? = nil
+}
+
+extension EnvironmentValues {
+    /// Where the focus outline shows inside this view, as a test fixes it. Nil, the default,
+    /// follows the app's (``CCFocusOutline/shared``).
+    public var ccFocusOutline: CCFocusRing.Showing? {
+        get { self[CCFocusOutlineKey.self] }
+        set { self[CCFocusOutlineKey.self] = newValue }
     }
 }
 
@@ -118,10 +194,10 @@ extension View {
     }
 
     /// Draws the design system's focus round this control while it has keyboard focus, which
-    /// it follows itself, in the place of the system's ring: from macOS 14; on macOS 13 it
-    /// leaves the system's ring as it is. Put it on the focusable control itself, a button or
-    /// a field, after its style, where it reads the control's focus and turns its ring off.
-    /// `cornerRadius` is the control's own.
+    /// it follows itself, and where the app shows it (``CCFocusOutline``), in the place of the
+    /// system's ring: from macOS 14; on macOS 13 it leaves the system's ring as it is. Put it on
+    /// the focusable control itself, a button or a field, after its style, where it reads the
+    /// control's focus and turns its ring off. `cornerRadius` is the control's own.
     ///
     /// It changes neither which controls take focus nor their order. The focused control
     /// draws over its neighbours, so that the outline shows whole where it lies over one.
@@ -129,10 +205,11 @@ extension View {
         modifier(CCFocusRingTracking(cornerRadius: cornerRadius))
     }
 
-    /// Draws the design system's focus round this control while `isFocused`, in the place of
-    /// the system's ring: from macOS 14; on macOS 13 it leaves the system's ring as it is.
-    /// For a control whose view already binds its focus with `focused(_:)`: the field whose
-    /// focus the view moves, a board of the Studio's sidebar.
+    /// Draws the design system's focus round this control while `isFocused`, where the app
+    /// shows it (``CCFocusOutline``), in the place of the system's ring: from macOS 14; on
+    /// macOS 13 it leaves the system's ring as it is. For a control whose view already binds
+    /// its focus with `focused(_:)`: the field whose focus the view moves, a board of the
+    /// Studio's sidebar.
     public func ccFocusRing(cornerRadius: CGFloat, isFocused: Bool) -> some View {
         modifier(CCFocusRingDrawing(cornerRadius: cornerRadius, isFocused: isFocused))
     }
@@ -174,21 +251,41 @@ private struct CCFocusRingTracking: ViewModifier {
     }
 }
 
-/// The outline round a control that has focus, and the system's ring turned off on it.
+/// The outline round a control that has focus, where the app shows it, and the system's ring
+/// turned off on it, wherever the outline shows or not: the system's ring would otherwise show
+/// in its place.
 private struct CCFocusRingDrawing: ViewModifier {
     let cornerRadius: CGFloat
     let isFocused: Bool
     @Environment(\.ccFocusRingColor) private var color
     @Environment(\.ccFocusScroller) private var scroller
+    /// Where the outline shows as a view fixes it: nil follows the app's.
+    @Environment(\.ccFocusOutline) private var fixedOutline
+    /// Where the outline shows, as the app decides it from the person's keys and clicks.
+    @ObservedObject private var outline: CCFocusOutline
     /// The control, as the scroll view round it finds it.
     @State private var place = UUID()
+    /// The control is a text being edited, a field or an editor: as it took focus, the key
+    /// window's first responder was a text.
+    @State private var isText = false
+
+    @MainActor init(cornerRadius: CGFloat, isFocused: Bool) {
+        self.cornerRadius = cornerRadius
+        self.isFocused = isFocused
+        _outline = ObservedObject(wrappedValue: CCFocusOutline.shared)
+    }
+
+    /// Whether the outline shows round the control now.
+    @MainActor private var showsOutline: Bool {
+        (fixedOutline ?? outline.showing).shows(hasFocus: isFocused, isText: isText)
+    }
 
     @ViewBuilder func body(content: Content) -> some View {
         if #available(macOS 14, *) {
             content
                 .focusEffectDisabled()
                 .overlay {
-                    if isFocused {
+                    if showsOutline {
                         CCFocusRing.shape(around: cornerRadius)
                             .strokeBorder(Color.cc(color), lineWidth: CCFocusRing.width)
                             .padding(-CCFocusRing.reach)
@@ -207,11 +304,18 @@ private struct CCFocusRingDrawing: ViewModifier {
                 }
                 .id(place)
                 .onChange(of: isFocused, initial: true) { _, hasFocus in
-                    guard hasFocus else { return }
+                    guard hasFocus else {
+                        isText = false
+                        return
+                    }
                     // Now, and once the field the focus went to is the window's first
                     // responder, which may come after this.
+                    isText = CCFocusRing.textIsBeingEdited()
                     CCFocusRing.turnOffTheRingOfTheFocusedTextField()
-                    Task { @MainActor in CCFocusRing.turnOffTheRingOfTheFocusedTextField() }
+                    Task { @MainActor in
+                        isText = CCFocusRing.textIsBeingEdited()
+                        CCFocusRing.turnOffTheRingOfTheFocusedTextField()
+                    }
                 }
                 // Over the controls beside it, which may lie under the outline: a row of a card.
                 .zIndex(isFocused ? 1 : 0)

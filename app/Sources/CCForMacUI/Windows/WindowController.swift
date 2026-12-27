@@ -86,6 +86,8 @@ public final class CCWindowController {
     }
 
     private func open<Content: View>(_ screen: CCScreen, content: Content) -> NSWindow {
+        // A window that opens shows no focus outline until a key moves its focus (CC-76).
+        CCFocusVisibility.shared.windowOpened()
         let window = CCScreenWindow.make(screen, content: content)
         let id = screen.id
         windows[id] = window

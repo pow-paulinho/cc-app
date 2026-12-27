@@ -193,6 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log.notice("launched")
         logMenuBarIcon()
         registerFonts()
+        // CC-76: the focus outline follows every key and click in CC's windows, from the first.
+        CCFocusVisibility.shared.listen()
         core.refreshBoards()
         _ = appearance
         _ = pairing
