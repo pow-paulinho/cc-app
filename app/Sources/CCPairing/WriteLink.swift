@@ -216,7 +216,8 @@ public struct CoreWriter: WriteSending {
             case (.pairInvite, let ticket?, _):
                 return .made(MadeCredential(kind: .ticket, value: ticket, expiresAt: answer.expiresAt))
             case (.pairConnector, _, let url?):
-                return .made(MadeCredential(kind: .connector, value: url))
+                // CC-82: with its machine id, which is not secret, for the wait of its first call.
+                return .made(MadeCredential(kind: .connector, value: url, machine: answer.machine))
             default:
                 return .failed(message: "\(answer.board) answered without what it made, so there is nothing to show.", sent: true)
             }

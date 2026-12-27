@@ -32,7 +32,7 @@ public enum AdminSheetPresenter {
         // As CC-40's moves do: Touch ID is asked only as the person signed in, whose session it goes with.
         sheet.canConfirm = write.canConfirm
         if case .made(let made, let copied) = state {
-            sheet.made = self.made(made, copied: copied, board: board)
+            sheet.made = self.made(made, copied: copied, board: board, change: change)
         }
         return sheet
     }
@@ -167,11 +167,12 @@ public enum AdminSheetPresenter {
                     PageFact(label: "Then", value: "cycle connect <ticket> pairs one machine with \(board), once, within ten minutes"),
                 ]
             )
-        case .connector(let label):
+        case .connector(let client):
+            // CC-82: named after its client, as the console's Welcome names it (clients.ts, `connectorLabel`).
             return (
-                "Make a connector?", "Make", "Make a connector",
+                "Make a connector for \(client.label)?", "Make", "Make a connector",
                 [
-                    PageFact(label: "Machine", value: label),
+                    PageFact(label: "Machine", value: client.connectorLabel(repo: board.repo)),
                     PageFact(label: "Then", value: "A URL that carries a key to \(board): it is listed with the machines, and revoked there"),
                 ]
             )
@@ -217,19 +218,32 @@ public enum AdminSheetPresenter {
         }
     }
 
-    /// The credential, once, with what to do with it.
-    static func made(_ made: MadeCredential, copied: Bool, board: BoardName) -> WriteSheetMade {
+    /// The credential, once, with what to do with it. A connector made for a client (CC-82) is
+    /// shown inside what the client takes, the command or the settings, as the console's Welcome
+    /// shows it (clients.ts, `install`), so that one Copy carries it there.
+    static func made(_ made: MadeCredential, copied: Bool, board: BoardName, change: AdminChange? = nil) -> WriteSheetMade {
+        let copy = copied ? "Copied" : "Copy"
         switch made.kind {
         case .ticket:
             return WriteSheetMade(
                 label: "Invite ticket", value: made.value,
                 note: "On the machine to pair, paste it in CC's Pair a board, or run cycle connect with it. It works once and expires in ten minutes; until then, anyone who has it can pair a machine with \(board).",
-                copy: copied ? "Copied" : "Copy", voiceOver: "Invite ticket for \(board), shown once")
+                copy: copy, voiceOver: "Invite ticket for \(board), shown once", copyVoiceOver: "\(copy) the invite ticket")
         case .connector:
+            guard case .connector(let client) = change else {
+                return WriteSheetMade(
+                    label: "Connector URL", value: made.value,
+                    note: "This URL carries a key: anyone who has it reads and writes \(board) as this machine. Paste it where the connector goes, and revoke it under Machines when it is done with.",
+                    copy: copy, voiceOver: "Connector URL for \(board), shown once", copyVoiceOver: "\(copy) the connector URL")
+            }
+            let install = client.install(made.value)
+            let name = client.connectorLabel(repo: board.repo)
+            // The key's warning is Welcome.vue's, step 2, with the machines list the app has.
             return WriteSheetMade(
-                label: "Connector URL", value: made.value,
-                note: "This URL carries a key: anyone who has it reads and writes \(board) as this machine. Paste it where the connector goes, and revoke it under Machines when it is done with.",
-                copy: copied ? "Copied" : "Copy", voiceOver: "Connector URL for \(board), shown once")
+                label: install.say, value: install.code,
+                note: "\(client.reload) This URL carries a key to \(board): keep it in \(client == .other ? "the client" : client.label)'s own settings, never in a file the repository commits. It is listed as “\(name)” under Machines, and revoking it there stops it at once.",
+                copy: copy, voiceOver: "The \(install.what) that adds the connector to \(client.label), with its key to \(board), shown once",
+                copyVoiceOver: "\(copy) the \(install.what)")
         }
     }
 

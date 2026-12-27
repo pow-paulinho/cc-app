@@ -44,10 +44,18 @@ import Testing
         #expect(made == .made(MadeCredential(kind: .ticket, value: "pair_fixture_not_a_real_ticket", expiresAt: "2026-12-25T10:10:00.000Z"), copied: false))
         #expect(minted.called == ["board.mint"])
 
+        // CC-82: a connector comes with its machine id, which is not secret: the wait for its call
+        // knows it by it.
+        let connector = CoreWriterTests.Core(
+            answer: try answer(
+                #"{"board":"pow/commitcycle","action":"pair.connector","status":"done","url":"https://dash.commitcycle.com/v1/mcp/ccm_fixture_not_a_real_key","machine":"dac5f172e138"}"#))
+        #expect(try await confirmed(.connector(.claudeCode), through: connector) == .made(AdminFixtures.connector, copied: false))
+        #expect(connector.called == ["board.mint"])
+
         // Done, with nothing made to show, is no credential.
         let empty = CoreWriterTests.Core(answer: try answer(#"{"board":"pow/commitcycle","action":"pair.connector","status":"done"}"#))
         #expect(
-            try await confirmed(.connector(label: AdminChange.connectorLabel), through: empty)
+            try await confirmed(.connector(.claudeCode), through: empty)
                 == .failed(message: "pow/commitcycle answered without what it made, so there is nothing to show.", sent: true))
 
         // Signed out, the core sends nothing and says so.
@@ -154,7 +162,13 @@ import Testing
         let read = try OnlyTheConfirmationWritesTests.naming(#""admin\.read""#)
         #expect(read == ["CCCoreLink/AdminRead.swift"])
         let reads = try OnlyTheConfirmationWritesTests.naming(#"(^|[^A-Za-z0-9_])readAdmin\s*\("#)
-        #expect(reads == ["CCCoreLink/AdminRead.swift", "CCPairing/StudioLink.swift"])
+        // CC-82: the guided setup's wait reads the machines too, until the connector's first call.
+        #expect(reads == ["CCCoreLink/AdminRead.swift", "CCPairing/SetupLink.swift", "CCPairing/StudioLink.swift"])
+        // CC-82: what a setup wrote, read in one place, for the Machines page and the wait.
+        let setup = try OnlyTheConfirmationWritesTests.naming(#""setup\.read""#)
+        #expect(setup == ["CCCoreLink/SetupRead.swift"])
+        let setupReads = try OnlyTheConfirmationWritesTests.naming(#"(^|[^A-Za-z0-9_])readSetup\s*\("#)
+        #expect(setupReads == ["CCCoreLink/SetupRead.swift", "CCPairing/SetupLink.swift"])
         // A credential the board made is made from the core's answer, and copied by the sheet
         // that shows it: nowhere else.
         let made = try OnlyTheConfirmationWritesTests.naming(#"(^|[^A-Za-z0-9_])MadeCredential\s*\("#)

@@ -44,8 +44,9 @@ public enum AdminChange: Hashable, Sendable {
     case approveCode(String, base: String?)
     /// An invite ticket made: a pairing approved as it is made.
     case invite(label: String)
-    /// A connector made: a machine of the board's, as one URL.
-    case connector(label: String)
+    /// A connector made for an AI client: a machine of the board's, as one URL, named after the
+    /// client and the repository as the console names it (CC-82).
+    case connector(SetupClient)
 
     /// One zone's change: only what is set changes, the rest of the zone and the map stay.
     public struct ZoneEdit: Hashable, Sendable {
@@ -72,9 +73,9 @@ public enum AdminChange: Hashable, Sendable {
         public var isEmpty: Bool { risk == nil && policy == nil && owner == nil && addPaths.isEmpty && removePaths.isEmpty }
     }
 
-    /// The labels CC gives what it makes, as the console names this Mac's own pairing.
+    /// The label CC gives an invite ticket, as the console names this Mac's own pairing. A
+    /// connector is named after its client (CC-82, ``SetupClient/connectorLabel(repo:)``).
     public static let inviteLabel = "Invited from CC for Mac"
-    public static let connectorLabel = "Connector from CC for Mac"
 
     /// Whether it takes something away: a member, a machine, an address. Its button is a
     /// destructive one.
@@ -154,9 +155,9 @@ public enum AdminChange: Hashable, Sendable {
         case .invite(let label):
             action = .pairInvite
             fields.label = label
-        case .connector(let label):
+        case .connector(let client):
             action = .pairConnector
-            fields.label = label
+            fields.label = client.connectorLabel(repo: board.repo)
         }
         return BoardWrite.Params(board: board.description, action: action, fields: fields)
     }
@@ -180,7 +181,7 @@ public enum AdminChange: Hashable, Sendable {
         case .revokeMachine(let machine): "revoke the machine \(machine.label.isEmpty ? machine.id : machine.label) of \(board)"
         case .approveCode(let code, _): "confirm the pairing code \(code) for \(board)"
         case .invite: "make an invite ticket for \(board)"
-        case .connector: "make a connector for \(board)"
+        case .connector(let client): "make a connector for \(client.label) on \(board)"
         }
     }
 }
@@ -198,14 +199,19 @@ public struct MadeCredential: Hashable, Sendable, CustomStringConvertible, Custo
     public let value: String
     /// A ticket's expiry, ISO 8601.
     public let expiresAt: String?
+    /// A connector's machine id in the board's list (CC-82): the first 12 hex digits of its key's
+    /// SHA-256, which the list shows every member. Not secret: the page waits for its first call
+    /// by it, and keeps it.
+    public let machine: String?
 
-    public init(kind: Kind, value: String, expiresAt: String? = nil) {
+    public init(kind: Kind, value: String, expiresAt: String? = nil, machine: String? = nil) {
         self.kind = kind
         self.value = value
         self.expiresAt = expiresAt
+        self.machine = machine
     }
 
     public var description: String { "a \(kind.rawValue), redacted" }
     public var debugDescription: String { "MadeCredential(\(description))" }
-    public var customMirror: Mirror { Mirror(self, children: ["kind": kind.rawValue, "value": "redacted"]) }
+    public var customMirror: Mirror { Mirror(self, children: ["kind": kind.rawValue, "value": "redacted", "machine": machine ?? "none"]) }
 }

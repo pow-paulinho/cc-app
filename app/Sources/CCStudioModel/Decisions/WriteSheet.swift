@@ -108,10 +108,12 @@ public struct WriteSheetCheck: Equatable, Sendable, Identifiable {
 
 /// A credential the board made, in the sheet that made it (CC-41): its value once, with Copy,
 /// and what to do with it. Nothing else shows it, and it goes as the sheet closes.
-public struct WriteSheetMade: Equatable, Sendable {
-    /// 'Invite ticket', 'Connector URL'.
+public struct WriteSheetMade: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// 'Invite ticket', 'Connector URL'; a connector made for a client (CC-82), what to do with
+    /// the text, as 'In a terminal, inside the repository, run:'.
     public let label: String
-    /// The ticket, or the URL: what Copy puts on the pasteboard.
+    /// The ticket, or the URL; a connector made for a client, the command or the settings with
+    /// the URL in them: what Copy puts on the pasteboard.
     public let value: String
     /// What to do with it, and that it is shown once.
     public let note: String
@@ -119,6 +121,12 @@ public struct WriteSheetMade: Equatable, Sendable {
     public let copy: String
     /// What VoiceOver reads for the value: what it is, never the secret itself.
     public let voiceOver: String
+    /// What VoiceOver reads for Copy (CC-82): 'Copy the command'.
+    public let copyVoiceOver: String
+
+    public var description: String { "\(label) redacted" }
+    public var debugDescription: String { "WriteSheetMade(\(description))" }
+    public var customMirror: Mirror { Mirror(self, children: ["label": label, "value": "redacted", "copy": copy]) }
 }
 
 /// What cycle printed, in the sheet of a close or a send-back it ran (CC-62): its words as it
