@@ -189,6 +189,20 @@ A change to `app/scripts/sign-and-notarize.sh`, `app/scripts/signing/` or
 shellcheck app/scripts/sign-and-notarize.sh app/scripts/signing/*.sh && app/scripts/signing/test.sh
 ```
 
+A change to `tools/herdr-core` or `tools/herdr-proof/pins.json` also passes the fetch's own tests,
+on Linux with the Linux target's pin; one of them downloads hc from releases.herdr.dev:
+
+```bash
+bun test ./tools/herdr-core
+```
+
+The core's tests against a scratch herdr-core run only with `CC_HC_BIN`; without it they are
+skipped, and say so (CC-52):
+
+```bash
+bun tools/herdr-core/fetch.ts && cd core && CC_CORE_BIN="$PWD/dist/cc-core" CC_HC_BIN="$PWD/../build/herdr-core/cache/hc-0.1.23-linux-x86_64/herdr-core" bun test
+```
+
 A change to `tools/term-harness`, CC-4's terminal harness and a Swift package of its own,
 also passes its own Linux checks, the Swift ones in the same container:
 

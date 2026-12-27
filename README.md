@@ -63,7 +63,11 @@ plan P-1 "CC for Mac".
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
-- The app bundle carries the core at `Contents/MacOS/cc-core`.
+- The app bundle carries the core at `Contents/MacOS/cc-core`, and beside it `cc-hook` and `herdr-core`,
+  which `tools/herdr-core/fetch.ts` fetches from releases.herdr.dev and refuses unless it matches
+  CC-8's pins (`tools/herdr-proof/pins.json`). herdr-core's licence and notices are in
+  `Contents/Resources/Licenses`, and its config, which turns its notes off, in
+  `Contents/Resources/herdr-core`.
 - `vendor/design-system/` holds byte-for-byte copies of the design system's files
   the app uses, and `PROVENANCE.json` records where each came from. `tools/brand/`
   renders the icons from them into `app/Resources/`; nothing in the app draws the
@@ -157,14 +161,14 @@ up that Mac user once:
   the last one when the run starts).
 
 It runs what CI's `App on macOS` job ran, a step at a time and in the same order: it
-builds the core and the stub board for darwin-arm64, runs the Swift tests against
-them, draws and compares the pictures, builds the app and signs it ad hoc, checks the
+builds the core, cc-hook and the stub board for darwin-arm64, fetches herdr-core and checks
+it against CC-8's pins, runs the Swift tests against them, draws and compares the pictures, builds the app and signs it ad hoc, checks the
 bundle, runs the smoke tests, `tools/check-no-keys.test.sh` and the menu captures,
 then the focus pictures and the UI tests with keyboard navigation on, and zips the
 app. It keeps the Mac awake with `caffeinate` while it runs, and uploads, pushes and
 sends nothing. `--dry-run` lists every step with what it runs and runs nothing, and
-`--prebuilt-cores` takes the core and the stub board already in `core/dist` and
-builds none. `--step <name>` runs one step alone, as CI runs it: it writes
+`--prebuilt-cores` takes the core, cc-hook and the stub board already in `core/dist` and
+builds none; herdr-core's fetch still runs on bun. `--step <name>` runs one step alone, as CI runs it: it writes
 `screens/`, `capture/` and the zip at the repository root, and does not check that
 the steps before it passed. One run at a time holds `build/mac-check/.lock`.
 
@@ -278,10 +282,11 @@ From source, with no bundle, the app finds the core through `CC_CORE_BIN`:
 CC_CORE_BIN="$PWD/core/dist/cc-core" swift run --package-path app CCForMac
 ```
 
-To build the app itself, signed ad hoc, at `app/build/CC for Mac.app`:
+To build the app itself, signed ad hoc, at `app/build/CC for Mac.app`, with the herdr-core it
+carries fetched first (`bun run build` leaves `cc-hook` beside the core, where make-app.sh takes it):
 
 ```bash
-app/scripts/make-app.sh core/dist/cc-core
+bun tools/herdr-core/fetch.ts && app/scripts/make-app.sh core/dist/cc-core
 ```
 
 A bundled app only ever runs the core inside it, and never reads `CC_CORE_BIN`. It
