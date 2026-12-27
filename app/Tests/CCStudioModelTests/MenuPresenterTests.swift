@@ -84,8 +84,9 @@ import Testing
         state.receive(view())
         let menu = MenuPresenter.screen(state, keyed: [commitcycle, app], context: context)
         #expect(menu.openStudio == MenuRow(text: "Open CC", voiceOver: "Open CC", action: .openStudio))
-        // Find…, which ⌘K opens too (CC-24): the panel over the Studio, not a place of its own.
-        #expect(menu.find == MenuRow(text: "Find…", voiceOver: "Find tasks, zones and plans", action: .find))
+        // Find…, which ⌘K opens too (CC-24): the panel over the Studio, not a place of its own;
+        // it finds sessions too (CC-69).
+        #expect(menu.find == MenuRow(text: "Find…", voiceOver: "Find tasks, sessions, zones and plans", action: .find))
         #expect(menu.pairBoard == MenuRow(text: "Pair a board…", voiceOver: "Pair a board", action: .showPairing))
         #expect(menu.unpairTitle == "Unpair")
         #expect(menu.unpair == [
