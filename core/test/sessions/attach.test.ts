@@ -2,8 +2,9 @@
 // word for word, only for a terminal a session of the view runs in, and why it names none for
 // any other. The core runs none of it. The last part asks a scratch core of Linux's hc 0.1.23,
 // named by CC_HC_BIN, runs the answer as the view would, in a pseudo-terminal of the
-// session's size, writing nothing to it, and sees the session's screen painted; it is skipped
-// without it.
+// session's size, and sees the session's screen painted; the session's own program, the test's,
+// records every byte that reaches it: none while nothing is typed, and then exactly what the
+// test types, as the person would, into the attach's terminal. It is skipped without it.
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -241,7 +242,7 @@ describe("terminal.attach through the core's dispatch", () => {
 const HC = process.env.CC_HC_BIN;
 if (!HC) console.log("CC_HC_BIN is not set: the attach against a scratch herdr-core is skipped (bun tools/herdr-core/fetch.ts fetches one).");
 
-/** What a pseudo-terminal of `cols` by `rows` shows of a program run with exactly `argv`, `env` and `cwd`, written nothing. */
+/** What a pseudo-terminal of `cols` by `rows` shows of a program run with exactly `argv`, `env` and `cwd`. */
 function runInTerminal(argv: string[], env: string[], cwd: string, cols: number, rows: number) {
   let shown = "";
   const proc = Bun.spawn(argv, {
@@ -258,7 +259,7 @@ async function until(condition: () => boolean, ms: number): Promise<boolean> {
 }
 
 describe.skipIf(!HC)("the attach, against a scratch core (CC_HC_BIN)", () => {
-  test("argv and environment exact, refused for a terminal no session runs in, and run as named it paints the session's screen, ends, and attaches again", async () => {
+  test("argv and environment exact, refused for a terminal no session runs in, and run as named it paints the session's screen, sends the session only what is typed, ends, and attaches again", async () => {
     const tmp = shortTmp();
     const scratchHome = join(root, "hc-home");
     mkdirSync(scratchHome);
@@ -307,7 +308,11 @@ describe.skipIf(!HC)("the attach, against a scratch core (CC_HC_BIN)", () => {
         }
         throw new Error(`${name} has no pid`);
       };
-      cli(["run", "--name", "shown", "--bg", "--no-notify", "--json", "--", "/bin/sh", "-c", "printf 'CC-61 paints this screen\\n'; exec /bin/sleep 300"]);
+      // The session's program prints a line, then keeps every byte that reaches it, raw.
+      const reached = join(root, "reached.bin");
+      writeFileSync(reached, "");
+      const program = `printf 'CC-61 paints this screen\\n'; /bin/stty raw -echo; exec /bin/cat >> '${reached}'`;
+      cli(["run", "--name", "shown", "--bg", "--no-notify", "--json", "--", "/bin/sh", "-c", program]);
       cli(["run", "--name", "other", "--bg", "--no-notify", "--json", "--", "/bin/sleep", "301"]);
       const shown = await started("shown");
       const other = await started("other");
@@ -346,22 +351,38 @@ describe.skipIf(!HC)("the attach, against a scratch core (CC_HC_BIN)", () => {
       expect(environ.sort()).toEqual(ok.env);
       // At the session's own size the attach resizes nothing.
       expect([get("shown").cols, get("shown").rows]).toEqual([size.cols, size.rows]);
+      // Nothing typed, nothing reaches the session: the attach asked its terminal what it asks,
+      // and sent the session none of it.
+      await Bun.sleep(1500);
+      expect(readFileSync(reached, "utf8")).toBe("");
+      // Typed into the attach's terminal, as the person types: that, and only that, reaches it.
+      first.proc.terminal!.write("typed by the person");
+      expect(await until(() => readFileSync(reached, "utf8") === "typed by the person", 5000)).toBe(true);
 
       // Closing the view ends the attach; the session runs on in herdr-core.
       first.proc.kill("SIGTERM");
       expect(await first.proc.exited).toBe(0);
       expect(get("shown").state).toBe("live");
 
-      // Opened again: asked again, attached again, the screen painted again.
+      // Opened again: asked again, attached again, the screen painted again, within the second
+      // CC-8 holds a reattach to. This terminal answers none of the attach's questions, so the
+      // attach waits its half second for them; SwiftTerm answers them.
+      const startedAt = performance.now();
       const again = await sessions.attach(shown.address);
       if (again.status !== "ok") throw new Error(`refused: ${JSON.stringify(again)}`);
-      const startedAt = performance.now();
+      const askedIn = performance.now() - startedAt;
       const second = runInTerminal(again.argv, again.env, again.cwd, again.cols!, again.rows!);
       expect(await until(() => second.shown().includes("CC-61 paints this screen"), 10_000)).toBe(true);
-      console.log(`attached again and painted in ${Math.round(performance.now() - startedAt)} ms`);
-      second.proc.kill("SIGTERM");
-      expect(await second.proc.exited).toBe(0);
+      const paintedIn = performance.now() - startedAt;
+      console.log(`asked the core in ${Math.round(askedIn)} ms, attached again and painted in ${Math.round(paintedIn)} ms`);
+      expect(paintedIn).toBeLessThan(1000);
+      // Quitting the app closes the attach's terminal: the attach ends, and the session runs on,
+      // sent nothing more.
+      second.proc.terminal!.close();
+      await second.proc.exited;
       expect(get("shown").state).toBe("live");
+      await Bun.sleep(300);
+      expect(readFileSync(reached, "utf8")).toBe("typed by the person");
 
       // The terminal ended: refused, saying so.
       cli(["kill", "shown"]);
