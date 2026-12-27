@@ -46,7 +46,10 @@ public enum CCMainMenu {
     public static func keepSettings(in application: NSApplication, command: CCMenuCommand) {
         guard let menu = application.mainMenu else { return }
         let run = #selector(CCMenuCommand.run(_:))
-        if let item = allItems(menu).first(where: isSettings) {
+        let answering = allItems(menu).first { item in
+            item.keyEquivalent == "," && item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+        }
+        if let item = answering {
             if item.target !== command || item.action != run {
                 item.target = command
                 item.action = run
@@ -76,11 +79,9 @@ public enum CCMainMenu {
     /// Whether a menu, or a menu in it, answers Command-comma.
     public static func hasSettings(_ menu: NSMenu?) -> Bool {
         guard let menu else { return false }
-        return allItems(menu).contains(where: isSettings)
-    }
-
-    private static func isSettings(_ item: NSMenuItem) -> Bool {
-        item.keyEquivalent == "," && item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+        return allItems(menu).contains { item in
+            item.keyEquivalent == "," && item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+        }
     }
 
     /// Adds Find…, Command-K, to the File menu, after Close, unless an item of the main menu
