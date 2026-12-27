@@ -125,17 +125,16 @@ public enum AdminPagePresenter {
                     PageSection(
                         id: "invite", title: "Inviting a machine",
                         blocks: [
-                            .text("An invite ticket pairs one machine with cycle connect, once, within ten minutes. A connector is a URL that carries a key, listed here with the machines. Either is shown once, with Copy: CC keeps no copy of it."),
+                            .text("An invite ticket pairs one machine with cycle connect, once, within ten minutes. It is shown once, with Copy: CC keeps no copy of it. A connector for an AI client is made under Connecting an AI client, below."),
                             .writes([
                                 DecisionButton(
                                     text: "Make an invite ticket", voiceOver: "Make an invite ticket for \(board)",
-                                    write: admin.write(board, .invite(label: AdminChange.inviteLabel))),
-                                DecisionButton(
-                                    text: "Make a connector", voiceOver: "Make a connector for \(board)",
-                                    write: admin.write(board, .connector(label: AdminChange.connectorLabel))),
+                                    write: admin.write(board, .invite(label: AdminChange.inviteLabel)))
                             ]),
                         ]))
             }
+            // CC-82: the guided setup, where Make a connector was (GuidedSetupPresenter.swift).
+            sections += setupSections(board, held: held, around: around, context: context)
         }
         if answer?.status == .read, answer?.machines == nil {
             empty = PageEmpty(title: "No machines listed", text: "\(board) answered no list of its machines.")

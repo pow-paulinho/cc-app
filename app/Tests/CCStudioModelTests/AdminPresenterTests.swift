@@ -91,7 +91,9 @@ import Testing
                 #"{"base":"https://dash.commitcycle.com","code":"KX7P-M3QH"}"#
             ),
             (.invite(label: AdminChange.inviteLabel), .pairInvite, #"{"label":"Invited from CC for Mac"}"#),
-            (.connector(label: AdminChange.connectorLabel), .pairConnector, #"{"label":"Connector from CC for Mac"}"#),
+            // CC-82: named after its client and the repository, as the console's Welcome names it.
+            (.connector(.claudeCode), .pairConnector, #"{"label":"Claude Code · commitcycle"}"#),
+            (.connector(.other), .pairConnector, #"{"label":"Another MCP client · commitcycle"}"#),
         ]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -233,7 +235,7 @@ import Testing
     @Test func theMachinesPageListsTheMachinesByWhoPairedThemAndOffersRevoke() throws {
         let page = try page(named: "machines")
         let list = rows(try section(page, "machines"))
-        #expect(list.map(\.title) == ["CC for Mac · Mac15,6 · 2026-11-30", "cycle connect · build-runner-2", "Connector from CC for Mac"])
+        #expect(list.map(\.title) == ["CC for Mac · Mac15,6 · 2026-11-30", "cycle connect · build-runner-2", "Cursor · commitcycle"])
         #expect(list[0].lines == ["Paired by owner@example.com, Nov 30, 2026", "Last seen 40\u{00A0}s ago"])
         #expect(list[2].lines == ["Paired by owner@example.com, Dec 20, 2026", "Not seen yet"])
         #expect(list.map { $0.decisions.map(\.text) } == Array(repeating: ["Revoke"], count: 3))
@@ -246,8 +248,11 @@ import Testing
             if case .writes(let buttons) = block { return buttons }
             return nil
         }
-        #expect(writes.first?.map(\.text) == ["Make an invite ticket", "Make a connector"])
-        #expect(writes.first?.map(\.write.admin) == [.invite(label: "Invited from CC for Mac"), .connector(label: "Connector from CC for Mac")])
+        #expect(writes.first?.map(\.text) == ["Make an invite ticket"])
+        #expect(writes.first?.map(\.write.admin) == [.invite(label: "Invited from CC for Mac")])
+        // CC-82: a connector is made for a client, under Connecting an AI client (GuidedSetupTests).
+        let clients = rows(try section(page, "connect"))
+        #expect(clients.map { $0.decisions.map(\.write.admin) } == SetupClient.allCases.map { [.connector($0)] })
         // Signed out, nothing is listed or offered.
         let signedOut = try self.page(named: "machines-signed-out")
         #expect(
@@ -343,8 +348,10 @@ import Testing
         #expect(!shown.voiceOver.contains(shown.value))
         #expect(made.status?.detail == "It is shown once, here: copy it now. CC keeps no copy of it.")
         #expect(made.confirm == nil && made.cancel == "Close")
+        // CC-82: a connector made for Cursor, inside the settings Cursor takes, and copied.
         let copied = try #require(AdminFixtures.sheets.first { $0.name == "admin-connector-copied" }).screen
-        #expect(copied.made?.copy == "Copied" && copied.made?.label == "Connector URL")
+        #expect(copied.made?.copy == "Copied" && copied.made?.copyVoiceOver == "Copied the settings")
+        #expect(copied.made?.label == "Add it by hand to ~/.cursor/mcp.json — your own file, not the repository’s .cursor/mcp.json:")
         // A sheet of any other kind shows none.
         #expect(AdminFixtures.sheets.filter { !$0.name.hasSuffix("-made") && !$0.name.hasSuffix("-copied") }.allSatisfy { $0.screen.made == nil })
         #expect(WriteFixtures.all.allSatisfy { $0.screen.made == nil })

@@ -360,6 +360,9 @@ struct StudioPageBlock: View {
         // CC-72
         case .listPager(let pager):
             StudioListPager(pager: pager, isFirst: isFirst, turn: turn)
+        // CC-82: StudioSetupBlocks.swift.
+        case .snippet(let snippet):
+            StudioSnippet(snippet: snippet, isFirst: isFirst, actions: actions)
         }
     }
 }
