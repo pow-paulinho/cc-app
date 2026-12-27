@@ -28,6 +28,10 @@ settles holds, each through the same sheet (CC-39). An owner also changes a boar
 and its copy of the zone map, its organization's members and the machines paired with it,
 confirms a pairing code, and makes an invite ticket or a connector, each as the person
 signed in and through the same sheet (CC-41). The app opens no console page for a decision.
+Signed in, the Account window lists the person's projects, their role in each and each
+project's repositories, the boards this Mac is paired with marked; it makes a new project or
+adds a repository to one, each as the person signed in and through the same sheet, and offers
+to pair this Mac with the new board, which the person still asks a code for (CC-75).
 Each board's Agent sessions page lists this Mac's Claude Code sessions in its checkouts, those
 with a task first, then the Leads, and holds the board's checkout on this Mac and the claude and
 cycle the app names, each chosen in an open panel (CC-57).
@@ -1337,7 +1341,8 @@ writes before the gate and an access request; since CC-40, the moves of a task, 
 reviewer's check and close as the person signed in; since CC-39, a plan's writes, its
 person steps as the person signed in; and, since CC-41, an owner's changes to a board's
 settings, members and machines, a pairing code confirmed, and an invite ticket or a
-connector made, each as the person signed in. None of them opens the console.
+connector made, each as the person signed in; and, since CC-75, a new project and a repository
+added to one, as the person signed in. None of them opens the console.
 
 - On the board's access requests' page, a pending request carries **Approve** and
   **Deny**. Each opens one confirmation sheet over the Studio, `WriteConfirmation`: the
@@ -1439,6 +1444,15 @@ their organizations as the zone's owner (CC-37). There is no password, and no ot
   **Revoke** ends another (`GET` and `DELETE /v1/auth/sessions`); **Sign out** ends this
   Mac's (`POST /v1/auth/logout`) and deletes its item. A session the service no longer
   takes, revoked elsewhere or past its 30 days, signs this Mac out, and the window says so.
+- While the window shows, it lists the person's projects as the board holds them now: their
+  role in each, and each project's repositories, every one a board, those this Mac is paired
+  with marked. The app asks every 10 seconds; the core reads `GET /v1/me` with the person's
+  session at most once in 30 seconds, and the organizations and roles it brings are kept in
+  the Keychain item (CC-75). **New project…** and **Add a repository…** propose
+  `POST /v1/projects` and `POST /v1/projects/<project>/repos`, each confirmed in the Studio's
+  sheet behind Touch ID or the Mac's password and sent once, as the person; the board's
+  refusal is shown in its words. Once the board added a repository, the sheet offers to pair
+  this Mac with its board, which opens Pair a board with it typed in: nothing pairs on its own.
 - Signed in as a member of a board's organization, the person decides its access requests
   themselves: the sheet names them as the one the board records, "via mac", with their own
   session, not the board's machine key. Before anything is sent it shows what the board
