@@ -70,8 +70,15 @@
 // acknowledgement discharged, from the board's events (`stubMention`, `stubMentionAck`); and
 // GET entitlement, the organization's plan, which a person's session reads and a machine's key
 // gets the board's 403 for, on purpose (D-10).
+//
+// And who a person is, and the projects and repositories they make (CC-75),
+// stub-board-account.ts: GET /v1/me, POST /v1/projects and POST /v1/projects/<project>/repos,
+// with the board's refusals. A project is an organization: one for each tenant of the stub's
+// boards to begin with (`projects`).
 
 import { type AdminContext, identityAnswer, isAdminPath, settingsAnswer, type StubPerson } from "./stub-board-admin.ts";
+// CC-75
+import { type AccountContext, accountAnswer, isAccountPath, memberOf, projectsOf, type StubProject } from "./stub-board-account.ts";
 
 import { stubMove, stubReview } from "./stub-board-moves.ts";
 import { planWrite } from "./stub-plans.ts";
@@ -559,6 +566,8 @@ export type StubBoard = {
   stop(): void;
   /** The people signed in, which the members routes change (CC-41). */
   people: StubPerson[];
+  /** CC-75: every project, with its repositories, oldest first: one for each tenant of the stub's boards to begin with. */
+  projects: StubProject[];
 };
 
 const AT = "2026-12-11T09:00:00.000Z";
@@ -1507,6 +1516,8 @@ export function startStubBoard(
     }
     // CC-41: the bodies of the identity writes, which carry no key.
     if (body !== undefined && body !== "" && isAdminPath(url.pathname)) recorded.body = body;
+    // CC-75: and of a project or a repository made.
+    if (body !== undefined && body !== "" && isAccountPath(url.pathname)) recorded.body = body;
     requests.push(recorded);
     const queued = queue.findIndex(
       (entry) =>
@@ -1531,6 +1542,9 @@ export function startStubBoard(
         },
       });
     }
+    // CC-75: who a session is, and the projects and repositories it makes.
+    const made = accountAnswer(account(), request.method, url, key, body);
+    if (made) return reply(made);
     // CC-41: the identity routes a person's session writes to, before pairing's own.
     const identity = identityAnswer(admin(), request.method, url, key, body);
     if (identity) return reply(identity);
@@ -1990,6 +2004,26 @@ export function startStubBoard(
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handle });
   for (const board of Object.keys(boards)) facts(board);
   /** CC-41: what stub-board-admin.ts reads and changes. */
+  // CC-75: who a session is, the projects and the repositories they make.
+  const projects: StubProject[] = projectsOf(Object.keys(boards), AT);
+  const projectDoor = new Map<string, number[]>();
+  /** The projects a person a test names (CC-41) made, as their owner, beside those of the stub's boards. */
+  const madeBy = new Map<string, Record<string, "owner" | "member">>();
+  const account = (): AccountContext => ({
+    projects,
+    member: (key) =>
+      memberOf(key, (token) => sessionOf(token)?.email ?? null, users, people, Object.keys(boards), madeBy, (email) => `U-${sha256(email).slice(0, 8)}`, AT),
+    join: (key, project, role) => {
+      const email = sessionOf(key)?.email;
+      const user = email === undefined ? undefined : userOf(email);
+      if (user) user.orgs[project] = role;
+      else madeBy.set(key, { ...(madeBy.get(key) ?? {}), [project]: role });
+    },
+    inUse: (id) => Object.keys(boards).some((board) => board.startsWith(`${id}/`)) || machines.some((machine) => machine.tenant === id),
+    now,
+    projectDoor,
+  });
+
   const admin = (): AdminContext => ({
     people,
     boards: Object.keys(boards),
@@ -2058,6 +2092,7 @@ export function startStubBoard(
     handle,
     stop: () => server.stop(true),
     people,
+    projects,
   };
 }
 

@@ -1,19 +1,24 @@
+import CCBoardView
 import CCStudioModel
 import Foundation
 
 /// The Account window in each state the task names (CC-37), with fixture data: the address
 /// to type, a code asked for, the code to type, a wrong code, an expired code, signing in,
 /// signed in with the person's sessions, a revoke on its way, the sessions being read, a
-/// session the board no longer takes, and signed out. Foundation only, so that the tests on
-/// Linux read the same windows as the pictures.
+/// session the board no longer takes, and signed out; and the person's projects (CC-75), read,
+/// being read and failed, and the forms of a new project and a new repository. Foundation only,
+/// so that the tests on Linux read the same windows as the pictures.
 public enum AccountFixtures {
-    /// A state of the window: its name and its phase, at the fixtures' clock.
+    /// A state of the window: its name and its phase, at the fixtures' clock, and the person's
+    /// projects, with the boards this Mac is paired with (CC-75).
     public struct State: Sendable {
         public let name: String
         public let phase: AccountPhase
+        public var projects: AccountProjects? = nil
+        public var paired: Set<BoardName> = []
 
         public var screen: AccountScreen {
-            AccountPresenter.screen(phase, host: "dash.commitcycle.com", context: AccountFixtures.context)
+            AccountPresenter.screen(phase, host: "dash.commitcycle.com", context: AccountFixtures.context, projects: projects, paired: paired)
         }
     }
 
@@ -77,8 +82,61 @@ public enum AccountFixtures {
                 name: "signed-out",
                 phase: .signedOut(
                     email: email, note: AccountNote(tone: .success, text: "Signed out of dash.commitcycle.com. This Mac decides as the paired Mac again."))),
-        ]
+        ] + projectStates
     }()
+
+    // MARK: - The person's projects (CC-75)
+
+    /// The person's projects as the board lists them: pow, which they own, with this Mac's two
+    /// boards, and Acme, where they are a member, with a repository the board names otherwise.
+    public static let projects: [AccountRead.Project] = [
+        AccountRead.Project(
+            id: "pow", name: "pow", role: .owner,
+            repos: BoardView.Rows(rows: [AccountRead.Repo(id: "commitcycle", name: "commitcycle"), AccountRead.Repo(id: "cc-app", name: "cc-app")])),
+        AccountRead.Project(id: "acme", name: "Acme", role: .member, repos: BoardView.Rows(rows: [AccountRead.Repo(id: "web", name: "Web")])),
+    ]
+
+    /// The boards this Mac holds a key for: the Studio's fixtures'.
+    public static let paired: Set<BoardName> = [StudioFixtures.commitcycle, StudioFixtures.ccApp]
+
+    /// The board's refusal of a repository a project has already (identity.ts:359-366): here one
+    /// another member added since the list was read, which CC could not see.
+    public static let repoTaken = "This project already has a repository called \"docs-site\"."
+
+    /// The projects as the board answered them, 40 seconds before the fixtures' now.
+    static func listed(form: AccountForm? = nil) -> AccountProjects {
+        AccountProjects(projects: projects, readAt: ago(40), form: form)
+    }
+
+    /// The projects' states, signed in with the sessions listed under them.
+    static var projectStates: [State] {
+        let person = WriteFixtures.person
+        let signedIn = AccountPhase.signedIn(person, sessions: .listed(sessions), note: nil)
+        var refused = AccountForm(kind: .newRepository(project: "pow", name: "pow"), repo: "Docs site")
+        refused.note = AccountNote(tone: .danger, text: "dash.commitcycle.com refused it, in its words:", detail: repoTaken)
+        return [
+            State(name: "projects", phase: signedIn, projects: listed(), paired: paired),
+            State(name: "reading-projects", phase: signedIn, projects: AccountProjects(isReading: true), paired: paired),
+            State(
+                name: "projects-failed", phase: signedIn,
+                projects: AccountProjects(
+                    note: AccountNote(
+                        tone: .danger, text: "CC could not read your projects.",
+                        detail: "Could not reach dash.commitcycle.com: this Mac could not look up its address.")),
+                paired: paired),
+            State(name: "new-project", phase: signedIn, projects: listed(form: AccountForm(kind: .newProject, name: "Acme Labs", repo: "Web")), paired: paired),
+            State(
+                name: "new-project-proposed", phase: signedIn,
+                projects: listed(form: AccountForm(kind: .newProject, name: "Acme Labs", repo: "Web", isProposed: true)), paired: paired),
+            State(
+                name: "new-project-wrong", phase: signedIn, projects: listed(form: AccountForm(kind: .newProject, name: "Me", repo: "!!")),
+                paired: paired),
+            State(
+                name: "new-repository", phase: signedIn,
+                projects: listed(form: AccountForm(kind: .newRepository(project: "pow", name: "pow"), repo: "Docs site")), paired: paired),
+            State(name: "new-repository-refused", phase: signedIn, projects: listed(form: refused), paired: paired),
+        ]
+    }
 
     /// A state by name.
     public static func state(named name: String) -> State? {
@@ -102,4 +160,52 @@ public final class AccountFixtureModel: AccountViewModel {
     }
 
     public func perform(_ action: AccountAction) {}
+}
+
+// MARK: - The sheets of a new project and a repository (CC-75)
+
+/// The confirmation sheet of a new project and of a repository added, with fixture data
+/// (CC-75): each waiting for the person, refused in the board's words, made with the next step
+/// offered, an address another project had, a session the board no longer takes, and no answer.
+public enum ProjectFixtures {
+    public static let base = StudioFixtures.base
+    /// Who decides: the person signed in, as the app's Account holds them.
+    public static let person = WriteFixtures.person
+
+    /// The board's refusal of a sixth project in a minute (identity.ts:340-347).
+    public static let tooMany = "That is a lot of projects at once. Wait a minute."
+    /// The board's refusal of a repository a project has already (identity.ts:359-366).
+    public static let repoTaken = "This project already has a repository called \"web\"."
+
+    /// Acme Labs, with Web its first repository, proposed from the Account window.
+    public static let create = ProposedWrite.newProject(name: "Acme Labs", repo: "Web", base: base, as: person)!
+    /// Web added to acme-labs, which the sheet that made the project offers.
+    public static let addRepo = ProposedWrite.newRepository(project: "acme-labs", projectName: "Acme Labs", repo: "Web", base: base, as: person)!
+
+    static func done(_ made: ProjectMade) -> WriteConfirmationState {
+        var what = WriteMade()
+        what.project = made
+        return .done(recordedBy: nil, made: what)
+    }
+
+    /// Every sheet, in the order the catalog draws them.
+    public static let sheets: [WriteFixtures.State] = [
+        WriteFixtures.State(name: "project-create", write: create, recorder: nil, state: .ready(note: nil)),
+        WriteFixtures.State(name: "project-create-refused", write: create, recorder: nil, state: .refused(http: 429, message: tooMany)),
+        WriteFixtures.State(name: "project-made", write: create, recorder: nil, state: done(.project(id: "acme-labs", name: "Acme Labs"))),
+        WriteFixtures.State(name: "project-made-taken", write: create, recorder: nil, state: done(.project(id: "acme-labs-2", name: "Acme Labs"))),
+        WriteFixtures.State(
+            name: "project-failed", write: create, recorder: nil,
+            state: .failed(
+                message:
+                    "dash.commitcycle.com did not answer within 10 s, and nothing was sent again. The board may have made the project: CC reads your projects again, and shows it if it did.",
+                sent: true)),
+        WriteFixtures.State(name: "project-repo", write: addRepo, recorder: nil, state: .ready(note: nil)),
+        WriteFixtures.State(name: "project-repo-refused", write: addRepo, recorder: nil, state: .refused(http: 409, message: repoTaken)),
+        WriteFixtures.State(
+            name: "project-repo-added", write: addRepo, recorder: nil,
+            state: done(.repo(BoardName(tenant: "acme-labs", repo: "web")!, name: "Web"))),
+        WriteFixtures.State(
+            name: "project-session-ended", write: addRepo, recorder: nil, state: .refused(http: 401, message: AdminFixtures.sessionEnded)),
+    ]
 }

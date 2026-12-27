@@ -53,7 +53,8 @@ public struct CCWriteSheetView: View {
         CCWriteSheetContent(
             screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() }, choose: { model.choose($0) },
             edit: { model.edit($0, $1) },
-            copyMade: { model.copyMade() }, openPlace: { model.openPlace() }, chooseEngine: { model.choose(engine: $0) })
+            copyMade: { model.copyMade() }, openPlace: { model.openPlace() }, chooseEngine: { model.choose(engine: $0) },
+            takeOffer: { model.takeOffer() })
     }
 }
 
@@ -72,6 +73,8 @@ struct CCWriteSheetContent: View {
     var openPlace: @MainActor () -> Void = {}
     /// What a session's start runs, Claude Code or Codex, while the app names both (CC-65).
     var chooseEngine: @MainActor (SessionsView.Engine) -> Void = { _ in }
+    /// The next step once a project or a repository was made (CC-75): the sheet closes first.
+    var takeOffer: @MainActor () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: CCSpace.space4) {
@@ -170,6 +173,18 @@ struct CCWriteSheetContent: View {
                 .buttonStyle(.cc(.primary))
                 .fixedSize()
                 .accessibilityLabel(opens.voiceOver)
+            }
+            // CC-75: the next step once a project or a repository was made, beside Close: the
+            // person's to take, and nothing takes it on its own.
+            if let offer = screen.offer {
+                Button {
+                    takeOffer()
+                } label: {
+                    Text(offer.text)
+                }
+                .buttonStyle(.cc(.primary))
+                .fixedSize()
+                .accessibilityLabel(offer.voiceOver)
             }
         }
     }
@@ -454,6 +469,23 @@ public enum CCAdminSheetPage {
     public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true, ground: .bgSolid)
 
     static let states: [CCCatalogState] = AdminFixtures.sheets.map { fixture in
+        CCCatalogState(fixture.name) { CCWriteSheetView(model: WriteFixtureModel(fixture)) }
+    }
+}
+
+// MARK: - CC-75
+
+/// The confirmation sheet of a new project and of a repository added, with fixture data
+/// (CC-75): each waiting for the person, refused in the board's words, made with the next step
+/// beside Close (the repository, then the offer to pair this Mac with its board), an address
+/// another project had, a session the board no longer takes, and no answer.
+public enum CCProjectSheetPage {
+    public static let screen = CCScreen(
+        id: "project-sheet", title: "Confirm a project", minimumSize: CCWriteSheetPage.size, isResizable: false)
+
+    public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true, ground: .bgSolid)
+
+    static let states: [CCCatalogState] = ProjectFixtures.sheets.map { fixture in
         CCCatalogState(fixture.name) { CCWriteSheetView(model: WriteFixtureModel(fixture)) }
     }
 }

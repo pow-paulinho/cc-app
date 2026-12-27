@@ -104,6 +104,8 @@ public struct WriteMade: Hashable, Sendable {
     public var failed: [PlanFailure]
     /// CC-60: how a session's start ended, as the core answered it.
     public var session: SessionStart.Result? = nil
+    /// CC-75: the project the board made, or the repository it added.
+    public var project: ProjectMade? = nil
 
     public init(
         task: String? = nil, item: String? = nil, request: String? = nil, draft: BoardWrite.Draft? = nil, branch: String? = nil,
@@ -125,7 +127,7 @@ public struct WriteMade: Hashable, Sendable {
 
     public var isEmpty: Bool {
         task == nil && item == nil && request == nil && draft == nil && branch == nil && expires == nil && noteKept == nil && plan == nil
-            && rev == nil && proposal == nil && failed.isEmpty && session == nil
+            && rev == nil && proposal == nil && failed.isEmpty && session == nil && project == nil
     }
 }
 

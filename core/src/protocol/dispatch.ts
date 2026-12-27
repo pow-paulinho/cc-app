@@ -8,6 +8,8 @@
 // request states has passed; the core never sends anything unasked.
 
 import { Sessions } from "../auth/sessions.ts";
+// CC-75
+import { Account, type AccountWriteFields } from "../auth/account.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { Exports } from "../board/export.ts";
 import { find } from "../board/find.ts";
@@ -113,6 +115,9 @@ export class Core {
     private readonly hostSessions: HostSessions = new HostSessions(runtime, {
       env: { HOME: process.env.HOME, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK },
     }),
+    // CC-75: who the person signed in is, and a project or a repository made as them, with the
+    // session the app handed back.
+    private readonly account: Account = new Account(runtime, sessions),
   ) {
     this.handlers = {
       hello: (params) => this.hello(params),
@@ -167,6 +172,9 @@ export class Core {
       "admin.read": (params, signal) => this.adminRead(params, signal),
       // CC-64
       "hosts.view": (params) => this.hostsView(params),
+      // CC-75
+      "account.read": (params, signal) => this.account.read(this.serviceBase(params), signal),
+      "account.write": (params, signal) => this.accountWrite(params, signal),
       // CC-74
       "task.spec": (params, signal) => this.taskSpec(params, signal),
     };
@@ -604,6 +612,24 @@ export class Core {
 
   private signOut(params: Record<string, unknown>, signal: AbortSignal) {
     return this.sessions.signOut(this.serviceBase(params), signal);
+  }
+
+  /**
+   * CC-75: a new project, or a repository added to one, as the person signed in at the service
+   * confirmed it: once, one at a time with every write to a board.
+   */
+  private async accountWrite(params: Record<string, unknown>, signal: AbortSignal) {
+    const base = this.serviceBase(params);
+    const action = params.action as "project.create" | "project.repo";
+    if (this.writing) {
+      return { action, status: "failed", sent: false, message: "Another decision is on its way to a board, so nothing was sent." };
+    }
+    this.writing = true;
+    try {
+      return await this.account.write(base, action, params.fields as AccountWriteFields, signal);
+    } finally {
+      this.writing = false;
+    }
   }
 
   /**

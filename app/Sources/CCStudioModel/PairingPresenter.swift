@@ -207,7 +207,8 @@ public enum PairingPresenter {
                         code: code, spoken: spoken(code), timeLeft: time,
                         steps: [
                             "Sign in to CC on this Mac, from \(AccountPresenter.menuSignIn) in CC's menu, to confirm the code here.",
-                            "Or, in \(consoleName), open Settings › Connect a machine for \(board), choose From an editor, type the code, and press Connect.",
+                            // CC-75: signed out, CC cannot confirm a code on this Mac, and the console can.
+                            "Signed out, CC cannot confirm it on this Mac: \(consoleName) can. There, open Settings › Connect a machine for \(board), choose From an editor, type the code, and press Connect.",
                             "This Mac says Paired as soon as the key is in its Keychain.",
                         ]),
                     progress: "Asking \(board) every 2 seconds whether the code was confirmed.",
@@ -353,10 +354,12 @@ public enum PairingPresenter {
                 field: field(), actions: [ask("Ask for a code")])
 
         case .ticketLost(let loss):
-            // CC-41: no console link any more; the board's Machines, in the Studio or the console, say it.
+            // CC-41: no console link any more. CC-75: the board's Machines page in the Studio, where an
+            // owner revokes a machine, says it; on this Mac only once it is paired with the board.
             let revoke =
-                "If the board the link was for lists “\(PairingPhase.linkedMachine)” under Machines, in the Studio or in the "
-                + "console's Settings › Connect a machine, revoke it there, then get a new link."
+                "If the board the link was for lists “\(PairingPhase.linkedMachine)” under Machines, an owner revokes it on the "
+                + "board's Machines page in CC: on this Mac once it is paired with the board, or on another Mac that is. "
+                + "Then pair again, with a code or a new link."
             let detail: String =
                 switch loss {
                 case .answerLost(let message):
@@ -384,8 +387,9 @@ public enum PairingPresenter {
     /// The button that pairs with a one-time link pasted in the field (CC-36).
     static let pairWithLink = "Pair with the link"
 
-    /// Where a new one-time link comes from, in the console's words.
-    static let newLink = "Get a new link in the console: Settings › Connect a machine, From the board."
+    /// Where a new one-time link comes from: an owner makes one in CC (CC-41), or a code does
+    /// without one (CC-75).
+    static let newLink = "An owner of the board makes a new link on its Machines page in CC, with Make an invite ticket. Or ask for a code instead."
 
     /// Where a paired board's key is: in the Keychain, and with the core, unless the core did
     /// not take the boards again, as its words say.
@@ -424,7 +428,8 @@ public enum PairingPresenter {
     static func invalidBoard(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if InviteTicket.looksLikeOne(trimmed) {
-            return "That is not the whole one-time link. Copy the line the console gives again: cycle connect, then the link."
+            // CC-75: the link comes from CC's invite ticket as from the console's line.
+            return "That is not the whole one-time link. Copy it again, whole, from where it was shown."
         }
         let fix = "Type its tenant and repository with a slash between them, as in pow/cc-app."
         guard !trimmed.isEmpty else { return "Name the board first. \(fix)" }

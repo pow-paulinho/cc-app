@@ -90,6 +90,9 @@ public struct ProposedWrite: Hashable, Sendable {
         /// A scoped task's session, started on this Mac through the gate (CC-60): the core's
         /// `session.start`, never a write to the board.
         case session(SessionStartWrite)
+        /// A new project, or a repository added to one, as the person signed in (CC-75): the
+        /// core's `account.write`, to the board's service rather than a board.
+        case project(ProjectWrite)
     }
 
     /// What the core is asked to do with a confirmed write (CC-60): send it to the board, or
@@ -99,6 +102,8 @@ public struct ProposedWrite: Hashable, Sendable {
         case boardWrite(BoardWrite.Params)
         /// A session's start through the gate, on this Mac.
         case sessionStart(SessionStart.Params)
+        /// CC-75: a new project, or a repository added to one, as the person signed in.
+        case accountWrite(AccountWrite.Params)
     }
 
     public var board: BoardName
@@ -197,7 +202,8 @@ public struct ProposedWrite: Hashable, Sendable {
         case .plan(let plan): plan.fields.isPerson
         case .task(let task): task.isPersons
         case .move(let move): move.context.asPerson
-        case .decide, .admin, .session: false
+        // CC-75: a project write carries the person signed in from where it is proposed.
+        case .decide, .admin, .session, .project: false
         }
     }
 
@@ -226,6 +232,8 @@ public struct ProposedWrite: Hashable, Sendable {
             return .boardWrite(admin.params(board: board))
         case .session(let session):
             return .sessionStart(session.params)
+        case .project(let project):
+            return .accountWrite(project.params)
         }
     }
 
@@ -270,6 +278,9 @@ public struct ProposedWrite: Hashable, Sendable {
             return "\(reason) as \(email)"
         case .session(let session):
             return session.authenticationReason(board: board)
+        // CC-75: as the person signed in, whose session it goes with.
+        case .project(let project):
+            return project.authenticationReason(as: decider.email)
         }
     }
 
@@ -293,6 +304,8 @@ public struct ProposedWrite: Hashable, Sendable {
         case .admin: decider != .pairedMac
         // CC-60: the sheet names everything a start needs before it is offered.
         case .session: true
+        // CC-75: a project or a repository goes only as the person signed in.
+        case .project: decider != .pairedMac
         }
     }
 
@@ -501,6 +514,9 @@ public protocol WriteConfirmationViewModel: AnyObject {
     /// CC-65: what a session's start runs, Claude Code or Codex, while the sheet waits for the
     /// person and the app names both.
     func choose(engine: SessionsView.Engine)
+    /// CC-75: the next step a sheet whose write ended offers, as ``WriteSheet/offer`` says it:
+    /// the sheet closes, and the step goes to the desk.
+    func takeOffer()
 }
 
 extension WriteConfirmationViewModel {
@@ -526,6 +542,11 @@ extension WriteConfirmationViewModel {
 extension WriteConfirmationViewModel {
     /// A sheet that offers no engine does nothing with one (CC-65).
     public func choose(engine: SessionsView.Engine) {}
+}
+
+extension WriteConfirmationViewModel {
+    /// A sheet that offers no next step takes none (CC-75).
+    public func takeOffer() {}
 }
 
 /// One confirmation: one write proposed, shown, confirmed behind Touch ID or the Mac's
@@ -554,6 +575,9 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
     /// Called with the place the sheet's Open… opens, just before it closes (CC-60): the
     /// Studio's, which shows it.
     public var onOpenPlace: (@MainActor (Place) -> Void)?
+    /// CC-75: called with the next step the sheet offered, just after it closed: the desk's,
+    /// which proposes the next write or opens the pairing.
+    public var onOffer: (@MainActor (WriteSheetOffer.Action) -> Void)?
 
     /// The name the board will record, when the app knows it.
     public let recorder: String?
@@ -716,6 +740,16 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
         cancel()
     }
 
+    /// CC-75: the next step the sheet offers once a write ended: a repository added to the
+    /// project made, or the pairing of the board made. The sheet closes first, as Close does, so
+    /// that the desk is free for the next write, which its own sheet confirms behind Touch ID.
+    /// Taken once: a sheet that closed offers nothing more.
+    public func takeOffer() {
+        guard !closed, state.isOver, state != .cancelled, let offer = screen.offer else { return }
+        cancel()
+        onOffer?(offer.action)
+    }
+
     /// What the person typed into one of a move's fields, while the sheet waits for them: it
     /// goes into the write that Touch ID confirms, and nowhere else (CC-40).
     public func edit(_ field: TaskMove.Field, _ text: String) {
@@ -744,6 +778,9 @@ public final class WriteDesk {
     public var onOpen: (@MainActor (WriteConfirmation) -> Void)?
     /// Called as each closes, Cancel, Escape or Close, once: the app's, to take its sheet down.
     public var onClose: (@MainActor (WriteConfirmation) -> Void)?
+    /// CC-75: called with a board a sheet offered to pair this Mac with, once the person chose
+    /// it: the app's, which opens Pair a board with it typed in. Nothing pairs on its own.
+    public var onPair: (@MainActor (BoardName) -> Void)?
 
     /// Whether the person signed in on this Mac (CC-37) belongs to `board`'s organization, so
     /// that a plan's person step goes with their session (CC-39), as an amendment of the ask and a
@@ -797,6 +834,7 @@ public final class WriteDesk {
         let board = write.board
         confirmation.person = { [weak self] in PagePresenter.decider(board, signedIn: self?.studio?.state.signedIn) }
         confirmation.onOpenPlace = { [weak self] place in self?.studio?.open(place) }  // CC-60: the session started
+        confirmation.onOffer = { [weak self] action in self?.take(action) }  // CC-75: the next step, chosen
         confirmation.onOutcome = { [weak self, weak confirmation, proposed] outcome in
             self?.studio?.wrote(confirmation?.write ?? proposed, outcome)
         }
@@ -818,5 +856,14 @@ public final class WriteDesk {
             }
         }
         return confirmation
+    }
+
+    /// CC-75: the next step a sheet offered, which the person chose: the next write, proposed
+    /// as any is, or the pairing of a board, which the app opens.
+    private func take(_ action: WriteSheetOffer.Action) {
+        switch action {
+        case .propose(let write): propose(write)
+        case .pair(let board): onPair?(board)
+        }
     }
 }

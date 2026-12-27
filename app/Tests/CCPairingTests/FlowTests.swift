@@ -618,6 +618,25 @@ import Testing
         #expect(lostFlow.phase == lost)
     }
 
+    /// CC-75: a sheet's offer to pair the board it made opens Pair a board with the board typed
+    /// in, and asks for nothing: the person asks for a code. It keeps what the person still has
+    /// to act on, as the menu's Pair a board… does.
+    @Test func aSheetsOfferTypesTheBoardInAndAsksForNothing() async throws {
+        let made = BoardName(tenant: "acme-labs", repo: "web")!
+        let flow = makeFlow(MemoryKeyStore())
+        flow.showPairing(made)
+        #expect(flow.phase == .empty)
+        #expect(flow.boardText == "acme-labs/web")
+        #expect(core.calls.isEmpty)
+
+        let live = try await olderKeyStillLive(MemoryKeyStore([(KeyEntry(board: board, base: Self.base), "ccm_old")]))
+        let phase = live.phase
+        let typed = live.boardText
+        live.showPairing(made)
+        #expect(live.phase == phase)
+        #expect(live.boardText == typed)
+    }
+
     /// The menu's Unpair… for another board keeps them too, and unpairs nothing: the older
     /// key stays in the Keychain, and so does the notice that says so.
     @Test func unpairForAnotherBoardKeepsAnOlderKeyStillLiveAndALostKey() async throws {
