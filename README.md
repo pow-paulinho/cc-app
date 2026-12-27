@@ -909,8 +909,8 @@ shows (see [The Island](#the-island)), then a section for each board the Studio 
   <address>…** once somebody is, [Signing in](#signing-in)), which opens Settings at its
   Account tab, **Set up CC for Mac…**, **Notifications…**, which opens it at its
   Notifications tab (with 'Notifications are off · Open System Settings…' under it while
-  System Settings has them off for CC), **Show the Island**, **Settings…**, ⌘,
-  ([Settings](#settings)), and **Quit CC** open no console page. The appearance is
+  System Settings has them off for CC), **Show the Island**, **Settings…**, which ⌘,
+  chooses too ([Settings](#settings)), and **Quit CC** open no console page. The appearance is
   Settings', no longer the menu's (CC-77). The menu decides nothing on the board.
 
 Every row the menu opens goes through the Studio's own action, `StudioActions.open`,
@@ -930,8 +930,8 @@ the `screens` artifact under `menu/`.
 ## Settings
 
 One window, as Mac apps have it (CC-77): ⌘, opens it from any of the app's windows, and
-**Settings…**, ⌘, too, from CC's menu. It opens at the tab it showed last, General the first
-time after a launch. **Sign in…** in CC's menu (**Signed in as <address>…** once somebody
+**Settings…** from CC's menu, where ⌘, works too. It opens at the tab it showed last, General
+the first time after a launch. **Sign in…** in CC's menu (**Signed in as <address>…** once somebody
 is) opens it at Account, and **Notifications…**, in the menu and on the Studio's This Mac
 card, at Notifications. It is the app's own, not a board's Settings page in the Studio,
 which is the board's (CC-41).
@@ -969,7 +969,7 @@ appearance, the world and the tools once, and Settings and the Studio show what 
   open it on every version. Through the controller it opens the same way on all of them,
   brings the app forward as a menu bar app must, gives its fields the Edit menu to paste
   with, and RenderScreens draws it and walks its focus as every other window. The main
-  menu keeps **Settings…**, ⌘,, in the app menu while any window is open.
+  menu keeps **Settings…** (⌘,) in the app menu while any window is open.
 - Keys, with keyboard navigation on: Tab goes along the tabs, then into the tab shown and
   back to the tabs; Space shows the tab that has focus, or presses the control that has it.
   ⌘W closes the window. VoiceOver reads each tab by its name and its place, 'General, 1 of
