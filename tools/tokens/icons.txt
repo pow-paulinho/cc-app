@@ -36,3 +36,5 @@ arrow-left-01
 copy-01
 # The room's Agent sessions, this Mac's Claude Code sessions (CC-57):
 computer-terminal-01
+# Settings' Notifications tab (CC-77):
+notification-01
