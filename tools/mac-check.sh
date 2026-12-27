@@ -115,7 +115,9 @@ step render-build - "" "xcode" "" "" \
   "Build RenderScreens, which links no core"
 step render-fonts 5 "render-build" "xcode" "" "" \
   "RenderScreens draws nothing when a face of Plus Jakarta Sans does not resolve, and names the face"
-step render-catalog 25 "render-build" "xcode" "screen" "" \
+# 45 minutes: it took 23:08 at 958ac7f and ran past 25 at fd8d08f, with the Island's states without a
+# notch added (CC-81), and each page the board's parity tasks add draws more.
+step render-catalog 45 "render-build" "xcode" "screen" "" \
   "Draw every catalog entry and state, light and dark, at the minimum size and 1440x960, into screens/"
 step render-compare 5 "render-catalog" "xcode jq sips screencapture" "screen" "capture" \
   "Capture the canary's live window, and draw it with cacheDisplay, beside its pictures"
