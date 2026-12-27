@@ -165,10 +165,11 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: tools/mac-check.sh --step render-fonts
-      # The Studio's pages (CC-21) add five entries of seven states each to what it draws.
+      # The Studio's pages (CC-21) add five entries of seven states each to what it draws, and every
+      # page since adds more: 45 minutes, as tools/mac-check.sh gives it (CC-81).
       - name: Draw every catalog entry and state, light and dark, at the minimum size and 1440x960, into screens/
         if: ${{ !cancelled() }}
-        timeout-minutes: 25
+        timeout-minutes: 45
         run: tools/mac-check.sh --step render-catalog
       - name: Capture the canary's live window, and draw it with cacheDisplay, beside its pictures
         if: ${{ !cancelled() }}
