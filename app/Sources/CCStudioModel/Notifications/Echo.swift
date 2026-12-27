@@ -55,6 +55,8 @@ extension WriteOutcome {
         case .failed(_, let sent): sent
         // CC-41: an owner's change the board made, or a credential it made.
         case .changed, .made: true
+        // CC-62: cycle ended done, or ran and did not say.
+        case .ran(let ran): ran.mayHaveHappened
         }
     }
 }
