@@ -51,8 +51,6 @@ import Testing
         let copy = try file()
         #expect(copy[.welcomeTitle] == "Your agents work. You hold the keys.")
         #expect(OnboardingText.cycle.map { copy[$0] } == ["Task", "Gate", "Grant", "Hand-in", "Close"])
-        // CC-41: deciding from the Mac is no longer a thing this version does not do.
-        #expect(OnboardingText.notYet.map { copy[$0] } == ["Agent sessions on this Mac", "Worlds other than Studio"])
         #expect(copy[.pairKeychain] == "The keys are kept in your Keychain. This app reads with them, and sends only what you confirm.")
         #expect(copy[.footerPairFirst] == "Pair a board to continue")
         #expect(copy[.footerOpen] == "Open CC")
@@ -60,10 +58,11 @@ import Testing
         #expect(copy[.decisionsAsk].contains("a reason and an alternative"))
         // CC-41: decisions are made in the app, behind Touch ID, and none opens the console: an
         // access request as the paired Mac on a board with one member (CC-29), or as the person
-        // signed in on any other (CC-37).
+        // signed in on any other (CC-37). CC-68: the welcome says what this version does, this
+        // Mac's agent sessions against their tasks among it.
         #expect(
             copy[.welcomeLede]
-                == "This version shows what each paired board holds. You make decisions in it, each after Touch ID or your Mac's password.")
+                == "This version shows what each paired board holds, and this Mac's agent sessions with the tasks they work on. You make decisions in it, each after Touch ID or your Mac's password.")
         #expect(
             copy[.decisionsConfirm]
                 == "You make decisions in CC, one at a time, each after Touch ID or your Mac's password. Nothing is sent before.")
@@ -73,14 +72,35 @@ import Testing
         for key in [OnboardingText.welcomeLede, .decisionsConfirm, .decisionsNever] {
             #expect(!copy[key].contains("console"), "\(key)")
         }
-        #expect(copy[.appearanceWorld] == "Studio is the only world in this version.")
         #expect(copy[.menuSetUp] == "Set up CC for Mac…")
         #expect(copy[.menuAppearance] == "Appearance")
         // The three choices carry the names the Studio's control gives them.
         for appearance in Appearance.allCases {
             #expect(copy[OnboardingText.label(of: appearance)] == appearance.label)
         }
-        #expect(copy.step(.pair) == "Step 2 of 4")
+        #expect(copy.step(.pair) == "Step 2 of 6")
+        // CC-68: the tools, the repositories and the world, each in a few plain words.
+        #expect(copy[.toolsTitle] == "Tools" && copy[.repositoriesTitle] == "Repositories")
+        #expect(copy[.worldTitle] == "Pick a world" && copy[.appearanceTitle] == "Appearance")
+        #expect(copy[.toolsLater] == "None is needed to continue. You can choose them later on any board's Agent sessions page.")
+        #expect(copy[.worldLater].contains("the Studio's sidebar") && copy[.worldLater].contains("CC's menu, under Appearance"))
+        // The worlds carry the names the Studio's switcher gives them.
+        for world in World.allCases {
+            #expect(copy[OnboardingText.label(of: world)] == world.name)
+        }
+    }
+
+    /// CC-68: this version has this Mac's agent sessions and four worlds, so no word may say
+    /// either is missing, as the welcome's list and the appearance step's line did.
+    @Test func noWordSaysSessionsOrWorldsAreNotInThisVersion() throws {
+        let copy = try file()
+        let missing = ["not in this version", "not yet", "only world", "other than studio", "coming", "later version", "soon"]
+        for (key, word) in copy.words {
+            for phrase in missing {
+                #expect(!word.lowercased().contains(phrase), "\(key): \(word)")
+            }
+        }
+        #expect(OnboardingText.allCases.allSatisfy { !$0.rawValue.hasPrefix("welcome.notYet") && $0.rawValue != "appearance.world" })
     }
 
     @Test func everyWordIsPlainCopy() throws {

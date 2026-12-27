@@ -346,8 +346,9 @@ public enum SessionsPresenter {
     }
 
     /// Checkout on this Mac: the folder the core accepted, the one it is checking, or why it
-    /// refused the last one chosen; and Choose….
-    static func checkoutRow(_ board: BoardName, mac: MacSetup) -> PageRow {
+    /// refused the last one chosen; and Choose…. `title`: the row's, which its VoiceOver starts
+    /// with; the onboarding's repositories name the board there (CC-68).
+    static func checkoutRow(_ board: BoardName, mac: MacSetup, title: String = "Checkout on this Mac") -> PageRow {
         let choice = MacChoice.checkout(board)
         let kept = mac.checkouts[board]
         var lines: [String] = []
@@ -360,7 +361,6 @@ public enum SessionsPresenter {
             chip = Chip(text: "Refused", tone: .danger)
         }
         if kept == nil, lines.isEmpty { lines.append("Not chosen yet: the top folder of a checkout of \(board) on this Mac.") }
-        let title = "Checkout on this Mac"
         var row = PageRow(
             id: "checkout", title: title, lines: lines, code: kept.map { [$0] } ?? [], chip: chip,
             voiceOver: "\(title): \(([kept ?? "not chosen yet"] + lines.filter { !$0.hasPrefix("Not chosen yet") }).joined(separator: ". "))")
@@ -369,8 +369,10 @@ public enum SessionsPresenter {
     }
 
     /// claude or cycle: where it is, found in a usual install place or chosen, or where it was
-    /// looked for; why the last file chosen was refused; and Choose….
-    static func programRow(_ program: MacProgram, mac: MacSetup) -> PageRow {
+    /// looked for; why the last file chosen was refused; and Choose…. `saysWithout`: whether a
+    /// program not found says what CC does without it; the onboarding's tools say it in words of
+    /// their own (CC-68).
+    static func programRow(_ program: MacProgram, mac: MacSetup, saysWithout: Bool = true) -> PageRow {
         let choice = MacChoice.program(program)
         let place = mac.programs[program]
         var lines: [String] = []
@@ -380,7 +382,7 @@ public enum SessionsPresenter {
         case .chosen?: lines.append("Chosen by you")
         case .notFound(let searched)?:
             lines.append(searched.isEmpty ? "Not found" : "Not in \(listed(searched, or: true))")
-            if program == .claude { lines.append("Without it, CC lists only the sessions whose hooks tell it of them.") }
+            if program == .claude, saysWithout { lines.append("Without it, CC lists only the sessions whose hooks tell it of them.") }
             chip = Chip(text: "Not found", tone: program == .claude ? .warning : .neutral)
         case nil: lines.append("Not looked for yet")
         }

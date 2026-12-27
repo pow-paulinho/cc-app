@@ -1,5 +1,6 @@
 import AppKit
 import CCStudioModel
+import CCTerminal
 import SwiftUI
 
 /// The Studio's window, opened through the window controller, and the window's own events,
@@ -12,6 +13,9 @@ import SwiftUI
 ///
 /// ``show()`` is every way in: Open CC, a reopen from Finder or the Dock, a launch with a
 /// board paired, and the end of the onboarding.
+///
+/// CC-61: while a session's terminal has the keyboard, Escape and Return are the person's keys
+/// to the session, and go on as they came; the window keeps only its shortcuts with ⌘.
 @MainActor
 public final class CCStudioWindow {
     /// What the app does as the window opens, comes forward and closes. Each runs once the
@@ -23,6 +27,8 @@ public final class CCStudioWindow {
     public var onFind: (@MainActor () -> Void)?
     private let windows: CCWindowController
     private let events: Events
+    /// What a session's page shows in its terminal's slot (CC-61).
+    private let terminal: StudioSessionTerminal
     private var observers: [any NSObjectProtocol] = []
     private var monitor: Any?
     /// The window went behind another window, or the app behind another app.
@@ -30,10 +36,13 @@ public final class CCStudioWindow {
     /// The last event handed to the app, which the next waits for.
     private var delivered: Task<Void, Never>?
 
-    public init(model: any StudioViewModel, windows: CCWindowController, events: Events) {
+    /// A window of `model`'s, whose sessions' pages show their terminals as `terminal` says:
+    /// the attach the core names, in the app (CC-61).
+    public init(model: any StudioViewModel, windows: CCWindowController, events: Events, terminal: StudioSessionTerminal = .words) {
         self.model = model
         self.windows = windows
         self.events = events
+        self.terminal = terminal
     }
 
     /// The window, while it is open.
@@ -46,7 +55,8 @@ public final class CCStudioWindow {
     public func show() -> NSWindow {
         let isNew = window == nil
         let model = model
-        let shown = windows.show(CCStudioPage.screen) { CCStudioView(model: model) }
+        let terminal = terminal
+        let shown = windows.show(CCStudioPage.screen) { CCStudioView(model: model).environment(\.studioSessionTerminal, terminal) }
         if isNew {
             hear(shown)
             deliver(events.opened)
@@ -123,14 +133,18 @@ public final class CCStudioWindow {
     /// ⌘R reads the board shown again. ⌘[ and Escape go back from a page, to the page under
     /// it or the room, as Back does. ⌘K opens the find panel. Return and Enter press the
     /// control that has focus, as Space does, but in a field being typed in. ⌘W finds Close
-    /// in the main menu, which closes the window. Every other key goes on as it came.
+    /// in the main menu, which closes the window. Every other key goes on as it came. In a
+    /// session's terminal (CC-61), Escape and Return go on as they came, to the session.
     private func key(_ event: NSEvent) -> NSEvent? {
         // Caps Lock changes no shortcut: ⌘R, ⌘[ and Return work with it on.
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
         let letter = event.charactersIgnoringModifiers?.lowercased()
+        // CC-61: in a session's terminal the person's keys are the session's, but for the
+        // window's shortcuts with ⌘.
+        let inTerminal = SessionTerminal.hasKeyboard(in: event.window)
         let isBack =
             (modifiers == .command && (letter == "[" || event.keyCode == Self.leftBracketKey))
-            || (modifiers.subtracting([.function]).isEmpty && event.keyCode == Self.escapeKey)
+            || (!inTerminal && modifiers.subtracting([.function]).isEmpty && event.keyCode == Self.escapeKey)
         if isBack, model.screen.page != nil {
             if event.type == .keyDown { model.back() }
             return nil
@@ -150,7 +164,7 @@ public final class CCStudioWindow {
             return event
         }
         let isReturn = event.keyCode == Self.returnKey || event.keyCode == Self.enterKey
-        guard isReturn, modifiers.subtracting([.numericPad, .function]).isEmpty else { return event }
+        guard isReturn, !inTerminal, modifiers.subtracting([.numericPad, .function]).isEmpty else { return event }
         // A field being typed in, the Board page's search (CC-31): Return is the field's, and
         // a space there would be typed.
         if event.window?.firstResponder is NSText { return event }

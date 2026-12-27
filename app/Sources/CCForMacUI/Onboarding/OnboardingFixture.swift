@@ -1,16 +1,20 @@
+import CCFixtures
 import CCStudioModel
 import Foundation
 import SwiftUI
 
 /// The catalog's states of the onboarding: each step, the pair step in the pairing view's
 /// states, from an empty field to a key stored or a pairing stopped, with a board paired
-/// before and with every board unpaired since (CC-18), and the appearance step with each
-/// choice, and with a card under the pointer. The pair step's view is the app's: the pairing view's fixture,
-/// seen through the flow's views without Close, as the app shows it. Nothing is written,
-/// and the buttons go nowhere.
+/// before and with every board unpaired since (CC-18); the tools and the repositories found,
+/// not found, chosen and refused, the repositories also being checked (CC-68); and the world
+/// step with each world chosen, the appearances among them, and with a card under the pointer.
+/// The pair step's view is the app's: the pairing view's fixture, seen through the flow's views
+/// without Close, as the app shows it. Nothing is written, and the buttons go nowhere.
 enum CCOnboardingStates {
     static let board = CCPairingStates.board
     static let now = CCPairingStates.now
+    /// The boards the tools and the repositories are drawn for: pow/cc-app and pow/commitcycle.
+    static let boards = OnboardingFixtures.boards
 
     static let all: [CCCatalogState] = [
         state("welcome", step: .welcome),
@@ -34,43 +38,58 @@ enum CCOnboardingStates {
         CCCatalogState("pair-no-board-any-more") {
             CCOnboardingView(model: openCCWithNoBoard())
         },
+        // CC-68: claude and cycle, as the sessions page shows them.
+        state("tools-found", step: .tools, boards: boards, mac: OnboardingFixtures.toolsFound),
+        state("tools-not-found", step: .tools, boards: boards, mac: OnboardingFixtures.toolsNotFound),
+        state("tools-chosen", step: .tools, boards: boards, mac: OnboardingFixtures.toolsChosen),
+        state("tools-refused", step: .tools, boards: boards, mac: OnboardingFixtures.toolsRefused),
+        // CC-68: each paired board's checkout, as its sessions page shows it.
+        state("repositories-not-chosen", step: .repositories, boards: boards, mac: OnboardingFixtures.repositoriesNotChosen),
+        state("repositories-chosen", step: .repositories, boards: boards, mac: OnboardingFixtures.repositoriesChosen),
+        state("repositories-checking", step: .repositories, boards: boards, mac: OnboardingFixtures.repositoriesChecking),
+        state("repositories-refused", step: .repositories, boards: boards, mac: OnboardingFixtures.repositoriesRefused),
         state("decisions", step: .decisions),
-        state("appearance-system", step: .appearance, appearance: .system),
-        state("appearance-light", step: .appearance, appearance: .light),
-        state("appearance-dark", step: .appearance, appearance: .dark),
-        // System chosen, and Dark under the pointer, as it is while pressed too.
-        CCCatalogState("appearance-hover") {
-            CCOnboardingView(model: model(step: .appearance, appearance: .system))
-                .environment(\.onboardingCardUnderPointer, .dark)
+        // CC-68: each world chosen, beside each appearance.
+        state("world-rooms", step: .world, appearance: .system, world: .rooms),
+        state("world-office", step: .world, appearance: .light, world: .office),
+        state("world-orbit", step: .world, appearance: .dark, world: .orbit),
+        state("world-terminal", step: .world, appearance: .system, world: .terminal),
+        // Rooms and System chosen, and Dark under the pointer, as it is while pressed too.
+        CCCatalogState("world-hover") {
+            CCOnboardingView(model: model(step: .world, appearance: .system))
+                .environment(\.onboardingCardUnderPointer, .appearance(.dark))
         },
     ]
 
     /// An onboarding at a step, its pairing in a phase, with these boards paired, holding an
-    /// appearance.
+    /// appearance and a world, on a Mac set up as `mac` says.
     @MainActor static func model(
         step: OnboardingStep, phase: PairingPhase = .empty, boardText: String = "pow/cc-app", boards: [BoardName] = [],
-        appearance: Appearance = .system
+        appearance: Appearance = .system, world: World = .rooms, mac: MacSetup = OnboardingFixtures.toolsFound
     ) -> OnboardingModel {
         let views = PairingViews(CCPairingFixture(phase, boardText: boardText))
         return OnboardingModel(
             pairing: views.view(leavingOut: [.close]), phase: phase, boards: boards, appearance: AppearanceStore(holding: appearance),
-            defaults: nil, actions: .none, step: step)
+            world: WorldStore(holding: world), mac: mac, defaults: nil, actions: .none, step: step)
     }
 
     /// The last step after pow/cc-app was unpaired in CC's menu, and Open CC pressed: the
     /// machine itself takes it back to the pair step.
     @MainActor static func openCCWithNoBoard() -> OnboardingModel {
-        let onboarding = model(step: .appearance, phase: .unpaired(board))
+        let onboarding = model(step: .world, phase: .unpaired(board))
         onboarding.next()
         return onboarding
     }
 
     private static func state(
         _ name: String, step: OnboardingStep, phase: PairingPhase = .empty, boardText: String = "pow/cc-app",
-        boards: [BoardName] = [], appearance: Appearance = .system
+        boards: [BoardName] = [], appearance: Appearance = .system, world: World = .rooms,
+        mac: MacSetup = OnboardingFixtures.toolsFound
     ) -> CCCatalogState {
         CCCatalogState(name) {
-            CCOnboardingView(model: model(step: step, phase: phase, boardText: boardText, boards: boards, appearance: appearance))
+            CCOnboardingView(
+                model: model(
+                    step: step, phase: phase, boardText: boardText, boards: boards, appearance: appearance, world: world, mac: mac))
         }
     }
 }

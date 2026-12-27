@@ -7,8 +7,9 @@ import SwiftUI
 /// the last step, unless the pairing view on the pair step offers a primary button of its
 /// own that can be pressed, Ask for a code once a name is in the board's field or Open
 /// Connect a machine, which then takes Return as it does in its own window. SwiftUI's
-/// buttons answer Space, so Space presses the control that has focus, and picks an
-/// appearance. ⌘W closes the window.
+/// buttons answer Space, so Space presses the control that has focus: a Choose… of the tools
+/// or the repositories, or a world or an appearance, which it picks (CC-68). ⌘W closes the
+/// window.
 ///
 /// As the pair step appears, the board's field has the focus, as in the pairing window.
 @MainActor

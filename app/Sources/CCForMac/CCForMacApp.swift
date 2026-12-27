@@ -140,12 +140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Island (CC-28), on the Studio's model, at the top of the screen with the menu bar.
     lazy var island: AppIsland = AppIsland(studio: studio, defaults: .standard)
     /// The onboarding's window: at launch while no board is paired, and from the menu's
-    /// Set up CC for Mac…. Its Open CC opens the Studio.
+    /// Set up CC for Mac…. Its Open CC opens the Studio, in the world it picked (CC-68).
     lazy var onboarding: AppOnboarding = AppOnboarding(
-        core: core, pairing: pairing, appearance: appearance, windows: windows
-    ) { [weak self] in
-        self?.studio.show()
-    }
+        core: core, pairing: pairing, appearance: appearance, windows: windows, studio: studio)
     private var terminationSignal: DispatchSourceSignal?
     private var windowSignals: [DispatchSourceSignal] = []
     /// Whether the sessions' poll asks while the window is closed, as last told (CC-67).

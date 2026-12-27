@@ -30,6 +30,10 @@ import CCStudioModel
 /// The SSH hosts the person names in the sessions page's Machines (CC-64) are kept in the app's
 /// defaults, and while the window is open the core reads their sessions through /usr/bin/ssh, one
 /// host at a time; the close ends once the round under way is over.
+///
+/// A session's page holds its terminal (CC-61): the attach the core names for the session's
+/// herdr-core terminal, which the page's view runs, and where only the person's keys and paste
+/// reach the session.
 @MainActor
 final class AppStudio {
     let model: StudioModel
@@ -99,10 +103,17 @@ final class AppStudio {
         let model = StudioModel(links: links, appearance: appearance.store, world: WorldStore(defaults: .standard), actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
+        // CC-61: a session's terminal on its page, the attach the core names for it, which the
+        // page's view runs. With no core, the page says where claude runs, and shows no terminal.
+        var terminal = StudioSessionTerminal.words
+        if let supervisor = core.supervisor {
+            terminal = .attach { try await supervisor.terminalAttach($0) }
+        }
         // The window's events go to the reader one at a time, in the order they came, then to
         // this Mac's sessions (CC-57), and then to the SSH hosts' (CC-64).
         let window = CCStudioWindow(
-            model: model, windows: windows, events: link.events.followed(by: sessions.events).followed(by: hosts.events))
+            model: model, windows: windows, events: link.events.followed(by: sessions.events).followed(by: hosts.events),
+            terminal: terminal)
         self.window = window
         // CC-57: Choose… opens its open panel over the window.
         sessions.panel = { [weak window, weak model] choice in
@@ -221,6 +232,30 @@ final class AppStudio {
     func propose(_ write: ProposedWrite) {
         window.show()
         _ = desk.propose(write)
+    }
+
+    // MARK: - CC-68
+
+    /// Shows a world, as the switcher does: the onboarding's last step, so that Open CC opens
+    /// the Studio in it.
+    func showWorld(_ world: World) {
+        model.actions.showWorld(world)
+    }
+
+    /// Choose… on the onboarding's tools or repositories: the sessions page's open panel, over
+    /// `window` while it is open, and the choice checked and kept as the page's.
+    func choose(_ choice: MacChoice, over window: @escaping @MainActor () -> NSWindow?) {
+        let model = model
+        sessions.choose(choice) { [weak model] choice in
+            await OpenPanel.choose(SessionsPresenter.panel(choice, mac: model?.state.mac ?? MacSetup()), over: window())
+        }
+    }
+
+    /// Looks for claude and cycle again, as the window does as it opens: the onboarding's tools,
+    /// as they show.
+    func lookForPrograms() {
+        let sessions = sessions
+        Task { [weak sessions] in await sessions?.lookForProgramsAgain() }
     }
 }
 

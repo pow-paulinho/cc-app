@@ -4,9 +4,9 @@ import CCStudioModel
 import CCTokens
 import SwiftUI
 
-/// The onboarding's window: four steps from opening the app to a paired board's room in the
-/// Studio. One size fits every step, the pairing view in its tallest state included, so a
-/// person cannot resize it.
+/// The onboarding's window: six steps from opening the app to a paired board's room in the
+/// Studio, in the world picked (CC-68). One size fits every step, the pairing view in its
+/// tallest state included, so a person cannot resize it.
 public enum CCOnboardingPage {
     /// 720 points square: the pair step gives the pairing view the 600 points of its own
     /// window's height, under the step's note and over the footer, less the line on this Mac's
@@ -15,8 +15,8 @@ public enum CCOnboardingPage {
         id: "onboarding", title: OnboardingCopy.shared[.windowTitle], minimumSize: CGSize(width: 720, height: 720),
         isResizable: false)
 
-    /// Every step, the pair step in the pairing view's states, and each appearance chosen,
-    /// with fixture data, for RenderScreens.
+    /// Every step, the pair step in the pairing view's states, the tools and the repositories
+    /// found, not found and chosen, and each world chosen, with fixture data, for RenderScreens.
     public static let entry = CCCatalogEntry(screen: screen, states: CCOnboardingStates.all, showsFocus: true)
 }
 
@@ -50,10 +50,20 @@ public struct CCOnboardingView: View {
             OnboardingWelcome(copy: model.copy)
         case .pair:
             OnboardingPair(pairing: model.pairing, boardsLine: model.boardsLine, copy: model.copy)
+        case .tools:
+            OnboardingMacStep(
+                title: model.copy[.toolsTitle], lede: model.copy[.toolsLede], rows: model.tools, none: nil,
+                later: model.copy[.toolsLater], actions: model.rowActions)
+        case .repositories:
+            OnboardingMacStep(
+                title: model.copy[.repositoriesTitle], lede: model.copy[.repositoriesLede], rows: model.repositories,
+                none: model.copy[.repositoriesNone], later: model.copy[.repositoriesLater], actions: model.rowActions)
         case .decisions:
             OnboardingDecisions(copy: model.copy)
-        case .appearance:
-            OnboardingAppearance(selected: model.appearance.appearance, copy: model.copy) { model.choose($0) }
+        case .world:
+            OnboardingWorld(
+                world: model.world.world, appearance: model.appearance.appearance, copy: model.copy,
+                chooseWorld: { model.choose($0) }, chooseAppearance: { model.choose($0) })
         }
     }
 }
@@ -112,8 +122,7 @@ struct OnboardingHeading: View {
     }
 }
 
-/// Step 1: the logo, still, what this version does, the cycle's five words a line each,
-/// and what is not in this version yet.
+/// Step 1: the logo, still, what this version does, and the cycle's five words a line each.
 struct OnboardingWelcome: View {
     let copy: OnboardingCopy
 
@@ -121,11 +130,7 @@ struct OnboardingWelcome: View {
         VStack(alignment: .leading, spacing: CCSpace.space8) {
             StudioLogo(height: CCSpace.space10)
             OnboardingHeading(title: copy[.welcomeTitle], lede: copy[.welcomeLede])
-            HStack(alignment: .top, spacing: CCSpace.space16) {
-                OnboardingList(title: copy[.welcomeCycle], lines: OnboardingText.cycle.map { copy[$0] })
-                OnboardingList(
-                    title: copy[.welcomeNotYet], lines: OnboardingText.notYet.map { copy[$0] }, color: CCColor.textSecondary)
-            }
+            OnboardingList(title: copy[.welcomeCycle], lines: OnboardingText.cycle.map { copy[$0] })
         }
         .padding(CCSpace.space8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -136,14 +141,13 @@ struct OnboardingWelcome: View {
 struct OnboardingList: View {
     let title: String
     let lines: [String]
-    var color = CCColor.textPrimary
 
     var body: some View {
         VStack(alignment: .leading, spacing: CCSpace.space3) {
             CCSectionTitle(title).accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: CCSpace.space1) {
                 ForEach(lines, id: \.self) { line in
-                    Text(line).ccTextStyle(.body, color: color)
+                    Text(line).ccTextStyle(.body, color: CCColor.textPrimary)
                 }
             }
         }
@@ -217,7 +221,50 @@ struct OnboardingBoardsNote: View {
     }
 }
 
-/// Step 3: how decisions work, as text: the grant, the ask, that decisions are made in the app
+/// Steps 3 and 4 (CC-68): the tools, claude and cycle, and the repositories, each paired board's
+/// checkout on this Mac. Each is a row of each board's Agent sessions page, drawn as the page
+/// draws it, in a card: where the program or the checkout is, or that it is not, and Choose…,
+/// which opens the page's open panel over the onboarding. Under the card, that none of it is
+/// needed to continue. With no row, `none` stands in the card's place: no board is paired. The
+/// rows scroll, the card's Choose… brought into sight as Tab reaches it, in the room the pairing
+/// view's tallest state leaves every step.
+struct OnboardingMacStep: View {
+    let title: String
+    let lede: String
+    let rows: [PageRow]
+    let none: String?
+    let later: String
+    let actions: StudioActions
+
+    var body: some View {
+        OnboardingPage(title, lede: lede) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: CCSpace.space4) {
+                    if rows.isEmpty, let none {
+                        Text(none).ccTextStyle(.body, color: CCColor.textSecondary)
+                    } else {
+                        StudioCard {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                StudioPageRow(row: row, isFirst: index == 0, actions: actions)
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel(title)
+                    }
+                    Text(later)
+                        .ccTextStyle(.body, color: CCColor.textSecondary)
+                        .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // Tab takes focus to a Choose… below the fold: the rows scroll to show where it went.
+            .ccScrollsToFocus()
+        }
+    }
+}
+
+/// Step 5: how decisions work, as text: the grant, the ask, that decisions are made in the app
 /// behind Touch ID (CC-41), and who answers an access request (CC-29, CC-37).
 struct OnboardingDecisions: View {
     let copy: OnboardingCopy
@@ -247,40 +294,74 @@ struct OnboardingDecisions: View {
     }
 }
 
-/// Step 4: the appearance, Light, Dark or System, each a card a person picks with a click
-/// or with Space, applied to every window at once.
-struct OnboardingAppearance: View {
-    let selected: Appearance
+/// Step 6 (CC-68): pick a world, beside the appearance. Rooms, Office, Orbit and Terminal, named
+/// as the Studio's switcher names them, each a card over how it shows the boards; then System,
+/// Light and Dark, each a card as the appearance step drew them. A person picks a card with a
+/// click or with Space: the world is shown in the Studio at once, so that Open CC opens it there,
+/// and the appearance is applied to every window at once.
+struct OnboardingWorld: View {
+    let world: World
+    let appearance: Appearance
     let copy: OnboardingCopy
-    let choose: @MainActor (Appearance) -> Void
+    let chooseWorld: @MainActor (World) -> Void
+    let chooseAppearance: @MainActor (Appearance) -> Void
     @Environment(\.onboardingCardUnderPointer) private var underPointer
 
     var body: some View {
-        OnboardingPage(copy[.appearanceTitle], lede: copy[.appearanceLede]) {
+        OnboardingPage(copy[.worldTitle], lede: copy[.worldLede]) {
             VStack(alignment: .leading, spacing: CCSpace.space6) {
-                HStack(spacing: CCSpace.space3) {
-                    ForEach(Appearance.allCases, id: \.self) { appearance in
-                        OnboardingAppearanceCard(
-                            label: copy[OnboardingText.label(of: appearance)], detail: copy[OnboardingText.detail(of: appearance)],
-                            isSelected: appearance == selected, showsHover: appearance == underPointer
-                        ) { choose(appearance) }
+                OnboardingChoices(title: copy[.worldChoices]) {
+                    ForEach(World.allCases, id: \.self) { choice in
+                        OnboardingChoiceCard(
+                            label: copy[OnboardingText.label(of: choice)], detail: copy[OnboardingText.detail(of: choice)],
+                            isSelected: choice == world, showsHover: underPointer == .world(choice)
+                        ) { chooseWorld(choice) }
                     }
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(copy[.appearanceTitle])
-                VStack(alignment: .leading, spacing: CCSpace.space1) {
-                    Text(copy[.appearanceLater]).ccTextStyle(.body, color: CCColor.textSecondary)
-                    Text(copy[.appearanceWorld]).ccTextStyle(.body, color: CCColor.textSecondary)
+                OnboardingChoices(title: copy[.appearanceTitle]) {
+                    ForEach(Appearance.allCases, id: \.self) { choice in
+                        OnboardingChoiceCard(
+                            label: copy[OnboardingText.label(of: choice)], detail: copy[OnboardingText.detail(of: choice)],
+                            isSelected: choice == appearance, showsHover: underPointer == .appearance(choice)
+                        ) { chooseAppearance(choice) }
+                    }
                 }
+                Text(copy[.worldLater])
+                    .ccTextStyle(.body, color: CCColor.textSecondary)
+                    .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 }
 
-/// An appearance to pick: its name and what it does. The one chosen is on the brand's soft
-/// ground, inside the brand's border, with a tick: colour, ground and a mark, never a
-/// heavier weight.
-struct OnboardingAppearanceCard: View {
+/// One choice among cards side by side, under its title: the worlds, or the appearances.
+/// VoiceOver reads the cards as one group, named by the title, the one chosen selected. Every
+/// card is as tall as the tallest, whose words wrap.
+struct OnboardingChoices<Cards: View>: View {
+    let title: String
+    let cards: Cards
+
+    init(title: String, @ViewBuilder cards: () -> Cards) {
+        self.title = title
+        self.cards = cards()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space3) {
+            CCSectionTitle(title).accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: CCSpace.space3) { cards }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(title)
+        }
+    }
+}
+
+/// A world or an appearance to pick: its name and what it does. The one chosen is on the
+/// brand's soft ground, inside the brand's border, with a tick: colour, ground and a mark,
+/// never a heavier weight.
+struct OnboardingChoiceCard: View {
     let label: String
     let detail: String
     let isSelected: Bool
@@ -300,10 +381,12 @@ struct OnboardingAppearanceCard: View {
                             .foregroundStyle(CCColor.primaryText)
                     }
                 }
-                Text(detail).ccTextStyle(.small, color: CCColor.textSecondary)
+                Text(detail)
+                    .ccTextStyle(.small, color: CCColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(CCSpace.space4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .buttonStyle(OnboardingCardStyle(isSelected: isSelected, showsHover: showsHover))
         .ccFocusRing(cornerRadius: CCRadius.radiusLg)
@@ -313,13 +396,13 @@ struct OnboardingAppearanceCard: View {
     }
 }
 
-/// An appearance card as a person points at it and presses it: on bg-elev-2, as the design
-/// system's bordered button is, inside border-strong, as its field is, under the pointer
-/// and while pressed, unless it is the one chosen, which keeps the brand's soft ground and
-/// border. The ground shows it in dark and the border in light, where bg-elev-2 is two
-/// levels off white. Not bg-hover, a row's: in dark it is the same wash as bg, the card's
-/// own ground. The keyboard's focus is the design system's outline round the card's shape
-/// (`ccFocusRing`), as it is for every button.
+/// A world's or an appearance's card as a person points at it and presses it: on bg-elev-2,
+/// as the design system's bordered button is, inside border-strong, as its field is, under
+/// the pointer and while pressed, unless it is the one chosen, which keeps the brand's soft
+/// ground and border. The ground shows it in dark and the border in light, where bg-elev-2
+/// is two levels off white. Not bg-hover, a row's: in dark it is the same wash as bg, the
+/// card's own ground. The keyboard's focus is the design system's outline round the card's
+/// shape (`ccFocusRing`), as it is for every button.
 struct OnboardingCardStyle: ButtonStyle {
     let isSelected: Bool
     /// The catalog's: the card drawn as it is under the pointer.
@@ -358,15 +441,20 @@ private struct OnboardingCardBody: View {
     }
 }
 
-/// The appearance whose card the catalog draws under the pointer: none in the app.
+/// A card of the world step: a world's, or an appearance's.
+enum OnboardingCard: Hashable, Sendable {
+    case world(World)
+    case appearance(Appearance)
+}
+
+/// The card the catalog draws under the pointer: none in the app.
 private struct OnboardingCardUnderPointer: EnvironmentKey {
-    static let defaultValue: Appearance? = nil
+    static let defaultValue: OnboardingCard? = nil
 }
 
 extension EnvironmentValues {
-    /// The appearance whose card is drawn as it is under the pointer: the catalog's, for a
-    /// picture of that state.
-    var onboardingCardUnderPointer: Appearance? {
+    /// The card drawn as it is under the pointer: the catalog's, for a picture of that state.
+    var onboardingCardUnderPointer: OnboardingCard? {
         get { self[OnboardingCardUnderPointer.self] }
         set { self[OnboardingCardUnderPointer.self] = newValue }
     }
@@ -374,7 +462,7 @@ extension EnvironmentValues {
 
 // MARK: - The footer
 
-/// The footer of every step: Step N of 4, then why Continue cannot be pressed while it
+/// The footer of every step: Step N of 6, then why Continue cannot be pressed while it
 /// cannot, Back, and Continue or Open CC. Continue is drawn as the window's primary button
 /// unless the pairing view draws its own; Return presses the primary that can be pressed
 /// (CCOnboardingWindow).

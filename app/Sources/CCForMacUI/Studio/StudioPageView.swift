@@ -107,7 +107,7 @@ struct StudioPage: View {
                 ForEach(page.sections) { section in
                     StudioPageSection(section: section, actions: actions)
                 }
-                // CC-60: a session's terminal, whose slot CC-61 fills.
+                // CC-60: a session's terminal's slot, which holds the terminal itself (CC-61).
                 if let terminal = page.terminal {
                     StudioTerminalSlot(slot: terminal)
                 }

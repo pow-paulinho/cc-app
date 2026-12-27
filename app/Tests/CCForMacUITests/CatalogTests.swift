@@ -144,11 +144,11 @@ import Testing
         #expect(["email", "code-sent", "wrong-code", "expired-code", "signed-in", "revoking", "revoked"].allSatisfy { entry.state(named: $0) != nil })
         #expect(entry.showsFocus && entry.screen.isResizable)
         #expect(entry.screen.title == "Account")
-        // CC-41's two, an owner's administration, follow it, CC-57's, this Mac's sessions, and
-        // CC-60's two, a session's start.
+        // CC-41's two, an owner's administration, follow it, CC-57's, this Mac's sessions,
+        // CC-60's two, a session's start, and CC-61's, a session's terminal.
         let after = [
             CCAdminPages.screen.id, CCAdminSheetPage.screen.id, CCSessionsPages.screen.id, CCSessionStartPages.sheetScreen.id,
-            CCSessionStartPages.screen.id,
+            CCSessionStartPages.screen.id, CCSessionTerminalPages.screen.id,
         ]
         #expect(CCCatalog.entries.last { !after.contains($0.id) }?.id == CCAccountPage.screen.id)
         // The team board's decision is the sheet's, as the signed-in zone's owner.
@@ -208,6 +208,24 @@ import Testing
         #expect(["session-offer-start", "session-offer-needs", "session-place-started", "session-place-refused"].allSatisfy { pages.state(named: $0) != nil })
         #expect(pages.showsFocus && pages.screen.isResizable)
         #expect(pages.screen.minimumSize == CCStudioPage.screen.minimumSize && pages.screen.title == CCStudioPage.screen.title)
+    }
+
+    // MARK: A session's terminal (CC-61)
+
+    @Test func aSessionsTerminalIsDrawnInEachOfItsWordsLastInTheCatalog() throws {
+        // Opening, closing, detached, not listed, herdr-core not running, the terminal ended, the
+        // core silent, not runnable and failed to start, each in light and dark, on its own
+        // canvas: the slot lies below the fold of the session's place.
+        let entry = try #require(CCCatalog.entry(CCSessionTerminalPages.screen.id))
+        #expect(entry.states.map(\.name) == SessionTerminalFixtures.all.map(\.name))
+        #expect(
+            entry.states.map(\.name) == [
+                "terminal-opening", "terminal-closing", "terminal-detached", "terminal-not-listed", "terminal-herdr-not-running",
+                "terminal-ended", "terminal-core-silent", "terminal-not-runnable", "terminal-failed-to-start",
+            ])
+        #expect(entry.showsFocus && entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.title == CCStudioPage.screen.title)
+        #expect(CCCatalog.entries.last?.id == CCSessionTerminalPages.screen.id)
     }
 
     // MARK: The Terminal (CC-63)

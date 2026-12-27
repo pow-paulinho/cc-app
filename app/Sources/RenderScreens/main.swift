@@ -477,8 +477,10 @@ enum RenderScreens {
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "welcome"),
         // The pairing view's buttons on the pair step, and Back.
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "pair-code"),
-        // The three appearance cards, Back and Open CC.
-        FocusWalk(screen: CCOnboardingPage.screen.id, state: "appearance-system"),
+        // CC-68: the tools' two Choose… on their card, Back and Continue.
+        FocusWalk(screen: CCOnboardingPage.screen.id, state: "tools-not-found"),
+        // CC-68: the four world cards, the three appearance cards, Back and Open CC.
+        FocusWalk(screen: CCOnboardingPage.screen.id, state: "world-rooms"),
         // A task's page from its title, where focus lands as it opens: the sidebar, Back,
         // and the link to its plan (CC-21); no console button since CC-40.
         FocusWalk(screen: CCStudioPages.screen(.task).id, state: "content"),
@@ -500,6 +502,9 @@ enum RenderScreens {
         // things waiting, the table's three sessions and the five latest events, and the cc>
         // line, round to the first board again.
         FocusWalk(screen: CCStudioTerminal.screen.id, state: "one-board"),
+        // CC-61: a session's terminal, closed with the session running on in herdr-core: its
+        // one stop, Open the terminal, round to itself.
+        FocusWalk(screen: CCSessionTerminalPages.screen.id, state: "terminal-detached"),
     ]
 
     /// The most Tabs a round may take before it fails for not coming back to its first stop.

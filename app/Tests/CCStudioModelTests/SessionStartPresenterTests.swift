@@ -403,13 +403,13 @@ import Testing
         // A session works there: nothing to start.
         #expect(buttons(part).isEmpty)
         #expect(!page.sections.contains { $0.id == "last-start" })
-        // The terminal's slot, which CC-61 fills.
+        // The terminal's slot, which CC-61 fills with the terminal itself.
         let slot = try #require(page.terminal)
-        #expect(slot.terminal == "t3")
+        #expect(slot.terminal == "t3" && slot.live == "t3")
         #expect(slot.typing == "You can type here; CC for Mac never does.")
         #expect(
             slot.text
-                == "The session's terminal will be here, in a later version of CC for Mac. Until then claude runs in herdr-core's terminal t3, which CC started for it.")
+                == "claude runs in herdr-core's terminal t3, which CC started for it. The session runs on in herdr-core when you leave this page or quit CC for Mac.")
         #expect(slot.voiceOver == "Terminal. \(slot.text) You can type here; CC for Mac never does.")
         #expect(places(page).allSatisfy { $0.isInApp })
     }
@@ -424,6 +424,11 @@ import Testing
         #expect(buttons(part).isEmpty && rows(part).isEmpty)
         #expect(!place.sections.contains { $0.id == "last-start" })
         #expect(place.terminal?.terminal == "t3")
+        // CC-61: the core attaches no terminal it lists no session in: claude is not heard of yet.
+        #expect(place.terminal?.live == nil)
+        #expect(
+            place.terminal?.text
+                == "claude runs in herdr-core's terminal t3, which CC started for it. Its terminal shows here once Agent sessions lists it.")
         // Its task's page: the session's place, and no second start.
         let task = try page(SessionStartFixtures.taskPage(state: "Todo", ending: .answered(SessionStartFixtures.started)))
         let session = try section(task, "session")
@@ -452,7 +457,7 @@ import Testing
         let row = try #require(rows(last).first)
         #expect(row.title.hasPrefix("The gate did not start CC-60. The worktree is kept at"))
         #expect(row.code.first == "CC-60 was not started:")
-        #expect(page.terminal?.terminal == nil)
+        #expect(page.terminal?.terminal == nil && page.terminal?.live == nil)
         #expect(page.terminal?.text == "The session's terminal will be here once a session runs in the worktree.")
     }
 
@@ -462,6 +467,9 @@ import Testing
         #expect(value("Session", in: facts(part))?.hasPrefix("Ended") == true, "\(facts(part))")
         #expect(buttons(part).first?.text == "Start again…")
         #expect(page.chips.map(\.text) == ["In Progress", "Ended"])
+        // CC-61: an ended session's terminal is not attached.
+        #expect(page.terminal?.terminal == "t3" && page.terminal?.live == nil)
+        #expect(page.terminal?.text == "The session has ended. A session's terminal shows here while it runs in the worktree.")
     }
 
     @Test func withTheCoreStoppedThePlaceSaysSoAndOffersNothing() throws {
@@ -471,6 +479,8 @@ import Testing
         #expect(value("Session", in: facts(part)) == "Not read while CC's core is stopped")
         #expect(buttons(part).isEmpty && rows(part).isEmpty)
         #expect(page.chips.map(\.text) == ["In Progress"])
+        // CC-61: no terminal is attached while the core lists no session.
+        #expect(page.terminal?.live == nil)
     }
 
     @Test func theSessionsPlaceWithNoCheckoutSaysToChooseIt() throws {
