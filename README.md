@@ -813,6 +813,10 @@ host's at its task's page, and a Lead, which has no task, at the board's Agent s
 nothing in the panel starts, stops or answers a session. An empty field lists no session,
 and while the core is not running the panel shows none, as the sessions page does.
 
+A Codex session's row names Codex on this Mac as on a host (CC-65): 'Codex on this Mac'. A codex
+CC did not start says 'Not reported' where another session's state goes, as its chip on the
+sessions page does; the page's line says why.
+
 ## The Island
 
 A small panel at the top of the screen that has the menu bar (CC-28). Where the Mac has a

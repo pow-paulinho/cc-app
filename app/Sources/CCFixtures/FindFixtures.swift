@@ -114,6 +114,12 @@ public enum FindFixtures {
         ],
         paired: [ccApp, commitcycle])
 
+    /// The sessions of `sessions(mini: false)`, with Codex's on this Mac beside Claude Code's
+    /// (CC-65): one CC started for CC-66, which waits for the person to sign in, one whose turn
+    /// ended, and a codex the person started on pow/cc-app's main, whose state nothing reports.
+    public static let codexSessions = FindSessions(
+        SessionsFixtures.machines(SessionsFixtures.page(SessionsFixtures.withCodex, showing: StudioFixtures.ccApp), [SessionsFixtures.buildBoxRead]))
+
     public static let all: [State] = [
         State(
             name: "matches", state: FindState(query: "reader", answer: matches, answeredQuery: "reader"), core: running),
@@ -134,6 +140,11 @@ public enum FindFixtures {
         State(
             name: "sessions-leads", state: FindState(query: "main", answer: sessionsOnMain, answeredQuery: "main"), core: running,
             sessions: sessions(mini: false)),
+        // CC-65: 'main' with Codex's sessions on this Mac: beside the Leads, the codex the person
+        // started there, 'Not reported', 'Codex on this Mac'.
+        State(
+            name: "sessions-codex", state: FindState(query: "main", answer: sessionsOnMain, answeredQuery: "main"), core: running,
+            sessions: codexSessions),
     ]
 
     /// The state of this name.

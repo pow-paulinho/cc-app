@@ -298,7 +298,11 @@ import Testing
                 var waiting = session
                 waiting.waitingFor = wait
                 let row = try #require(screen("cc-14", answer(), FindSessions(mac: [waiting])).rows.first)
-                #expect(row.detail == SessionsPresenter.stateWords(waiting, context: context))
+                // A state nothing reports (CC-65) in its chip's words: the page's line says why, at
+                // more length than the row holds.
+                let words =
+                    state == .notReported ? SessionsPresenter.stateChip(state).text : SessionsPresenter.stateWords(waiting, context: context)
+                #expect(row.detail == words, "\(state)")
             }
         }
         let read = try #require(SessionsFixtures.buildBoxRead.sessions?.rows.first)
@@ -306,6 +310,70 @@ import Testing
         var unread = read
         unread.since = "not a time"
         #expect(SessionsPresenter.runningWords(unread, context: context) == "Running")
+    }
+
+    // MARK: - Codex's sessions on this Mac (CC-65)
+
+    @Test func aCodexSessionOnThisMacSaysCodexAndOneCCDidNotStartIsNotReportedAsOnTheSessionsPage() throws {
+        let nb = Self.nb
+        let sessions = FindSessions(
+            mac: [SessionsFixtures.codexSigningIn, SessionsFixtures.codexNotReported],
+            titles: [Self.ccApp: ["CC-66": "The Mac check's tests"]])
+
+        // A Codex session CC started for CC-66, waiting for the person to sign in: found by its task,
+        // and run by Codex on this Mac, in the row and in what VoiceOver reads.
+        let started = try #require(screen("cc-66", answer(), sessions).rows.first)
+        #expect(started.key == FindRow.Key(board: app, kind: .session, id: "codex:52390"))
+        #expect(started.code == "CC-66" && started.title == "CC-66's session")
+        #expect(started.detail == "Waiting 30\(nb)s for you to sign in")
+        #expect(started.runs == "Codex on this Mac")
+        #expect(started.place == .session(Self.ccApp, "CC-66"))
+        #expect(
+            started.voiceOver
+                == "Session, CC-66's session, CC-66, The Mac check's tests, Waiting 30\(nb)s for you to sign in, Codex on this Mac. Opens CC-66's session"
+        )
+
+        // A codex the person started on main, found by its branch: nothing reports its state, and the
+        // row says so as the sessions page's chip does, 'Not reported', with no time.
+        let found = screen("main", answer(), sessions)
+        #expect(found.rows.map(\.key.id) == ["codex:50877"])
+        let unreported = try #require(found.rows.first)
+        #expect(unreported.code == "No task" && unreported.title == "cc-app")
+        #expect(unreported.detail == "Not reported")
+        #expect(unreported.runs == "Codex on this Mac")
+        #expect(unreported.place == .sessions(Self.ccApp))
+        #expect(unreported.voiceOver == "Session, cc-app, No task, Not reported, Codex on this Mac. Opens Agent sessions")
+        // The sessions page's row for the same session: the same chip, and the same engine's name.
+        let page = SessionsPresenter.row(
+            SessionsFixtures.codexNotReported, board: Self.ccApp, boardView: nil, sessions: [:], context: Self.context)
+        #expect(page.chip?.text == unreported.detail)
+        #expect(page.lines == ["On main · Codex", SessionsPresenter.notReported])
+    }
+
+    @Test func thePanelsCodexStateFindsTheCodexTheSessionsPageListsBesideTheLeads() throws {
+        let nb = Self.nb
+        // 'main', with Codex's sessions on this Mac: the codex the person started there comes with
+        // the Leads on main, in the order the core listed them, and Codex's others answer no 'main'.
+        let screen = try screen(named: "sessions-codex")
+        #expect(screen.rows.map(\.code) == ["CC-1443", "No task", "No task", "No task", "No task", "No task", "P-4"])
+        let sessions = Array(screen.rows.dropFirst().prefix(5))
+        #expect(sessions.map(\.key.id) == [
+            "agent:bg7", SessionsFixtures.ccAppLead.id, "codex:50877", "f7a9b1c3-4d6e-4f8a-0b2c-5d7e9f1a3b5c", "build-box 60110",
+        ])
+        #expect(sessions.map(\.title) == ["cc-app", "Lead for P-1", "cc-app", "Triage the plan", "cc-app"])
+        #expect(sessions.map(\.detail) == [
+            "Ended 7\(nb)min ago", "Working for 12\(nb)min", "Not reported", "Turn ended 3\(nb)h ago", "Running for 41\(nb)min",
+        ])
+        #expect(sessions.map(\.runs) == [
+            "Claude Code on this Mac", "Claude Code on this Mac", "Codex on this Mac", "Claude Code on this Mac", "Claude Code on build-box",
+        ])
+        #expect(sessions.map(\.board) == [app, app, app, cc, app])
+        #expect(
+            sessions[2].voiceOver == "Session, cc-app, No task, Not reported, Codex on this Mac, on pow/cc-app. Opens Agent sessions")
+        #expect(screen.summary == "7 matches")
+        // Without Codex's sessions, the Leads' state as it was: the panel's rows but the codex's.
+        let leads = try self.screen(named: "sessions-leads")
+        #expect(leads.rows == screen.rows.filter { $0.key.id != "codex:50877" })
     }
 
     // MARK: - Nothing added
