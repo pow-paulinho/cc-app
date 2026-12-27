@@ -110,7 +110,7 @@ struct WindowKeys {
     /// is key at once is held for a second, AppKit's events handed on, and brought forward
     /// again if the app went to the back meanwhile. The system seldom brings the app forward
     /// on the controller's request alone, so half a second goes to that, not more.
-    func makeKey(within timeout: Duration = .seconds(5)) async -> Bool {
+    func makeKey(within timeout: Duration = waitLimit) async -> Bool {
         let application = NSApplication.shared
         if await poll(within: .milliseconds(500), until: { application.isActive && window.isKeyWindow }) {
             pump(for: .seconds(1))
@@ -148,6 +148,8 @@ struct WindowKeys {
             CCScreenRenderer.nested { window.makeKeyAndOrderFront(nil) }
             pump(for: .milliseconds(500))
         }
+        // Two seconds, not `waitLimit`: this fails nothing, and runs before every key while the app
+        // is in the back. The test's own wait after the key is the one that fails.
         let isForward = await poll(within: .seconds(2), until: { application.isActive && application.keyWindow != nil })
         report(
             isForward

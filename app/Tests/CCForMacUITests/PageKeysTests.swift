@@ -38,7 +38,7 @@ extension WindowTests {
                 responders.stop()
             }
             await keys.press(.return)
-            _ = await poll(within: .seconds(2)) { studio.model.state.page != nil }
+            _ = await poll(within: waitLimit) { studio.model.state.page != nil }
             #expect(studio.model.state.page == opened, "Return on the row opened \(String(describing: studio.model.state.page)): \(keys.diagnosis)")
             let page = try #require(studio.screen.page)
             // Where focus is as the page settles, every 50 ms, for the record of a run that fails.
@@ -70,7 +70,7 @@ extension WindowTests {
             studio.presses = []
             await keys.press(.tab)
             await keys.press(.space)
-            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            _ = await poll(within: waitLimit) { !studio.presses.isEmpty }
             #expect(studio.presses == [after], "the Tab after \(page.title) opened reached \(studio.presses): \(keys.diagnosis)")
             report("Return opened \(opened); the Tab after it pressed \(studio.presses)")
             if opening > title + 1 {
@@ -80,27 +80,27 @@ extension WindowTests {
                     await keys.press(.tab)
                 }
                 await keys.press(.space)
-                _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+                _ = await poll(within: waitLimit) { !studio.presses.isEmpty }
                 #expect(
                     studio.presses == [opener],
                     "\(opening - title - 1) Tabs on from \(after) reached \(studio.presses): \(keys.diagnosis)")
                 report("\(opening - title - 1) Tabs on from it, Space pressed \(studio.presses)")
             }
             // Space on the plan opened the plan's page over the task's: ⌘[ goes back to the task.
-            _ = await poll(within: .seconds(2)) { studio.model.state.page == plan }
+            _ = await poll(within: waitLimit) { studio.model.state.page == plan }
             #expect(studio.model.state.page == plan)
             // Where focus is on a page that took another's place, for the record: the plan's,
             // and the task's again after ⌘[.
             await CCScreenRenderer.settle(for: .milliseconds(200))
             report("Space opened \(plan); focus at \(describe(stop(keys.focus)))")
             await keys.press(.leftBracket, modifiers: .command)
-            _ = await poll(within: .seconds(2)) { studio.model.state.page == opened }
+            _ = await poll(within: waitLimit) { studio.model.state.page == opened }
             #expect(studio.model.state.page == opened, "⌘[ left \(String(describing: studio.model.state.page))")
             await CCScreenRenderer.settle(for: .milliseconds(200))
             report("⌘[ went back to \(opened); focus at \(describe(stop(keys.focus)))")
             // Caps Lock on changes nothing, and Escape goes back to the room.
             await keys.press(.escape, modifiers: .capsLock)
-            _ = await poll(within: .seconds(2)) { studio.model.state.page == nil }
+            _ = await poll(within: waitLimit) { studio.model.state.page == nil }
             #expect(studio.model.state.page == nil && studio.screen.room?.board == CCStudioStates.commitcycle)
             // Focus is back on the row that opened the task: Space there opens it again.
             await CCScreenRenderer.settle(for: .milliseconds(300))
@@ -108,12 +108,12 @@ extension WindowTests {
             report("after ⌘[ and Escape, step by step:\n\(responders.lines.joined(separator: "\n"))")
             studio.presses = []
             await keys.press(.space)
-            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            _ = await poll(within: waitLimit) { !studio.presses.isEmpty }
             #expect(studio.presses == [.action(.open(opened))], "Space back in the room pressed \(studio.presses): \(keys.diagnosis)")
             #expect(studio.model.state.page == opened)
             report("Back in the room, Space pressed \(studio.presses)")
             await keys.press(.escape)
-            _ = await poll(within: .seconds(2)) { studio.model.state.page == nil }
+            _ = await poll(within: waitLimit) { studio.model.state.page == nil }
             // In the room, Escape and ⌘[ do nothing.
             await keys.press(.escape)
             await keys.press(.leftBracket, modifiers: .command)
@@ -210,7 +210,7 @@ extension WindowTests {
             let scrolled = distanceFromTop(of: panelScrollView(in: keys.window))
             try #require(scrolled > 100, "the plan did not scroll: \(scrolled)")
             studio.actions.open(task)
-            _ = await poll(within: .seconds(2)) { studio.model.state.page == task }
+            _ = await poll(within: waitLimit) { studio.model.state.page == task }
             await CCScreenRenderer.settle(for: .milliseconds(300))
             let opened = distanceFromTop(of: panelScrollView(in: keys.window))
             #expect(studio.model.state.page == task && opened < 1, "the task opened \(opened) points from its top")
@@ -625,8 +625,8 @@ func distanceFromTop(of scrollView: NSScrollView?) -> CGFloat {
 
 /// Every element of a window's accessibility tree, depth first, as VoiceOver reads it, and
 /// how it was read. SwiftUI builds its part of the tree only once something asks for it:
-/// the walk asks, lets the window draw, and asks again until `done` holds, for up to three
-/// seconds, through each element's own accessibility methods, or through the attributes of
+/// the walk asks, lets the window draw, and asks again until `done` holds, for up to
+/// `waitLimit`, through each element's own accessibility methods, or through the attributes of
 /// the older protocol where an element answers only those. Failing that, and where macOS
 /// trusts this process, it reads the tree through the accessibility API, as VoiceOver does,
 /// from another thread while this one answers.
@@ -636,7 +636,7 @@ func accessibilityElements(
 ) async -> (elements: [AccessibilityElement], how: String) {
     var found = inProcessElements(of: window)
     let clock = ContinuousClock()
-    let end = clock.now.advanced(by: .seconds(3))
+    let end = clock.now.advanced(by: waitLimit)
     while !done(found), clock.now < end {
         await CCScreenRenderer.settle(for: .milliseconds(200))
         found = inProcessElements(of: window)
@@ -652,12 +652,12 @@ func accessibilityElements(
         let elements = axElements(of: pid, windowTitled: title)
         read.withLock { $0 = elements }
     }
-    let deadline = clock.now.advanced(by: .seconds(20))
+    let deadline = clock.now.advanced(by: waitLimit)
     while read.withLock({ $0 }) == nil, clock.now < deadline {
         await CCScreenRenderer.settle(for: .milliseconds(50))
     }
     guard let api = read.withLock({ $0 }) else {
-        return (found, "in this process, with \(found.count) elements; the accessibility API did not answer in 20 seconds")
+        return (found, "in this process, with \(found.count) elements; the accessibility API did not answer in \(waitLimit)")
     }
     return (api, "through the accessibility API, \(api.count) elements, after \(found.count) in this process")
 }
