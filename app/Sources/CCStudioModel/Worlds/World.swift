@@ -4,7 +4,7 @@ import Foundation
 /// it has been: one room, for the board shown. Every other world draws every paired board at
 /// once, from the ``WorldScreen`` that ``WorldPresenter`` makes of the Studio's state, and
 /// emits only a ``WorldIntent``. Each world is a task of its own, which adds a case, with its
-/// name and what VoiceOver reads for it: the Office is CC-55's.
+/// name and what VoiceOver reads for it: the Office is CC-55's, and Orbit CC-56's.
 ///
 /// The person's world is kept in the app's defaults, as the appearance is: a value this build
 /// does not know, or none, reads as Rooms. The switcher lists the worlds only while there are
@@ -15,12 +15,16 @@ public enum World: String, CaseIterable, Sendable {
     /// Every paired board as a room on one floor, the board chosen first, and the person's own
     /// office for what waits on them across every board (CC-55): ``OfficeLayout``.
     case office
+    /// The person at the centre, every board round them, what needs them sooner drawn closer
+    /// (CC-56): ``OrbitLayout``.
+    case orbit
 
     /// Its name in the switcher: 'Rooms'.
     public var name: String {
         switch self {
         case .rooms: "Rooms"
         case .office: "Office"
+        case .orbit: "Orbit"
         }
     }
 
@@ -29,6 +33,7 @@ public enum World: String, CaseIterable, Sendable {
         switch self {
         case .rooms: "Rooms, one board at a time"
         case .office: "Office, every board as a room"
+        case .orbit: "Orbit, every board around you"
         }
     }
 }
