@@ -115,12 +115,14 @@ public struct OrbitPicture: Equatable, Sendable {
         }
 
         public let key: Key
-        /// How many of the board's items on the ring the picture leaves out.
+        /// How many of the board's items on the ring are not drawn: those the picture leaves out
+        /// of the ones the board's view listed, and the tasks the view left out (CC-55), counted
+        /// together.
         public let count: Int
-        /// '3 more'; the room's '34 more not listed here' where the picture leaves none out and
-        /// the board's view left some out; or 'More' where both leave some out.
+        /// '37 more'.
         public let text: String
-        /// '3 more In Review on pow/cc-app, not drawn here. Board'.
+        /// '37 more In Review on pow/cc-app, not drawn here. Board'; or the room's words while
+        /// the board's view alone left tasks out: '34 more In Review, not listed here. Board'.
         public let voiceOver: String
         public let place: Place
         public let frame: OrbitRect
@@ -171,6 +173,8 @@ public struct OrbitPicture: Equatable, Sendable {
 
     /// The size it was made for.
     public let size: OrbitSize
+    /// The locale it counts in: the room's (CC-55), 1,470 in English.
+    public let locale: Locale
     public let person: Person
     /// The three rings, innermost first.
     public let rings: [Ring]
@@ -186,8 +190,9 @@ public struct OrbitPicture: Equatable, Sendable {
 
     /// What the picture says of what it leaves out that nothing drawn says: the boards it has
     /// no room for, and the requests and tasks of a board drawn whose ring had no room even for
-    /// the control that would count them. 'Not drawn here: 4 boards, 1 request and 6 tasks'.
-    /// Nil while every board is drawn and every item left out is counted on its ring.
+    /// the control that would count them, the tasks its view left out among them (CC-55).
+    /// 'Not drawn here: 4 boards, 1 request and 6 tasks'. Nil while every board is drawn and
+    /// everything left out is counted on its ring.
     public var note: String? {
         let said = Set(more.map(\.key))
         let drawn = Set(bodies.map(\.board.board))
@@ -195,18 +200,30 @@ public struct OrbitPicture: Equatable, Sendable {
             drawn.contains($0.board) && !said.contains(More.Key(board: $0.board, ring: $0.kind))
         }
         let requests = unsaid.filter { $0.kind == .request }.count
+        let unlisted = bodies.map { body in
+            let lists: [(WorldItem.Kind, Int)] = [(.review, body.board.waiting?.leftOut ?? 0), (.working, body.board.working?.leftOut ?? 0)]
+            return lists.filter { !said.contains(More.Key(board: body.board.board, ring: $0.0)) }.map(\.1).reduce(0, +)
+        }.reduce(0, +)
         let parts = [
-            Self.counted(leftOut.boards.count, "board", "boards"), Self.counted(requests, "request", "requests"),
-            Self.counted(unsaid.count - requests, "task", "tasks"),
+            counted(leftOut.boards.count, "board", "boards"), counted(requests, "request", "requests"),
+            counted(unsaid.count - requests + unlisted, "task", "tasks"),
         ].compactMap { $0 }
         guard let last = parts.last else { return nil }
         let list = parts.count > 1 ? "\(parts.dropLast().joined(separator: ", ")) and \(last)" : last
         return "Not drawn here: \(list)"
     }
 
-    /// '1 board', '4 boards', or nil for none.
-    static func counted(_ count: Int, _ one: String, _ many: String) -> String? {
-        count > 0 ? "\(count) \(count == 1 ? one : many)" : nil
+    /// '1 board', '1,470 tasks', or nil for none.
+    func counted(_ count: Int, _ one: String, _ many: String) -> String? {
+        count > 0 ? "\(Self.number(count, locale)) \(count == 1 ? one : many)" : nil
+    }
+
+    /// A count in `locale`, as the room writes it: 1,470 in English.
+    static func number(_ value: Int, _ locale: Locale) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .decimal
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 
     // MARK: - Words

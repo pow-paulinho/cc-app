@@ -109,7 +109,7 @@ public enum OrbitLayout {
         var leftOut: [WorldItem.Key] = []
         for body in bodies {
             for ring in rings {
-                let placed = place(ring: ring, of: body, bounds: bounds, taken: taken, metrics: metrics)
+                let placed = place(ring: ring, of: body, bounds: bounds, taken: taken, metrics: metrics, locale: screen.locale)
                 items += placed.items
                 more += placed.more.map { [$0] } ?? []
                 leftOut += placed.leftOut
@@ -122,8 +122,9 @@ public enum OrbitLayout {
             leftOut += (board.waiting?.items ?? []).map(\.key) + (board.working?.items ?? []).map(\.key)
         }
         return OrbitPicture(
-            size: OrbitSize(width: field.width, height: field.height), person: person, rings: rings, bodies: bodies,
-            items: items, more: more, leftOut: OrbitPicture.LeftOut(boards: boardsLeftOut.map(\.board), items: leftOut))
+            size: OrbitSize(width: field.width, height: field.height), locale: screen.locale, person: person, rings: rings,
+            bodies: bodies, items: items, more: more,
+            leftOut: OrbitPicture.LeftOut(boards: boardsLeftOut.map(\.board), items: leftOut))
     }
 
     // MARK: - The person and the rings
@@ -250,11 +251,13 @@ public enum OrbitLayout {
     /// Places a board's items on a ring, inside its sector, clear of everything `taken`: in the
     /// room's order, clockwise, centred on the body where they fit, and from the sector's start
     /// where that fits more. What does not fit is left out and said by a control after the
-    /// last, for which the last item gives way where nothing else leaves room.
+    /// last, for which the last item gives way where nothing else leaves room, with what the
+    /// board's view left out, counted in `locale`.
     static func place(
-        ring: OrbitPicture.Ring, of body: OrbitPicture.Body, bounds: OrbitRect, taken: [OrbitRect], metrics: Metrics
+        ring: OrbitPicture.Ring, of body: OrbitPicture.Body, bounds: OrbitRect, taken: [OrbitRect], metrics: Metrics,
+        locale: Locale
     ) -> Placed {
-        let (list, view) = items(on: ring.kind, of: body.board)
+        let (list, view, unlisted) = items(on: ring.kind, of: body.board)
         let ellipse = ring.ellipse
         let turn = step / max(ellipse.radiusX, ellipse.radiusY, 1)
         let sector = body.sector
@@ -282,7 +285,9 @@ public enum OrbitLayout {
         }
         // What is left out, said after the last item drawn: the last gives way while there is
         // no room for it.
-        while let words = more(list.count - placed.items.count, of: ring.kind, on: body.board, view: view) {
+        while let words = more(
+            list.count - placed.items.count, of: ring.kind, on: body.board, view: view, leftOut: unlisted, locale: locale)
+        {
             let size = OrbitSize(width: max(chip.width, Double(words.text.count) * metrics.letter + 2 * metrics.labelInset), height: chip.height)
             let from = placed.items.isEmpty ? sector.lowerBound : angles[placed.items.count - 1] + turn
             let others = placed.items.map(\.frame)
@@ -291,8 +296,8 @@ public enum OrbitLayout {
             }
             if let angle = spot.first {
                 placed.more = OrbitPicture.More(
-                    key: OrbitPicture.More.Key(board: body.board.board, ring: ring.kind), count: list.count - placed.items.count,
-                    text: words.text, voiceOver: words.voiceOver, place: words.place,
+                    key: OrbitPicture.More.Key(board: body.board.board, ring: ring.kind),
+                    count: list.count - placed.items.count + unlisted, text: words.text, voiceOver: words.voiceOver, place: words.place,
                     frame: OrbitRect(centre: ellipse.point(at: angle), size: size))
                 break
             }
@@ -324,48 +329,47 @@ public enum OrbitLayout {
         return angles
     }
 
-    /// A board's items on a ring, in the room's order, and the room's words for what the board's
-    /// view left out of them.
-    static func items(on ring: WorldItem.Kind, of board: WorldBoard) -> (items: [WorldItem], view: LinkRow?) {
+    /// A board's items on a ring, in the room's order, the room's words for the tasks the
+    /// board's view left out of them, and how many it left out (CC-55).
+    static func items(on ring: WorldItem.Kind, of board: WorldBoard) -> (items: [WorldItem], view: LinkRow?, leftOut: Int) {
         switch ring {
-        case .request: ((board.waiting?.items ?? []).filter { $0.kind == .request }, nil)
-        case .review: ((board.waiting?.items ?? []).filter { $0.kind == .review }, board.waiting?.more)
-        case .working: (board.working?.items ?? [], board.working?.more)
+        case .request: ((board.waiting?.items ?? []).filter { $0.kind == .request }, nil, 0)
+        case .review: ((board.waiting?.items ?? []).filter { $0.kind == .review }, board.waiting?.more, board.waiting?.leftOut ?? 0)
+        case .working: (board.working?.items ?? [], board.working?.more, board.working?.leftOut ?? 0)
         }
     }
 
     /// What the control at a ring's end says of what is not drawn, and the list that holds it
-    /// all: `count` items the picture leaves out, and what the board's view left out, in the
-    /// room's words. On the chip, 'N more' while the picture alone leaves items out; the room's
-    /// 'N more not listed here' while the board's view alone does; and 'More' while both do,
-    /// since the board's view does not say how many it left out but in words. Nil while nothing
-    /// is left out.
-    static func more(_ count: Int, of ring: WorldItem.Kind, on board: WorldBoard, view: LinkRow?) -> (
-        text: String, voiceOver: String, place: Place
-    )? {
-        guard count > 0 else {
-            return view.map { ($0.text, $0.voiceOver, $0.place) }
-        }
+    /// all: `count` items the picture leaves out of those the board's view listed, and the
+    /// `leftOut` tasks the view left out, counted together as the Office counts them (CC-55), in
+    /// `locale`. On the chip, '37 more'. To VoiceOver, '3 more access requests on pow/cc-app,
+    /// not drawn here. Access requests', or '37 more In Progress on pow/cc-app, not drawn here.
+    /// Board'; and the room's own words while the board's view alone left tasks out, '34 more
+    /// In Progress, not listed here. Board'. Nil while nothing is left out.
+    static func more(
+        _ count: Int, of ring: WorldItem.Kind, on board: WorldBoard, view: LinkRow?, leftOut: Int, locale: Locale
+    ) -> (text: String, voiceOver: String, place: Place)? {
+        let total = count + leftOut
+        guard total > 0 else { return nil }
+        let number = OrbitPicture.number(total, locale)
         switch ring {
         case .request:
-            let what = count == 1 ? "access request" : "access requests"
+            let what = total == 1 ? "access request" : "access requests"
             return (
-                "\(count) more", "\(count) more \(what) on \(board.name), not drawn here. \(requestsTitle)",
+                "\(number) more", "\(number) more \(what) on \(board.name), not drawn here. \(requestsTitle)",
                 board.waiting?.requests?.place ?? .requests(board.board)
             )
         case .review, .working:
-            let state = ring == .review ? "In Review" : "In Progress"
-            let words = "\(count) more \(state) on \(board.name), not drawn here"
-            guard let view else {
-                return ("\(count) more", "\(words). \(BoardPagePresenter.title)", board.boardPage?.place ?? .board(board.board))
+            if count == 0, let view {
+                return ("\(number) more", view.voiceOver, view.place)
             }
-            return (moreOfBoth, "\(words), and \(view.voiceOver)", view.place)
+            let state = ring == .review ? "In Review" : "In Progress"
+            return (
+                "\(number) more", "\(number) more \(state) on \(board.name), not drawn here. \(BoardPagePresenter.title)",
+                view?.place ?? board.boardPage?.place ?? .board(board.board)
+            )
         }
     }
-
-    /// What the control at a ring's end says while both the picture and the board's view leave
-    /// items out.
-    static let moreOfBoth = "More"
 
     /// The title of a board's access requests, where what a ring leaves out of them opens.
     static let requestsTitle = "Access requests"

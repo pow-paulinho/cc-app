@@ -122,33 +122,39 @@ import Testing
         #expect(drawn.count + picture.leftOut.items.count == all.count, "\(name)")
         #expect(Set(drawn + picture.leftOut.items) == Set(all), "\(name)")
         // A ring's items are the room's, in its order, the first of them: what is left out is
-        // its last, and counted where the control at the ring's end is drawn.
+        // its last, and counted where the control at the ring's end is drawn, with the tasks the
+        // board's view left out (CC-55).
+        var unlisted = 0
         for body in picture.bodies {
             for kind in OrbitPicture.kinds {
-                let given = OrbitLayout.items(on: kind, of: body.board).items.map(\.key)
+                let (list, _, viewLeftOut) = OrbitLayout.items(on: kind, of: body.board)
+                let given = list.map(\.key)
                 let shown = picture.items.filter { $0.item.board == body.board.board && $0.ring == kind }.map(\.item.key)
                 #expect(shown == Array(given.prefix(shown.count)), "\(name): \(body.name)'s \(kind) ring")
                 let count = picture.leftOut.count(of: body.board.board, on: kind)
                 #expect(count == given.count - shown.count, "\(name)")
                 let more = picture.more.first { $0.key == OrbitPicture.More.Key(board: body.board.board, ring: kind) }
-                if count > 0 {
+                if count + viewLeftOut > 0 {
                     #expect(more != nil || shown.isEmpty, "\(name): \(body.name)'s \(kind) ring leaves \(count) out unsaid")
                 }
                 if let more {
-                    #expect(more.count == count, "\(name)")
+                    #expect(more.count == count + viewLeftOut, "\(name)")
+                    #expect(more.text == "\(OrbitPicture.number(more.count, StudioFixtures.locale)) more", "\(name)")
+                } else {
+                    unlisted += viewLeftOut
                 }
             }
         }
         // What no control says, the note says: the boards left out, and the requests and tasks
-        // of a board drawn whose ring has no control.
+        // of a board drawn whose ring has no control, the tasks its view left out among them.
         let said = Set(picture.more.map(\.key))
         let unsaid = picture.leftOut.items.filter { key in
             picture.bodies.contains { $0.board.board == key.board } && !said.contains(.init(board: key.board, ring: key.kind))
         }
         let words = [
             (picture.leftOut.boards.count, "board"), (unsaid.filter { $0.kind == .request }.count, "request"),
-            (unsaid.filter { $0.kind != .request }.count, "task"),
-        ].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
+            (unsaid.filter { $0.kind != .request }.count + unlisted, "task"),
+        ].filter { $0.0 > 0 }.map { "\(OrbitPicture.number($0.0, StudioFixtures.locale)) \($0.1)\($0.0 == 1 ? "" : "s")" }
         switch words.count {
         case 0: #expect(picture.note == nil, "\(name)")
         case 1: #expect(picture.note == "Not drawn here: \(words[0])", "\(name)")
@@ -335,11 +341,14 @@ import Testing
             checkWhole(picture, of: screen, "crowded rings at \(size)")
             #expect(picture.bodies.count == 3)
             #expect(!picture.leftOut.items.isEmpty)
-            // Each of the chosen board's rings holds more than it has room for.
+            // Each of the chosen board's rings holds more than it has room for: the requests,
+            // and the tasks with those the board's view left out, 34 In Review and 98 In
+            // Progress, counted together (CC-55).
+            let unlisted: [WorldItem.Kind: Int] = [.request: 0, .review: 34, .working: 98]
             for kind in OrbitPicture.kinds {
                 let count = picture.leftOut.count(of: commitcycle, on: kind)
                 let more = try #require(picture.more.first { $0.key == OrbitPicture.More.Key(board: commitcycle, ring: kind) })
-                #expect(count > 0 && more.count == count, "\(kind) at \(size)")
+                #expect(count > 0 && more.count == count + (unlisted[kind] ?? 0), "\(kind) at \(size)")
                 #expect(!picture.items.filter { $0.item.board == commitcycle && $0.ring == kind }.isEmpty)
             }
             let key = { (kind: WorldItem.Kind) in OrbitPicture.More.Key(board: commitcycle, ring: kind) }
@@ -347,39 +356,45 @@ import Testing
             let review = try #require(picture.more.first { $0.key == key(.review) })
             let working = try #require(picture.more.first { $0.key == key(.working) })
             // The requests open the board's access requests; the tasks its Board page, which
-            // lists them all, with the room's words for what its view left out, which it does
-            // not count but in words: the chip says 'More'.
-            #expect(requests.text == "\(requests.count) more" && review.text == "More" && working.text == "More")
+            // lists them all.
+            #expect(requests.text == "\(requests.count) more" && review.text == "\(review.count) more")
+            #expect(working.text == "\(working.count) more")
             #expect(requests.place == .requests(commitcycle) && requests.intent == .open(.requests(commitcycle)))
             #expect(
                 requests.voiceOver
                     == "\(requests.count) more access requests on pow/commitcycle, not drawn here. Access requests")
             #expect(review.place == .board(commitcycle) && working.place == .board(commitcycle))
-            #expect(
-                review.voiceOver
-                    == "\(review.count) more In Review on pow/commitcycle, not drawn here, and 34 more In Review, not listed here. Board")
-            #expect(
-                working.voiceOver
-                    == "\(working.count) more In Progress on pow/commitcycle, not drawn here, and 98 more In Progress, not listed here. Board"
-            )
+            #expect(review.voiceOver == "\(review.count) more In Review on pow/commitcycle, not drawn here. Board")
+            #expect(working.voiceOver == "\(working.count) more In Progress on pow/commitcycle, not drawn here. Board")
         }
     }
 
-    @Test func whatTheBoardsViewLeftOutIsSaidInTheRoomsWordsWhereThePictureLeavesNothingOut() throws {
+    @Test func whatTheBoardsViewLeftOutIsCountedWithWhatThePictureLeavesOutInTheRoomsLocale() throws {
+        let locale = StudioFixtures.locale
         let board = try #require(screen(try state("crowded-rings")).boards.first { $0.board == commitcycle })
         let view = try #require(board.working?.more)
-        let words = try #require(OrbitLayout.more(0, of: .working, on: board, view: view))
-        #expect(words.text == "98 more not listed here" && words.voiceOver == view.voiceOver && words.place == view.place)
-        let both = try #require(OrbitLayout.more(3, of: .working, on: board, view: view))
-        #expect(both.text == "More" && both.place == view.place)
-        #expect(
-            both.voiceOver == "3 more In Progress on pow/commitcycle, not drawn here, and 98 more In Progress, not listed here. Board")
-        #expect(OrbitLayout.more(0, of: .request, on: board, view: nil) == nil)
-        let one = try #require(OrbitLayout.more(1, of: .request, on: board, view: nil))
+        #expect(board.working?.leftOut == 98 && board.waiting?.leftOut == 34)
+        // The board's view alone left tasks out: the room's words for them.
+        let words = try #require(OrbitLayout.more(0, of: .working, on: board, view: view, leftOut: 98, locale: locale))
+        #expect(words.text == "98 more" && words.voiceOver == view.voiceOver && words.place == view.place)
+        #expect(view.voiceOver == "98 more In Progress, not listed here. Board")
+        // Both leave tasks out: counted together, as the Office counts them.
+        let both = try #require(OrbitLayout.more(3, of: .working, on: board, view: view, leftOut: 98, locale: locale))
+        #expect(both.text == "101 more" && both.place == view.place)
+        #expect(both.voiceOver == "101 more In Progress on pow/commitcycle, not drawn here. Board")
+        // In the room's locale: 1,470 in English.
+        let many = try #require(OrbitLayout.more(1_467, of: .review, on: board, view: board.waiting?.more, leftOut: 3, locale: locale))
+        #expect(many.text == "1,470 more" && many.voiceOver == "1,470 more In Review on pow/commitcycle, not drawn here. Board")
+        #expect(OrbitLayout.more(0, of: .request, on: board, view: nil, leftOut: 0, locale: locale) == nil)
+        let one = try #require(OrbitLayout.more(1, of: .request, on: board, view: nil, leftOut: 0, locale: locale))
         #expect(one.text == "1 more" && one.voiceOver == "1 more access request on pow/commitcycle, not drawn here. Access requests")
         let quiet = try #require(screen(try state("one-board")).boards.first { $0.board == commitcycle })
-        let review = try #require(OrbitLayout.more(2, of: .review, on: quiet, view: nil))
+        #expect(OrbitLayout.more(0, of: .review, on: quiet, view: nil, leftOut: 0, locale: locale) == nil)
+        let review = try #require(OrbitLayout.more(2, of: .review, on: quiet, view: nil, leftOut: 0, locale: locale))
         #expect(review.voiceOver == "2 more In Review on pow/commitcycle, not drawn here. Board" && review.place == .board(commitcycle))
+        // The screen counts in the room's locale, which the picture keeps.
+        let crowded = screen(try state("crowded-rings"))
+        #expect(crowded.locale == locale && picture(crowded, at: Self.sizes[0]).locale == locale)
     }
 
     @Test func manyBoardsDrawAsManyAsFitTheChosenFirstAndCountTheRest() throws {
