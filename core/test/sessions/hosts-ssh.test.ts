@@ -84,7 +84,7 @@ async function scratch(): Promise<Scratch | string> {
   const folder = mkdtempSync("/tmp/cch-");
   chmodSync(folder, 0o700);
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
-  const keys = join(folder, "keys");
+  const keys = join(folder, "key-pairs");
   mkdirSync(keys);
   for (const [name, comment] of [
     ["host", "scratch host"],
