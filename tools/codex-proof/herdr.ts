@@ -167,6 +167,11 @@ async function runOne(): Promise<void> {
   }
   appendFileSync(file, `${JSON.stringify({ kind: "herdr-start", run, scenario, t: wallClock(), created_ms: int(got.created_ms) })}\n`);
 
+  // A signal from the harness ends the run as its time limit would: the session is killed,
+  // and the run recorded.
+  let stopping = false;
+  process.on("SIGTERM", () => (stopping = true));
+  process.on("SIGINT", () => (stopping = true));
   let last = "";
   let seen: Seen | null = null;
   let reachedAt: number | null = null;
@@ -198,6 +203,10 @@ async function runOne(): Promise<void> {
           break;
         }
       }
+    }
+    if (stopping) {
+      endedBy = "hc kill, the harness being stopped by a signal";
+      break;
     }
     if (Date.now() - began >= limitMs) {
       endedBy = "hc kill at the time limit";

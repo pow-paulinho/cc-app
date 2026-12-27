@@ -455,14 +455,28 @@ receipts_of() { # run
   if [ -f "$results/events.jsonl" ]; then grep -c "\"kind\":\"notify\",\"run\":\"$1\"" "$results/events.jsonl"; else echo 0; fi
 }
 
+# The exec run in progress, for record_run and on_signal.
+current_run="" current_scenario="" current_listener="" current_began=0
+
+record_run() { # exit ended_by
+  local notify=false stderr_bytes seconds
+  ! gets_notify "$current_scenario" || notify=true
+  stderr_bytes="$(wc -c <"$private/stderr/$current_run.log" 2>/dev/null | tr -d ' ')"
+  seconds=$(($(date +%s) - current_began))
+  printf '{"run":"%s","scenario":"%s","host":"exec","listener":"%s","notify":%s,"exit":%s,"seconds":%s,"ended_by":"%s","codex_version":"%s","stderr_bytes":%s}\n' \
+    "$current_run" "$current_scenario" "$current_listener" "$notify" "$1" "$seconds" "$(clean "$2")" "$codex_version" "${stderr_bytes:-0}" \
+    >>"$results/runs.jsonl"
+  say "$current_run: exit $1 after $seconds s, ended by $2; the listener has $(receipts_of "$current_run") notify of it"
+  current_run=""
+}
+
 run_exec() { # scenario listener
-  local scenario="$1" listener="$2" run began elapsed status stage=0 stage_at=0 ended_by="itself" sent=0 notify=false stderr_bytes
+  local scenario="$1" listener="$2" run elapsed status stage=0 stage_at=0 ended_by="itself" sent=0
   run="$scenario-$(next_number "$scenario")"
-  ! gets_notify "$scenario" || notify=true
   reset_scratch
   rm -f "$pidfile"
   codex_args "$scenario" "$run"
-  began="$(date +%s)"
+  current_run="$run" current_scenario="$scenario" current_listener="$listener" current_began="$(date +%s)"
   # Job control for this one start, so the session gets its own process group and does not
   # inherit the SIGINT that a script's background jobs otherwise ignore.
   set -m
@@ -473,7 +487,7 @@ run_exec() { # scenario listener
   set +m
   while kill -0 "$wrapper_pid" 2>/dev/null; do
     session_pid="$(cat "$pidfile" 2>/dev/null || true)"
-    elapsed=$(($(date +%s) - began))
+    elapsed=$(($(date +%s) - current_began))
     if [ -n "$session_pid" ]; then
       if [ "$scenario" = "sigint" ] && [ "$sent" = 0 ] && [ "$elapsed" -ge "$SIGINT_AFTER" ]; then
         kill -INT "$session_pid" 2>/dev/null
@@ -497,11 +511,7 @@ run_exec() { # scenario listener
   status=$?
   wrapper_pid="" session_pid=""
   rm -f "$pidfile"
-  stderr_bytes="$(wc -c <"$private/stderr/$run.log" 2>/dev/null | tr -d ' ')"
-  printf '{"run":"%s","scenario":"%s","host":"exec","listener":"%s","notify":%s,"exit":%s,"seconds":%s,"ended_by":"%s","codex_version":"%s","stderr_bytes":%s}\n' \
-    "$run" "$scenario" "$listener" "$notify" "$status" "$(($(date +%s) - began))" "$(clean "$ended_by")" "$codex_version" "${stderr_bytes:-0}" \
-    >>"$results/runs.jsonl"
-  say "$run: exit $status after $(($(date +%s) - began)) s, ended by $ended_by; the listener has $(receipts_of "$run") notify of it"
+  record_run "$status" "$ended_by"
 }
 
 start_herdr() {
@@ -570,7 +580,7 @@ snapshots_begun=0
 on_signal() {
   trap - INT TERM HUP
   stopped_early="stopped by a signal (exit $1)"
-  local pid waited=0
+  local pid waited=0 status
   pid="$(cat "$pidfile" 2>/dev/null || true)"
   [ -z "${pid:-$session_pid}" ] || kill -TERM "${pid:-$session_pid}" 2>/dev/null
   if [ -n "$wrapper_pid" ]; then
@@ -581,8 +591,11 @@ on_signal() {
     done
     kill -TERM "$wrapper_pid" 2>/dev/null
     wait "$wrapper_pid" 2>/dev/null
+    status=$?
+    [ -z "$current_run" ] || record_run "$status" "SIGTERM from the harness, itself stopped by a signal"
   fi
   if [ -n "$herdr_pid" ]; then
+    # The herdr-core runner ends its session with hc kill, and records the run.
     kill -TERM "$herdr_pid" 2>/dev/null
     wait "$herdr_pid" 2>/dev/null
   fi
