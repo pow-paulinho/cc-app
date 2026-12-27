@@ -21,6 +21,8 @@ import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
 import { bundledHerdr, LocalSessions } from "../sessions/sessions.ts";
+// CC-64
+import { HostSessions } from "../sessions/hosts.ts";
 import pkg from "../../package.json" with { type: "json" };
 import {
   PLAN_BODY_MAX_BYTES,
@@ -96,6 +98,11 @@ export class Core {
         LC_CTYPE: process.env.LC_CTYPE,
       },
     }),
+    // CC-64: sessions on an SSH machine. Of the core's environment they read HOME and the
+    // agent's socket, SSH_AUTH_SOCK, as the app hands them, and no more.
+    private readonly hostSessions: HostSessions = new HostSessions(runtime, {
+      env: { HOME: process.env.HOME, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK },
+    }),
   ) {
     this.handlers = {
       hello: (params) => this.hello(params),
@@ -139,12 +146,16 @@ export class Core {
       // CC-41
       "board.mint": (params, signal) => this.write(params, signal),
       "admin.read": (params, signal) => this.adminRead(params, signal),
+      // CC-64
+      "hosts.view": (params) => this.hostsView(params),
     };
   }
 
   /** Ends every request still running, and every read: the app has gone, and nobody reads their answers. */
   abortAll(): void {
     this.localSessions.stop();
+    // CC-64
+    this.hostSessions.stop();
     this.reader.stop();
     this.pages.closeAll();
     this.pairings.stop();
@@ -310,6 +321,15 @@ export class Core {
   private async sessionsView(params: Record<string, unknown>) {
     try {
       return await this.localSessions.view({ claude: params.claude as string | undefined, revision: params.revision as string | undefined });
+    } catch (error) {
+      throw new Refusal("invalid_params", (error as Error).message);
+    }
+  }
+
+  /** CC-64: the sessions on the SSH hosts the person named, read with /usr/bin/ssh; it asks the board nothing. */
+  private async hostsView(params: Record<string, unknown>) {
+    try {
+      return await this.hostSessions.view({ hosts: params.hosts as string[], revision: params.revision as string | undefined });
     } catch (error) {
       throw new Refusal("invalid_params", (error as Error).message);
     }

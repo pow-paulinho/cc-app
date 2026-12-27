@@ -70,18 +70,32 @@ export function boardOf(checkout: string): string | undefined {
     if (!stat.isFile() || stat.size > BOARD_FILE_MAX) return undefined;
     const buffer = Buffer.alloc(BOARD_FILE_MAX + 1);
     const read = readSync(fd, buffer, 0, buffer.length, 0);
-    if (read > BOARD_FILE_MAX) return undefined;
-    const value: unknown = JSON.parse(buffer.subarray(0, read).toString("utf8"));
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-    const { tenant, repo } = value as Record<string, unknown>;
-    if (typeof tenant !== "string" || typeof repo !== "string") return undefined;
-    if (!BOARD_PART.test(tenant) || !BOARD_PART.test(repo)) return undefined;
-    return `${tenant}/${repo}`;
+    return boardIn(buffer.subarray(0, read));
   } catch {
     return undefined;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+/**
+ * The board a .zones/board.json's bytes name, or undefined: 16 KiB at most, a JSON object, and
+ * a tenant and a repo as a board's id holds them. A host's file is read by these rules too
+ * (CC-64), once its program has sent it.
+ */
+export function boardIn(bytes: Uint8Array): string | undefined {
+  if (bytes.length > BOARD_FILE_MAX) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(Buffer.from(bytes).toString("utf8"));
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const { tenant, repo } = value as Record<string, unknown>;
+  if (typeof tenant !== "string" || typeof repo !== "string") return undefined;
+  if (!BOARD_PART.test(tenant) || !BOARD_PART.test(repo)) return undefined;
+  return `${tenant}/${repo}`;
 }
 
 /** The binding of one folder, from two read-only git commands and the board's file. */
