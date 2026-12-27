@@ -1,0 +1,595 @@
+// This Mac's Claude Code sessions (CC-52), as the core learns them and sessions.view shows
+// them: each one's engine and folder; the branch, board and task its folder's checkout names;
+// who started it; its state and since when.
+//
+// Three sources, none of which writes anything the person keeps:
+//   - cc-hook, which Claude Code runs for each hook, tells the core's socket the moment a
+//     session starts, works, waits, ends its turn or ends (socket.ts, states.ts);
+//   - `claude agents --json`, the claude the app names, read at the first request and every
+//     30 seconds while the app asks, adds the sessions no hook reported, without doubles
+//     (agents.ts);
+//   - the app's own herdr-core lists its terminals with their labels and parent, which, with
+//     the processes' parents from ps, says who started a session (herdr.ts, programs.ts).
+//
+// Nothing starts before the app first asks: a core that never shows sessions starts no
+// herdr-core, opens no socket and runs no program. Each answer comes at once with what the
+// core holds, after waiting VIEW_WAIT_MS at most for the reads that answer was due; reads
+// still under way land in the next one.
+
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { HookMessage } from "../hook/message.ts";
+import {
+  type AGENTS_STATUSES,
+  type HERDR_STATUSES,
+  type HOOKS_STATUSES,
+  type SESSION_SOURCES,
+  type SESSION_STARTERS,
+  SESSIONS_ROWS,
+} from "../protocol/messages.ts";
+import { cut } from "../protocol/schema.ts";
+import type { Runtime } from "../runtime/index.ts";
+import { AGENTS_EVERY_MS, isClaudePath, listAgents, type Agent } from "./agents.ts";
+import { type Binding, bindingOf } from "./binding.ts";
+import {
+  CC_LABEL,
+  type CoreEnvironment,
+  HerdrClient,
+  herdrEnv,
+  herdrHome,
+  type HerdrPlaces,
+  herdrSocket,
+  startHerdr,
+  type Terminal,
+} from "./herdr.ts";
+import { ancestry, processParents, Programs } from "./programs.ts";
+import { HookListener, socketFolder } from "./socket.ts";
+import { type SessionState, stateOfHook, type StateOf, type WaitingFor } from "./states.ts";
+
+/** The most sessions the core holds; past it, it forgets the ones that ended first. */
+export const SESSIONS_HELD = 200;
+/** How long an ended session stays in the view. */
+export const ENDED_KEEP_MS = 10 * 60_000;
+/** How long an answer waits for the reads it was due. */
+export const VIEW_WAIT_MS = 1500;
+/** How often, at most, the core reads the processes and herdr-core's terminals, and each folder's branch. */
+export const PROCESSES_EVERY_MS = 2000;
+export const TERMINALS_EVERY_MS = 2000;
+export const BINDING_EVERY_MS = 10_000;
+/** How long after a failed start the core tries herdr-core again. */
+export const HERDR_RETRY_MS = 60_000;
+
+
+export type SessionRow = {
+  id: string;
+  engine: "claude";
+  cwd: string;
+  branch?: string;
+  board?: string;
+  task?: string;
+  started_by: (typeof SESSION_STARTERS)[number];
+  lead?: string;
+  terminal?: string;
+  state: SessionState;
+  waiting_for?: WaitingFor;
+  since: string;
+  pid?: number;
+  name?: string;
+  heard_from: (typeof SESSION_SOURCES)[number];
+};
+
+export type SessionsView = {
+  sessions: { rows: SessionRow[]; left_out: number };
+  herdr: { status: (typeof HERDR_STATUSES)[number]; message?: string };
+  hooks: { status: (typeof HOOKS_STATUSES)[number]; socket?: string; message?: string };
+  agents: { status: (typeof AGENTS_STATUSES)[number]; message?: string };
+};
+
+export type SessionsAnswer = { revision: string; view: SessionsView } | { revision: string; unchanged: true };
+
+type SessionRecord = {
+  key: string;
+  sessionId?: string;
+  cwd: string;
+  pid?: number;
+  name?: string;
+  state: SessionState;
+  waitingFor?: WaitingFor;
+  /** The wall clock when this state began. */
+  since: number;
+  /** Whether a hook placed the state, which a poll does not then change. */
+  placedByHook: boolean;
+  heardFromHooks: boolean;
+  heardFromAgents: boolean;
+  /** The monotonic clock when it ended. */
+  endedAt?: number;
+  /** The monotonic clock when a hook or the list last told of it. */
+  heardAt: number;
+};
+
+export type LocalSessionsOptions = {
+  /** herdr-core, and the folder that holds its config: beside the core, in the bundle. */
+  hc?: string;
+  configHome?: string;
+  /** The core's environment, of which it reads HOME, TMPDIR and the locale, and nothing else. */
+  env: CoreEnvironment;
+  platform?: string;
+};
+
+/** Where the bundle keeps herdr-core and its config, beside a core at `execPath`. */
+export function bundledHerdr(execPath: string): { hc: string; configHome: string } {
+  const macos = dirname(execPath);
+  return { hc: join(macos, "herdr-core"), configHome: join(dirname(macos), "Resources") };
+}
+
+export function revisionOf(view: SessionsView): string {
+  return createHash("sha256").update(JSON.stringify(view)).digest("hex").slice(0, 16);
+}
+
+export class LocalSessions {
+  private readonly programs = new Programs();
+  private readonly records = new Map<string, SessionRecord>();
+  private started = false;
+  private stopped = false;
+  private claude?: string;
+  private folder?: string;
+  private folderProblem?: string;
+
+  private listener?: HookListener;
+  private hooks: SessionsView["hooks"] = { status: "failed", message: "The core has not opened its socket yet." };
+
+  private herdr: SessionsView["herdr"] = { status: "starting" };
+  private client?: HerdrClient;
+  private herdrStarting?: Promise<void>;
+  private herdrTriedAt = -Infinity;
+  private herdrPid?: number;
+  private terminalList: Terminal[] = [];
+  private terminalsAt = -Infinity;
+  private terminalsReading?: Promise<void>;
+
+  private parents = new Map<number, number>();
+  private parentsRead = false;
+  private parentsAt = -Infinity;
+  /** When the processes the core holds were read: a session heard from since may not be in them. */
+  private parentsTakenAt = -Infinity;
+  private parentsReading?: Promise<void>;
+
+  private readonly bindings = new Map<string, { binding?: Binding; at: number; reading?: Promise<void> }>();
+
+  private agents: SessionsView["agents"] = { status: "off", message: "The app named no claude, so the core does not run claude agents --json." };
+  private agentsAt = -Infinity;
+  private agentsReading?: Promise<void>;
+  private readonly onExit = () => this.listener?.close();
+
+  constructor(
+    private readonly runtime: Runtime,
+    private readonly options: LocalSessionsOptions,
+  ) {}
+
+  /** The terminals herdr-core listed last: for the tests, which check what the core reads. */
+  get terminals(): readonly Terminal[] {
+    return this.terminalList;
+  }
+
+  /** The methods the core called on herdr-core, in order: for the tests. */
+  get herdrCalls(): readonly string[] {
+    return this.client?.called ?? [];
+  }
+
+  /** herdr-core's process, as its start reported it: for the tests. */
+  get herdrProcess(): number | undefined {
+    return this.herdrPid;
+  }
+
+  /** The hooks' socket, once the core listens on it. */
+  get socket(): string | undefined {
+    return this.listener?.path;
+  }
+
+  /** The view, or that it is unchanged since `revision`. Starts the sources at the first call. */
+  async view(params: { claude?: string; revision?: string }): Promise<SessionsAnswer> {
+    if (params.claude !== undefined && params.claude !== this.claude) {
+      if (!isClaudePath(params.claude)) throw new Error("claude must be an absolute path to a program named claude");
+      this.claude = params.claude;
+      this.agentsAt = -Infinity;
+    }
+    if (!this.started) await this.start();
+    const due: Promise<unknown>[] = [this.readProcesses(), this.readTerminals(), this.readAgents()];
+    for (const record of this.records.values()) due.push(this.readBinding(record.cwd));
+    if (this.herdrStarting) due.push(this.herdrStarting);
+    await Promise.race([Promise.allSettled(due), this.runtime.sleep(VIEW_WAIT_MS)]);
+    this.endGoneProcesses();
+    this.forget();
+    const view = this.build();
+    const revision = revisionOf(view);
+    return params.revision === revision ? { revision, unchanged: true } : { revision, view };
+  }
+
+  /** Stops listening, removes the socket and ends every program it started. herdr-core runs on. */
+  stop(): void {
+    this.stopped = true;
+    this.listener?.close();
+    this.client?.close();
+    this.programs.stop();
+    process.off("exit", this.onExit);
+  }
+
+  /** What one hook said: the state of its session now. */
+  hear(message: HookMessage): void {
+    if (this.stopped) return;
+    const said = stateOfHook(message);
+    let record = this.records.get(message.session_id);
+    if (!record) {
+      // A session the list held by its process alone is this one: it takes the hook's id.
+      const listed = [...this.records.values()].find((held) => held.sessionId === undefined && held.pid === message.pid);
+      if (listed) {
+        this.records.delete(listed.key);
+        listed.key = message.session_id;
+        listed.sessionId = message.session_id;
+        this.records.set(listed.key, listed);
+        record = listed;
+      }
+    }
+    if (!record) {
+      record = {
+        key: message.session_id,
+        sessionId: message.session_id,
+        cwd: message.cwd,
+        state: "started",
+        since: this.runtime.now(),
+        placedByHook: false,
+        heardFromHooks: true,
+        heardFromAgents: false,
+        heardAt: this.runtime.monotonic(),
+      };
+      this.records.set(record.key, record);
+      this.hold();
+    }
+    record.heardFromHooks = true;
+    record.heardAt = this.runtime.monotonic();
+    record.pid = message.pid;
+    record.cwd = message.cwd;
+    if (said !== null && "state" in said) {
+      this.place(record, said.state);
+      record.placedByHook = true;
+    } else if (said !== null && !record.placedByHook) {
+      this.place(record, said.hint);
+    }
+    void this.readBinding(record.cwd);
+  }
+
+  // --- Starting -------------------------------------------------------------------------
+
+  private async start(): Promise<void> {
+    this.started = true;
+    process.on("exit", this.onExit);
+    const tmp = this.options.env.TMPDIR;
+    if (!tmp) this.folderProblem = "The core has no TMPDIR, so it has no folder of its own for its sockets.";
+    else {
+      try {
+        this.folder = socketFolder(tmp);
+      } catch (error) {
+        this.folderProblem = (error as Error).message;
+      }
+    }
+    await this.listen();
+    this.startHerdr();
+  }
+
+  private async listen(): Promise<void> {
+    if (!this.folder) {
+      this.hooks = { status: "failed", message: this.folderProblem };
+      return;
+    }
+    const listener = new HookListener(this.folder, (message) => this.hear(message));
+    try {
+      await listener.listen();
+      this.listener = listener;
+      this.hooks = { status: "listening", socket: listener.path };
+    } catch (error) {
+      this.hooks = { status: "failed", message: (error as Error).message };
+    }
+  }
+
+  private places(): HerdrPlaces | string {
+    const { hc, configHome } = this.options;
+    if (!hc || !configHome || !existsSync(hc)) return "missing";
+    const home = this.options.env.HOME;
+    if (!home) return "The core has no HOME, so herdr-core has no folder of its own.";
+    if (!this.folder) return this.folderProblem ?? "The core has no folder for herdr-core's socket.";
+    return { hc, configHome, home: herdrHome(home), runtime: this.folder };
+  }
+
+  private startHerdr(): void {
+    if (this.stopped || this.herdrStarting) return;
+    const places = this.places();
+    if (places === "missing") {
+      this.herdr = { status: "missing", message: "The app carries no herdr-core beside its core." };
+      return;
+    }
+    if (typeof places === "string") {
+      this.herdr = { status: "failed", message: places };
+      return;
+    }
+    this.herdrTriedAt = this.runtime.monotonic();
+    this.herdr = { status: "starting" };
+    this.herdrStarting = (async () => {
+      try {
+        const env = herdrEnv(places, this.options.env, this.options.platform);
+        this.herdrPid = (await startHerdr(this.programs, places, env)).pid;
+        const client = new HerdrClient(herdrSocket(places.runtime));
+        this.client?.close();
+        this.client = client;
+        await client.open();
+        if (this.stopped) return;
+        this.herdr = { status: "running" };
+        this.terminalsAt = -Infinity;
+        await this.readTerminals();
+      } catch (error) {
+        this.client?.close();
+        this.herdr = { status: "failed", message: (error as Error).message.slice(0, 300) };
+      } finally {
+        this.herdrStarting = undefined;
+      }
+    })();
+  }
+
+  // --- Reading --------------------------------------------------------------------------
+
+  private readTerminals(): Promise<void> {
+    if (this.herdr.status === "running" && this.client?.closed) {
+      this.herdr = { status: "failed", message: "herdr-core's connection closed." };
+    }
+    if (this.herdr.status === "failed" && this.runtime.monotonic() - this.herdrTriedAt >= HERDR_RETRY_MS) this.startHerdr();
+    const client = this.client;
+    if (this.herdr.status !== "running" || !client || client.closed) return Promise.resolve();
+    if (this.terminalsReading) return this.terminalsReading;
+    if (this.runtime.monotonic() - this.terminalsAt < TERMINALS_EVERY_MS) return Promise.resolve();
+    this.terminalsAt = this.runtime.monotonic();
+    this.terminalsReading = client
+      .terminals()
+      .then(
+        (terminals) => {
+          this.terminalList = terminals;
+        },
+        (error: Error) => {
+          this.herdr = { status: "failed", message: error.message.slice(0, 300) };
+          this.herdrTriedAt = this.runtime.monotonic();
+        },
+      )
+      .finally(() => {
+        this.terminalsReading = undefined;
+      });
+    return this.terminalsReading;
+  }
+
+  private readProcesses(): Promise<void> {
+    if (this.parentsReading) return this.parentsReading;
+    if (this.runtime.monotonic() - this.parentsAt < PROCESSES_EVERY_MS) return Promise.resolve();
+    const takenAt = this.runtime.monotonic();
+    this.parentsAt = takenAt;
+    this.parentsReading = processParents(this.programs)
+      .then((parents) => {
+        if (parents !== null) {
+          this.parents = parents;
+          this.parentsRead = true;
+          this.parentsTakenAt = takenAt;
+        }
+      })
+      .finally(() => {
+        this.parentsReading = undefined;
+      });
+    return this.parentsReading;
+  }
+
+  private readBinding(cwd: string): Promise<void> {
+    const held = this.bindings.get(cwd);
+    if (held?.reading) return held.reading;
+    if (held && this.runtime.monotonic() - held.at < BINDING_EVERY_MS) return Promise.resolve();
+    const entry = held ?? { at: -Infinity };
+    entry.at = this.runtime.monotonic();
+    entry.reading = bindingOf(this.programs, cwd)
+      .then((binding) => {
+        entry.binding = binding;
+      })
+      .finally(() => {
+        entry.reading = undefined;
+      });
+    this.bindings.set(cwd, entry);
+    return entry.reading;
+  }
+
+  private readAgents(): Promise<void> {
+    const claude = this.claude;
+    if (!claude) {
+      this.agents = { status: "off", message: "The app named no claude, so the core does not run claude agents --json." };
+      return Promise.resolve();
+    }
+    if (this.agentsReading) return this.agentsReading;
+    if (this.runtime.monotonic() - this.agentsAt < AGENTS_EVERY_MS) return Promise.resolve();
+    this.agentsAt = this.runtime.monotonic();
+    if (this.agents.status === "off") this.agents = { status: "polling" };
+    this.agentsReading = listAgents(this.programs, claude, this.options.env.HOME)
+      .then(
+        async (agents) => {
+          if (this.stopped || claude !== this.claude) return;
+          this.merge(agents);
+          this.agents = { status: "polling" };
+          await Promise.allSettled([...this.records.values()].map((record) => this.readBinding(record.cwd)));
+        },
+        (error: Error) => {
+          this.agents = { status: "failed", message: error.message };
+        },
+      )
+      .finally(() => {
+        this.agentsReading = undefined;
+      });
+    return this.agentsReading;
+  }
+
+  // --- The sessions ---------------------------------------------------------------------
+
+  private place(record: SessionRecord, said: StateOf): void {
+    if (record.state !== said.state || record.waitingFor !== said.waitingFor) {
+      record.state = said.state;
+      record.since = this.runtime.now();
+      if (said.waitingFor === undefined) delete record.waitingFor;
+      else record.waitingFor = said.waitingFor;
+    }
+    if (said.state === "ended") record.endedAt ??= this.runtime.monotonic();
+    else delete record.endedAt;
+  }
+
+  /** The list's sessions, each matched to one the core holds by its id, else its process. */
+  private merge(agents: Agent[]): void {
+    const listed = new Set<string>();
+    for (const agent of agents) {
+      const key = agent.sessionId ?? (agent.pid !== undefined ? `pid:${agent.pid}` : agent.id !== undefined ? `agent:${agent.id}` : undefined);
+      if (key === undefined) continue;
+      let record = this.records.get(key);
+      if (!record && agent.pid !== undefined) record = [...this.records.values()].find((held) => held.pid === agent.pid);
+      if (!record) {
+        record = {
+          key,
+          cwd: agent.cwd,
+          state: agent.state,
+          since: this.runtime.now(),
+          placedByHook: false,
+          heardFromHooks: false,
+          heardFromAgents: true,
+          heardAt: this.runtime.monotonic(),
+        };
+        if (agent.sessionId !== undefined) record.sessionId = agent.sessionId;
+        if (agent.waitingFor !== undefined) record.waitingFor = agent.waitingFor;
+        if (agent.state === "ended") record.endedAt = this.runtime.monotonic();
+        this.records.set(key, record);
+      } else if (!record.placedByHook) {
+        this.place(record, agent);
+      } else if (agent.state === "ended") {
+        // The hooks' state is fresher than any list, but a list that holds no live process for
+        // the session says it has gone.
+        this.place(record, { state: "ended" });
+      }
+      record.heardFromAgents = true;
+      record.heardAt = this.runtime.monotonic();
+      if (record.pid === undefined && agent.pid !== undefined) record.pid = agent.pid;
+      if (agent.name !== undefined) record.name = agent.name;
+      if (!record.heardFromHooks) record.cwd = agent.cwd;
+      listed.add(record.key);
+    }
+    // A session only the list knew, which the list no longer holds, has ended.
+    for (const record of this.records.values()) {
+      if (record.heardFromAgents && !record.heardFromHooks && !listed.has(record.key) && record.state !== "ended") {
+        this.place(record, { state: "ended" });
+      }
+    }
+    this.hold();
+  }
+
+  /** A session whose process has gone has ended, whatever its last hook said. */
+  private endGoneProcesses(): void {
+    if (!this.parentsRead) return;
+    for (const record of this.records.values()) {
+      // Only processes read after the session was last heard from can say it has gone.
+      if (record.heardAt >= this.parentsTakenAt) continue;
+      if (record.pid !== undefined && record.state !== "ended" && !this.parents.has(record.pid)) {
+        this.place(record, { state: "ended" });
+      }
+    }
+  }
+
+  /** Forgets sessions that ended long enough ago. */
+  private forget(): void {
+    const now = this.runtime.monotonic();
+    for (const [key, record] of this.records) {
+      if (record.endedAt !== undefined && now - record.endedAt >= ENDED_KEEP_MS) this.records.delete(key);
+    }
+  }
+
+  /** Keeps at most SESSIONS_HELD, forgetting first the ones that ended first, then the oldest. */
+  private hold(): void {
+    if (this.records.size <= SESSIONS_HELD) return;
+    const order = [...this.records.values()].sort(
+      (a, b) => Number(b.endedAt !== undefined) - Number(a.endedAt !== undefined) || a.since - b.since,
+    );
+    for (const record of order.slice(0, this.records.size - SESSIONS_HELD)) this.records.delete(record.key);
+  }
+
+  /** The session running in a terminal whose program is `pid`: its own, or the nearest under it. */
+  private sessionIn(pid: number, except: SessionRecord): SessionRecord | undefined {
+    let best: { record: SessionRecord; depth: number } | undefined;
+    for (const record of this.records.values()) {
+      if (record === except || record.pid === undefined) continue;
+      const depth = ancestry(record.pid, this.parents).indexOf(pid);
+      if (depth >= 0 && (best === undefined || depth < best.depth)) best = { record, depth };
+    }
+    return best?.record;
+  }
+
+  /**
+   * Who started a session: through CC, when the herdr-core terminal it runs in carries the
+   * label the core puts on its own; a Lead, when the session it was started from has no task,
+   * found through herdr-core's parent terminal, else through its processes' parents; else
+   * the person, elsewhere.
+   */
+  private starter(record: SessionRecord): Pick<SessionRow, "started_by" | "lead" | "terminal"> {
+    if (record.pid === undefined) return { started_by: "you" };
+    const chain = this.parentsRead ? ancestry(record.pid, this.parents) : [record.pid];
+    const byPid = new Map<number, Terminal>();
+    for (const terminal of this.terminalList) if (terminal.pid !== undefined && terminal.live) byPid.set(terminal.pid, terminal);
+    const terminal = chain.map((pid) => byPid.get(pid)).find((found) => found !== undefined);
+    const answer: Pick<SessionRow, "started_by" | "lead" | "terminal"> = { started_by: "you" };
+    if (terminal) answer.terminal = terminal.address;
+    if (terminal && terminal.labels[CC_LABEL.key] === CC_LABEL.value) return { ...answer, started_by: "cc" };
+    let parent: SessionRecord | undefined;
+    if (terminal?.parent !== undefined) {
+      const above = this.terminalList.find((candidate) => candidate.address === terminal.parent);
+      if (above?.pid !== undefined) parent = this.sessionIn(above.pid, record);
+    }
+    if (!parent) {
+      const byProcess = new Map<number, SessionRecord>();
+      for (const held of this.records.values()) if (held !== record && held.pid !== undefined) byProcess.set(held.pid, held);
+      parent = chain
+        .slice(1)
+        .map((pid) => byProcess.get(pid))
+        .find((found) => found !== undefined);
+    }
+    const binding = parent ? this.bindings.get(parent.cwd)?.binding : undefined;
+    if (parent && binding && binding.task === undefined) return { ...answer, started_by: "lead", lead: parent.key };
+    return answer;
+  }
+
+  private build(): SessionsView {
+    const records = [...this.records.values()].sort((a, b) => b.since - a.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const rows = records.slice(0, SESSIONS_ROWS).map((record): SessionRow => {
+      const binding = this.bindings.get(record.cwd)?.binding ?? {};
+      const starter = this.starter(record);
+      return {
+        id: record.key,
+        engine: "claude",
+        cwd: record.cwd,
+        ...(binding.branch !== undefined ? { branch: binding.branch } : {}),
+        ...(binding.board !== undefined ? { board: binding.board } : {}),
+        ...(binding.task !== undefined ? { task: binding.task } : {}),
+        started_by: starter.started_by,
+        ...(starter.lead !== undefined ? { lead: starter.lead } : {}),
+        ...(starter.terminal !== undefined ? { terminal: starter.terminal } : {}),
+        state: record.state,
+        ...(record.waitingFor !== undefined ? { waiting_for: record.waitingFor } : {}),
+        since: new Date(record.since).toISOString(),
+        ...(record.pid !== undefined ? { pid: record.pid } : {}),
+        ...(record.name !== undefined ? { name: record.name } : {}),
+        heard_from: record.heardFromHooks ? "hooks" : "agents",
+      };
+    });
+    // Each message as the protocol holds it: 500 characters at most.
+    const said = <T extends { message?: string }>(part: T): T => (part.message === undefined ? { ...part } : { ...part, message: cut(part.message, 500) });
+    return {
+      sessions: { rows, left_out: records.length - rows.length },
+      herdr: said(this.herdr),
+      hooks: said(this.hooks),
+      agents: said(this.agents),
+    };
+  }
+}
