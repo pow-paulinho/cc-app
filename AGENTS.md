@@ -76,18 +76,21 @@ These hold in every task, whatever it touches.
   commit of the repository a board names, on github.com (the owner, 2026-12-25). The app
   opens no console page: it makes its decisions itself (CC-41). The one file the app
   writes from a board is its export, where the person chooses in a save panel; the core
-  writes nothing to disk.
+  writes nothing to disk but its hooks' socket, in a 0700 folder of this Mac user's own,
+  and reads no file but a checkout's `.zones/board.json` (CC-52).
 - **Never type into the owner's terminals, and never send to their Claude Code
   sessions.** The app watches and shows; it does not drive.
 - **Keys and the person's session live in the Keychain**: never in a file, a log, the
   environment or a message other than the one that hands them to the core. A machine key
   is a full key to the board and does not expire; a person's session opens their boards
   for 30 days.
-- **The core never inherits the app's environment.** `CoreEnvironment` allowlists
-  what it gets: `BUN_BE_BUN` turns the core into the bun CLI, and `BUN_OPTIONS`
-  runs code before it, both under the core's own signature.
-- **Never strip the core**, and sign from the inside out: the core, then the app.
-  Never `codesign --deep`.
+- **Nothing the app or the core starts inherits the app's environment.**
+  `CoreEnvironment` allowlists what the core gets: `BUN_BE_BUN` turns the core into the
+  bun CLI, and `BUN_OPTIONS` runs code before it, both under the core's own signature.
+  The core builds whole the environment of each program it starts, by its absolute path:
+  herdr-core, `/usr/bin/git`, `/bin/ps` and the claude the app names (CC-52).
+- **Never strip the core or cc-hook**, and sign from the inside out: herdr-core and
+  cc-hook, then the core, then the app. Never `codesign --deep`.
 - Apple silicon only, macOS 13 or later.
 
 ## Before a hand-in

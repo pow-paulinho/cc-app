@@ -48,6 +48,18 @@ plan P-1 "CC for Mac".
   app to ask for: while a window shows boards, as the window needs, and while none does,
   from the board's events feed, as the menu needs (`core/PROTOCOL.md`, "The board
   reader" and "Following the events feed").
+- The core also learns this Mac's Claude Code sessions (CC-52), for the app to ask for
+  in `sessions.view`: each one's folder, its branch, the board its checkout's
+  `.zones/board.json` names and the task the branch binds, who started it, and its
+  state since when (`core/PROTOCOL.md`, "This Mac's sessions"). `cc-hook`, compiled from
+  `core/src/hook/` into an executable of its own, is the hook Claude Code runs: it tells
+  the core's socket each event and prints nothing. The core listens for it in a 0700
+  folder of this Mac user's own under `TMPDIR`, and removes the socket as it exits:
+  that socket is all it writes to disk, and `.zones/board.json` all it reads. The
+  programs it runs are the claude the app names, as `claude agents --json`,
+  `/usr/bin/git`, `/bin/ps` and the app's own herdr-core, hc 0.1.23, whose terminals it
+  lists and never types into: each by its absolute path, in an environment the core
+  builds whole.
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
