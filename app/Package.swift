@@ -18,8 +18,10 @@
 // CC-61: CCTerminal, a session's terminal in the app, runs the attach the core names in
 // SwiftTerm, pinned to one exact version, as CC-4's harness measured it. It is declared on
 // macOS only, and only it uses SwiftTerm's product; the package is a dependency on every
-// platform all the same, so that Package.resolved is the same file on macOS and on Linux,
-// and Linux resolves SwiftTerm and never builds it.
+// platform all the same, so that Package.resolved is the same file on macOS and on Linux.
+// Linux resolves SwiftTerm and builds none of its library: SwiftPM compiles only the
+// plugins of the packages it resolves, SwiftTerm's build plugin and its tool among them.
+// Package.resolved's originHash is this file's SHA-256, so a change here resolves again.
 
 import PackageDescription
 
