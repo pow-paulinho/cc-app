@@ -23,10 +23,12 @@ extension WindowTests {
             return false
         })
         guard case .action(.open(let opened)) = order[row] else { return }
+        // Focus opens on the first board, after the worlds' switcher (CC-56).
+        let firstBoard = opening(of: order)
         try await withStudio(studio, named: "counts, navigating") { keys in
             guard try fullKeyboardAccess() else { return }
             // Focus starts on the first board: Tab to the first task's row, and Return.
-            for _ in 0..<row {
+            for _ in firstBoard..<row {
                 await keys.press(.tab)
             }
             // From Return on, each step the Studio takes to give focus, and each change of the
@@ -133,9 +135,11 @@ extension WindowTests {
             return false
         })
         guard case .action(.open(let opened)) = order[row] else { return }
+        // Focus opens on the first board, after the worlds' switcher (CC-56).
+        let firstBoard = opening(of: order)
         try await withStudio(studio, named: "counts, a quick Tab") { keys in
             guard try fullKeyboardAccess() else { return }
-            for _ in 0..<row {
+            for _ in firstBoard..<row {
                 await keys.press(.tab)
             }
             let responders = ResponderRecord(window: keys.window)

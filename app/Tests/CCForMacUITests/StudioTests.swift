@@ -480,10 +480,20 @@ func walk(_ studio: RecordedStudio, with keys: WindowKeys, pressing key: WindowK
     return walk
 }
 
+/// Where focus is as the window opens, in reading order: the sidebar's first board. The worlds'
+/// switcher comes before the boards, and waits for the person (CC-56); with no board paired,
+/// the first stop.
+func opening(of order: [StudioPress]) -> Int {
+    order.firstIndex { press in
+        if case .select = press { return true }
+        return false
+    } ?? 0
+}
+
 /// The walk pressed every control once, each calling one thing, in reading order, and the Tab
 /// after the last came back to the first: Tab goes round the window's controls in reading
-/// order. Focus starts on the first of them: the sidebar's first board, or with no board
-/// paired, This Mac's Pair a board….
+/// order. Focus starts on the sidebar's first board, or with no board paired, on the first
+/// stop: ``opening(of:)``.
 @MainActor
 func check(_ walk: Walk, against expected: [StudioPress], in name: String) {
     let did = walk.stops.map { $0.presses.count == 1 ? $0.presses[0] : nil }
@@ -496,11 +506,12 @@ func check(_ walk: Walk, against expected: [StudioPress], in name: String) {
     }
     #expect(turn != nil, "\(name): Tab and the key pressed did\n\(walk)\nand reading order is\n\(shown)")
     if let turn {
-        // Focus was on the first stop in reading order as the window opened.
-        let first = walk.stops[turn].frame
+        // Focus was on the stop it opens on as the window opened.
+        let opened = opening(of: expected)
+        let first = walk.stops[(turn + opened) % walk.stops.count].frame
         #expect(
             walk.start != nil && walk.start == first,
-            "\(name): focus was at \(describe(walk.start)) as the window opened, not on the first stop, \(expected[0]), at \(describe(first))")
+            "\(name): focus was at \(describe(walk.start)) as the window opened, not on \(expected[opened]), at \(describe(first))")
         report("\(name): \(expected.count) stops in reading order, from stop \(turn), with focus first at \(describe(walk.start))")
     }
 }
