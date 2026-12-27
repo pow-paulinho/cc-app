@@ -143,9 +143,10 @@ import Testing
         #expect(["email", "code-sent", "wrong-code", "expired-code", "signed-in", "revoking", "revoked"].allSatisfy { entry.state(named: $0) != nil })
         #expect(entry.showsFocus && entry.screen.isResizable)
         #expect(entry.screen.title == "Account")
-        // CC-41's two, an owner's administration, follow it.
+        // CC-41's two, an owner's administration, follow it, and CC-57's, this Mac's sessions.
         #expect(
-            CCCatalog.entries.last { ![CCAdminPages.screen.id, CCAdminSheetPage.screen.id].contains($0.id) }?.id == CCAccountPage.screen.id)
+            CCCatalog.entries.last { ![CCAdminPages.screen.id, CCAdminSheetPage.screen.id, CCSessionsPages.screen.id].contains($0.id) }?.id
+                == CCAccountPage.screen.id)
         // The team board's decision is the sheet's, as the signed-in zone's owner.
         let sheet = try #require(CCCatalog.entry(CCWriteSheetPage.screen.id))
         #expect(["team-ready", "team-owner-check", "team-placeholder", "team-session-ended"].allSatisfy { sheet.state(named: $0) != nil })
@@ -182,6 +183,24 @@ import Testing
                     margin: 16, gap: 8, bodyDisc: 40, bodyTag: OrbitSize(width: 128, height: 44), personDisc: 48,
                     personTag: OrbitSize(width: 48, height: 24), item: OrbitSize(width: 80, height: 24), labelHeight: 20, letter: 8,
                     labelInset: 8))
+    }
+
+    // MARK: This Mac's sessions (CC-57)
+
+    @Test func thisMacsSessionsAreDrawnInEveryStateTheTaskNames() throws {
+        // The room's row and This Mac's line, no session, workers and Leads on two boards,
+        // herdr-core stopped, the core reading and stopped, and the checkout checked, refused and
+        // not chosen: each in light and dark, at the window's two sizes.
+        let pages = try #require(CCCatalog.entry(CCSessionsPages.screen.id))
+        #expect(pages.states.map(\.name) == SessionsFixtures.named.map(\.name))
+        #expect(
+            [
+                "sessions-room", "sessions-none", "sessions-two-boards", "sessions-other-board", "sessions-herdr-stopped",
+                "sessions-reading", "sessions-core-stopped", "sessions-checking", "sessions-refused-inside",
+                "sessions-refused-other-board", "sessions-not-found",
+            ].allSatisfy { pages.state(named: $0) != nil })
+        #expect(pages.showsFocus && pages.screen.isResizable)
+        #expect(pages.screen.minimumSize == CCStudioPage.screen.minimumSize)
     }
 
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {

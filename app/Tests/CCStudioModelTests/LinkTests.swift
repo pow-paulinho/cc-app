@@ -30,12 +30,12 @@ import Testing
         let places: [Place] = [
             .room(board), .task(board, "CC-1"), .requests(board), .zones(board), .plans(board), .plan(board, "P-1"),
             .board(board), .audit(board), .files(board), .file(board, "app/"), .owners(board), .settings(board),
-            .github(board), .members(board), .machines(board),
+            .github(board), .members(board), .machines(board), .sessions(board),
         ]
         for place in places {
             switch place {
             case .room, .task, .requests, .zones, .plans, .plan, .board, .audit, .files, .file, .owners, .settings, .github,
-                .members, .machines:
+                .members, .machines, .sessions:
                 #expect(place.isInApp, "\(place)")
             case .githubLink:
                 Issue.record("\(place) is github.com's")
@@ -146,8 +146,18 @@ import Testing
             }
         }
 
+        // This Mac's agent sessions (CC-57): every state the catalog draws, and each with the core stopped.
+        for (name, state) in SessionsFixtures.named {
+            var stopped = state
+            stopped.coreChanged(.stopped)
+            for (shown, label) in [(state, ""), (stopped, ", the core stopped")] {
+                found.walk(StudioPresenter.screen(shown, appearance: .system, context: context), from: "sessions, \(name)\(label)")
+                await Task.yield()
+            }
+        }
+
         // Each presenter yielded places: a presenter the test did not reach would yield none.
-        for source in ["Studio", "page", "menu", "find", "island", "world", "board page", "pairing", "admin page"] {
+        for source in ["Studio", "page", "menu", "find", "island", "world", "board page", "pairing", "admin page", "sessions"] {
             #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
         }
         // Find, the Island and a world open pages in the app: nothing in them decides or writes.
@@ -195,6 +205,8 @@ import Testing
             // CC-41
             case .members: kinds.insert("members")
             case .machines: kinds.insert("machines")
+            // CC-57
+            case .sessions: kinds.insert("sessions")
             }
             #expect(place.isInApp == (place.githubLink == nil), "\(source): \(place)")
         }
@@ -203,7 +215,7 @@ import Testing
             "room", "task", "requests", "zones", "plans", "plan", "board",
             "audit", "files", "file", "owners", "settings",
             "github", "github pullRequest", "github commit",
-            "members", "machines",
+            "members", "machines", "sessions",
         ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
@@ -298,7 +310,7 @@ import Testing
             case .requests: kinds.insert("requests")
             case .zones, .plans, .plan, .board, .audit, .files, .file:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
-            case .owners, .settings, .members, .machines:
+            case .owners, .settings, .members, .machines, .sessions:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             case .github, .githubLink:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")

@@ -1,4 +1,5 @@
 import CCBoardView
+import CCSessions
 import Foundation
 
 /// What the Studio's view draws, and what its controls do: the app's ``StudioModel``, or a
@@ -121,7 +122,7 @@ public final class StudioModel: StudioViewModel {
             showWorld: { [weak self] world in
                 self?.show(world)
                 app.showWorld(world)
-            })
+            }, choose: app.choose)
     }
 
     public func select(_ board: BoardName) {
@@ -251,5 +252,18 @@ public final class StudioModel: StudioViewModel {
     public func receivedAdmin(_ answer: AdminRead.Answer) {
         state.receivedAdmin(answer)
         if answer.status == .refused, answer.http == 401, state.signedIn != nil { onSessionEnded?(answer.message ?? "") }
+    }
+
+    // MARK: - This Mac's sessions (CC-57)
+
+    /// This Mac's sessions, as the core reported them last.
+    public func receivedSessions(_ view: SessionsView.Snapshot) {
+        state.receiveSessions(view)
+    }
+
+    /// What the app knows of this Mac for its sessions: the checkouts, claude and cycle, and how
+    /// the last choice of each went.
+    public func macChanged(_ mac: MacSetup) {
+        state.macChanged(mac)
     }
 }

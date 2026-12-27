@@ -577,6 +577,12 @@ struct StudioThisMac: View {
                 Text(card.title).ccTextStyle(.h4)
                 Text(card.core)
                     .ccTextStyle(.small, color: card.coreTone == .warning ? CCColor.warning : CCColor.textSecondary)
+                // CC-57: this Mac's sessions, and the terminals the app's herdr-core keeps.
+                if let sessions = card.sessions {
+                    Text(sessions)
+                        .ccTextStyle(.small, color: CCColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text(card.note)
                     .ccTextStyle(.small, color: CCColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -797,6 +803,8 @@ struct StudioRoom: View {
                             }
                         }
                     }
+                    // CC-57: this Mac's agent sessions in the board's checkouts.
+                    StudioRoomSessions(room: room, actions: actions, focus: $focus, anchor: room.sessions.flatMap { anchor(for: $0.place) })
                     // The zones' owners and the board's settings (CC-34).
                     if room.owners != nil || room.settings != nil {
                         StudioCard {

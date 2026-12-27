@@ -91,6 +91,10 @@ These hold in every task, whatever it touches.
   bun CLI, and `BUN_OPTIONS` runs code before it, both under the core's own signature.
   The core builds whole the environment of each program it starts, by its absolute path:
   herdr-core, `/usr/bin/git`, `/bin/ps` and the claude the app names (CC-52).
+- **The app finds claude and cycle in fixed places**: `~/.local/bin`, `~/.claude/local`,
+  `/opt/homebrew/bin`, `/usr/local/bin` and `~/.bun/bin`, or a file the person chooses in an
+  open panel, told with a stat and never run to find out. It runs no shell and reads no profile
+  or `PATH` to find one (CC-57).
 - **Never strip the core or cc-hook**, and sign from the inside out: herdr-core and
   cc-hook, then the core, then the app. Never `codesign --deep`.
 - Apple silicon only, macOS 13 or later.

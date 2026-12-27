@@ -146,11 +146,15 @@ public enum SessionsView: Sendable {
         }
 
         public var status: Status
+        /// With `running`, once herdr-core has listed its terminals: how many are live, which
+        /// run on when the app's window closes, and when the app quits (CC-57).
+        public var terminals: Int?
         /// Why, fit to show a person.
         public var message: String?
 
-        public init(status: Status, message: String? = nil) {
+        public init(status: Status, terminals: Int? = nil, message: String? = nil) {
             self.status = status
+            self.terminals = terminals
             self.message = message
         }
     }

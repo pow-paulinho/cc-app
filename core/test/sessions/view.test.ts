@@ -252,8 +252,9 @@ describe.skipIf(!COMPILED || !HC)("the compiled core in a bundle, with the herdr
       [join(app, "MacOS", "cc-core")],
       { PATH: "/usr/bin:/bin", ...coreEnv, CC_SESSIONS_CANARY: "the core's own" },
       async (got) => {
-        const herdr = (got.at(-1) as { result?: { view?: { herdr: { status: string } } } } | undefined)?.result?.view?.herdr;
-        if (herdr?.status === "running" || herdr?.status === "failed" || asked > 80) return null;
+        const herdr = (got.at(-1) as { result?: { view?: { herdr: { status: string; terminals?: number } } } } | undefined)?.result?.view?.herdr;
+        // CC-57: running, once it has listed its terminals.
+        if ((herdr?.status === "running" && herdr.terminals !== undefined) || herdr?.status === "failed" || asked > 80) return null;
         asked++;
         if (asked > 1) await Bun.sleep(250);
         return JSON.stringify({ id: asked, method: "sessions.view", params: {} });
@@ -261,7 +262,8 @@ describe.skipIf(!COMPILED || !HC)("the compiled core in a bundle, with the herdr
     );
     expect(status).toBe(0);
     for (const answer of answers) expect(problems(resultSchema, answer)).toEqual([]);
-    expect((answers.at(-1) as { result: { view: { herdr: unknown } } }).result.view.herdr).toEqual({ status: "running" });
+    // A scratch home's herdr-core has no terminal yet (CC-57).
+    expect((answers.at(-1) as { result: { view: { herdr: unknown } } }).result.view.herdr).toEqual({ status: "running", terminals: 0 });
 
     // Still running after the core exited, with the environment the core built and HC_RUNTIME.
     const state = hc(["server", "status", "--json"]);

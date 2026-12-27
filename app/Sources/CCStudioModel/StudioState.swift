@@ -1,4 +1,5 @@
 import CCBoardView
+import CCSessions
 import Foundation
 
 /// The core, as the Studio shows it.
@@ -129,6 +130,16 @@ public struct StudioState: Equatable, Sendable {
     /// The world the Studio draws its boards in: Rooms, one room for the board shown, until a
     /// person chooses another, which the app keeps in its defaults (``WorldStore``).
     public private(set) var world: World = .rooms
+
+    // This Mac's sessions (CC-57): Sessions/MacSetup.swift.
+
+    /// This Mac's Claude Code sessions, as the core reported them last: nil until it has. Held
+    /// in memory only, and never written anywhere.
+    public internal(set) var sessions: SessionsView.Snapshot?
+    /// What the app knows of this Mac for them: each board's checkout, where claude and cycle
+    /// are, and how the last choice of each went. The choices are kept in the app's defaults
+    /// (``MacSetupStore``); nothing else is.
+    public internal(set) var mac = MacSetup()
 
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8

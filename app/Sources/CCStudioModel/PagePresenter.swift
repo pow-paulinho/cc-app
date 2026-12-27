@@ -124,6 +124,8 @@ public enum PagePresenter {
             return (board.description, "Members", "the members")
         case .machines(let board):
             return (board.description, "Machines", "the machines")
+        case .sessions(let board):
+            return (board.description, SessionsPresenter.title, "this Mac's sessions")
         }
     }
 
@@ -154,6 +156,7 @@ public enum PagePresenter {
         case .githubLink(let link): name = link.label
         case .members: name = "Members"
         case .machines: name = "Machines"
+        case .sessions: name = SessionsPresenter.title
         }
         return BackButton(text: "Back", voiceOver: "Back to \(name)")
     }
