@@ -370,6 +370,11 @@ type HostRecord = {
 export type HostSessionsOptions = {
   /** Of the core's environment, HOME and the agent's socket: what the app hands it, and no more. */
   env: HostEnvironment;
+  /**
+   * For the tests that must not run ssh, which would read the person's ~/.ssh: what runs it,
+   * in place of the core's own. The core itself never passes one.
+   */
+  programs?: Programs;
 };
 
 function revisionOf(view: HostsView): string {
@@ -377,7 +382,7 @@ function revisionOf(view: HostsView): string {
 }
 
 export class HostSessions {
-  private readonly programs = new Programs();
+  private readonly programs: Programs;
   private readonly records = new Map<string, HostRecord>();
   private named: string[] = [];
   private reading?: Promise<void>;
@@ -386,7 +391,9 @@ export class HostSessions {
   constructor(
     private readonly runtime: Runtime,
     private readonly options: HostSessionsOptions,
-  ) {}
+  ) {
+    this.programs = options.programs ?? new Programs();
+  }
 
   /**
    * The hosts the request names, in its order, or that their view is unchanged since

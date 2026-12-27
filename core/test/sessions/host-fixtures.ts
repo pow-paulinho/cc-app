@@ -1,0 +1,123 @@
+// What the tests of a host's sessions (CC-64) run the program against: scratch checkouts of
+// two boards and of none, stand-ins for claude and codex that wait in them, one started by
+// another, and a hash of a folder's every name, kind, mode, size, time and byte, which tells
+// whether anything at all was written.
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { type Checkouts, git, makeCheckouts } from "./git-fixtures.ts";
+
+export type HostCheckouts = Checkouts & {
+  /** A checkout of another board, pow/website, on its task WEB-12. */
+  website: string;
+  /** A checkout whose .zones/board.json is a link: it names no board the core reads. */
+  linked: string;
+};
+
+export function makeHostCheckouts(root: string): HostCheckouts {
+  const checkouts = makeCheckouts(root);
+  const website = join(root, "website");
+  mkdirSync(join(website, ".zones"), { recursive: true });
+  git(website, "init", "-q", "-b", "task/WEB-12-the-pricing-page");
+  writeFileSync(join(website, ".zones", "board.json"), '{"tenant": "pow", "repo": "website"}\n');
+  git(website, "add", ".");
+  git(website, "commit", "-q", "-m", "first");
+
+  const linked = join(root, "linked");
+  mkdirSync(join(linked, ".zones"), { recursive: true });
+  git(linked, "init", "-q", "-b", "task/CC-8-a-linked-board");
+  symlinkSync(join(checkouts.main, ".zones", "board.json"), join(linked, ".zones", "board.json"));
+  return { ...checkouts, website, linked };
+}
+
+export type Agents = {
+  /** On main of pow/cc-app: a Lead, which started `task`. */
+  lead: number;
+  /** In a folder of the CC-52 worktree, started by the Lead. */
+  task: number;
+  /** codex on pow/website's WEB-12. */
+  codex: number;
+  /** In a folder that is no checkout. */
+  plain: number;
+  /** In the checkout whose board.json is a link. */
+  linked: number;
+  stop(): void;
+};
+
+/**
+ * Stand-ins for agents, which the program finds by their names: scripts named claude and
+ * codex that wait in their folder until stopped. The Lead starts the task's session itself, so
+ * that its process is that session's parent.
+ */
+export async function startAgents(root: string, checkouts: HostCheckouts): Promise<Agents> {
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  const claude = join(bin, "claude");
+  writeFileSync(
+    claude,
+    [
+      "#!/bin/sh",
+      "# A stand-in for an agent: it waits in its folder, and given one, first starts another agent there.",
+      'if [ -n "$1" ]; then (cd "$1" && exec "$0") & echo $! > "$2"; fi',
+      "while :; do sleep 1; done",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const codex = join(bin, "codex");
+  writeFileSync(codex, ["#!/bin/sh", "while :; do sleep 1; done", ""].join("\n"), { mode: 0o755 });
+  const taskFolder = join(checkouts.task, "core");
+  mkdirSync(taskFolder, { recursive: true });
+  const childFile = join(root, "task.pid");
+  // Each is started by a shell that leaves at once, so the system's first process takes it on:
+  // none descends from this test's process, nor from any session this test runs under.
+  const spawn = (argv: string[], cwd: string): number => {
+    const started = Bun.spawnSync(["/bin/sh", "-c", '"$0" "$@" </dev/null >/dev/null 2>&1 & echo $!', ...argv], {
+      cwd,
+      env: { PATH: "/usr/bin:/bin" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const pid = Number(started.stdout.toString().trim());
+    if (started.exitCode !== 0 || !Number.isInteger(pid) || pid < 2) throw new Error(`a stand-in did not start: ${started.stderr.toString()}`);
+    return pid;
+  };
+  const lead = spawn([claude, taskFolder, childFile], checkouts.main);
+  const others = [spawn([codex], checkouts.website), spawn([claude], checkouts.notRepo), spawn([claude], checkouts.linked)];
+  const deadline = performance.now() + 5000;
+  while (!(existsSync(childFile) && readFileSync(childFile, "utf8").trim() !== "")) {
+    if (performance.now() > deadline) throw new Error("the Lead's stand-in started no session");
+    await Bun.sleep(10);
+  }
+  const task = Number(readFileSync(childFile, "utf8").trim());
+  // Long enough for ps to show each one by its own name.
+  await Bun.sleep(100);
+  return {
+    lead,
+    task,
+    codex: others[0]!,
+    plain: others[1]!,
+    linked: others[2]!,
+    stop() {
+      for (const pid of [task, lead, ...others]) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    },
+  };
+}
+
+/** Every name under `folder`, with its kind, mode, size, modification time and bytes, as one hash. */
+export function treeHash(folder: string): string {
+  const hash = createHash("sha256");
+  const walk = (path: string, name: string) => {
+    const stat = lstatSync(path);
+    hash.update(`${name}\0${stat.mode}\0${stat.size}\0${stat.mtimeMs}\0`);
+    if (stat.isSymbolicLink()) hash.update(readlinkSync(path));
+    else if (stat.isFile()) hash.update(readFileSync(path));
+    else if (stat.isDirectory()) for (const entry of readdirSync(path).sort()) walk(join(path, entry), `${name}/${entry}`);
+  };
+  walk(folder, ".");
+  return hash.digest("hex");
+}
