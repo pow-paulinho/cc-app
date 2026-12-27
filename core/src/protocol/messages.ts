@@ -2424,11 +2424,12 @@ export const params = {
     task: plainId,
     answers: object(
       {
-        goal: str({ max: SPEC_TEXT.long }),
-        non_goals: str({ max: SPEC_TEXT.long }),
-        acceptance_criteria: array(str({ max: SPEC_TEXT.line, pattern: /\S/ }), SPEC_ROWS.criteria),
-        affected_zones: array(object({ id: plainId, mode }), SPEC_ROWS.zones),
-        quality_gate: str({ max: SPEC_TEXT.name }),
+        // As long as the scope form sends them (task.scope): what it can send, it can preview.
+        goal: str({ max: SPEC_WHOLE_TEXT.long }),
+        non_goals: str({ max: SPEC_WHOLE_TEXT.long }),
+        acceptance_criteria: array(str({ max: SPEC_WHOLE_TEXT.line, pattern: /\S/ }), SPEC_WHOLE_ROWS.criteria),
+        affected_zones: array(object({ id: plainId, mode }), SPEC_WHOLE_ROWS.zones),
+        quality_gate: str({ max: SPEC_WHOLE_TEXT.name }),
       },
       [...READINESS_FIELDS],
     ),

@@ -1116,19 +1116,21 @@ nothing asks the board to preview the gate.
 - **`gate.readiness`** `{board, task, answers}` answers `{board, task, readiness}` for the
   answers a person is typing in the scope form of a task: `answers` is `{goal?, non_goals?,
   acceptance_criteria?, affected_zones?, quality_gate?}`, the spec as the task would stand
-  with the form sent: the goal and the non-goals up to 3,000 characters each, at most 40
-  criteria of up to 500, none blank, at most 30 zones `{id, mode}`, and the quality gate up to
-  100. An answer left out is as the board holds it, as the reader last read the task: whether
-  each text and the criteria are answered, as the copy found them then, the zones it declares,
-  as the reader holds them, or no list of them at all, and its quality gate. The app leaves out
-  what its form leaves as the board holds it: the zones while they are as read, as the form
-  sends them only once changed, and a field the form could not read whole. While the reader
-  holds nothing of the task, an answer left out is not listed as missing, it counts as one the
-  board does not hold, the zones are not asked, and `unread` is `task`. The core answers from
-  what it holds: the zone map and the tasks the reader read, and the task's access requests, of
-  every state, when a page of the task read them. It sends no request to any board, writes
-  nothing, and logs nothing: the app asks again at every change to a field, and what the
-  person typed is theirs. A board the core holds no key for is `unknown_board`.
+  with the form sent, as long as `task.scope` sends it: the goal and the non-goals up to
+  20,000 UTF-16 code units each, at most 100 criteria of up to 2,000, none blank, at most 30
+  zones `{id, mode}`, and the quality gate up to 100. An answer left out is as the board holds
+  it, as the reader last read the task: whether each text and the criteria are answered, as
+  the copy found them then, the zones it declares, as the reader holds them, or no list of
+  them at all, and its quality gate. The app leaves out what its form leaves as the board
+  holds it: the zones and the quality gate while they are as read, as the form sends each only
+  once changed, and a field the form could not read whole. While the reader holds nothing of
+  the task, an answer left out is not listed as missing, it counts as one the board does not
+  hold, the zones are not asked, and `unread` is `task`. The core answers from what it holds,
+  the zone map and the tasks the reader read; it holds none of the task's access requests for
+  it, so a high-risk zone declared for writing makes `unread` `requests`. It sends no request
+  to any board, writes nothing, and logs nothing: the app asks again at every change to a
+  field, and what the person typed is theirs. A board the core holds no key for is
+  `unknown_board`.
 
 ## Pairing
 

@@ -10,7 +10,7 @@ import { BoardClient } from "../../src/board/client.ts";
 import { Reader } from "../../src/board/reader.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
-import { MESSAGE_TYPES } from "../../src/protocol/messages.ts";
+import { MESSAGE_TYPES, SPEC_WHOLE_TEXT } from "../../src/protocol/messages.ts";
 import { problems, rebuild } from "../../src/protocol/schema.ts";
 import { type StubBoard, startStubBoard, stubTask, stubZone } from "../stub-board.ts";
 import { TestClock, testRuntime } from "../test-clock.ts";
@@ -204,10 +204,18 @@ describe("gate.readiness through the core", () => {
     const requests = t.sent.length;
     const unknown = await t.call("gate.readiness", { board: "pow/other", task: "CC-7", answers: typed() });
     expect(unknown.error).toEqual({ code: "unknown_board", message: "This core holds no key for pow/other." });
-    for (const answers of [typed({ acceptance_criteria: ["  "] }), typed({ extra: 1 }), typed({ affected_zones: [{ id: "keys", mode: "admin" }] })]) {
+    for (const answers of [
+      typed({ acceptance_criteria: ["  "] }),
+      typed({ extra: 1 }),
+      typed({ affected_zones: [{ id: "keys", mode: "admin" }] }),
+      typed({ goal: "x".repeat(SPEC_WHOLE_TEXT.long + 1) }),
+    ]) {
       const refused = await t.call("gate.readiness", { board: BOARD, task: "CC-7", answers });
       expect(refused.error?.code).toBe("invalid_params");
     }
+    // What the scope form can send, it can preview: a goal as long as task.scope sends one.
+    const long = await t.call("gate.readiness", { board: BOARD, task: "CC-7", answers: typed({ goal: "x".repeat(SPEC_WHOLE_TEXT.long) }) });
+    expect(long.result.readiness.score).toBe(3);
     await t.clock.settle();
     expect(t.sent.length).toBe(requests);
   });
@@ -216,6 +224,7 @@ describe("gate.readiness through the core", () => {
     const dir = join(import.meta.dir, "../../protocol/fixtures/gate.readiness");
     const files = readdirSync(dir).sort();
     expect(files).toEqual([
+      "declare.result.json",
       "file.result.json",
       "left-out.request.json",
       "ready.result.json",

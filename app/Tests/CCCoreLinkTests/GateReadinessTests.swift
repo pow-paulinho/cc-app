@@ -43,6 +43,7 @@ import Testing
     @Test func theFixturesHoldEveryStateTheAppDraws() throws {
         let all = try Self.resultFixtures().map { try JSONDecoder().decode(CoreResult<GateReadiness>.self, from: ProtocolFiles.fixture($0)).result.readiness }
         #expect(all.contains { !$0.spec.isEmpty })
+        #expect(Set(all.flatMap(\.spec).map(\.field)) == Set(GateReadiness.Gap.Field.allCases))
         #expect(all.contains { $0.ready })
         #expect(all.contains { $0.waiting.contains { $0.request != nil } })
         #expect(all.contains { $0.waiting.contains { $0.request == nil } })
