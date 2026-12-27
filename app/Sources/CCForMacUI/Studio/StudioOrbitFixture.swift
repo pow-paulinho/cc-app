@@ -15,8 +15,8 @@ public enum CCStudioOrbitPage {
     /// Every state, light and dark, at the window's smallest size and the catalog's wide one.
     public static let entry = CCCatalogEntry(
         screen: screen,
-        states: OrbitFixtures.all.map { entry in
-            CCCatalogState(entry.name) { CCStudioView(model: CCStudioStates.model(entry.state)) }
+        states: OrbitFixtures.all.map { fixture in
+            CCCatalogState(fixture.name) { CCStudioView(model: CCStudioStates.model(fixture.state)) }
         },
         showsFocus: true)
 }
