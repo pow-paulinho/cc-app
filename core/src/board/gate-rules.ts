@@ -8,8 +8,8 @@
 import { checkZoneApprovals, type GateFailure, pendingRequest, validateSpec } from "../../vendor/commitcycle/apps/api/src/rules.ts";
 import type { AccessRequest, Task, ZoneRecord } from "../../vendor/commitcycle/apps/api/src/store.ts";
 import { specScoreOf } from "../../vendor/commitcycle/apps/dashboard/src/lib/task-panel.ts";
-import { ACCESS_MODES, SPEC_FIELDS } from "../protocol/messages.ts";
-import type { RequestFacts, SpecField, ZoneFacts } from "./view.ts";
+import { ACCESS_MODES, READINESS_FIELDS, SPEC_FIELDS } from "../protocol/messages.ts";
+import type { RequestFacts, SpecField, TaskFacts, ZoneFacts } from "./view.ts";
 
 export type { AccessRequest, GateFailure, ZoneRecord };
 export { pendingRequest };
@@ -50,6 +50,43 @@ export function answersFrom(item: Record<string, unknown>): Answers {
     quality_gate: text(item.quality_gate) ?? "",
   };
 }
+
+/**
+ * The answers given in `item`, a form's (gate.readiness), each as answersFrom reads it: an answer
+ * the form leaves out is not among them, as it stays as the board holds it.
+ */
+export function givenAnswers(item: Record<string, unknown>): Partial<Answers> {
+  const all = answersFrom(item);
+  const given: Partial<Answers> = {};
+  for (const field of READINESS_FIELDS) {
+    if (item[field] !== undefined) Object.assign(given, { [field]: all[field] });
+  }
+  return given;
+}
+
+/**
+ * What the board's own answers of a task were at the reader's last read, as the reader holds
+ * them (view.ts, TaskFacts): whether each of the spec's texts and its criteria is answered, as
+ * the copy's validateSpec found them then (`missing`); the zones it declares, as the reader holds
+ * them, or none at all; and its quality gate. The copy reads of a text only whether it holds
+ * more than spaces, and of the criteria only how many there are: an answered one stands here as
+ * ANSWERED.
+ */
+export function heldAnswers(facts: TaskFacts): Answers {
+  const missing = new Set<string>(facts.missing ?? []);
+  const zones: Answers["affected_zones"] = (facts.zones ?? []).map((zone) => ({ id: zone.id, mode: zone.write ? "write" : "read" }));
+  return {
+    goal: missing.has("goal") ? null : ANSWERED,
+    non_goals: missing.has("non_goals") ? null : ANSWERED,
+    acceptance_criteria: missing.has("acceptance_criteria") ? [] : [ANSWERED],
+    // The board's own, when it holds no list: the copy asks Array.isArray of it.
+    affected_zones: missing.has("affected_zones") ? (null as unknown as Answers["affected_zones"]) : zones,
+    quality_gate: facts.gate ?? "",
+  };
+}
+
+/** A text the board holds and the reader does not: the copy reads only that it holds more than spaces. */
+const ANSWERED = "answered";
 
 /**
  * The copy's Task for `answers`: the task `id` on `board`, `tenant/repo`. The copy reads its id,

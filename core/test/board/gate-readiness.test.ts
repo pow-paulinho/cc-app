@@ -126,6 +126,65 @@ describe("gate.readiness through the core", () => {
     expect(t.logged.some((line) => /quokka/i.test(line))).toBe(false);
   });
 
+  test("an answer left out is as the board holds it, as the reader last read the task", async () => {
+    const t = setup();
+    const facts = t.stub.facts(BOARD);
+    // As intake leaves a task: no list of zones at all, which the gate refuses until it declares some, or none.
+    facts.tasks.push(
+      stubTask(BOARD, { id: "CC-8", title: "Fresh from intake", state: "Triage", affected_zones: null as never }),
+      stubTask(BOARD, {
+        id: "CC-9",
+        title: "Writes the keys",
+        state: "Todo",
+        goal: "Keep the keys.",
+        non_goals: "No new key.",
+        acceptance_criteria: ["It keeps them."],
+        affected_zones: [{ id: "keys", mode: "write" }],
+      }),
+    );
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    await t.clock.settle();
+    const requests = t.sent.length;
+    const ask = async (task: string, answers: Record<string, unknown>) =>
+      (await t.call("gate.readiness", { board: BOARD, task, answers })).result.readiness;
+    const texts = { goal: "A goal.", non_goals: "A non-goal.", acceptance_criteria: ["It works."], quality_gate: "none" };
+
+    // The form leaves the zones as read: the board holds no list, and the gate says so.
+    expect(await ask("CC-8", texts)).toEqual({
+      score: 5,
+      spec: [{ field: "affected_zones", message: "Declare which risky areas this touches, or declare none." }],
+      ready: false,
+    });
+    // Declaring none is an answer.
+    expect(await ask("CC-8", { ...texts, affected_zones: [] })).toEqual({ score: 5, spec: [], zones: [], ready: true });
+
+    // CC-9's zones as the board holds them: a high-risk zone for writing, whose approval the core has not read.
+    expect(await ask("CC-9", texts)).toEqual({ score: 5, spec: [], zones: [], unread: "requests", ready: false });
+    // Every answer left out: the task as the board holds it.
+    expect(await ask("CC-9", {})).toEqual({ score: 5, spec: [], zones: [], unread: "requests", ready: false });
+    expect(await ask("CC-8", {})).toEqual(await ask("CC-8", { goal: "", non_goals: "", acceptance_criteria: [], quality_gate: "none" }));
+
+    // A task the reader holds nothing of: what is left out is not listed, nor counted for it, and it is never ready.
+    expect(await ask("CC-404", texts)).toEqual({ score: 5, spec: [], unread: "task", ready: false });
+    const { goal: _goal, ...noGoal } = texts;
+    expect(await ask("CC-404", { ...noGoal, non_goals: "" })).toEqual({
+      score: 3,
+      spec: [
+        {
+          field: "non_goals",
+          message:
+            "Say what this must NOT do. This is the field that prevents most accidents — name the tempting adjacent change that is out of scope.",
+        },
+      ],
+      unread: "task",
+      ready: false,
+    });
+    await t.clock.settle();
+    expect(t.sent.length).toBe(requests);
+  });
+
   test("before the zone map is read, a complete spec says the zones are unread, and is not ready", async () => {
     const t = setup();
     await t.pair();
@@ -153,14 +212,23 @@ describe("gate.readiness through the core", () => {
     expect(t.sent.length).toBe(requests);
   });
 
-  test("every example of its answer in core/protocol/fixtures/gate.readiness/ is one the protocol takes whole", () => {
+  test("every example in core/protocol/fixtures/gate.readiness/ is one the protocol takes whole", () => {
     const dir = join(import.meta.dir, "../../protocol/fixtures/gate.readiness");
     const files = readdirSync(dir).sort();
-    expect(files).toEqual(["file.result.json", "ready.result.json", "spec.result.json", "unread.result.json", "zones.result.json"]);
+    expect(files).toEqual([
+      "file.result.json",
+      "left-out.request.json",
+      "ready.result.json",
+      "spec.result.json",
+      "task.result.json",
+      "unread.result.json",
+      "zones.result.json",
+    ]);
     for (const file of files) {
+      const type = MESSAGE_TYPES[file.endsWith(".request.json") ? "gate.readiness.request" : "gate.readiness.result"]!;
       const value = JSON.parse(readFileSync(join(dir, file), "utf8"));
-      expect(problems(MESSAGE_TYPES["gate.readiness.result"]!, value)).toEqual([]);
-      expect(rebuild(MESSAGE_TYPES["gate.readiness.result"]!, value)).toEqual(value);
+      expect(problems(type, value)).toEqual([]);
+      expect(rebuild(type, value)).toEqual(value);
     }
   });
 });

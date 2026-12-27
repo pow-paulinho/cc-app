@@ -1,0 +1,1 @@
+{"id":47,"method":"gate.readiness","params":{"board":"pow/cc-app","task":"CC-85","answers":{"goal":"Show how near a task is to the gate, on its page and as the scope form is typed.","non_goals":"No board call to preview the gate, and no rule of the app's own.","acceptance_criteria":["The task page says Spec n/5 and what the gate still misses."],"quality_gate":"visual review"}}}

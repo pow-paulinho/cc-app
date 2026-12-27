@@ -20,7 +20,8 @@ public enum GateReadiness: Sendable {
         /// Once the spec is complete, the zones the gate would refuse the task for, in the order
         /// the task declares them: nil while the spec lacks an answer, or the zone map is unread.
         public var zones: [ZoneCheck]?
-        /// The spec is complete, and the core has not read what its zones need.
+        /// What the core has not read to tell: what a complete spec's zones need, or the task's
+        /// own answers for one left as the board holds it.
         public var unread: Unread?
         /// Nothing the board's rules ask is missing: the gate would take it now, and the board decides.
         public var ready: Bool
@@ -87,22 +88,25 @@ public enum GateReadiness: Sendable {
         }
     }
 
-    /// What the core has not read to check the zones of a complete spec.
+    /// What the core has not read to tell whether the gate would take the task.
     public enum Unread: String, Codable, Sendable, CaseIterable, Hashable {
         /// The zone map, which the core reads while a window shows boards.
         case zones
         /// The task's access requests: an approval the core has not read may exist.
         case requests
+        /// The task's own answers, for one the form leaves as the board holds it.
+        case task
     }
 
-    /// A scope form's answers as a person has typed them: the whole spec as the task would
-    /// stand with the form sent.
+    /// A scope form's answers as a person has typed them: the spec as the task would stand with
+    /// the form sent. An answer left out, nil, is as the board holds it: the zones while they
+    /// are as read, which the form sends only once changed, and a field it could not read whole.
     public struct Answers: Codable, Sendable, Equatable, Hashable {
-        public var goal: String
-        public var nonGoals: String
-        public var acceptanceCriteria: [String]
-        public var affectedZones: [Zone]
-        public var qualityGate: String
+        public var goal: String?
+        public var nonGoals: String?
+        public var acceptanceCriteria: [String]?
+        public var affectedZones: [Zone]?
+        public var qualityGate: String?
 
         /// A zone the answers declare, and how.
         public struct Zone: Codable, Sendable, Equatable, Hashable {
@@ -115,7 +119,10 @@ public enum GateReadiness: Sendable {
             }
         }
 
-        public init(goal: String, nonGoals: String, acceptanceCriteria: [String], affectedZones: [Zone], qualityGate: String) {
+        public init(
+            goal: String? = nil, nonGoals: String? = nil, acceptanceCriteria: [String]? = nil, affectedZones: [Zone]? = nil,
+            qualityGate: String? = nil
+        ) {
             self.goal = goal
             self.nonGoals = nonGoals
             self.acceptanceCriteria = acceptanceCriteria

@@ -1101,24 +1101,32 @@ nothing asks the board to preview the gate.
   declared for writing that its owner has not approved; `request` is the access request that
   already asks for it and waits on its owner; and `message` is the gate's own words, which
   name the zone and its owner as the reader holds them, 60 and 100 characters. `unread` says
-  what the core has not read to check the zones: `zones`, the zone map, which the reader reads
-  while a window shows boards; or `requests`, the task's access requests, without which a
-  high-risk zone declared for writing is neither listed nor counted for the task, as an
-  approval the core has not read may exist. `ready` is true when `spec` and `zones` are empty
+  what the core has not read to tell: `zones`, the zone map, which the reader reads while a
+  window shows boards; `requests`, the task's access requests, without which a high-risk zone
+  declared for writing is neither listed nor counted for the task, as an approval the core
+  has not read may exist; or `task`, the task's own answers, for an answer `gate.readiness`
+  was asked to leave as the board holds it. `ready` is true when `spec` and `zones` are empty
   and nothing is unread: nothing the copy's rules ask is missing. The gate refuses for more
   than the copy holds, a plan's hold or its stage gate, and zone ids stored before the board
   checked them: so `ready` says the gate would take the task now by its spec and approval
   rules, and the board decides; a refusal comes back in the board's words, as every refusal
   does. Each message is cut at 1,000 characters, and cleaned as every text the core passes on.
 - **`gate.readiness`** `{board, task, answers}` answers `{board, task, readiness}` for the
-  answers a person is typing in the scope form of a task: `answers` is `{goal, non_goals,
-  acceptance_criteria, affected_zones, quality_gate}`, the whole spec as the task would stand
+  answers a person is typing in the scope form of a task: `answers` is `{goal?, non_goals?,
+  acceptance_criteria?, affected_zones?, quality_gate?}`, the spec as the task would stand
   with the form sent: the goal and the non-goals up to 3,000 characters each, at most 40
   criteria of up to 500, none blank, at most 30 zones `{id, mode}`, and the quality gate up to
-  100. The core answers from what it holds: the zone map the reader read, and the task's
-  access requests, of every state, when a page of the task read them. It sends no request to
-  any board, writes nothing, and logs nothing: the app asks again at every change to a field,
-  and what the person typed is theirs. A board the core holds no key for is `unknown_board`.
+  100. An answer left out is as the board holds it, as the reader last read the task: whether
+  each text and the criteria are answered, as the copy found them then, the zones it declares,
+  as the reader holds them, or no list of them at all, and its quality gate. The app leaves out
+  what its form leaves as the board holds it: the zones while they are as read, as the form
+  sends them only once changed, and a field the form could not read whole. While the reader
+  holds nothing of the task, an answer left out is not listed as missing, it counts as one the
+  board does not hold, the zones are not asked, and `unread` is `task`. The core answers from
+  what it holds: the zone map and the tasks the reader read, and the task's access requests, of
+  every state, when a page of the task read them. It sends no request to any board, writes
+  nothing, and logs nothing: the app asks again at every change to a field, and what the
+  person typed is theirs. A board the core holds no key for is `unknown_board`.
 
 ## Pairing
 

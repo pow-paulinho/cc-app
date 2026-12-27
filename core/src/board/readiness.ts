@@ -10,7 +10,7 @@
 // stage and zone ids stored before the board checked them: so `ready` says only that nothing the
 // copy's rules ask is missing, and the board decides.
 
-import { PAGE_ROWS, READINESS_TEXT, VIEW_TEXT } from "../protocol/messages.ts";
+import { PAGE_ROWS, READINESS_FIELDS, READINESS_TEXT, VIEW_TEXT } from "../protocol/messages.ts";
 import { type AccessRequest, type Answers, pendingRequest, specOf, taskOf, zoneRecordsOf, zoneRefusal } from "./gate-rules.ts";
 import { line, type SpecField, type ZoneFacts } from "./view.ts";
 
@@ -35,33 +35,47 @@ export type Readiness = {
   score: number;
   spec: { field: SpecField; message: string }[];
   zones?: ZoneCheck[];
-  /** The spec is complete, and the core has not read what its zones need: the zone map, or the access requests. */
-  unread?: "zones" | "requests";
+  /**
+   * What the core has not read to tell: the zone map or the access requests, which a complete
+   * spec's zones need; or the task's own answers, for one it was asked to leave as the board holds it.
+   */
+  unread?: "zones" | "requests" | "task";
   ready: boolean;
 };
 
 /** A message of the copy's, as the core passes on any text it did not write: cleaned and cut. */
 const said = (message: string) => line(message, READINESS_TEXT.message) ?? "";
 
+/** What a task holds for an answer the core holds nothing of: as the board holds a task with none. */
+const NONE: Answers = { goal: null, non_goals: null, acceptance_criteria: [], affected_zones: null as unknown as Answers["affected_zones"], quality_gate: "" };
+
 /**
- * What the copy says of the task `task` on `board`, `tenant/repo`, with `answers`: with the
- * zones the reader holds (undefined: not read yet) and the task's access requests, every state
- * (undefined: not read), at `now`. With the zone map and no requests, a zone the copy refuses
- * for want of an approval is not listed and `unread` says why: an approval the core has not read
- * may exist. A zone the map does not hold needs no request to tell.
+ * What the copy says of the task `task` on `board`, `tenant/repo`, with `answers`: each answer
+ * given, and each one left out as the board holds it, from `held` (gate-rules.ts, heldAnswers;
+ * undefined: the core holds nothing of the task); with the zones the reader holds (undefined:
+ * not read yet) and the task's access requests, every state (undefined: not read), at `now`.
+ *
+ * An answer left out that the core holds nothing of is not listed as missing, and counts as the
+ * copy counts one the board does not hold; `unread` says the task is unread, and the zones are
+ * not asked. With the zone map and no requests, a zone the copy refuses for want of an approval
+ * is not listed and `unread` says why: an approval the core has not read may exist. A zone the
+ * map does not hold needs no request to tell.
  */
 export function readinessOf(input: {
   board: string;
   task: string;
-  answers: Answers;
+  answers: Partial<Answers>;
+  held?: Answers;
   zones: readonly ZoneFacts[] | undefined;
   requests: readonly AccessRequest[] | undefined;
   now: Date;
 }): Readiness {
-  const task = taskOf(input.board, input.task, input.answers);
+  const unknown = new Set<string>(input.held ? [] : READINESS_FIELDS.filter((field) => input.answers[field] === undefined));
+  const task = taskOf(input.board, input.task, { ...NONE, ...input.held, ...input.answers });
   const { failures, score } = specOf(task);
-  const spec = failures.map((failure) => ({ field: failure.field, message: said(failure.message) }));
-  if (failures.length > 0) return { score, spec, ready: false };
+  const spec = failures.filter((failure) => !unknown.has(failure.field)).map((failure) => ({ field: failure.field, message: said(failure.message) }));
+  if (spec.length > 0) return unknown.size > 0 ? { score, spec, unread: "task", ready: false } : { score, spec, ready: false };
+  if (unknown.size > 0) return { score, spec, unread: "task", ready: false };
   if (!input.zones) return { score, spec, unread: "zones", ready: false };
 
   // The reader holds each zone's id as it cuts ids (view.ts, VIEW_TEXT.id): the ids the task

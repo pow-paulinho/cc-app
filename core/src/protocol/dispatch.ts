@@ -13,7 +13,7 @@ import { Account, type AccountWriteFields } from "../auth/account.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { Exports } from "../board/export.ts";
 import { find } from "../board/find.ts";
-import { answersFrom } from "../board/gate-rules.ts";
+import { givenAnswers, heldAnswers } from "../board/gate-rules.ts";
 import type { ListFilters, ListPages } from "../board/list.ts";
 import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
 import { readinessOf } from "../board/readiness.ts";
@@ -464,11 +464,15 @@ export class Core {
     const board = params.board as string;
     if (!this.registry.credential(board)) throw new Refusal("unknown_board", `This core holds no key for ${board}.`);
     const task = params.task as string;
+    const held = this.reader.held(board);
+    // An answer left out is as the board holds it: as the reader last read the task.
+    const facts = held?.tasks?.find((one) => one.id === task);
     const readiness = readinessOf({
       board,
       task,
-      answers: answersFrom(params.answers as Record<string, unknown>),
-      zones: this.reader.held(board)?.zones,
+      answers: givenAnswers(params.answers as Record<string, unknown>),
+      held: facts && heldAnswers(facts),
+      zones: held?.zones,
       requests: undefined,
       now: new Date(this.runtime.now()),
     });

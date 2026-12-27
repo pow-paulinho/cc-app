@@ -92,6 +92,7 @@ public struct GateReadinessSummary: Equatable, Sendable {
             switch readiness.unread {
             case .zones: "The zone map is not read yet, so whether a zone it declares waits on its owner is not known."
             case .requests: "Its access requests are not read, so whether its owner approved a high-risk zone it declares is not known."
+            case .task: "CC has not read this task's own answers yet, so what it holds of those this form leaves as they are is not known."
             case nil: readiness.ready ? Self.readyNote : nil
             }
         let spoken = ["Spec \(readiness.score) of \(GateReadiness.Readiness.total)", headline] + items.map(\.voiceOver) + [note].compactMap { $0 }

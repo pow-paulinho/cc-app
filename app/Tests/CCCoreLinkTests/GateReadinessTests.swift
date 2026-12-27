@@ -36,7 +36,7 @@ import Testing
         // Ready only with nothing missing and nothing unread; the zones only once the spec is complete.
         let readiness = answer.result.readiness
         #expect(readiness.ready == (readiness.spec.isEmpty && readiness.zones == [] && readiness.unread == nil), "\(name)")
-        if !readiness.spec.isEmpty { #expect(readiness.zones == nil && readiness.unread == nil, "\(name)") }
+        if !readiness.spec.isEmpty { #expect(readiness.zones == nil && readiness.unread != .zones && readiness.unread != .requests, "\(name)") }
         #expect((0...GateReadiness.Readiness.total).contains(readiness.score), "\(name)")
     }
 
@@ -68,6 +68,21 @@ import Testing
                     Data(
                         #"{"board":"pow/cc-app","task":"CC-85","answers":{"goal":"A goal.","non_goals":"","acceptance_criteria":["It shows."],"affected_zones":[{"id":"core","mode":"write"}],"quality_gate":"none"}}"#
                             .utf8)))
+    }
+
+    @Test func anAnswerLeftOutIsNotSentAndTheFixtureOfOneDecodes() throws {
+        let params = GateReadiness.Params(
+            board: "pow/cc-app", task: "CC-85", answers: GateReadiness.Answers(goal: "A goal.", acceptanceCriteria: [], qualityGate: "none"))
+        #expect(
+            try ProtocolFiles.canonical(try CoreMessages.encode(params))
+                == ProtocolFiles.canonical(
+                    Data(#"{"board":"pow/cc-app","task":"CC-85","answers":{"goal":"A goal.","acceptance_criteria":[],"quality_gate":"none"}}"#.utf8)))
+        let fixture = try ProtocolFiles.fixture("gate.readiness/left-out.request")
+        let request = try CoreMessages.decode(CoreRequest<GateReadiness>.self, from: fixture)
+        let answers = try #require(request.params?.answers)
+        #expect(answers.affectedZones == nil)
+        #expect(answers.goal != nil)
+        #expect(try ProtocolFiles.canonical(try CoreMessages.encode(request)) == ProtocolFiles.canonical(fixture))
     }
 
     @Test func aReasonThisAppDoesNotKnowFailsTheAnswer() throws {
@@ -105,7 +120,15 @@ extension BoardReaderTests {
         let ready = try await supervisor.gateReadiness(board: stub.board, task: "CC-4", answers: answers).readiness
         #expect(ready == GateReadiness.Readiness(score: 5, zones: [], ready: true))
 
-        answers.affectedZones.append(.init(id: "ghost", mode: .read))
+        // Left out, the zones are as the board holds them, as the reader read the task: the core, for reading.
+        answers.affectedZones = nil
+        let asHeld = try await supervisor.gateReadiness(board: stub.board, task: "CC-4", answers: answers).readiness
+        #expect(asHeld == GateReadiness.Readiness(score: 5, zones: [], ready: true))
+        // Of a task the reader holds nothing of, they are not known.
+        let unknown = try await supervisor.gateReadiness(board: stub.board, task: "CC-404", answers: answers).readiness
+        #expect(unknown == GateReadiness.Readiness(score: 5, unread: .task, ready: false))
+
+        answers.affectedZones = [.init(id: "core", mode: .write), .init(id: "ghost", mode: .read)]
         let ghost = try await supervisor.gateReadiness(board: stub.board, task: "CC-4", answers: answers).readiness
         #expect(
             ghost.zones == [

@@ -95,5 +95,8 @@ import Testing
         #expect(zones.headline == "Not known yet")
         #expect(zones.note == "The zone map is not read yet, so whether a zone it declares waits on its owner is not known.")
         #expect(zones.section().blocks == [.text(zones.note ?? "")])
+        let task = GateReadinessSummary(.init(score: 4, spec: [.init(field: .goal, message: Self.goal)], unread: .task, ready: false))
+        #expect(task.headline == "1 answer missing")
+        #expect(task.note == "CC has not read this task's own answers yet, so what it holds of those this form leaves as they are is not known.")
     }
 }
