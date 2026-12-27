@@ -165,6 +165,9 @@ import Testing
         #expect(theirs[0].lines == ["CC-1431 · In Progress · Claude Code", "Working for 6\(Self.noBreak)min", "Grant · 3h 12m left"])
         #expect(theirs[1].lines == ["CC-1428 · In Progress · Claude Code", "Turn ended 18\(Self.noBreak)min ago", "Grant expired", "Started through CC"])
         #expect(theirs[1].chip == Chip(text: "Idle", tone: .neutral))
+        // CC-60: one you started opens its task's page; one started through CC, its session's.
+        #expect(theirs[0].place == .task(Self.commitcycle, "CC-1431"))
+        #expect(theirs[1].place == .session(Self.commitcycle, "CC-1428"))
         #expect(rows(try section(other, "leads")).map(\.title) == ["Triage the plan"])
     }
 
@@ -351,15 +354,15 @@ import Testing
 
     // MARK: - Places
 
-    /// Every row of every state leads to a page in the app, a task's or another board's
-    /// sessions, or nowhere; none to the console, and no web address.
+    /// Every row of every state leads to a page in the app, a task's, a session's started through
+    /// CC (CC-60) or another board's sessions, or nowhere; none to the console, and no web address.
     @Test func everyPlaceIsAPageInTheAppAndNoneIsTheConsoles() throws {
         for (name, state) in SessionsFixtures.named {
             let studio = screen(state)
             for place in (studio.page.map(places) ?? []) + [studio.room?.sessions?.place].compactMap({ $0 }) {
                 #expect(place.isInApp && place.githubLink == nil, "\(name): \(place)")
                 switch place {
-                case .task, .sessions: break
+                case .task, .sessions, .session: break
                 default: Issue.record("\(name): \(place)")
                 }
             }

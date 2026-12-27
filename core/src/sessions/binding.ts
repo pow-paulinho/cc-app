@@ -6,7 +6,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { VIEW_TEXT } from "../protocol/messages.ts";
-import { GIT, type Programs } from "./programs.ts";
+import { GIT, GIT_SAFE, type Programs } from "./programs.ts";
 
 export type Binding = {
   /** The checkout's top folder, when the folder is in one. */
@@ -101,13 +101,13 @@ export function boardIn(bytes: Uint8Array): string | undefined {
 /** The binding of one folder, from two read-only git commands and the board's file. */
 export async function bindingOf(programs: Programs, cwd: string): Promise<Binding> {
   const options = { env: gitEnv(), cwd: "/", timeoutMs: 5000, maxBytes: 16 * 1024 };
-  // No fsmonitor, whatever the checkout's own config says: these two commands run no program.
-  const top = await programs.run([GIT, "-c", "core.fsmonitor=false", "-C", cwd, "rev-parse", "--show-toplevel"], options);
+  // No fsmonitor and no hook, whatever the checkout's own config says: these two commands run no program.
+  const top = await programs.run([GIT, ...GIT_SAFE, "-C", cwd, "rev-parse", "--show-toplevel"], options);
   if (top.status !== 0) return {};
   const checkout = top.stdout.replace(/\n$/, "");
   if (!checkout.startsWith("/") || checkout.includes("\n")) return {};
   const binding: Binding = { checkout };
-  const head = await programs.run([GIT, "-c", "core.fsmonitor=false", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"], options);
+  const head = await programs.run([GIT, ...GIT_SAFE, "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"], options);
   const branch = head.stdout.replace(/\n$/, "");
   if (head.status === 0 && branch !== "" && !branch.includes("\n") && branch.length <= BRANCH_MAX) binding.branch = branch;
   const board = boardOf(checkout);

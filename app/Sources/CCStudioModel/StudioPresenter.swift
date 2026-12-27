@@ -64,10 +64,13 @@ public enum StudioPresenter {
                 isUnheld: state.isUnheld(board), asked: state.asked.contains(board),
                 decisions: state.decisions[board] ?? BoardDecisions(), signedIn: state.signedIn)
             around.admin = state.pageAdmin(board)
+            around.sessions = state.pageSessions  // CC-60
             // The members and the machines, which the person's session reads (CC-41).
             if let admin = AdminPagePresenter.screen(place, state: state, around: around, context: context) { return admin }
             // This Mac's sessions, which the core learns on the Mac (CC-57).
             if let sessions = SessionsPresenter.screen(place, state: state, around: around, context: context) { return sessions }
+            // A task's session on this Mac (CC-60).
+            if let session = SessionPlacePresenter.screen(place, state: state, around: around, context: context) { return session }
             return PagePresenter.screen(place, read: state.read(place), around: around, context: context)
         }
         // The page a world opened goes back to the world, by its name (CC-50).

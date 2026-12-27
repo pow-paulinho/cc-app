@@ -141,6 +141,12 @@ public struct StudioState: Equatable, Sendable {
     /// (``MacSetupStore``); nothing else is.
     public internal(set) var mac = MacSetup()
 
+    // A session's start through the gate (CC-60): Sessions/SessionStartWrite.swift.
+
+    /// How the last start of each task ended, by board and task, since the app started: what
+    /// its page and its session's say. Held in memory only, and never written anywhere.
+    public internal(set) var sessionStarts: [BoardName: [String: SessionStartEnding]] = [:]
+
     // CC-64: the sessions page's Machines, Sessions/Machines.swift.
 
     /// The SSH hosts the person named, the last name refused, and the sessions the core read on
@@ -475,6 +481,12 @@ public struct StudioState: Equatable, Sendable {
     /// a refusal of theirs is the board's word on that request, which the sheet showed. `at`:
     /// when it was sent, for a decision the board did or may have done, which ``sent`` keeps.
     public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome, at: Date? = nil) {
+        // CC-60: a session's start is kept for its task's page and its session's; it is no
+        // decision, and goes to no board.
+        if case .session(let session) = write.kind {
+            startEnded(write.board, session, outcome)
+            return
+        }
         // CC-38: a task's write says nothing of decisions; it may name whoever paired the Mac.
         if case .task(let task) = write.kind {
             if let pairer = task.pairer(in: outcome) { decisions[write.board, default: BoardDecisions()].recordedBy = pairer }
@@ -507,7 +519,8 @@ public struct StudioState: Equatable, Sendable {
             if let recordedBy { said.recordedBy = recordedBy }
         case .refused(let http, let message, _):
             if http == 403 { said.refusal = message }
-        case .failed, .changed, .made:
+        // CC-62: .ran is a move's, run as cycle: never a decision's.
+        case .failed, .changed, .made, .ran:
             return
         }
         decisions[write.board] = said

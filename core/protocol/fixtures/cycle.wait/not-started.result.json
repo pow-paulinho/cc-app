@@ -1,0 +1,1 @@
+{"id":66,"result":{"run":"3f2c9a8e-5b1d-4c7a-9e60-2d8b7f41a0c3","board":"pow/cc-app","action":"task.close","status":"failed","task":"CC-14","worktree":"/Users/someone/code/cc-14-wt","ran":false,"message":"cycle could not be started: ENOENT: no such file or directory, posix_spawn '/opt/homebrew/bin/cycle'."}}

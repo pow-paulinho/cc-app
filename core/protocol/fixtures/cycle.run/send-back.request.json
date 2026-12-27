@@ -1,0 +1,1 @@
+{"id":53,"method":"cycle.run","params":{"board":"pow/cc-app","cycle":"/opt/homebrew/bin/cycle","checkout":"/Users/someone/code/cc-app","branch":"task/CC-14-the-studio-window","worktree":"/Users/someone/code/cc-14-wt","action":"task.send_back","fields":{"task":"CC-14","reason":"The banner does not dismiss on mobile."}},"timeout_ms":60000}

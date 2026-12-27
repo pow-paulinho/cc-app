@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type HookMessage, hookMessage } from "../../src/hook/message.ts";
 import type { Runtime } from "../../src/runtime/index.ts";
-import { HERDR_CALLS, herdrEnv, herdrHome } from "../../src/sessions/herdr.ts";
+import { HERDR_CALLS, herdrEnv, herdrHome, RUN_METHOD } from "../../src/sessions/herdr.ts";
 import { LocalSessions, type SessionRow, type SessionsView } from "../../src/sessions/sessions.ts";
 import { makeCheckouts } from "./git-fixtures.ts";
 import { EXPECTED, recordedPayloads } from "./payloads.ts";
@@ -545,9 +545,10 @@ describe.skipIf(!HC)("the app's herdr-core, against a scratch core (CC_HC_BIN)",
       v = await view(sessions);
       expect(v.herdr).toEqual({ status: "running", terminals: 3 });
 
-      // The only methods it called: hello, then the list, again and again.
+      // The only methods it called: hello, then the list, again and again. It starts a terminal
+      // only for a session the person confirmed starting (CC-60), and none was.
       expect(sessions.herdrCalls[0]).toBe("hello");
-      expect(new Set(sessions.herdrCalls)).toEqual(new Set(HERDR_CALLS));
+      expect(new Set(sessions.herdrCalls)).toEqual(new Set(HERDR_CALLS.filter((call) => call !== RUN_METHOD)));
     } finally {
       sessions.stop();
       for (const name of ["through-cc", "worker", "lead"]) {

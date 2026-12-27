@@ -138,7 +138,7 @@ import Testing
     @Test func aChangeIsTheSignedInPersonsAndA401EndsTheSignIn() {
         let write = AdminFixtures.write(.mode(.memory))
         #expect(write.decider == .person(email: "owner@example.com", ownsOrganization: true))
-        #expect(write.params.action.credential == .person && write.checks.isEmpty && !write.choosesTimeBox)
+        #expect(write.params?.action.credential == .person && write.checks.isEmpty && !write.choosesTimeBox)
         let page = AdminFixtures.settings(signedIn: true).pageAdmin(board)
         #expect(page.write(board, .mode(.memory)) == write)
         let model = StudioFixtures.model(AdminFixtures.settings(signedIn: true))

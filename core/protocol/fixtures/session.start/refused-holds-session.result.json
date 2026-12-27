@@ -1,0 +1,1 @@
+{"id":62,"result":{"board":"pow/cc-app","task":"CC-60","status":"refused","step":"check","reason":"holds_session","message":"A session already works in CC-60's worktree: one session per checkout. CC starts no other there.","worktree":"/Users/someone/code/cc-app-CC-60"}}

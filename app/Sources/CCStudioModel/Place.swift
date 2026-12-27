@@ -48,6 +48,10 @@ public enum Place: Hashable, Sendable {
     /// This Mac's agent sessions in the board's checkouts, and the board's checkout on this Mac
     /// (CC-57): what the core learned on the Mac, not a page of the board's.
     case sessions(BoardName)
+    /// A task's session on this Mac (CC-60): the task, the session's state, its branch, its
+    /// worktree and the terminal it runs in. What the core learned on the Mac, not a page of the
+    /// board's.
+    case session(BoardName, String)
 
     /// The board the place belongs to.
     public var board: BoardName? {
@@ -61,6 +65,7 @@ public enum Place: Hashable, Sendable {
         case .githubLink(let link): link.board
         case .members(let board), .machines(let board): board
         case .sessions(let board): board
+        case .session(let board, _): board
         }
     }
 
@@ -75,11 +80,11 @@ public enum Place: Hashable, Sendable {
     /// The page the core reads for the place: nil for a room, which the board's view draws,
     /// for the Board page, which the board's lists draw, for github.com,
     /// for the members and the machines, which the person's session reads (CC-41), and for the
-    /// agent sessions, which the core learns on this Mac (CC-57).
+    /// agent sessions and a task's session, which the core learns on this Mac (CC-57, CC-60).
     public var page: PageAddress? {
         switch self {
         case .room, .board, .githubLink, .members, .machines: nil
-        case .sessions: nil
+        case .sessions, .session: nil
         case .task(let board, let id): PageAddress(board: board.description, place: .task(id))
         case .requests(let board): PageAddress(board: board.description, place: .requests)
         case .zones(let board): PageAddress(board: board.description, place: .zones)

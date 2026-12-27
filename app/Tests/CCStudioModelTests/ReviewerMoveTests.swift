@@ -117,7 +117,7 @@ import Testing
         #expect(answers.sent.map(\.params) == [
             BoardWrite.Params(board: "pow/cc-app", fields: .move(.check(task: "CC-14", criterion: 2, checked: true)))
         ])
-        #expect(answers.sent.first?.params.action.credential == .person)
+        #expect(answers.sent.first?.params?.action.credential == .person)
         #expect(confirmation.screen.status?.text == "pow/cc-app checked criterion 2 of CC-14, recorded as \(email).")
     }
 
