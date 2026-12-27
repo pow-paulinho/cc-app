@@ -85,6 +85,13 @@ import Testing
         cut.edit(.goal, "The closing gate names each file.")
         cut.submit()
         #expect(desk.proposed.last?.params?.fields == .taskAmend(BoardWrite.TaskAmend(task: "CC-1438", goal: "The closing gate names each file.")))
+        // Counted as the core and the board count it, in UTF-16 code units: 10,001 of these are 20,002.
+        let wide = amendForm(desk: Desk())
+        wide.edit(.goal, String(repeating: "\u{1F600}", count: 10_001))
+        wide.edit(.criteria, String(repeating: "\u{1F600}", count: 1_001))
+        wide.submit()
+        #expect(try field(.goal, in: wide).error == "At most 20,000 characters: the most CC sends of a goal.")
+        #expect(try field(.criteria, in: wide).error == "At most 100 criteria, each at most 2,000 characters: the most CC sends.")
     }
 
     @Test func signedOutTheFormSaysToSignInAndSendsNothing() throws {
@@ -383,6 +390,12 @@ import Testing
             (.title, " ", "A task has a title: write one, or leave it as it was."),
             (.title, String(repeating: "t", count: 301), "At most 300 characters: the board keeps no more of a title."),
             (.title, "Two\nlines", "One line: a title holds no line break."),
+            // Counted in UTF-16 code units, as the core and the board count them: each of these is two.
+            (.title, String(repeating: "\u{1F600}", count: 151), "At most 300 characters: the board keeps no more of a title."),
+            (
+                .expectedFiles, "a/" + String(repeating: "\u{1F600}", count: 150),
+                "At most 300 characters a path: \"a/\(String(repeating: "\u{1F600}", count: 58))…\" is longer."
+            ),
             (.expectedFiles, "../outside.ts", "\"../outside.ts\" leads out of the repository: each path is from its root."),
             (.expectedFiles, "a/" + String(repeating: "p", count: 299), "At most 300 characters a path: \"a/\(String(repeating: "p", count: 58))…\" is longer."),
             (.expectedFiles, "app/\u{7}bell.ts", "\"app/\u{7}bell.ts\" is not a path the board keeps: one a line, from the repository's root, with no space at either end."),

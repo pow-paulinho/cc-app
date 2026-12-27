@@ -35,7 +35,8 @@ extension BoardWrite {
         }
     }
 
-    // What the core sends of a spec, and reads of one whole (its SPEC_WHOLE_TEXT and SPEC_WHOLE_ROWS).
+    // What the core sends of a spec, and reads of one whole (its SPEC_WHOLE_TEXT and SPEC_WHOLE_ROWS),
+    // each length counted as the core and the board count it, in UTF-16 code units.
     /// The most characters of a task's title: what the board keeps.
     public static let specTitleLength = 300
     /// The most characters of a goal, and of the non-goals.
@@ -58,9 +59,10 @@ extension BoardWrite {
     }
 
     /// Whether the core sends `path` as an expected file (its EXPECTED_FILE): inside the
-    /// repository, from its root, one line with no space at either end, at most 300 characters.
+    /// repository, from its root, one line with no space at either end, at most 300 characters
+    /// counted in UTF-16 code units.
     public static func isExpectedFile(_ path: String) -> Bool {
-        guard !path.isEmpty, path.count <= expectedFileLength, !path.hasPrefix(".."), !path.hasPrefix("./"), !path.hasPrefix("/") else {
+        guard !path.isEmpty, path.utf16.count <= expectedFileLength, !path.hasPrefix(".."), !path.hasPrefix("./"), !path.hasPrefix("/") else {
             return false
         }
         guard let first = path.unicodeScalars.first, let last = path.unicodeScalars.last,

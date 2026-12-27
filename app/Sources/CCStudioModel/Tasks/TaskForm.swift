@@ -771,12 +771,13 @@ public final class TaskForm: TaskFormViewModel {
     private func scopeChange(task id: String) -> BoardWrite.TaskScope? {
         let cut = Set(spec?.cut ?? [])
         var change = BoardWrite.TaskScope(task: id)
-        // CC-74: the title, one line, as the board keeps it.
+        // CC-74: the title, one line, as the board keeps it. Each length here is counted as the core
+        // and the board count it, in UTF-16 code units, as a move's note is (CC-83).
         let title = values.title.trimmed
         if !cut.contains(.title), title != initial.title.trimmed {
             if title.isEmpty {
                 errors[.title] = "A task has a title: write one, or leave it as it was."
-            } else if title.count > BoardWrite.specTitleLength {
+            } else if title.utf16.count > BoardWrite.specTitleLength {
                 errors[.title] = "At most \(BoardWrite.specTitleLength) characters: the board keeps no more of a title."
             } else if title.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) || CharacterSet.controlCharacters.contains($0) }) {
                 errors[.title] = "One line: a title holds no line break."
@@ -835,7 +836,7 @@ public final class TaskForm: TaskFormViewModel {
         if !cut.contains(.goal), goal != initial.goal.trimmed {
             if goal.isEmpty {
                 errors[.goal] = "CC sends a goal only with words in it: write one, or leave it as it was."
-            } else if goal.count > long {
+            } else if goal.utf16.count > long {
                 errors[.goal] = "At most 20,000 characters: the most CC sends of a goal."
             } else {
                 ask.goal = goal
@@ -843,7 +844,7 @@ public final class TaskForm: TaskFormViewModel {
         }
         let nonGoals = values.nonGoals.trimmed
         if !cut.contains(.nonGoals), nonGoals != initial.nonGoals.trimmed {
-            if nonGoals.count > long {
+            if nonGoals.utf16.count > long {
                 errors[.nonGoals] = "At most 20,000 characters: the most CC sends of the non-goals."
             } else {
                 ask.nonGoals = nonGoals
@@ -851,7 +852,7 @@ public final class TaskForm: TaskFormViewModel {
         }
         let criteria = Self.lines(values.criteria)
         if !cut.contains(.acceptanceCriteria), criteria != Self.lines(initial.criteria) {
-            if criteria.count > BoardWrite.specCriteriaCount || criteria.contains(where: { $0.count > BoardWrite.specCriterionLength }) {
+            if criteria.count > BoardWrite.specCriteriaCount || criteria.contains(where: { $0.utf16.count > BoardWrite.specCriterionLength }) {
                 errors[.criteria] = "At most 100 criteria, each at most 2,000 characters: the most CC sends."
             } else {
                 ask.acceptanceCriteria = criteria
@@ -871,7 +872,7 @@ public final class TaskForm: TaskFormViewModel {
                 errors[.expectedFiles] =
                     path.hasPrefix("..")
                     ? "\"\(shown)\" leads out of the repository: each path is from its root."
-                    : path.count > BoardWrite.expectedFileLength
+                    : path.utf16.count > BoardWrite.expectedFileLength
                         ? "At most \(BoardWrite.expectedFileLength) characters a path: \"\(shown)…\" is longer."
                         : "\"\(shown)\" is not a path the board keeps: one a line, from the repository's root, with no space at either end."
                 return nil
