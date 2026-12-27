@@ -193,6 +193,15 @@ also passes its own Linux checks, the Swift ones in the same container:
 swift test --package-path tools/term-harness && shellcheck tools/term-harness/*.sh && tools/term-harness/test.sh
 ```
 
+A change to `tools/codex-proof`, CC-54's Codex notify proof, also passes its own Linux checks,
+after the core's `bun install`, which brings the TypeScript compiler. Its test runs the pinned
+herdr-core, which it downloads and checks into `build/herdr-proof/cache` the first time, as
+CC-8's proof does (`CODEX_PROOF_HC_ARCHIVE` names an archive already downloaded):
+
+```bash
+core/node_modules/.bin/tsc -p tools/codex-proof/tsconfig.json && shellcheck tools/codex-proof/*.sh tools/codex-proof/test/*.sh && bun test ./tools/codex-proof/test && tools/codex-proof/test.sh
+```
+
 The app itself builds only on macOS, and no CI builds it any more. After the merge
 the owner runs `tools/mac-check.sh --app-steps` from a clean clone on their Mac, in a
 Mac user of its own that is an Administrator, with bun 1.4.4 and Xcode 26 or 27, and leaves
