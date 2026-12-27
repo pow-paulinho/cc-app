@@ -31,6 +31,10 @@ signed in and through the same sheet (CC-41). The app opens no console page for 
 Each board's Agent sessions page lists this Mac's Claude Code sessions in its checkouts, those
 with a task first, then the Leads, and holds the board's checkout on this Mac and the claude and
 cycle the app names, each chosen in an open panel (CC-57).
+Codex's sessions are listed there beside Claude Code's, each with its engine, and the codex the
+app names is kept beside claude and cycle. When the app names both, Start a session… and Start
+again let the person choose Claude Code or Codex, started through the gate behind Touch ID the
+same way; a Codex session the app starts tells this Mac when a turn ends (CC-65).
 From a task In Review, Close and Send back run as cycle in the task's own worktree when this
 Mac can: the core finds the worktree of the board's checkout that has the task's branch checked
 out, and runs `cycle verify --close` or `cycle start <task> --reason` there, once, behind Touch
@@ -71,6 +75,13 @@ plan P-1 "CC for Mac".
   `~/Library/Application Support/CC for Mac/herdr/` and its socket in the core's folder,
   and starts itself through launchd, so its terminals outlive the app; the person's own
   hc is never read or touched.
+- Since CC-65 the core lists Codex's sessions too, with their engine: those the app starts in
+  its herdr-core, with the state Codex reports in their terminals and the turn's end that
+  `cc-hook` sends when Codex runs it as its notify program (`cc-hook <socket> <payload>`, with
+  nothing of the conversation), and any other codex `/bin/ps` names, in the folder `lsof`
+  tells, as not reported. A Codex start runs the codex the app names with its settings on the
+  command line alone, and writes nothing under `~/.codex` (`core/PROTOCOL.md`, "Codex's
+  sessions" and "A Codex session").
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.

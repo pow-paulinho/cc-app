@@ -6,13 +6,14 @@
 // removes it when it stops, and when its process exits.
 //
 // Each connection carries one line, cc-hook's message, which the core reads back with
-// readHookMessage and drops unless it is exactly one. The listener reads at most
+// readHookMessage and drops unless it is exactly one: one of Claude Code's hooks, or since
+// CC-65 a Codex turn's end. The listener reads at most
 // MAX_HOOK_MESSAGE_BYTES of a connection and holds none for longer than CONNECTION_MS.
 
 import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import { type HookMessage, MAX_HOOK_MESSAGE_BYTES, readHookMessage } from "../hook/message.ts";
+import { type HookLine, MAX_HOOK_MESSAGE_BYTES, readHookMessage } from "../hook/message.ts";
 
 /** The folder's name under TMPDIR, and the socket's in it. */
 export const SOCKET_FOLDER = "cc-for-mac";
@@ -79,7 +80,7 @@ export class HookListener {
 
   constructor(
     readonly folder: string,
-    private readonly heard: (message: HookMessage) => void,
+    private readonly heard: (message: HookLine) => void,
   ) {
     this.path = join(folder, SOCKET_NAME);
   }

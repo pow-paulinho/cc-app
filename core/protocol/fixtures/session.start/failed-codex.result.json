@@ -1,0 +1,1 @@
+{"id":65,"result":{"board":"pow/cc-app","task":"CC-65","status":"failed","step":"codex","message":"herdr-core did not start codex, after the gate started CC-65. The worktree is kept.","worktree":"/Users/someone/code/cc-app-CC-65","printed":"herdr-core refused: spawn_failed"}}

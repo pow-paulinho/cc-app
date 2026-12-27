@@ -9,7 +9,9 @@
 // in the core's own 0700 folder under TMPDIR, which keeps the path under the 103 bytes macOS
 // allows a socket. hc makes what it needs in those folders; the core writes nothing there.
 //
-// Then it says hello at generation 1, and lists the terminals with their labels and parent.
+// Then it says hello at generation 1, and lists the terminals with their labels and parent;
+// since CC-65, of a terminal it started for a Codex session, also the folder it started it in
+// and the state Codex reports in it (OSC 7501), as words the core knows and nothing else.
 // Since CC-60 it also starts a terminal for a session the person confirmed starting
 // (start.ts): a program by its absolute path, through /usr/bin/env -i with the environment the
 // core built, so that nothing of herdr-core's own reaches it. Those three methods are all it
@@ -32,6 +34,8 @@ export const CC_LABEL = { key: "cc-for-mac", value: "session" } as const;
 /** CC-60: the labels beside CC_LABEL that name a started session's board and task. */
 export const BOARD_LABEL = "cc-for-mac.board";
 export const TASK_LABEL = "cc-for-mac.task";
+/** CC-65: the label beside them on a Codex session's terminal. Claude Code's carry none, as before. */
+export const ENGINE_LABEL = { key: "cc-for-mac.engine", value: "codex" } as const;
 
 /** CC-60: a terminal to start: one program, by its absolute path, with exactly this environment. */
 export type TerminalStart = {
@@ -146,10 +150,51 @@ export type Terminal = {
   parent?: string;
   pid?: number;
   live: boolean;
+  /** CC-65: a Codex session's terminal only: the folder herdr-core started it in. */
+  cwd?: string;
+  /** CC-65: a Codex session's terminal only: the state Codex last reported in it, once it reported one. */
+  status?: HerdrStatus;
+};
+
+/** CC-65: the OSC 7501 states a program reports in its terminal (docs/proofs/codex.md). */
+export const HERDR_STATES = ["idle", "working", "blocked", "done", "error"] as const;
+/** CC-65: what a blocked program waits for. */
+export const HERDR_KINDS = ["permission", "question", "auth"] as const;
+
+/**
+ * CC-65: what herdr-core keeps of the state Codex reports in its terminal: the state, a wait's
+ * kind, how many times the state has left working (its turn counter), and the core's wall clock
+ * when the state last changed, in milliseconds. Never the status's title or message, the
+ * terminal's screen or title, or its argv.
+ */
+export type HerdrStatus = {
+  state: (typeof HERDR_STATES)[number];
+  kind?: (typeof HERDR_KINDS)[number];
+  turn?: number;
+  at?: number;
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
+  typeof value === "string" && (values as readonly string[]).includes(value);
+
+const count = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+
+/** CC-65: the state a terminal's program reports, as herdr-core lists it: none until it reported a state the core knows. */
+function statusOf(item: Record<string, unknown>): HerdrStatus | undefined {
+  const status = item.status;
+  if (!isObject(status) || !oneOf(HERDR_STATES, status.state)) return undefined;
+  const read: HerdrStatus = { state: status.state };
+  if (status.state === "blocked" && oneOf(HERDR_KINDS, status.kind)) read.kind = status.kind;
+  const turn = count(item.turn);
+  if (turn !== undefined) read.turn = turn;
+  const at = count(item.status_ms);
+  if (at !== undefined && at > 0) read.at = at;
+  return read;
+}
 
 /** terminal.list's answer, as the core keeps it: what each terminal is, carries and came from. */
 export function readTerminals(result: unknown): Terminal[] {
@@ -165,6 +210,13 @@ export function readTerminals(result: unknown): Terminal[] {
     const terminal: Terminal = { address: item.address, labels, live: item.state === "live" };
     if (typeof item.parent === "string") terminal.parent = item.parent;
     if (typeof item.pid === "number" && Number.isInteger(item.pid) && item.pid > 1) terminal.pid = item.pid;
+    // CC-65: of a Codex session's terminal, its folder and the state Codex reports; of no other.
+    if (labels[ENGINE_LABEL.key] === ENGINE_LABEL.value) {
+      const cwd = item.cwd;
+      if (typeof cwd === "string" && cwd.startsWith("/") && cwd.length <= SESSION_TEXT.path && !/[\0\n\r]/.test(cwd)) terminal.cwd = cwd;
+      const status = statusOf(item);
+      if (status) terminal.status = status;
+    }
     terminals.push(terminal);
   }
   return terminals;
