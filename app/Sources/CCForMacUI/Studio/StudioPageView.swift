@@ -29,6 +29,8 @@ struct StudioPage: View {
     var toTop = 0
     /// Narrows the Board page to the filters its bar sets (CC-31): the model's.
     var filter: @MainActor (BoardList.Filters) -> Void = { _ in }
+    /// Turns a list to one of its pages, as its Previous and Next do (CC-72): the model's.
+    var turn: @MainActor (ListTurn) -> Void = { _ in }
     /// Where the title lies, to give it focus where SwiftUI does not (``StudioFocusAnchor``).
     @State private var titleAnchor = StudioFocusAnchor("the title")
     /// The copy button pressed last on this page, which says 'Copied' until the page changes
@@ -105,7 +107,7 @@ struct StudioPage: View {
                     StudioBoardBar(bar: bar, filter: filter)
                 }
                 ForEach(page.sections) { section in
-                    StudioPageSection(section: section, actions: actions)
+                    StudioPageSection(section: section, actions: actions, turn: turn)
                 }
                 // CC-60: a session's terminal's slot, which holds the terminal itself (CC-61).
                 if let terminal = page.terminal {
@@ -229,6 +231,8 @@ struct StudioCopyButton: View {
 struct StudioPageSection: View {
     let section: PageSection
     let actions: StudioActions
+    /// What a list's Previous and Next turn it with (CC-72).
+    var turn: @MainActor (ListTurn) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: CCSpace.space3) {
@@ -256,7 +260,7 @@ struct StudioPageSection: View {
             } else {
                 StudioCard {
                     ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
-                        StudioPageBlock(block: block, isFirst: index == 0, actions: actions)
+                        StudioPageBlock(block: block, isFirst: index == 0, actions: actions, turn: turn)
                     }
                 }
                 .environment(\.studioPlanSection, section.id)
@@ -300,6 +304,8 @@ struct StudioPageBlock: View {
     let block: PageBlock
     let isFirst: Bool
     let actions: StudioActions
+    /// What a list's Previous and Next turn it with (CC-72).
+    var turn: @MainActor (ListTurn) -> Void = { _ in }
 
     var body: some View {
         switch block {
@@ -351,7 +357,48 @@ struct StudioPageBlock: View {
         // CC-64: StudioHostsBlocks.swift.
         case .hostEntry(let entry):
             StudioHostEntry(entry: entry, isFirst: isFirst, actions: actions)
+        // CC-72
+        case .listPager(let pager):
+            StudioListPager(pager: pager, isFirst: isFirst, turn: turn)
         }
+    }
+}
+
+/// Where a list's page is, and Previous and Next, each turning the list to its page through
+/// the model (CC-72), as the history's pager opens its pages (CC-33). A step with no page to
+/// go to is off.
+struct StudioListPager: View {
+    let pager: ListPager
+    let isFirst: Bool
+    let turn: @MainActor (ListTurn) -> Void
+
+    var body: some View {
+        HStack(spacing: CCSpace.space3) {
+            Text(pager.label)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .accessibilityLabel(pager.voiceOver)
+            Spacer(minLength: CCSpace.space4)
+            step("Previous", to: pager.previous)
+            step("Next", to: pager.next)
+        }
+        .padding(.horizontal, CCSpace.space4)
+        .padding(.vertical, CCSpace.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
+    }
+
+    private func step(_ label: String, to page: ListTurn?) -> some View {
+        Button {
+            if let page { turn(page) }
+        } label: {
+            Text(label)
+        }
+        .buttonStyle(.cc(.outline, size: .small))
+        .fixedSize()
+        .disabled(page == nil)
+        .accessibilityLabel(pager.voiceOver(of: label))
     }
 }
 
@@ -474,6 +521,16 @@ struct StudioPageRow: View {
                         .ccTextStyle(.mono, color: CCColor.textSecondary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                // CC-72: the console's card flags of the task the row shows, as its card sets
+                // them under the title.
+                if !row.flags.isEmpty {
+                    StudioFlow(spacing: CCSpace.space1) {
+                        ForEach(row.flags) { flag in
+                            StudioChip(chip: flag)
+                        }
+                    }
+                    .padding(.top, CCSpace.space1)
                 }
             }
             .frame(maxWidth: CCStudioPage.measure, alignment: .leading)

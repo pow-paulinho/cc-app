@@ -56,16 +56,30 @@ struct WindowKeys {
     }
 
     let window: NSWindow
+    /// The keys pressed while the app had no key window, each of which went to no window: as
+    /// another app kept the front, or a person at the Mac clicked one (CC-81).
+    let lost = LostKeys()
 
     /// Presses a key, then lets AppKit and SwiftUI answer it for `settling`. Each event goes on
     /// the front of this app's queue and is taken off it again before `NSApp.sendEvent` hands
     /// it on: AppKit reads its current event, the one last taken off the queue, as it handles
     /// some keys. A shorter `settling` presses the next key as quickly as a person who knows
     /// the window does. A key goes to the active app's key window, so an app that went to the
-    /// back is brought forward again first (``keepForward(before:)``).
+    /// back, or has no key window, is brought forward again first (``keepForward(before:)``).
+    /// A key pressed while it still has none goes to no window: it is noted in ``lost`` and in
+    /// the test log, for the test that fails to say so.
     func press(_ key: Key, modifiers: NSEvent.ModifierFlags = [], settling: Duration = .milliseconds(300)) async {
         let application = NSApplication.shared
         await keepForward(before: key)
+        if !(application.isActive && application.keyWindow != nil) {
+            let words: [(NSEvent.ModifierFlags, String)] = [
+                (.command, "Command"), (.shift, "Shift"), (.option, "Option"), (.control, "Control"), (.capsLock, "Caps Lock"),
+            ]
+            let held = words.filter { modifiers.contains($0.0) }.map(\.1)
+            let name = held.isEmpty ? "\(key)" : "\(key) with \(held.joined(separator: " and "))"
+            lost.note(name)
+            report("pressed \(name) while the app had no key window, so it went to none: \(diagnosis)")
+        }
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             let name = type == .keyDown ? "key down" : "key up"
             guard
@@ -135,13 +149,14 @@ struct WindowKeys {
     /// Brings the app forward again before a key, where it went to the back after the window
     /// was made key: as the system sends it a moment after the controller made it an
     /// accessory, or as a person at the Mac clicks another app. A key of an app in the back
-    /// goes to no window. The older call that insists gives the keys back to the window that
-    /// had them, a sheet on it included; only where no window has them is this one made key.
-    /// The test log says each time it was needed. A window that closed stays closed.
+    /// goes to no window, as does a key of an active app with no key window (CC-81). The older
+    /// call that insists gives the keys back to the window that had them, a sheet on it
+    /// included; only where no window has them is this one made key. The test log says each
+    /// time it was needed. A window that closed stays closed.
     private func keepForward(before key: Key) async {
         let application = NSApplication.shared
-        guard !application.isActive, window.isVisible else { return }
-        report("before \(key), the app was in the back: \(diagnosis)")
+        guard window.isVisible, !(application.isActive && application.keyWindow != nil) else { return }
+        report("before \(key), the app was in the back or had no key window: \(diagnosis)")
         CCScreenRenderer.nested { application.activate(ignoringOtherApps: true) }
         pump(for: .milliseconds(500))
         if application.keyWindow == nil {
@@ -201,6 +216,19 @@ struct WindowKeys {
             + "key window: \(application.keyWindow?.title ?? "none"), this window key: \(window.isKeyWindow), "
             + "visible: \(window.isVisible), focus: \(focus), "
             + "default button: \(window.defaultButtonCell.map { "\"\(String(describing: $0.title))\"" } ?? "none")"
+    }
+}
+
+/// The keys a ``WindowKeys`` pressed while the app had no key window, each with its modifiers:
+/// each went to no window. A class, so that every copy of the keys notes in one list.
+@MainActor
+final class LostKeys {
+    private(set) var keys: [String] = []
+
+    nonisolated init() {}
+
+    func note(_ key: String) {
+        keys.append(key)
     }
 }
 

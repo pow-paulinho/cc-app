@@ -18,6 +18,7 @@ import {
   type PlanPage,
   planPageFrom,
   relatedFrom,
+  requestsPageAt,
   requestsPageFrom,
   type TaskPage,
   taskPageFrom,
@@ -414,7 +415,9 @@ describe("a task's page", () => {
     await t.clock.advance(0);
     const later = await t.page(id);
     expect(later.task.prs.rows[0]).toMatchObject({ number: 16 });
-    expect({ ...later.task, prs: first.task.prs }).toEqual(first.task);
+    // CC-72: the pull request open is counted among the task's flags too.
+    expect(later.task.open_prs).toBe((first.task.open_prs ?? 0) + 1);
+    expect({ ...later.task, prs: first.task.prs, open_prs: first.task.open_prs }).toEqual(first.task);
     expect(kept()).toBeLessThanOrEqual(JSON.stringify(later.task).length);
   });
 });
@@ -466,20 +469,10 @@ describe("the board's pages", () => {
     await t.pair();
     const id = await t.open({ kind: "zones" });
     await t.clock.advance(0);
-    // Nothing is live before the reader reads the board's tasks (CC-34).
+    // Nothing is live before the reader reads the board's tasks (CC-34). The riskiest first (CC-72).
     const live = { open: 0, waiting: 0, owner_zones: 1, owner_waiting: 0, declared: { rows: [], left_out: 0 } };
     expect((await t.page(id)).zones).toEqual({
       rows: [
-        {
-          id: "zone-2",
-          name: "Two",
-          risk: "medium",
-          owner: "pat@example.com",
-          default_policy: "open",
-          paths: { rows: ["b/**", "c.ts"], left_out: 0 },
-          resolution: "stranger",
-          ...live,
-        },
         {
           id: "zone-10",
           name: "Ten",
@@ -488,6 +481,16 @@ describe("the board's pages", () => {
           default_policy: "deny",
           paths: { rows: ["a/**"], left_out: 0 },
           resolution: "member",
+          ...live,
+        },
+        {
+          id: "zone-2",
+          name: "Two",
+          risk: "medium",
+          owner: "pat@example.com",
+          default_policy: "open",
+          paths: { rows: ["b/**", "c.ts"], left_out: 0 },
+          resolution: "stranger",
           ...live,
         },
       ],
@@ -762,12 +765,13 @@ describe("a plan's page, complete (CC-30)", () => {
       summary: wide(PLAN_PAGE_TEXT.summary + 5),
       counts,
       not_yet: many(PLAN_PAGE_ROWS.not_yet + 1, () => wide(PLAN_PAGE_TEXT.line + 5)),
+      // A page's most phases, sharing its most items (CC-72: a page holds no more of either), and one more on the next page.
       phases: many(PAGE_ROWS.phases + 1, () => ({
         key: wide(50),
         heading: wide(PAGE_TEXT.title + 5),
         goal: wide(PAGE_TEXT.long + 5),
         complete: false,
-        items: many(PAGE_ROWS.items + 1, () => ({ key: wide(50), ref: wide(50), text: wide(PAGE_TEXT.title + 5), state: "in_review", why: wide(PAGE_TEXT.line + 5), tasks: many(PAGE_ROWS.item_tasks + 1, card) })),
+        items: many(PAGE_ROWS.items / PAGE_ROWS.phases, () => ({ key: wide(50), ref: wide(50), text: wide(PAGE_TEXT.title + 5), state: "in_review", why: wide(PAGE_TEXT.line + 5), tasks: many(PAGE_ROWS.item_tasks + 1, card) })),
         exit: many(PLAN_PAGE_ROWS.exit + 1, () => ({ text: wide(PLAN_PAGE_TEXT.line + 5), hash: "0123456789abcdef0123456789abcdef", checked_by: wide(PAGE_TEXT.person + 5), checked_at: at })),
         not_yet: many(PLAN_PAGE_ROWS.phase_not_yet + 1, () => wide(PLAN_PAGE_TEXT.line + 5)),
       })),
@@ -796,6 +800,12 @@ describe("a plan's page, complete (CC-30)", () => {
       impact: many(PLAN_PAGE_ROWS.impact + 1, () => ({ task_id: wide(50), why: "removed", default: "follow_up", chosen: "follow_up", move_to: wide(50), follow_up: wide(50) })),
     }));
     const page = planPageFrom({ plan, revisions }, "P-1")!;
+    expect([page.phases.rows.length, page.phases.left_out, page.phases.rows.flatMap((phase) => phase.items.rows).length]).toEqual([
+      PAGE_ROWS.phases,
+      1,
+      PAGE_ROWS.items,
+    ]);
+    expect(page.item_pages).toEqual({ at: 0, of: 2, from: 0, items: PAGE_ROWS.items + PAGE_ROWS.items / PAGE_ROWS.phases });
     expect(page.proposals.rows.every((row) => row.item_ref !== undefined)).toBe(true);
     for (const list of [page.not_yet, page.holds, page.proposals, page.decided, page.revisions, page.revisions.rows[0]!.impact]) {
       expect(list.left_out).toBeGreaterThan(0);
@@ -1565,7 +1575,7 @@ describe("the room's 'Show 30 more'", () => {
     }
   });
 
-  test("asked for its most rows, the largest view this core can build stays under 512 KiB, and under 256 KiB at its first 30", () => {
+  test("asked for its most rows, the largest view this core can build stays under 544 KiB, and under 272 KiB at its first 30", () => {
     const wide = (max: number) => "€".repeat(max);
     const counts = Object.fromEntries(
       ["unfiled", "open", "in_progress", "in_review", "stale", "declared", "proved", "items", "unplanned", "holds", "proposals"].map((key) => [key, Number.MAX_SAFE_INTEGER]),
@@ -1615,8 +1625,15 @@ describe("the room's 'Show 30 more'", () => {
       zones: Array.from({ length: 100 }, () => ({ id: wide(VIEW_TEXT.id), name: wide(VIEW_TEXT.name), risk: "medium" as const, owner: wide(VIEW_TEXT.person), policy: "read-only" as const, paths: Number.MAX_SAFE_INTEGER })),
       plans: Array.from({ length: 100 }, () => ({ id: wide(VIEW_TEXT.id), title: wide(VIEW_TEXT.title), state: "active" as const, counts, phase: wide(VIEW_TEXT.title) })),
       grants: new Map(tasks.map((task) => [task.id, grant])),
-      // Every task with the most review signals the core gives one: merged, and attention (CC-35).
-      reviews: new Map(tasks.map((task) => [task.id, { prs: 1, merged: true, attention: true, stale: true }])),
+      // Every task with the flags that take the most bytes (CC-35, CC-72): in review, attention
+      // and a record that says another state, beside the most pull requests open a count says;
+      // In Progress, the same record and count. Merged would leave none open, and say less.
+      reviews: new Map(
+        tasks.map((task) => [
+          task.id,
+          { prs: Number.MAX_SAFE_INTEGER, merged: false, attention: true, stale: true, open: Number.MAX_SAFE_INTEGER, record: wide(40) },
+        ]),
+      ),
       // What happened (CC-32): every row of the list, each naming a task with the longest title.
       events: Array.from({ length: VIEW_ROWS.events }, () => ({
         t: new Date(time).toISOString(),
@@ -1641,7 +1658,7 @@ describe("the room's 'Show 30 more'", () => {
 });
 
 /** The largest board.view answer at its most rows, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_AT_MOST_BYTES = 522_193;
+const LARGEST_VIEW_AT_MOST_BYTES = 534_343;
 
 describe("size", () => {
   test("the largest task page this core can build, every text at its length in three-byte characters, stays under 512 KiB", () => {
@@ -1764,6 +1781,8 @@ describe("size", () => {
     )!;
     page.suggestion = triage.suggestion;
     page.signals = [...SIGNALS];
+    // CC-72: the most pull requests open a count says.
+    page.open_prs = Number.MAX_SAFE_INTEGER;
     page.grant_details = {
       branch: wide(PAGE_TEXT.path),
       holder: { path: wide(PAGE_TEXT.path), branch: wide(PAGE_TEXT.path) },
@@ -1907,12 +1926,13 @@ describe("size", () => {
       owner: wide(PAGE_TEXT.person + 5),
       current_phase: wide(PAGE_TEXT.title + 5),
       counts,
+      // A page's most phases, sharing its most items (CC-72), and one more on the next page.
       phases: many(PAGE_ROWS.phases + 1, () => ({
         key: wide(50),
         heading: wide(PAGE_TEXT.title + 5),
         goal: wide(PAGE_TEXT.long + 5),
         complete: false,
-        items: many(PAGE_ROWS.items + 1, () => ({ key: wide(50), ref: wide(50), text: wide(PAGE_TEXT.title + 5), state: "in_review", why: wide(PAGE_TEXT.line + 5), tasks: many(PAGE_ROWS.item_tasks + 1, card) })),
+        items: many(PAGE_ROWS.items / PAGE_ROWS.phases, () => ({ key: wide(50), ref: wide(50), text: wide(PAGE_TEXT.title + 5), state: "in_review", why: wide(PAGE_TEXT.line + 5), tasks: many(PAGE_ROWS.item_tasks + 1, card) })),
       })),
       unplanned: many(PAGE_ROWS.unplanned + 1, card),
     };
@@ -1937,7 +1957,8 @@ describe("size", () => {
     )!;
     for (const [field, facts] of [
       ["plan", planPage],
-      ["requests", requests],
+      // CC-72: a page of them, as page.view shows them.
+      ["requests", requestsPageAt(requests)],
     ] as const) {
       const view = {
         page: "page-999999999999999",
@@ -1999,12 +2020,13 @@ describe("the zones' owners and the board's settings", () => {
     expect(view.zone_owners).toEqual({ determined: true, seats: 3 });
     expect(view.tasks_read).toBe(true);
     const byId = Object.fromEntries(view.zones.rows.map((row: any) => [row.id, row]));
+    // The riskiest first, then by name (CC-72).
     expect(view.zones.rows.map((row: any) => [row.id, row.resolution])).toEqual([
+      ["infra", "stranger"],
+      ["core", "member"],
+      ["new", "unowned"],
       ["app", "member"],
       ["brand", "member"],
-      ["core", "member"],
-      ["infra", "stranger"],
-      ["new", "unowned"],
     ]);
     expect(byId.core).toMatchObject({ open: 1, waiting: 1, owner_zones: 2, owner_waiting: 1 });
     // Live first: the task holding the grant, then the one waiting, then the rest in the board's order.
@@ -2290,7 +2312,7 @@ describe("the zones' owners and the board's settings", () => {
 const LARGEST_CC34_PAGES_BYTES: Record<"zones" | "owners" | "settings", number> = { zones: 481_544, owners: 130_064, settings: 27_788 };
 
 /** The largest page.view answer of a task, in bytes, cut to fit as PROTOCOL.md states it. */
-const LARGEST_TASK_PAGE_BYTES = 523_036;
+const LARGEST_TASK_PAGE_BYTES = 523_075;
 
 /** How many of the files of what the board saw the largest task page keeps, as PROTOCOL.md states it (CC-51). */
 const LARGEST_TASK_PAGE_PACKET_FILES = 7;
@@ -2299,4 +2321,4 @@ const LARGEST_TASK_PAGE_PACKET_FILES = 7;
 const LARGEST_TASK_PAGE_MENTIONS = 2;
 
 /** The largest page.view answer of a plan, every part full, in bytes, as PROTOCOL.md states it (CC-30). */
-const LARGEST_PLAN_PAGE_BYTES = 508_895;
+const LARGEST_PLAN_PAGE_BYTES = 508_922;

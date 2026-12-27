@@ -99,6 +99,13 @@ public struct StudioState: Equatable, Sendable {
     /// What the core last answered of each board's lists: held only while the stack holds the
     /// board's Board page, and never written anywhere.
     public private(set) var lists: [BoardName: BoardList.Snapshot] = [:]
+    // CC-72: the lists a page at a time (StudioStateLists.swift).
+    /// The page each column of a board's Board page is turned to: kept while the stack holds
+    /// the Board page and the filters stay as they are; in memory only.
+    public internal(set) var boardPages: [BoardName: BoardList.Pages] = [:]
+    /// The page each open page's list is turned to: its access requests', its zones', its
+    /// plans', or a plan's phases and items. Kept while the stack holds the page; in memory only.
+    public internal(set) var listPages: [PageAddress: Int] = [:]
 
     /// Each board's export under way, failed or saved (CC-36): what its room's Export says.
     /// Kept in memory only, and never the export itself.
@@ -205,9 +212,11 @@ public struct StudioState: Equatable, Sendable {
             pages = [:]
             lists = [:]
             closedToRoom = nil
+            listPages = [:]  // CC-72
         }
         rows[board] = nil
         boardFilters[board] = nil
+        boardPages[board] = nil  // CC-72
         admin[board] = nil
     }
 
@@ -301,6 +310,7 @@ public struct StudioState: Equatable, Sendable {
         pages = [:]
         lists = [:]
         closedToRoom = nil
+        forgetListPages()  // CC-72
     }
 
     /// Shows a world, with no page over it: the pages close, as they do when a board is pressed
@@ -312,6 +322,7 @@ public struct StudioState: Equatable, Sendable {
         pages = [:]
         lists = [:]
         closedToRoom = nil
+        forgetListPages()  // CC-72
     }
 
     /// The page the window shows over the room: the last opened, while its board is shown.
@@ -378,6 +389,12 @@ public struct StudioState: Equatable, Sendable {
         pages[address] = incoming
     }
 
+    /// CC-72: what was read of the page at `address` shows as being read again, as its list
+    /// turns to another page, until the core answers for it.
+    mutating func markUpdating(_ address: PageAddress) {
+        pages[address]?.updating = true
+    }
+
     /// What the core last read of a place's page, if anything.
     public func read(_ place: Place) -> PageView.Snapshot? {
         place.page.flatMap { pages[$0] }
@@ -387,6 +404,7 @@ public struct StudioState: Equatable, Sendable {
         let open = Set(stack.compactMap(\.page))
         pages = pages.filter { open.contains($0.key) }
         lists = lists.filter { stack.contains(.board($0.key)) }
+        forgetListPages()  // CC-72
     }
 
     // MARK: - The board's lists (CC-31)
@@ -400,6 +418,8 @@ public struct StudioState: Equatable, Sendable {
     /// them, and the lists held stay shown, as being read again, until the answer comes.
     public mutating func filter(_ board: BoardName, _ filters: BoardList.Filters) {
         let filters = filters.normalized
+        // CC-72: other filters list other tasks: each column shows its first page again.
+        if filters != self.filters(of: board) { boardPages[board] = nil }
         boardFilters[board] = filters == .unfiltered ? nil : filters
     }
 
@@ -407,7 +427,8 @@ public struct StudioState: Equatable, Sendable {
     /// is on top. The board reader asks the core for these.
     public var listShown: BoardList.Address? {
         guard case .board(let board) = page else { return nil }
-        return BoardList.Address(board: board.description, filters: filters(of: board))
+        // CC-72: at the page each column is turned to.
+        return BoardList.Address(board: board.description, filters: filters(of: board), pages: pages(of: board))
     }
 
     /// What the core answered of a board's lists. Kept only while the stack holds its Board

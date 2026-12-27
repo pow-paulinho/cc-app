@@ -96,8 +96,15 @@ import Testing
         let first = try #require(page.sections.dropFirst().first)
         #expect(facts(first)["Owner"]?.value == "an-owner-with-a-long-address")
         #expect(facts(first)["Membership"]?.value == reason)
-        // The last zone's part, before an owner's change of a zone (CC-41).
-        #expect(page.sections.last { $0.id != "change-a-zone" }?.blocks == [.more("5 more zones not listed here")])
+        // CC-72: after the last zone's part, before an owner's change of a zone (CC-41), Next
+        // to the zones on the next page: nothing says some are not listed.
+        #expect(
+            page.sections.last { $0.id != "change-a-zone" }?.blocks == [
+                .listPager(
+                    ListPager(
+                        label: "1–60 of 65", voiceOver: "Zone map, zones 1 to 60 of 65", previous: nil, next: .list(.zones(Self.board), page: 1)))
+            ])
+        #expect(page.sections.last { $0.id != "change-a-zone" }?.title == "Zones on other pages")
         #expect(texts(first).contains("37 more tasks declared it"))
     }
 

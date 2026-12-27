@@ -537,12 +537,16 @@ import CoreGraphics
         let notch = try #require(IslandPlacement.notch(on: notched))
         let island = screen(try studio("counts"))
         let opened = IslandState(isOpen: true, openedBy: .hover)
-        // pow/cc-app's row and its task In Review, pow/commitcycle's row, its hand-in and its
-        // request, the room between the boards, and above and below them.
         let rows = IslandPlacement.rowsHeight(of: island, metrics: metrics)
-        // Literals are added up as integers inside #expect, and Linux compares them with CGFloat as
-        // different types: each sum is a CGFloat first.
-        #expect(rows == CGFloat(8 + 32 + 32 + 8 + 32 + 32 + 32 + 8))
+        // The room above, pow/cc-app's row and its task In Review, the room between the boards,
+        // pow/commitcycle's row, its hand-in and its request, and the room below. Each sum is an
+        // integer of its own before #expect compares it as a CGFloat: Xcode's type checker gave up
+        // on eight literals added up as one side of an #expect (CC-80), and Linux compares an
+        // integer and a CGFloat as different types.
+        let gap = 8
+        let row = 32
+        let height = gap + row + row + gap + row + row + row + gap
+        #expect(rows == CGFloat(height))
         let open = IslandPlacement.geometry(of: island, state: opened, on: notched, metrics: metrics)
         #expect(open.form == .open)
         // Centred on the notch, its top on the screen's top edge, the band the notch's height.
@@ -560,10 +564,13 @@ import CoreGraphics
         wide.notchSides = (left: 576, right: 576)
         let wideNotch = try #require(IslandPlacement.notch(on: wide))
         #expect(wideNotch.width == 360)
-        #expect(IslandPlacement.geometry(.open, rows: rows, on: wide, metrics: metrics).body.width == CGFloat(360 + 2 * 40))
-        // No board paired: the line that says so.
+        // The notch, and a wing each side as tall as it and the padding wide.
+        let notchAndWings: Int = 360 + 2 * (32 + 8)
+        #expect(IslandPlacement.geometry(.open, rows: rows, on: wide, metrics: metrics).body.width == CGFloat(notchAndWings))
+        // No board paired: the line that says so, with the room above and below it.
         let empty = screen(try studio("no-board-paired"))
-        #expect(IslandPlacement.rowsHeight(of: empty, metrics: metrics) == CGFloat(8 + 40 + 8))
+        let emptyLine = gap + 40 + gap
+        #expect(IslandPlacement.rowsHeight(of: empty, metrics: metrics) == CGFloat(emptyLine))
     }
 
     @Test func withoutANotchTheSameShapeHangsUnderTheMenuBarAsWideAsWhatItShows() throws {

@@ -51,10 +51,13 @@ public enum BoardList: Sendable {
         public var stuck: Bool?
         /// The tasks in one state, as a stat chip narrows them.
         public var state: State?
+        /// CC-72: the tasks in review whose pull requests all merged, as GitHub said it, as the
+        /// console's chip "in review with PR merged" narrows them.
+        public var merged: Bool?
 
         public init(
             query: String? = nil, zone: String? = nil, noZone: Bool? = nil, owner: String? = nil, topic: String? = nil,
-            plan: String? = nil, stuck: Bool? = nil, state: State? = nil
+            plan: String? = nil, stuck: Bool? = nil, state: State? = nil, merged: Bool? = nil
         ) {
             self.query = query
             self.zone = zone
@@ -64,6 +67,7 @@ public enum BoardList: Sendable {
             self.plan = plan
             self.stuck = stuck
             self.state = state
+            self.merged = merged
         }
 
         /// No filter at all.
@@ -89,12 +93,72 @@ public enum BoardList: Sendable {
             let noZone = self.noZone == true ? true : nil
             return Filters(
                 query: chosen(query), zone: noZone == true ? nil : chosen(zone), noZone: noZone, owner: chosen(owner),
-                topic: chosen(topic), plan: chosen(plan), stuck: stuck == true ? true : nil, state: state)
+                topic: chosen(topic), plan: chosen(plan), stuck: stuck == true ? true : nil, state: state,
+                merged: merged == true ? true : nil)
         }
 
         enum CodingKeys: String, CodingKey {
             case query, zone, owner, topic, plan, stuck, state
             case noZone = "no_zone"
+            case merged  // CC-72
+        }
+    }
+
+    /// CC-72: the page of each column to list, from 0: a column with none lists its first page.
+    /// Every task the filters keep is on some page of its column.
+    public struct Pages: Codable, Sendable, Equatable, Hashable {
+        public var triage: Int?
+        public var todo: Int?
+        public var inProgress: Int?
+        public var inReview: Int?
+        public var done: Int?
+        public var canceled: Int?
+
+        public init(
+            triage: Int? = nil, todo: Int? = nil, inProgress: Int? = nil, inReview: Int? = nil, done: Int? = nil,
+            canceled: Int? = nil
+        ) {
+            self.triage = triage
+            self.todo = todo
+            self.inProgress = inProgress
+            self.inReview = inReview
+            self.done = done
+            self.canceled = canceled
+        }
+
+        /// Every column on its first page.
+        public static let first = Pages()
+
+        /// The page of one state's column: 0 when none is named.
+        public subscript(state: State) -> Int {
+            get {
+                switch state {
+                case .triage: triage ?? 0
+                case .todo: todo ?? 0
+                case .inProgress: inProgress ?? 0
+                case .inReview: inReview ?? 0
+                case .done: done ?? 0
+                case .canceled: canceled ?? 0
+                }
+            }
+            set {
+                // The first page is named by naming none, so equal pages are equal.
+                let page = newValue > 0 ? newValue : nil
+                switch state {
+                case .triage: triage = page
+                case .todo: todo = page
+                case .inProgress: inProgress = page
+                case .inReview: inReview = page
+                case .done: done = page
+                case .canceled: canceled = page
+                }
+            }
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case triage, todo, done, canceled
+            case inProgress = "in_progress"
+            case inReview = "in_review"
         }
     }
 
@@ -146,12 +210,16 @@ public enum BoardList: Sendable {
         public var stuck: Stuck?
         /// Only on a task In Progress.
         public var grant: Grant?
+        /// CC-72: the console's card flags GET task-facts gives it, when it has any.
+        public var signals: [BoardView.Signal]?
+        /// CC-72: how many of its pull requests are open or a draft: nil for none.
+        public var openPrs: Int?
 
         public init(
             id: String, title: String, priority: BoardView.Priority = .noPriority, owner: String = "unassigned",
             planId: String? = nil, planItem: String? = nil, zones: BoardView.Rows<String> = .init(rows: []),
             topics: BoardView.Rows<String> = .init(rows: []), updatedAt: String? = nil, stuck: Stuck? = nil,
-            grant: Grant? = nil
+            grant: Grant? = nil, signals: [BoardView.Signal]? = nil, openPrs: Int? = nil
         ) {
             self.id = id
             self.title = title
@@ -164,6 +232,8 @@ public enum BoardList: Sendable {
             self.updatedAt = updatedAt
             self.stuck = stuck
             self.grant = grant
+            self.signals = signals
+            self.openPrs = openPrs
         }
 
         enum CodingKeys: String, CodingKey {
@@ -171,6 +241,8 @@ public enum BoardList: Sendable {
             case planId = "plan_id"
             case planItem = "plan_item"
             case updatedAt = "updated_at"
+            case signals  // CC-72
+            case openPrs = "open_prs"
         }
     }
 
@@ -182,23 +254,29 @@ public enum BoardList: Sendable {
         public var inProgress: Int
         public var todo: Int
         public var triage: Int
+        /// CC-72: the tasks in review whose pull requests all merged, as GitHub said it: nil
+        /// until the core has read the board's task facts, as the console shows its chip unknown.
+        public var merged: Int?
 
-        public init(open: Int = 0, inReview: Int = 0, inProgress: Int = 0, todo: Int = 0, triage: Int = 0) {
+        public init(open: Int = 0, inReview: Int = 0, inProgress: Int = 0, todo: Int = 0, triage: Int = 0, merged: Int? = nil) {
             self.open = open
             self.inReview = inReview
             self.inProgress = inProgress
             self.todo = todo
             self.triage = triage
+            self.merged = merged
         }
 
         enum CodingKeys: String, CodingKey {
             case open, todo, triage
             case inReview = "in_review"
             case inProgress = "in_progress"
+            case merged  // CC-72
         }
     }
 
-    /// Each column's rows, at most 30, and how many it left out.
+    /// Each column's page of rows, at most 30, how many of the column are on other pages, and
+    /// (CC-72) how many come before the page's first.
     public struct Columns: Codable, Sendable, Equatable {
         public var triage: BoardView.Rows<Row>
         public var todo: BoardView.Rows<Row>
@@ -288,6 +366,8 @@ public enum BoardList: Sendable {
         public var lastOkAt: String?
         /// The filters the lists were made with, as the request sent them.
         public var filters: Filters
+        /// CC-72: the pages the lists were made with, as the request sent them: nil for every first page.
+        public var pages: Pages?
         /// The tasks the board holds in its six states.
         public var total: Int?
         /// Those the filters keep.
@@ -297,13 +377,14 @@ public enum BoardList: Sendable {
         public var options: Options?
 
         public init(
-            board: String, status: BoardView.Status, lastOkAt: String? = nil, filters: Filters = .unfiltered, total: Int? = nil,
-            shown: Int? = nil, stats: Stats? = nil, columns: Columns? = nil, options: Options? = nil
+            board: String, status: BoardView.Status, lastOkAt: String? = nil, filters: Filters = .unfiltered, pages: Pages? = nil,
+            total: Int? = nil, shown: Int? = nil, stats: Stats? = nil, columns: Columns? = nil, options: Options? = nil
         ) {
             self.board = board
             self.status = status
             self.lastOkAt = lastOkAt
             self.filters = filters
+            self.pages = pages
             self.total = total
             self.shown = shown
             self.stats = stats
@@ -314,6 +395,7 @@ public enum BoardList: Sendable {
         enum CodingKeys: String, CodingKey {
             case board, status, filters, total, shown, stats, columns, options
             case lastOkAt = "last_ok_at"
+            case pages  // CC-72
         }
     }
 
@@ -333,19 +415,22 @@ public enum BoardList: Sendable {
         }
     }
 
-    /// The lists the window asks the core for: a board, with the filters a person chose.
+    /// The lists the window asks the core for: a board, with the filters a person chose, and
+    /// (CC-72) the page of each column the person turned to.
     public struct Address: Hashable, Sendable {
         /// `tenant/repo`.
         public var board: String
         public var filters: Filters
+        public var pages: Pages
 
-        public init(board: String, filters: Filters = .unfiltered) {
+        public init(board: String, filters: Filters = .unfiltered, pages: Pages = .first) {
             self.board = board
             self.filters = filters
+            self.pages = pages
         }
     }
 
-    /// The most rows one column lists.
+    /// The most rows one column lists: a column's page (CC-72).
     public static let columnRows = 30
     /// The longest query the core takes, in UTF-16 code units: find's.
     public static let queryLength = Find.queryLength

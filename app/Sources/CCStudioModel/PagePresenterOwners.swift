@@ -25,11 +25,12 @@ extension PagePresenter {
             a.risk == b.risk ? a.name.localizedStandardCompare(b.name) == .orderedAscending : rank(a.risk) > rank(b.risk)
         }
         sections += ordered.map { zoneSection($0, board: board, owners: read.zoneOwners, tasksRead: tasksRead, context: context) }
-        if zones.leftOut > 0 {
-            sections.append(
-                PageSection(
-                    id: "more-zones", title: "More zones",
-                    blocks: [.more("\(StudioPresenter.number(zones.leftOut, context)) more zones not listed here")]))
+        // CC-72: every zone of the map, a page at a time, the riskiest first, as the core orders them.
+        if let pager = ListPager.of(
+            total: zones.rows.count + zones.leftOut, from: zones.from ?? 0, shown: zones.rows.count, size: zoneRows, noun: "zones",
+            list: "Zone map", context: context, turn: { .list(.zones(board), page: $0) })
+        {
+            sections.append(PageSection(id: "zone-pages", title: "Zones on other pages", blocks: [.listPager(pager)]))
         }
         return sections
     }
