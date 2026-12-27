@@ -56,8 +56,9 @@ public final class StudioLink {
 
     /// The Studio's ten actions: places, the pairing window, the appearance, the
     /// Notifications window, the confirmation of a decision, the pasteboard (CC-35), saving an
-    /// export (CC-36), CC-38's forms and the sessions page's open panel (CC-57) as the app gives
-    /// them, and reading a board again and more of a task's page (CC-33) through this link.
+    /// export (CC-36), CC-38's forms, the sessions page's open panel (CC-57) and Machines' Add and
+    /// Remove (CC-64) as the app gives them, and reading a board again and more of a task's page
+    /// (CC-33) through this link.
     public func actions(
         open: @escaping @MainActor @Sendable (Place) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
@@ -68,13 +69,16 @@ public final class StudioLink {
         compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in },
         plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in },
         // CC-57: the sessions page's open panel, as the app gives it.
-        choose: @escaping @MainActor @Sendable (MacChoice) -> Void = { _ in }
+        choose: @escaping @MainActor @Sendable (MacChoice) -> Void = { _ in },
+        // CC-64: Machines' Add and Remove, as the app gives them.
+        hosts: @escaping @MainActor @Sendable (HostChange) -> Void = { _ in }
     ) -> StudioActions {
         StudioActions(
             open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
             setAppearance: setAppearance, showNotifications: showNotifications, decide: decide,
             showMore: { [weak self] place, part in self?.showMore(of: place, part) },
-            copy: { text in pasteboard?.copy(text) }, exportBoard: exportBoard, compose: compose, plan: plan, choose: choose)
+            copy: { text in pasteboard?.copy(text) }, exportBoard: exportBoard, compose: compose, plan: plan, choose: choose,
+            hosts: hosts)
     }
 
     // MARK: - More of a page (CC-33)

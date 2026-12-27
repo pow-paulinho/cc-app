@@ -42,8 +42,9 @@ Protocol version: **1**. It changes when any message changes shape.
   carry a key: `pair.revoke`, which hands the core a key to revoke, and the `pair.wait`
   answer that ends a pairing, which hands the app the key the board made (see
   "Pairing"). The core holds keys and poll tokens in memory only. It reads no keychain, no
-  environment variable but `HOME`, `TMPDIR`, the locale and `SSH_AUTH_SOCK`, which only a
-  session's start hands git fetch (CC-60), and no file but a checkout's
+  environment variable but `HOME`, `TMPDIR`, the locale and `SSH_AUTH_SOCK`, which it hands
+  to git's fetch for a session's start (CC-60) and to `/usr/bin/ssh` for the hosts the
+  person names (CC-64), and to no other program; and no file but a checkout's
   `.zones/board.json`, and it writes nothing to disk but the hooks' socket, in a 0700 folder
   of this Mac user's own (see "This Mac's sessions"): not even the board's export, which the
   app writes where the person chooses (see "The board's export"). Of the programs it starts,
@@ -179,6 +180,8 @@ The message is plain English, fit to show a person.
 | `board.mint.result` | core → app | **yes** | How it ended: `done`, with the `ticket` and when it `expires_at`, or the connector's `url`, which carries a machine key; `refused` or `failed`, as `board.write` answers. |
 | `admin.read.request` | app → core | no | Read one of a board's `list`s with a person's session: its organization's `members`, the `machines` paired with it, or its plan, `entitlement` (CC-42). |
 | `admin.read.result` | core → app | no | `read`, with the `members` and the `seats`, the `machines`, or the `entitlement`; `signed_out`, with the `message`, when no person is signed in; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
+| `hosts.view.request` | app → core | no | The sessions on the SSH `hosts` the person named, each an alias or a host's name, ten at most (CC-64); `revision`, when given, is the one the app holds. See "Sessions on an SSH machine". |
+| `hosts.view.result` | core → app | no | The hosts' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -1793,7 +1796,9 @@ files in the new worktree, since the worktree's git reads none of the person's s
 filter among them.
 
 `SSH_AUTH_SOCK` reaches the core from the app as an absolute path on one line, or not at all,
-and the core hands it to git's fetch and to no other program: not to cycle, herdr-core or claude.
+and the core hands it to git's fetch and to `/usr/bin/ssh`'s read of the hosts the person names
+(CC-64, see "Sessions on an SSH machine"), and to no other program: not to cycle, herdr-core or
+claude.
 
 The terminal carries the labels `cc-for-mac=session`, `cc-for-mac.board=<board>` and
 `cc-for-mac.task=<task>`, has no parent and sends no notes. `--settings` is one JSON string of
@@ -1907,3 +1912,118 @@ as the worktree changed, and as another decision was on its way; and
 `core/protocol/fixtures/cycle.wait/` a refusal before the board was asked, one of the board's,
 a send-back done, cycle not started, cycle stopped at its limit, and a run the core does not
 hold.
+
+## Sessions on an SSH machine
+
+`hosts.view` (CC-64) answers `{revision, view}`, or `{revision, unchanged: true}` when the
+request's `revision` is the view's current one, as `sessions.view` does. The view is
+`{hosts}`: each host the request named, in its order, with its claude and codex sessions as
+the core last read them. They are the host's, not a board's: the core reads them through
+`/usr/bin/ssh`, binds them to a board and a task as it binds this Mac's, and sends the board
+nothing of them.
+
+A request names 10 `hosts` at most, each an alias of the person's ssh config or a host's
+name, with a `user@` before it or not: letters, digits, `.`, `_` and `-`, neither part
+starting with a dash or a dot, 255 characters at most. Any other is `invalid_params`, and
+the core runs nothing. The core forgets every host the last request did not name, and reads
+none of them.
+
+**When.** Nothing is read before a request names a host. Then each request starts the read
+of the named host whose last read ended longest ago, once it ended 10 seconds ago or more,
+unless a read is under way: one host at a time, never two reads at once. The answer waits
+1.5 seconds at most for that read; a read still under way lands in a later answer. The app
+asks every 2 seconds while its window is open, and not at all while it is closed, so a host
+is read about every 10 seconds while the window is open, and never more often. It is read
+less often when more than five hosts are named, as a request starts one read at most, and
+while another host's read runs to its 15 seconds.
+
+**How.** The core runs `/usr/bin/ssh` by that path, from `/`, with stdin closed and an
+environment it builds whole: `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, and `HOME` and
+`SSH_AUTH_SOCK` from the core's own when the app hands them, each an absolute path on one
+line. Its arguments are fixed but for the host, which is one argument of its own after
+`--`, never part of a shell string on the Mac:
+
+```
+/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no
+  -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=5 -o ClearAllForwardings=yes
+  -o PermitLocalCommand=no -o ForwardAgent=no -o ForwardX11=no -o RemoteCommand=none
+  -T -- <host> <command>
+```
+
+So nothing asks: no password, no passphrase, no host key to take. ssh offers the keys the
+agent holds and those the person's config names, and goes on only with a host key the
+person keeps already, adding and changing none. No connection is shared or kept, the
+forwardings the config names are cleared, the agent's and X11's too, which
+`ClearAllForwardings` leaves, and no command runs on the Mac. A `RemoteCommand` the config
+names is set aside: ssh would otherwise refuse to run the one command. ssh reads the
+person's own `~/.ssh/config` and `known_hosts`, from the home the password database names:
+OpenSSH looks for them there, not in `HOME`. The core and the app read neither, and nothing
+is written to `~/.ssh`. A command the person's config names, a `ProxyCommand` say, runs with
+that `PATH`, so a program elsewhere is named by its absolute path. A read that has not ended
+within 15 seconds is ended, and so is one whose answer passes 1 MiB.
+
+**What runs on the host.** `<command>` is one line, the same for every host:
+`exec /bin/sh -c '<program>'`, which any login shell reads the same, sh, bash, zsh, fish or
+csh. The program is a constant of the core (`core/src/sessions/hosts.ts`), POSIX sh that
+dash, bash as sh and a Mac's bash 3.2 run, with `PATH=/usr/bin:/bin:/usr/sbin:/sbin` and
+`LC_ALL=C`. It:
+
+- lists every process with its parent, once: `ps -A -ww -o pid= -o ppid= -o uid= -o etime= -o comm=`;
+- for each of the login user's processes named `claude`, `codex` or `codex-…`, finds its
+  folder: on Linux from `/proc/<pid>/cwd`, on macOS with `lsof -a -d cwd -p <pid> -Fn`;
+- for each folder, asks git for its checkout's top folder and branch, with
+  `git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C <folder>` `rev-parse
+  --show-toplevel` and `symbolic-ref --short -q HEAD`, with none of the person's git
+  settings, locks or prompts; on a Mac, `/usr/bin/git` when the command line tools are
+  there, else Homebrew's, else none;
+- reads the top folder's `.zones/board.json` when neither it nor `.zones` is a link, and
+  no more of it than 16 KiB and a byte.
+
+It writes nothing, runs nothing it is sent and reads nothing else. It prints
+`CC-SESSIONS 1 Linux` or `CC-SESSIONS 1 Darwin`; then `T <pid> <ppid>` for each process;
+for each session, `S <pid> <elapsed> <engine> <folder> <top> <branch> <board.json>`, every
+text in hex, or `-` for none; and last `END`. A host that is neither Linux nor macOS answers
+`CC-SESSIONS 1 other`, then `END`. The core reads it strictly: an answer that does not start
+and end so, or has a line between that is neither a process nor a session, is refused, in
+words that quote its first line, or that line, cut short.
+
+Each session is then bound as this Mac's are (see "This Mac's sessions"): the branch of its
+folder's checkout, the board the checkout's `.zones/board.json` names under the same rules,
+and the task the branch binds there, by the board's own parser. A session whose nearest
+ancestor among the host's sessions has no task was started by a Lead.
+
+| Field | What it is |
+| --- | --- |
+| `host` | As the request named it. |
+| `status` | `reading` until the host's first read ends; then `read`, or why not, below. |
+| `message?` | With a failure: what went wrong, in words, cut short; ssh's own line when ssh said why. |
+| `checked_at?` | When its last read ended. |
+| `read_at?` | When its last read that answered ended: the sessions are as of then. |
+| `sessions?` | With `read`: `{rows, left_out}`, 50 at most, the newest first, and how many it left out. |
+
+| Session's field | What it is |
+| --- | --- |
+| `pid` | Its process on the host. |
+| `engine` | `claude`, or `codex`. |
+| `cwd` | Its folder on the host, 1,024 at most. |
+| `branch?` | The branch its folder's checkout is on. |
+| `board?` | `tenant/repo`, as the checkout's `.zones/board.json` names it. |
+| `task?` | The task the branch binds on that board. Without one, it is a Lead. |
+| `started_by` | `lead` when the nearest of its ancestors that is one of the host's sessions has no task; else `you`. |
+| `lead?` | With `lead`: that session's `pid`. |
+| `since` | When it started, from how long ps says it has run, to the second. |
+
+| Status | When |
+| --- | --- |
+| `unreachable` | ssh did not reach it: a name it cannot resolve, a refused connection, no route, or no answer within ssh's 5 seconds. |
+| `key_refused` | The host refused every key ssh offered: `Permission denied`. |
+| `host_key_unknown` | The person keeps no host key for it. Connecting once from Terminal checks it and keeps it. |
+| `host_key_changed` | Its host key is not the one the person keeps. |
+| `too_slow` | The read had not ended within 15 seconds. |
+| `unreadable` | It answered, but not as the program does: nothing, a line the program never prints, an answer cut short or past 1 MiB. A login shell that prints as it starts is refused here. |
+| `failed` | Anything else: ssh did not run, the command ended with another status, the host is neither Linux nor macOS, or its ps listed nothing. |
+
+A failure keeps `read_at`, when the host was last read, and drops the sessions.
+`core/protocol/fixtures/hosts.view/` holds the first answer, with every host still being read;
+one that is unchanged; one with a host refused in each way but the fixture's; and a request
+that names no host.

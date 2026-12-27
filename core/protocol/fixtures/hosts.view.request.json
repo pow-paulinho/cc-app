@@ -1,0 +1,1 @@
+{"id":31,"method":"hosts.view","params":{"hosts":["build-box","someone@mini.local"],"revision":"4e5f6a7b8c9d0e1f"},"timeout_ms":5000}

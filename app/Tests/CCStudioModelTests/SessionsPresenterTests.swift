@@ -78,7 +78,8 @@ import Testing
         #expect(page.voiceOver == "pow/cc-app. Agent sessions")
         #expect(page.back == BackButton(text: "Back", voiceOver: "Back to pow/cc-app"))
         #expect(page.notice == nil && page.loading == nil && page.empty == nil)
-        #expect(page.sections.map(\.id) == ["sessions", "this-mac"])
+        // CC-64: Machines comes last on every sessions page, with no host named here.
+        #expect(page.sections.map(\.id) == ["sessions", "this-mac", "machines"])
         let sessions = try section(page, "sessions")
         #expect(sessions.title == "Sessions" && sessions.count == "0")
         #expect(texts(sessions) == ["No session on this Mac is in a checkout of pow/cc-app now."])
@@ -104,7 +105,7 @@ import Testing
 
     @Test func theSessionsWithATaskComeFirstThenTheLeadsApartEachMarkedNoTask() throws {
         let page = try page(named: "sessions-two-boards")
-        #expect(page.sections.map(\.id) == ["with-a-task", "leads", "elsewhere", "this-mac"])
+        #expect(page.sections.map(\.id) == ["with-a-task", "leads", "elsewhere", "this-mac", "machines"])
         let withTask = try section(page, "with-a-task")
         #expect(withTask.title == "With a task" && withTask.count == "2")
         let workers = rows(withTask)
@@ -206,7 +207,8 @@ import Testing
             view.sessions.leftOut = left
             state.receiveSessions(view)
             let page = try #require(screen(state).page)
-            let last = try #require(page.sections.dropLast().last)
+            // Before This Mac, and Machines (CC-64).
+            let last = try #require(page.sections.dropLast(2).last)
             #expect(last.id == "elsewhere" && texts(last) == [words])
         }
     }
@@ -250,12 +252,12 @@ import Testing
     @Test func whileTheCoreReadsOrIsStoppedThePageListsNoSessionAndKeepsItsChoices() throws {
         let reading = try page(named: "sessions-reading")
         #expect(reading.loading == RoomLoading(text: "Reading this Mac's sessions…", isBusy: true))
-        #expect(reading.sections.map(\.id) == ["this-mac"])
+        #expect(reading.sections.map(\.id) == ["this-mac", "machines"])
         #expect(facts(try section(reading, "this-mac")).isEmpty)
 
         let stopped = try page(named: "sessions-core-stopped")
         #expect(stopped.notice == Notice(tone: .warning, text: "CC's core is not running, so this Mac's sessions are not read until it runs.", button: nil))
-        #expect(stopped.sections.map(\.id) == ["this-mac"])
+        #expect(stopped.sections.map(\.id) == ["this-mac", "machines"])
         #expect(rows(try section(stopped, "this-mac")).map(\.title) == ["Checkout on this Mac", "claude", "cycle"])
         let studio = screen(try #require(SessionsFixtures.state(named: "sessions-core-stopped")))
         #expect(studio.thisMac.sessions == nil)
@@ -368,11 +370,12 @@ import Testing
                 guard case .rows(let rows) = block else { continue }
                 for row in rows {
                     #expect(!row.voiceOver.isEmpty && row.voiceOver.contains(row.title), "\(name): \(row.id)")
-                    // Nothing on the page starts, stops or types into a session: its buttons choose.
+                    // Nothing on the page starts, stops or types into a session: its buttons
+                    // choose, or remove a host from Machines (CC-64).
                     for button in row.actions {
-                        guard case .choose = button.action else {
-                            Issue.record("\(name): \(row.id) has \(button.text)")
-                            continue
+                        switch button.action {
+                        case .choose, .hosts(.remove): break
+                        default: Issue.record("\(name): \(row.id) has \(button.text)")
                         }
                     }
                     let words = ([row.title, row.voiceOver] + row.lines).joined(separator: " ")

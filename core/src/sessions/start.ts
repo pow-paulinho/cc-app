@@ -162,7 +162,7 @@ export function agentSocket(core: CoreEnvironment): string | undefined {
  * git fetch's environment, the one git run that reads the person's own git settings: their HOME,
  * whose ~/.gitconfig and the system's settings name their credential helper (Apple's git keeps
  * osxkeychain in its system settings) and their ssh configuration; the ssh agent's socket, which
- * no other program gets; no prompt; the system's folders; no optional locks; git's words in English.
+ * no other program of a start gets; no prompt; the system's folders; no optional locks; git's words in English.
  */
 export function fetchEnv(core: CoreEnvironment): Record<string, string> {
   const env: Record<string, string> = {
