@@ -14,12 +14,11 @@ public enum CCStudioOrbit {
         id: "studio-orbit", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
 
     /// Every state, light and dark, at the window's smallest size and the catalog's wide one.
-    public static let entry = CCCatalogEntry(
+    public static let entry = CCCatalogEntry.studio(
         screen: screen,
         states: OrbitFixtures.all.map { fixture in
             CCCatalogState(fixture.name) { CCStudioView(model: CCStudioStates.model(fixture.state)) }
-        },
-        showsFocus: true)
+        })
 
     /// The sizes Orbit's picture is made of, from the design system's tokens: those the tests on
     /// Linux place it with.

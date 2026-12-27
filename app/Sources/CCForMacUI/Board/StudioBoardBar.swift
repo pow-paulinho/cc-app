@@ -12,12 +12,11 @@ public enum CCStudioBoardPage {
     public static let screen = CCScreen(
         id: "studio-board", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
 
-    public static let entry = CCCatalogEntry(
+    public static let entry = CCCatalogEntry.studio(
         screen: screen,
         states: BoardPageFixtures.named.map { entry in
             CCCatalogState(entry.name) { CCStudioView(model: CCStudioStates.model(entry.state)) }
-        },
-        showsFocus: true)
+        })
 
     /// The search field's width, in points: the console's `.search` basis (Board.vue).
     static let searchWidth: CGFloat = 240

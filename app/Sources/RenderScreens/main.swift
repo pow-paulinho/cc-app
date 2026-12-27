@@ -46,7 +46,7 @@ import VirtualDisplay
 // says where focus was in each, and fails when the window was not key in the active app,
 // when a Tab left focus where it was or on nothing, when focus lay outside the window, when
 // the scroll view the control lies in cuts its outline, or when a round did not come back to
-// its first stop.
+// its first stop within the Tabs its walk counts for it, or `roundLimit` where it counts none.
 
 @MainActor
 final class RenderScreensDelegate: NSObject, NSApplicationDelegate {
@@ -387,10 +387,13 @@ enum RenderScreens {
 
         // The page's margin, halfway into it from the left and halfway down, is the screen's
         // ground, the canvas or a sheet's bg-solid: a picture whose colours did not come
-        // through as they are shows another colour there. Where the screen draws across its
-        // margin, as the find panel's card's shadow does, the band alone shows the ground.
-        let inset = Int(CCSpace.space8) * CCPicture.scale / 2
-        let margin = pixels.map { $0.color(x: inset, y: $0.height / 2) }
+        // through as they are shows another colour there. In the Studio's window, whose
+        // sidebar's foot rises past halfway down 16 points in, it is the canvas right of the
+        // panel (CC-70): the entry says which (CCCatalogMargin). Where the screen draws across
+        // its margin, as the find panel's card's shadow does, the band alone shows the ground.
+        let margin = pixels.map {
+            $0.color(x: entry.margin.column(inWidth: $0.width, scale: CCPicture.scale), y: $0.height / 2)
+        }
         let ground = entry.ground.value[spec.theme]
         if let margin, entry.marginShowsGround, !within(3, margin, ground) {
             problems.append("\(spec.file): the page's margin is \(margin), not the \(entry.ground.rawValue) \(ground)")
@@ -454,6 +457,9 @@ enum RenderScreens {
         /// is back on the control it was on as the window opened, or, with none then, on the
         /// first the first Tab reached.
         var tabs: Int?
+        /// The Tabs its round takes, counted from its fixture: the most it may take before it
+        /// fails for not coming back to its first stop. With none, ``RenderScreens/roundLimit``.
+        var round: Int?
     }
 
     /// The walks CI draws: every kind of control that takes focus, on every ground the focus
@@ -477,7 +483,8 @@ enum RenderScreens {
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "welcome"),
         // The pairing view's buttons on the pair step, and Back.
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "pair-code"),
-        // CC-68: the tools' two Choose… on their card, Back and Continue.
+        // CC-68: the tools' three Choose… on their card, claude's, codex's (CC-65) and cycle's,
+        // then Back and Continue.
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "tools-not-found"),
         // CC-68: the four world cards, the three appearance cards, Back and Open CC.
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "world-rooms"),
@@ -487,8 +494,16 @@ enum RenderScreens {
         // The access requests: each row that opens its task, and Approve and Deny beside
         // each request that waits on a decision (CC-29; no console button since CC-37).
         FocusWalk(screen: CCStudioPages.screen(.requests).id, state: "content"),
-        // A plan: its phases' items, indented under them, each opening its task.
-        FocusWalk(screen: CCStudioPages.screen(.plan).id, state: "content"),
+        // A plan, forty-three stops (CC-70): the sidebar's eleven, Back, the title, where focus
+        // lands as it opens, and the plan's four steps, Change the plan…, Close…, Propose a
+        // change… and Link a task…; then its parts' rows, each opening its task, with the steps
+        // beside them: the task it holds, with Keep as unplanned, Move… and Take out of the plan;
+        // the two proposals, each with Accept as is and Reject…; the reader phase's two tasks and
+        // Check… on its two exit criteria; the studio phase's three tasks, one with Already
+        // satisfies it, and its three exit criteria's Check… and Uncheck…; the unplanned task,
+        // with Move… and Take out of the plan; and the two changes. Past roundLimit since the
+        // switcher gained its four worlds (CC-55, CC-56, CC-63).
+        FocusWalk(screen: CCStudioPages.screen(.plan).id, state: "content", round: 43),
         // The Notifications window (CC-7): Open System Settings on the canvas, then each
         // board's switches on its card.
         FocusWalk(screen: CCNotificationsPage.screen.id, state: "permission-denied"),
@@ -507,7 +522,8 @@ enum RenderScreens {
         FocusWalk(screen: CCSessionTerminalPages.screen.id, state: "terminal-detached"),
     ]
 
-    /// The most Tabs a round may take before it fails for not coming back to its first stop.
+    /// The most Tabs a round may take before it fails for not coming back to its first stop,
+    /// for a walk that does not count its round.
     static let roundLimit = 40
 
     /// Draws each walk of ``focusWalks``, light and dark, into `folder`.
@@ -596,12 +612,13 @@ enum RenderScreens {
         var before = (frame: first, responder: window.firstResponder.map { ObjectIdentifier($0) })
         if let problem = inSight(first, 0) { problems.append(problem) }
         if let problem = await take(0, focus: first) { problems.append(problem) } else { pictures += 1 }
+        let round = walk.round ?? roundLimit
         var tabs = 0
         while true {
             if let limit = walk.tabs, tabs >= limit { break }
-            guard tabs < roundLimit else {
+            guard tabs < round else {
                 problems.append(
-                    "\(name): \(roundLimit) Tabs did not bring focus back to its first stop, at \(describe(first)); "
+                    "\(name): \(round) Tabs did not bring focus back to its first stop, at \(describe(first)); "
                         + "focus is at \(describe(focusFrame(in: window))) on \(responderKind(in: window)), "
                         + "with RenderScreens active: \(application.isActive) and the window key: \(window.isKeyWindow)")
                 break
