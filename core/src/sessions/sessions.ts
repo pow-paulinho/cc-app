@@ -27,10 +27,12 @@ import {
   type SESSION_SOURCES,
   type SESSION_STARTERS,
   SESSIONS_ROWS,
+  type TERMINAL_REFUSALS,
 } from "../protocol/messages.ts";
 import { cut } from "../protocol/schema.ts";
 import type { Runtime } from "../runtime/index.ts";
 import { AGENTS_EVERY_MS, isClaudePath, listAgents, type Agent } from "./agents.ts";
+import { type AttachCommand, attachCommand } from "./attach.ts";
 import { type Binding, bindingOf } from "./binding.ts";
 import { type CheckoutAnswer, checkCheckout } from "./checkout.ts";
 import { type CycleAnswer, type CycleRequest, type CycleStart, findWorktree, startCycle, type WorktreeAnswer } from "./cycle.ts";
@@ -91,6 +93,11 @@ export type SessionsView = {
 };
 
 export type SessionsAnswer = { revision: string; view: SessionsView } | { revision: string; unchanged: true };
+
+/** CC-61: the attach the terminal view runs for a terminal, with the size it opens at; or why there is none. */
+export type AttachAnswer =
+  | ({ terminal: string; status: "ok"; cols?: number; rows?: number } & AttachCommand)
+  | { terminal: string; status: "refused"; reason: (typeof TERMINAL_REFUSALS)[number] };
 
 type SessionRecord = {
   key: string;
@@ -325,6 +332,39 @@ export class LocalSessions {
    */
   cycle(request: CycleRequest): Promise<CycleStart | CycleAnswer> {
     return startCycle(this.programs, request, this.options.env.HOME);
+  }
+
+  /**
+   * CC-61: the attach the app's terminal view runs to show `terminal` in the session place,
+   * for a terminal a session of the view runs in, live in the list herdr-core gives now; for
+   * any other, refused, saying why. The core starts nothing here, and nothing before the
+   * app's first sessions.view: the view runs the attach (attach.ts).
+   */
+  async attach(terminal: string): Promise<AttachAnswer> {
+    const refused = (reason: (typeof TERMINAL_REFUSALS)[number]): AttachAnswer => ({ terminal, status: "refused", reason });
+    // Before the first sessions.view no view has listed a terminal.
+    if (!this.started || this.stopped) return refused("not_listed");
+    // The sources that view started, once they have (CC-60's ready, which starts none).
+    await this.sourcesReady;
+    // The list as herdr-core gives it now, not the one the last view was made from: waited
+    // for as a view waits for its reads.
+    const due: Promise<unknown>[] = [];
+    if (this.herdrStarting) due.push(this.herdrStarting);
+    this.terminalsAt = -Infinity;
+    due.push(this.readTerminals());
+    await Promise.race([Promise.allSettled(due), this.runtime.sleep(VIEW_WAIT_MS)]);
+    const places = this.places();
+    if (this.herdr.status !== "running" || !this.terminalsListed || typeof places === "string") return refused("herdr_not_running");
+    const listed = this.terminalList.find((candidate) => candidate.address === terminal && candidate.live);
+    if (!listed) return refused("terminal_ended");
+    // A view made now: only a terminal one of its sessions runs in.
+    if (!this.build().sessions.rows.some((row) => row.terminal === terminal)) return refused("not_listed");
+    return {
+      terminal,
+      status: "ok",
+      ...attachCommand(places, this.options.env, terminal, this.options.platform),
+      ...(listed.cols !== undefined && listed.rows !== undefined ? { cols: listed.cols, rows: listed.rows } : {}),
+    };
   }
 
   /** Stops listening, removes the socket and ends every program it started. herdr-core runs on. */

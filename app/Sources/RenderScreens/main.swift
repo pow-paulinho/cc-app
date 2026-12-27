@@ -500,6 +500,9 @@ enum RenderScreens {
         // things waiting, the table's three sessions and the five latest events, and the cc>
         // line, round to the first board again.
         FocusWalk(screen: CCStudioTerminal.screen.id, state: "one-board"),
+        // CC-61: a session's terminal, closed with the session running on in herdr-core: its
+        // one stop, Open the terminal, round to itself.
+        FocusWalk(screen: CCSessionTerminalPages.screen.id, state: "terminal-detached"),
     ]
 
     /// The most Tabs a round may take before it fails for not coming back to its first stop.
