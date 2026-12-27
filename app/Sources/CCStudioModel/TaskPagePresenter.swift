@@ -120,12 +120,16 @@ extension PagePresenter {
 
     // MARK: Auto-triage's suggestion
 
+    /// What the page says over auto-triage's draft (CC-74): the person chooses it in the app's
+    /// own scope form, which offers each answer beside its field, as the form itself says.
+    public static let suggestionText = "Auto-triage drafted answers for this spec. Nothing is applied until you choose it in the scope form."
+
     /// What auto-triage drafted, while the task is in Triage: nothing is applied until a
-    /// person chooses it in the console.
+    /// person chooses it in the scope form, which offers each answer beside its field (CC-74).
     static func suggestion(_ task: PageView.TaskPage, context: StudioContext) -> PageSection? {
         guard let suggestion = task.suggestion else { return nil }
         var blocks: [PageBlock] = [
-            .text("Auto-triage drafted answers for this spec. Nothing is applied until a person chooses it in the console.")
+            .text(suggestionText)
         ]
         if let goal = suggestion.goal {
             blocks += [.subheading("Goal"), .text(goal)]

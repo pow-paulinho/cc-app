@@ -25,6 +25,9 @@ public enum TaskWrite: Hashable, Sendable {
     case interview(task: String?, request: String)
     /// An access request for a task: `zoneName`, the zone's name when the board view has it.
     case askForAccess(task: String, title: String, zone: String, zoneName: String?, mode: BoardView.Mode, reason: String, alternative: String)
+    /// CC-74: the ask of a started task amended, only the fields a person changed, as the person
+    /// signed in: never with the machine key. `title`: the task's, for the sheet.
+    case amend(title: String, fields: BoardWrite.TaskAmend)
 
     /// What the core is asked to send.
     func params(board: BoardName) -> BoardWrite.Params {
@@ -37,6 +40,7 @@ public enum TaskWrite: Hashable, Sendable {
             case .interview(_, let request): .taskInterview(BoardWrite.TaskInterview(request: request))
             case .askForAccess(let task, _, let zone, _, let mode, let reason, let alternative):
                 .accessRequest(BoardWrite.AccessRequest(task: task, zone: zone, mode: mode, reason: reason, alternative: alternative))
+            case .amend(_, let fields): .taskAmend(fields)
             }
         return BoardWrite.Params(board: board.description, fields: fields)
     }
@@ -50,14 +54,22 @@ public enum TaskWrite: Hashable, Sendable {
         case .todo(let task, _): "move \(task) to Todo on \(board)"
         case .interview: "ask \(board) for a draft of the four answers"
         case .askForAccess(let task, _, let zone, _, let mode, _, _): "ask for \(mode.rawValue) access to \(zone) for \(task) on \(board)"
+        case .amend(_, let fields): "amend the ask of \(fields.task) on \(board)"
         }
+    }
+
+    /// Whether it goes as the person signed in, never with the machine key (CC-74): the
+    /// amendment of the ask, which the board takes only from a person.
+    var isPersons: Bool {
+        if case .amend = self { return true }
+        return false
     }
 
     /// Whether the board records whoever paired the key as who asks: so its answer names them.
     var recordsThePairer: Bool {
         switch self {
         case .file, .askForAccess: true
-        case .create, .scope, .todo, .interview: false
+        case .create, .scope, .todo, .interview, .amend: false
         }
     }
 }

@@ -8,9 +8,10 @@ import Foundation
 /// in with its note, and on its way; renew, and refused on a team board; send back, and
 /// refused as an illegal move; and a reviewer's check and close, which wait for a person
 /// signed in, and as the person signed in (CC-37): ready, the closing gate's refusal asking
-/// for an override, and closed. Each board refusal is word for word (pow/commitcycle
-/// apps/api/src/gate.ts, solo.ts and packages/contracts closing.ts). Foundation only, so that
-/// the tests on Linux read the same sheets as the pictures.
+/// for an override, and closed; and a cancel the board takes only from a person (CC-74), as
+/// the person signed in and while nobody is. Each board refusal is word for word
+/// (pow/commitcycle apps/api/src/gate.ts, solo.ts, plans.ts and packages/contracts closing.ts).
+/// Foundation only, so that the tests on Linux read the same sheets as the pictures.
 public enum MoveFixtures {
     /// A state of a move's sheet.
     public struct State: Sendable {
@@ -77,6 +78,23 @@ public enum MoveFixtures {
 
     /// The gate's refusal of a move the state does not allow: sent back once already.
     public static let illegalSendBack = "A task in \"In Progress\" can only move to In Review or Todo or Canceled — not In Progress."
+
+    /// The board's refusal of a machine's cancel that would leave a plan item standing on the
+    /// rest of its tasks (pow/commitcycle apps/api/src/plans.ts:803-812, `provedWithout`).
+    public static let provedWithout =
+        "P-1#3 (\"The Studio window, read-only, a room for each paired board\") is not proved, and without CC-14 it would stand on CC-21 alone. "
+        + "Taking CC-14 off the item or canceling it says that work satisfies the item as it reads now: a person decides that, not an agent."
+
+    /// A cancel of CC-14 the board refused with this Mac's key as a person's to make, with its
+    /// reason typed: the sheet waits again, as `decider` (CC-74).
+    public static func cancelAsPerson(decider: ProposedWrite.Decider) -> ProposedWrite {
+        move(
+            .cancel, state: "In Progress", typed: [.reason: "CC-21 covers the room."],
+            context: context {
+                $0.asPerson = true
+                $0.refusal = provedWithout
+            }, decider: decider)
+    }
 
     static let note = """
         ## Done
@@ -147,6 +165,9 @@ public enum MoveFixtures {
                 name: "close-done",
                 write: move(.close, state: "In Review", typed: [.evidence: "https://github.com/pow/cc-app/pull/41"], decider: person),
                 recorder: "owner@example.com", state: .done(recordedBy: nil, made: WriteMade(task: task))),
+            // CC-74: a cancel the board takes only from a person, as the person signed in and while nobody is.
+            State(name: "cancel-person", write: cancelAsPerson(decider: person), recorder: "owner@example.com", state: .ready(note: nil)),
+            State(name: "cancel-sign-in", write: cancelAsPerson(decider: .pairedMac), recorder: "owner@example.com", state: .signIn),
         ] + cycle  // CC-62: a close and a send-back on both ways (CycleFixtures.swift)
     }()
 

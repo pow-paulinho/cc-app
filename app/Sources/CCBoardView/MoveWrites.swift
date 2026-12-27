@@ -6,7 +6,8 @@ import Foundation
 
 extension BoardWrite {
     /// A move of a task, with its fields. The first six go with the board's machine key; a
-    /// check and a close are a reviewer's, and go with the session of the person signed in.
+    /// check and a close are a reviewer's, and go with the session of the person signed in, as
+    /// a cancel the board takes only from a person does (CC-74).
     public enum Move: Sendable, Hashable {
         /// Todo to In Progress: the branch the session will use, or nil for the gate's own; the
         /// folder it works in, which the grant names as its holder, or nil.
@@ -25,6 +26,9 @@ extension BoardWrite {
         case check(task: String, criterion: Int, checked: Bool)
         /// In Review to Done: the evidence's links, and an override's reason when the gate asked for one.
         case close(task: String, evidence: [String], override: String?)
+        /// CC-74: to Canceled, with why, as the person signed in: the cancel the board refused the
+        /// machine key as a person's to make, which the person confirmed again.
+        case cancelAsPerson(task: String, reason: String)
 
         /// The action these fields are of.
         public var action: Action {
@@ -37,6 +41,7 @@ extension BoardWrite {
             case .sendBack: .taskSendBack
             case .check: .taskCheck
             case .close: .taskClose
+            case .cancelAsPerson: .taskCancelPerson
             }
         }
 
@@ -44,7 +49,7 @@ extension BoardWrite {
         public var task: String {
             switch self {
             case .start(let task, _, _), .pause(let task, _), .cancel(let task, _), .handIn(let task, _), .renew(let task),
-                .sendBack(let task, _), .check(let task, _, _), .close(let task, _, _):
+                .sendBack(let task, _), .check(let task, _, _), .close(let task, _, _), .cancelAsPerson(let task, _):
                 task
             }
         }
@@ -53,8 +58,14 @@ extension BoardWrite {
         public var isReviewers: Bool {
             switch self {
             case .check, .close: true
-            case .start, .pause, .cancel, .handIn, .renew, .sendBack: false
+            case .start, .pause, .cancel, .handIn, .renew, .sendBack, .cancelAsPerson: false
             }
+        }
+
+        /// Whether it goes with the session of the person signed in, never the machine key: a
+        /// reviewer's, or a cancel the board takes only from a person (CC-74).
+        public var isPersons: Bool {
+            action.credential == .person
         }
 
         /// The fields as they go: the action's only, none empty.
@@ -90,6 +101,11 @@ extension BoardWrite {
             case .taskClose:
                 guard let evidence = wire.evidence else { throw missing }
                 self = .close(task: wire.task, evidence: evidence, override: wire.override)
+            // CC-74
+            case .taskCancelPerson:
+                guard let reason = wire.reason else { throw missing }
+                self = .cancelAsPerson(task: wire.task, reason: reason)
+            case .taskAmend: throw missing
             case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest, .accessDecidePerson: throw missing
             // CC-39: a plan's writes are not moves.
             case .planCreate, .planChange, .planPropose, .planLink, .planUnlink, .planChangePerson, .planActivate, .planClose, .planExit,
@@ -108,7 +124,7 @@ extension BoardWrite {
             case .start(_, let branch, let checkout):
                 wire.branch = branch
                 wire.checkout = checkout
-            case .pause(_, let reason), .cancel(_, let reason), .sendBack(_, let reason): wire.reason = reason
+            case .pause(_, let reason), .cancel(_, let reason), .sendBack(_, let reason), .cancelAsPerson(_, let reason): wire.reason = reason
             case .handIn(_, let note): wire.note = note
             case .renew: break
             case .check(_, let criterion, let checked):

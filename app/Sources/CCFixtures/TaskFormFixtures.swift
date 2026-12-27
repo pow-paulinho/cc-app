@@ -6,11 +6,13 @@ import Foundation
 /// data: a new task, empty, with its error, with the board's address known, and with no
 /// answer; a task filed on a plan's item, and the difference of a stale one; the scoping form
 /// with the board's auto-triage offered as choices, refused by the board under the field it
-/// is about, with a field the page could not show whole, waiting on its sheet, with the
+/// is about, with a field the core could not read whole, waiting on its sheet, with the
 /// interview's draft, and with no model to draft; and asking for access, as it opens and
-/// refused. Each form is the app's own ``TaskForm``, driven to its state as a person would
-/// drive it, with what its write's sheet would answer. Foundation only, so that the tests on
-/// Linux read the same forms as the pictures.
+/// refused. CC-74: the scope form with the title and the files the task expects to touch, and
+/// with the task's spec unread; and the amendment of a started task's ask, as the person
+/// signed in and while nobody is. Each form is the app's own ``TaskForm``, driven to its state
+/// as a person would drive it, with what its write's sheet would answer. Foundation only, so
+/// that the tests on Linux read the same forms as the pictures.
 public enum TaskFormFixtures {
     /// The board the forms are of: pow/commitcycle, whose map holds four zones.
     public static let board = StudioFixtures.commitcycle
@@ -22,6 +24,8 @@ public enum TaskFormFixtures {
     public static let names = [
         "new-task", "new-task-empty", "new-task-known", "new-task-no-answer", "file-task", "file-difference", "scope",
         "scope-refused", "scope-cut", "scope-busy", "scope-drafted", "scope-no-model", "access", "access-refused",
+        // CC-74
+        "scope-files", "scope-unread", "amend", "amend-signed-out",
     ]
 
     /// The address the board's last done write said it records: the pairer's (CC-29).
@@ -76,9 +80,41 @@ public enum TaskFormFixtures {
         task.qualityGate = "regression suite"
         task.criteria = .init(rows: [.init(text: "Each refusal names one field."), .init(text: "The console shows the field's name.")])
         task.zones = .init(rows: [.init(id: "schema", mode: .write)])
+        task.expectedFiles = .init(rows: ["apps/api/src/gate.ts"])
         task.scope = PageView.TaskScope(mode: .standard)
         return task
     }
+
+    /// CC-1438 In Progress, started against its answers: the amendment's (CC-74).
+    public static func startedTask() -> PageView.TaskPage {
+        var task = todoTask()
+        task.id = "CC-1438"
+        task.title = "The closing gate names each file that avoided the hook"
+        task.state = "In Progress"
+        task.goal = "When the closing gate refuses a close, its sentence names each file of the diff that no mutation event covers."
+        task.nonGoals = "Does not change what the closing gate checks."
+        task.criteria = .init(rows: [.init(text: "The refusal names each file."), .init(text: "A file is named once, however often it changed.")])
+        task.branch = "task/CC-1438-the-closing-gate-names-each-file"
+        task.scope = nil
+        return task
+    }
+
+    /// The task's spec whole, as the core answers `task.spec` for it (CC-74): what its page
+    /// shows, each field whole but those in `cut`, which it leaves out.
+    public static func spec(of task: PageView.TaskPage, cut: [TaskSpecRead.Field] = []) -> TaskSpecRead.Answer {
+        func unless<T>(_ field: TaskSpecRead.Field, _ value: T) -> T? { cut.contains(field) ? nil : value }
+        return TaskSpecRead.Answer(
+            board: board.description, task: task.id, status: .content, state: task.state, title: unless(.title, task.title),
+            goal: unless(.goal, task.goal ?? ""), nonGoals: unless(.nonGoals, task.nonGoals ?? ""),
+            acceptanceCriteria: unless(.acceptanceCriteria, task.criteria.rows.map(\.text)),
+            affectedZones: unless(.affectedZones, task.zones.rows.map { BoardWrite.Zone(id: $0.id, mode: $0.mode) }),
+            qualityGate: unless(.qualityGate, task.qualityGate ?? "none"), mode: BoardWrite.TaskMode(rawValue: task.mode.rawValue),
+            topics: unless(.topics, task.topics.rows), priority: task.priority, expectedFiles: unless(.expectedFiles, task.expectedFiles.rows),
+            cut: cut)
+    }
+
+    /// The person signed in on this Mac, who owns the board's organization: who an amendment goes as.
+    public static let person = ProposedWrite.Decider.person(email: pairer, ownsOrganization: true)
 
     /// The Studio's pages that write a task, by name, in the order the catalog draws them:
     /// CC-1450 in Triage, with Scope it… and Move to Todo; CC-1440 in Todo, with Edit the
@@ -121,10 +157,16 @@ public enum TaskFormFixtures {
         return plan
     }
 
-    /// A form's context: the task's page, the board's map, and the pairer when the app knows it.
-    static func context(task: PageView.TaskPage? = nil, pairer: String? = nil) -> TaskForm.Context {
-        TaskForm.Context(task: task, zones: zones, pairer: pairer)
+    /// A form's context: the task's page, the board's map, and the pairer when the app knows it;
+    /// the task's spec whole as the core answers it, and who is signed in (CC-74).
+    static func context(
+        task: PageView.TaskPage? = nil, pairer: String? = nil, spec: TaskSpecRead.Answer? = nil, person: ProposedWrite.Decider = .pairedMac
+    ) -> TaskForm.Context {
+        TaskForm.Context(task: task, zones: zones, pairer: pairer, spec: spec ?? task.map { self.spec(of: $0) }, person: person)
     }
+
+    /// The core's words when the board did not answer a read in time.
+    public static let unanswered = "dash.commitcycle.com did not answer within 20 s."
 
     /// The board's refusal of an unknown zone, word for word (pow/commitcycle
     /// apps/api/src/gate.ts, unknownZoneMessage).
@@ -205,10 +247,10 @@ public enum TaskFormFixtures {
             form.submit()
             return form
         case "scope-cut":
+            // CC-74: the core read the goal past what it answers whole: the page shows what it holds of it.
             var task = todoTask()
             task.goal = String(repeating: "The gate's refusal names the field it checked. ", count: 70).trimmingCharacters(in: .whitespaces)
-            task.scope = PageView.TaskScope(mode: .standard, cut: [.goal])
-            return TaskForm(.scope(board, task: task.id), context: context(task: task), propose: answering(nil))
+            return TaskForm(.scope(board, task: task.id), context: context(task: task, spec: spec(of: task, cut: [.goal])), propose: answering(nil))
         case "scope-busy":
             let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask()), propose: answering(nil))
             form.use(.goal)
@@ -233,6 +275,21 @@ public enum TaskFormFixtures {
             return form
         case "access":
             return TaskForm(.askForAccess(board, task: "CC-1440"), context: context(task: todoTask(), pairer: pairer), propose: answering(nil))
+        // CC-74
+        case "scope-files":
+            let form = TaskForm(.scope(board, task: "CC-1440"), context: context(task: todoTask()), propose: answering(nil))
+            form.edit(.title, "The gate's refusal names the field of the spec it checked")
+            form.edit(.expectedFiles, "apps/api/src/gate.ts\napps/api/test/gate.test.ts\npackages/contracts/")
+            return form
+        case "scope-unread":
+            let unread = TaskSpecRead.Answer(board: board.description, task: "CC-1450", status: .unreachable, message: unanswered)
+            return TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask(), spec: unread), propose: answering(nil))
+        case "amend":
+            let form = TaskForm(.amend(board, task: "CC-1438"), context: context(task: startedTask(), person: person), propose: answering(nil))
+            form.edit(.criteria, "The refusal names each file.\nA file is named once, however often it changed.\nThe refusal says how many files it names.")
+            return form
+        case "amend-signed-out":
+            return TaskForm(.amend(board, task: "CC-1438"), context: context(task: startedTask()), propose: answering(nil))
         case "access-refused":
             let form = TaskForm(
                 .askForAccess(board, task: "CC-1440"), context: context(task: todoTask(), pairer: pairer),
@@ -271,6 +328,22 @@ public enum TaskFormFixtures {
         let create = ProposedWrite(board: board, task: .create(title: triage.title, requestedBy: nil))
         let scoped = ProposedWrite(board: board, task: .scope(title: triage.title, fields: scope))
         let interview = ProposedWrite(board: board, task: .interview(task: triage.id, request: triage.title))
+        // CC-74: a scope of the title and the files, and the amendment of a started task's ask.
+        let todo = todoTask()
+        let files = ProposedWrite(
+            board: board,
+            task: .scope(
+                title: todo.title,
+                fields: BoardWrite.TaskScope(
+                    task: todo.id, title: "The gate's refusal names the field of the spec it checked",
+                    expectedFiles: ["apps/api/src/gate.ts", "apps/api/test/gate.test.ts", "packages/contracts/"])))
+        let started = startedTask()
+        let amendment = BoardWrite.TaskAmend(
+            task: started.id,
+            acceptanceCriteria: ["The refusal names each file.", "A file is named once, however often it changed.", "The refusal says how many files it names."])
+        var amend = ProposedWrite(board: board, task: .amend(title: started.title, fields: amendment))
+        let amendSignedOut = amend
+        amend.decider = person
         return [
             WriteFixtures.State(name: "task-new", write: create, recorder: nil, state: .ready(note: nil)),
             WriteFixtures.State(
@@ -294,6 +367,11 @@ public enum TaskFormFixtures {
                 name: "task-access-done", write: access, recorder: pairer,
                 state: .done(recordedBy: pairer, made: WriteMade(task: "CC-1440", request: "REQ-92"))),
             WriteFixtures.State(name: "task-scope-refused", write: scoped, recorder: pairer, state: .refused(http: 422, message: unknownZone)),
+            // CC-74
+            WriteFixtures.State(name: "task-scope-files", write: files, recorder: pairer, state: .ready(note: nil)),
+            WriteFixtures.State(name: "task-amend", write: amend, recorder: pairer, state: .ready(note: nil)),
+            WriteFixtures.State(name: "task-amend-signed-out", write: amendSignedOut, recorder: pairer, state: .signIn),
+            WriteFixtures.State(name: "task-amend-done", write: amend, recorder: pairer, state: .done(recordedBy: pairer, made: WriteMade(task: started.id))),
         ]
     }()
 }

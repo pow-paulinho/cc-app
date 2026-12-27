@@ -170,6 +170,10 @@ struct CCTaskFormContent: View {
         .background(CCColor.bgSolid)
         .font(CCTextStyle.body.font)
         .onAppear { focus = screen.fields.first { $0.isEditable }?.id }
+        // CC-74: the scope form and the amendment show their fields once the spec is read.
+        .onChange(of: screen.fields.first { $0.isEditable }?.id) { first in
+            if focus == nil { focus = first }
+        }
         .onChange(of: screen.voiceOver) { text in
             if !text.isEmpty { CCPairingContent.post(text, asAlert: screen.notice?.tone == .danger) }
         }

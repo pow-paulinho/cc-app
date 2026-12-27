@@ -648,10 +648,6 @@ export class Core {
   }
 
   /**
-   * CC-39: a plan's body whole, as the board holds it, for a person to change: one GET
-   * plans/<id> within the pages' budget, held nowhere once answered.
-   */
-  /**
    * CC-74: a task's spec whole, as the board holds it, for a person to change: one GET
    * tasks/<task> within the pages' budget, held nowhere once answered (board/task-spec.ts).
    */
@@ -688,6 +684,10 @@ export class Core {
     return { board: id, task, ...answer };
   }
 
+  /**
+   * CC-39: a plan's body whole, as the board holds it, for a person to change: one GET
+   * plans/<id> within the pages' budget, held nowhere once answered.
+   */
   private async planBody(params: Record<string, unknown>, signal: AbortSignal) {
     const id = params.board as string;
     const plan = params.plan as string;

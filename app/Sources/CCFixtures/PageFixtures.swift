@@ -477,7 +477,7 @@ public enum PageFixtures {
     }
 
     /// A task in Triage, with what auto-triage drafted for its spec, which nothing applies
-    /// until a person chooses it in the console.
+    /// until a person chooses it in the scope form.
     static func triageTask() -> PageView.TaskPage {
         var task = emptyTask()
         task.triageDraft = true

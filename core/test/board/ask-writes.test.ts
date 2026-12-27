@@ -313,7 +313,7 @@ describe("task.scope's title and expected files", () => {
   test("go as the board keeps them, before the gate, with the machine key", async () => {
     const from = stub.requests.length;
     meant++;
-    const files = ["app/Sources/CCStudioModel/Tasks/**", "core/src/board/ask-writes.ts"];
+    const files = ["app/Sources/CCStudioModel/Tasks/", "core/src/board/ask-writes.ts"];
     expect(await writes.send(board, "task.scope", { task: "CC-7", title: "The menu's spec", expected_files: files }, signal())).toEqual({
       status: "done",
       task: "CC-7",
@@ -323,7 +323,7 @@ describe("task.scope's title and expected files", () => {
   });
 
   test("the stub keeps expected files as the board's normalizeExpectedFiles does", () => {
-    expect(expectedFiles(["./a/b.ts", "/c/**", "../d", "a/b.ts", " ", 3, "  e  "])).toEqual(["a/b.ts", "c/**", "e"]);
+    expect(expectedFiles(["./a/b.ts", "/c/", "../d", "a/b.ts", " ", 3, "  e  "])).toEqual(["a/b.ts", "c/", "e"]);
     expect(expectedFiles(Array.from({ length: 250 }, (_, i) => `f${i}`))).toHaveLength(200);
     expect(expectedFiles("a")).toBeUndefined();
   });

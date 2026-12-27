@@ -77,7 +77,7 @@ function ready() {
       topics: ["backend"],
       quality_gate: "none",
       affected_zones: [{ id: "core", mode: "write" }],
-      expected_files: ["core/src/**", "core/PROTOCOL.md"],
+      expected_files: ["core/src/", "core/PROTOCOL.md"],
       ...spec,
     }),
   );
@@ -125,7 +125,7 @@ describe("the fixtures of core/protocol/fixtures/ask", () => {
       expect(await core.handle(line(fixture(ASK, `${name}.request`)))).toEqual(fixture(ASK, `${name}.result`));
       expect(writesSent()).toBe(from + 1);
     }
-    expect(facts.tasks.find((task) => task.id === "CC-7")).toMatchObject({ title: "The menu's spec", expected_files: ["app/Sources/CCStudioModel/Tasks/**", "core/src/board/ask-writes.ts"] });
+    expect(facts.tasks.find((task) => task.id === "CC-7")).toMatchObject({ title: "The menu's spec", expected_files: ["app/Sources/CCStudioModel/Tasks/", "core/src/board/ask-writes.ts"] });
     expect(facts.tasks.find((task) => task.id === "CC-2")?.goal).toBe("A core that reads every board this Mac holds.");
     expect(facts.events.find((event) => event.type === "ask_amended")?.actor).toBe("owner@example.com");
     expect(facts.tasks.find((task) => task.id === "CC-5")?.state).toBe("Canceled");

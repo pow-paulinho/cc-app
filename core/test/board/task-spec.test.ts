@@ -20,7 +20,7 @@ describe("taskSpecOf", () => {
           mode: "experiment",
           topics: ["backend"],
           priority: "now",
-          expected_files: ["core/src/**"],
+          expected_files: ["core/src/"],
         }),
         "CC-2",
       ),
@@ -35,7 +35,7 @@ describe("taskSpecOf", () => {
       mode: "standard",
       topics: ["backend"],
       priority: "none",
-      expected_files: ["core/src/**"],
+      expected_files: ["core/src/"],
       cut: [],
     });
   });
@@ -50,7 +50,7 @@ describe("taskSpecOf", () => {
         affected_zones: [{ id: "../core", mode: "write" }],
         quality_gate: "ccm_0123456789abcdef0123",
         topics: Array.from({ length: 13 }, (_, i) => `t${i}`),
-        expected_files: ["core/**", 7],
+        expected_files: ["core/", 7],
       }),
       "CC-2",
     );

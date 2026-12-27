@@ -220,7 +220,7 @@ import Testing
         let page = try screen("triage")
         let suggestion = try section(page, "suggestion")
         #expect(suggestion.title == "Suggested by auto-triage")
-        #expect(suggestion.blocks.first == .text("Auto-triage drafted answers for this spec. Nothing is applied until a person chooses it in the console."))
+        #expect(suggestion.blocks.first == .text("Auto-triage drafted answers for this spec. Nothing is applied until you choose it in the scope form."))  // CC-74
         let headings = suggestion.blocks.compactMap { block -> String? in
             if case .subheading(let text) = block { return text }
             return nil

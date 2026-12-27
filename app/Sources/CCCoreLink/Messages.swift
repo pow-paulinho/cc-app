@@ -408,6 +408,8 @@ public enum CoreMessages {
         HostsView.self,
         // CC-61
         TerminalAttach.self,
+        // CC-74
+        TaskSpecRead.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

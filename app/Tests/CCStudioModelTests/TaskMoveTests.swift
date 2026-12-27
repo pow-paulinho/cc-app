@@ -360,6 +360,8 @@ import Testing
         #expect(MoveFixtures.all.map(\.name) == [
             "start", "start-done", "start-refused", "start-bad-branch", "pause", "cancel", "hand-in", "hand-in-sending", "renew", "renew-refused",
             "send-back", "send-back-illegal", "check", "close", "check-signed-in", "close-signed-in", "close-override", "close-done",
+            // CC-74: a cancel the board takes only from a person.
+            "cancel-person", "cancel-sign-in",
             // CC-62: a close and a send-back on both ways.
             "close-looking", "close-cycle", "close-cycle-running", "close-cycle-done", "close-cycle-refused", "close-cycle-board-refused",
             "close-board-no-worktree", "send-back-cycle", "send-back-cycle-done", "send-back-board-no-checkout",

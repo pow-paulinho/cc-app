@@ -39,8 +39,10 @@ extension WriteSheetPresenter {
         // has its own words (TaskMoveWaySheet.swift).
         if let sheet = cycleSheet(write, move: move, recorder: recorder, state: state) { return sheet }
         let board = write.board
-        // A reviewer's move goes as the person signed in on this Mac (CC-37), and waits for one.
-        let waitsForAPerson = move.step.isReviewers && write.decider == .pairedMac
+        // A reviewer's move goes as the person signed in on this Mac (CC-37), and waits for one,
+        // as a cancel the board takes only from a person does (CC-74).
+        let asPerson = move.context.asPerson
+        let waitsForAPerson = (move.step.isReviewers || asPerson) && write.decider == .pairedMac
         let isOver = [.done, .refused, .failed, .ran].contains(state.kind)
         let isReady = state.kind == .ready
         var facts = [PageFact(label: "Board", value: board.description)]
@@ -50,9 +52,13 @@ extension WriteSheetPresenter {
         facts.append(PageFact(label: "Recorded as", value: recordedAs(write, recorder: recorder)))
 
         let fields = move.fields.map { field(for: $0, of: move, isEnabled: isReady && !waitsForAPerson) }
-        let status = waitsForAPerson && isReady ? signIn(move) : moveStatus(write, move: move, state: state)
+        let status =
+            waitsForAPerson && asPerson && state.kind == .signIn
+            ? cancelSignIn(write, move: move) : waitsForAPerson && isReady ? signIn(move) : moveStatus(write, move: move, state: state)
         let lede: String
-        if waitsForAPerson {
+        if waitsForAPerson && asPerson {
+            lede = "\(board) takes this cancel only from a person signed in, never from this Mac's key, and it changed nothing."
+        } else if waitsForAPerson {
             lede = "\(action(move.step).uppercasedFirst) is a reviewer's act: the board takes it from a person signed in, never from this Mac's key."
         } else if let email = write.decider.email {
             lede = "CC sends this to \(board) once, as \(email), after \(confirmation). Nothing is sent before."
@@ -228,9 +234,12 @@ extension WriteSheetPresenter {
     }
 
     /// Who a move is recorded as: whoever paired this Mac, for a move of its key; the person
-    /// signed in, for a reviewer's, or nobody yet.
+    /// signed in, for a reviewer's and a cancel the board takes only from a person (CC-74), or
+    /// nobody yet.
     static func recordedAs(_ write: ProposedWrite, recorder: String?) -> String {
-        guard case .move(let move) = write.kind, move.step.isReviewers else { return recordedForMove(recorder, board: write.board) }
+        guard case .move(let move) = write.kind, move.step.isReviewers || move.context.asPerson else {
+            return recordedForMove(recorder, board: write.board)
+        }
         guard let email = write.decider.email else { return signedIn(write.board) }
         return "\(email): you, with your own session"
     }
@@ -254,6 +263,29 @@ extension WriteSheetPresenter {
         )
     }
 
+    /// What a cancel says once the board refused it with this Mac's key as a person's to make,
+    /// while nobody who can make it is signed in (CC-74): the board's words, and how to sign in.
+    /// It sends nothing.
+    static func cancelSignIn(_ write: ProposedWrite, move: TaskMove) -> WriteSheetStatus {
+        WriteSheetStatus(
+            tone: .warning,
+            text:
+                "\(write.board) takes this cancel only from a person. Sign in to cancel \(move.task): \(AccountPresenter.menuSignIn) in CC's menu, then cancel it again.",
+            detail: move.context.refusal)
+    }
+
+    /// What a cancel says once the board refused it with this Mac's key as a person's to make,
+    /// with a person signed in for the board (CC-74): the board's words, and that it goes as them
+    /// only once they confirm it again.
+    static func cancelAsPerson(_ write: ProposedWrite, move: TaskMove, refusal: String) -> WriteSheetStatus {
+        let who = write.decider.email.map { " as \($0)" } ?? ""
+        return WriteSheetStatus(
+            tone: .warning,
+            text:
+                "\(write.board) takes this cancel only from a person, in its words below. To cancel \(move.task)\(who), with your own session, confirm it again: nothing has changed yet.",
+            detail: refusal)
+    }
+
     /// What a close says once the closing gate refused it for files that avoided the hook: the
     /// board's words, and that an override lets it through, signed with the person's name.
     static func asksForOverride(_ write: ProposedWrite, refusal: String) -> WriteSheetStatus {
@@ -265,6 +297,10 @@ extension WriteSheetPresenter {
 
     /// Where the confirmation of a move is, and how it ended.
     static func moveStatus(_ write: ProposedWrite, move: TaskMove, state: WriteConfirmationState) -> WriteSheetStatus? {
+        // CC-74: the board took this cancel only from a person: its words, until the person confirms it again.
+        if case .ready(nil) = state, move.context.asPerson, let refusal = move.context.refusal {
+            return cancelAsPerson(write, move: move, refusal: refusal)
+        }
         // The closing gate asked for an override (CC-40): its words, until the person types one or closes the sheet.
         if case .ready(nil) = state, let refusal = move.context.refusal { return asksForOverride(write, refusal: refusal) }
         // A session the board no longer takes (CC-37): this Mac is signed out.
@@ -289,7 +325,8 @@ extension WriteSheetPresenter {
         case .pause:
             return WriteSheetStatus(tone: .success, text: "\(board) paused \(task): it is in Todo, and its grant went back.", detail: next)
         case .cancel:
-            return WriteSheetStatus(tone: .success, text: "\(board) canceled \(task).", detail: next)
+            // CC-74: a cancel the board took only from a person is recorded as them.
+            return WriteSheetStatus(tone: .success, text: "\(board) canceled \(task)\(move.context.asPerson ? by : "").", detail: next)
         case .handIn:
             let kept = made?.noteKept == false ? "The board moved it, but did not keep the note. " : ""
             return WriteSheetStatus(tone: made?.noteKept == false ? .warning : .success, text: "\(board) took the hand-in: \(task) is In Review.", detail: kept + next)
