@@ -180,6 +180,6 @@ public enum IslandPlacement {
         let top = self.top(on: display)
         return IslandGeometry(
             form: form, body: CGRect(x: x, y: top - height, width: width, height: height), topRadius: topRadius,
-            bottomRadius: bottomRadius, band: band, wing: wing, notch: notch)
+            bottomRadius: bottomRadius, band: band, wing: wing)
     }
 }

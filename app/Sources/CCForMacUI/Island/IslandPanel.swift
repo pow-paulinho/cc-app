@@ -44,6 +44,8 @@ public final class CCIslandPanel {
     private var dwell: Task<Void, Never>?
     /// Gives the panel the Island's own frame once the Island has stopped moving.
     private var rest: Task<Void, Never>?
+    /// The motion under way: nil once the Island has stopped.
+    private var moving: IslandMotion?
     private var observers: [any NSObjectProtocol] = []
     private var clicks: [Any] = []
 
@@ -75,6 +77,7 @@ public final class CCIslandPanel {
         dwell = nil
         rest?.cancel()
         rest = nil
+        moving = nil
         stopClicks()
         stopListening()
         panel?.orderOut(nil)
@@ -175,11 +178,12 @@ public final class CCIslandPanel {
         if animated, let last, last.canvas == canvas {
             let keyboard = (trigger ?? CCMotionTrigger.current) == .keyboard
             motion = IslandMotion.between(
-                last.shape, shape, keyboard: keyboard, reduceMotion: CCMotionSettings.system.reduceMotion)
+                last.shape, shape, keyboard: keyboard, reduceMotion: CCMotionSettings.system.reduceMotion, moving: moving)
         }
         let generation = (last?.generation ?? 0) + (motion == .fade ? 1 : 0)
         rest?.cancel()
         rest = nil
+        moving = motion == .atOnce ? nil : motion
         // SwiftUI is told first, so that the panel's display below draws the new shape, or the
         // first frame of its motion, in the panel's new frame.
         observer.publish(
@@ -208,6 +212,7 @@ public final class CCIslandPanel {
     /// The Island has stopped moving: the panel takes its shape's own frame.
     private func settled() {
         rest = nil
+        moving = nil
         guard let panel, let container, let snapshot = observer.snapshot else { return }
         setFrame(snapshot.shape.frame, canvas: snapshot.canvas, of: panel, in: container)
     }

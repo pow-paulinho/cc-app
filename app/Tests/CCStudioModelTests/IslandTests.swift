@@ -678,9 +678,18 @@ import CoreGraphics
         #expect(IslandMotion.between(glance, open, keyboard: true, reduceMotion: false) == .atOnce)
         #expect(IslandMotion.between(open, glance, keyboard: true, reduceMotion: true) == .atOnce)
         // The first shape, and a change within one form, as rows come and go: at once.
+        let taller = geometry(.open, rows: 200, on: notched)
         #expect(IslandMotion.between(nil, glance, keyboard: false, reduceMotion: false) == .atOnce)
-        #expect(IslandMotion.between(open, geometry(.open, rows: 200, on: notched), keyboard: false, reduceMotion: false) == .atOnce)
+        #expect(IslandMotion.between(open, taller, keyboard: false, reduceMotion: false) == .atOnce)
         #expect(IslandMotion.between(glance, glance, keyboard: false, reduceMotion: false) == .atOnce)
+        // But while the spring is under way, a change within one form joins it, so that a board
+        // read as the Island opens does not stop it short; not a cross-fade's, nor a key's.
+        #expect(IslandMotion.between(open, taller, keyboard: false, reduceMotion: false, moving: .spring) == .spring)
+        #expect(IslandMotion.between(open, taller, keyboard: false, reduceMotion: false, moving: .fade) == .atOnce)
+        #expect(IslandMotion.between(open, taller, keyboard: false, reduceMotion: true, moving: .spring) == .atOnce)
+        #expect(IslandMotion.between(open, taller, keyboard: true, reduceMotion: false, moving: .spring) == .atOnce)
+        #expect(IslandMotion.between(nil, taller, keyboard: false, reduceMotion: false, moving: .spring) == .atOnce)
+        #expect(IslandMotion.between(open, glance, keyboard: false, reduceMotion: false, moving: .fade) == .spring)
     }
 
     @Test func theSpringTakesAboutFourTenthsOfASecondCloseToCriticallyDampedAndIsAtRestBySettle() {

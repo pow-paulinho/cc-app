@@ -93,17 +93,14 @@ public struct IslandGeometry: Equatable, Sendable {
     /// Each wing's width: the band's height and the metrics' padding. The mark lies in the
     /// body's first `wing` points, and the count in its last.
     public let wing: CGFloat
-    /// The camera housing, where the screen has one.
-    public let notch: CGRect?
 
-    public init(form: Form, body: CGRect, topRadius: CGFloat, bottomRadius: CGFloat, band: CGFloat, wing: CGFloat, notch: CGRect?) {
+    public init(form: Form, body: CGRect, topRadius: CGFloat, bottomRadius: CGFloat, band: CGFloat, wing: CGFloat) {
         self.form = form
         self.body = body
         self.topRadius = topRadius
         self.bottomRadius = bottomRadius
         self.band = band
         self.wing = wing
-        self.notch = notch
     }
 
     /// The panel's frame at rest: the body, and the curve its top corners turn out in.
@@ -150,12 +147,17 @@ public enum IslandMotion: Hashable, Sendable {
     /// change as tall as any screen: the panel then takes the shape's own frame again.
     public static let settle: TimeInterval = 0.6
 
-    /// The motion from `old` to `new`. At once for the first shape, for a change within one form,
-    /// as what the open Island shows or the count beside the notch, and for what the keyboard
-    /// asked for; otherwise a cross-fade under Reduce Motion, and the spring.
-    public static func between(_ old: IslandGeometry?, _ new: IslandGeometry, keyboard: Bool, reduceMotion: Bool) -> IslandMotion {
-        guard let old, old.form != new.form, !keyboard else { return .atOnce }
-        return reduceMotion ? .fade : .spring
+    /// The motion from `old` to `new`, `moving` the one still under way, if any. At once for the
+    /// first shape and for what the keyboard asked for. A change of form cross-fades under
+    /// Reduce Motion, and springs otherwise. A change within one form, as what the open Island
+    /// shows or the count beside the notch, is at once, but while the spring is under way, which
+    /// it joins, so that a board read as the Island opens does not stop it short.
+    public static func between(
+        _ old: IslandGeometry?, _ new: IslandGeometry, keyboard: Bool, reduceMotion: Bool, moving: IslandMotion? = nil
+    ) -> IslandMotion {
+        guard let old, !keyboard else { return .atOnce }
+        if old.form != new.form { return reduceMotion ? .fade : .spring }
+        return moving == .spring && !reduceMotion ? .spring : .atOnce
     }
 
     /// What is left of a change `time` seconds into the spring, as a share of the whole: 1 at
