@@ -373,12 +373,13 @@ final class RecordedStudio: StudioViewModel {
 }
 
 /// Every control of a screen, in reading order, by what pressing it does: a column at a
-/// time, the sidebar's boards, then the This Mac card's two buttons and the appearance
-/// control at its foot, then the room's top bar, its line and its rows from the top. The places are the
-/// presenters'.
+/// time, the worlds' switcher while it shows (CC-50), the sidebar's boards, then the This Mac
+/// card's two buttons and the appearance control at its foot, then the room's top bar, its line
+/// and its rows from the top. The places are the presenters'.
 @MainActor
 func readingOrder(of screen: StudioScreen) -> [StudioPress] {
-    var stops = screen.boards.map { StudioPress.select($0.board) }
+    var stops = (screen.worlds?.options ?? []).map { StudioPress.action($0.intent.action) }
+    stops += screen.boards.map { StudioPress.select($0.board) }
     stops.append(.action(.showPairing))
     stops.append(.action(.showNotifications))
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
