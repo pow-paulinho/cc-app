@@ -11,11 +11,14 @@ import {
   DRAFT_ROWS,
   DRAFT_TEXT,
   FAILURE_POLICIES,
+  FILE_LABELS,
   HISTORY_ROWS,
   HISTORY_TEXT,
   ITEM_STATES,
   NOTE_PARTS,
   OWNER_RESOLUTIONS,
+  PACKET_ROWS,
+  PACKET_TEXT,
   PAGE_ROWS as ROWS,
   PAGE_TEXT as TEXT,
   PLAN_CONSEQUENCES,
@@ -85,6 +88,7 @@ export type TaskPage = TaskSpec & TaskReview & {
     at?: string;
     author?: string;
     parts: { part: (typeof NOTE_PARTS)[number]; items: Rows<string> }[];
+    /** The note whole, beside its parts when the board read it by its headings (CC-51). */
     text?: string;
   };
   prs: Rows<{ number: number; title: string; state: (typeof PR_STATES)[number]; verified?: boolean }>;
@@ -95,7 +99,8 @@ export type TaskPage = TaskSpec & TaskReview & {
   audits_reading?: true;
   /**
    * The page was cut to fit PAGE_MAX_BYTES: its oldest history, then its oldest records (CC-33),
-   * and last its oldest mentions (CC-42).
+   * the note's whole text where its parts show it and what the board saw (CC-51), and last its
+   * oldest mentions (CC-42).
    */
   cut?: true;
   /** CC-38: in Triage and Todo only, what the scoping form needs (scopeFrom). */
@@ -291,8 +296,9 @@ function noteFrom(dossier: Record<string, unknown>, state: string): TaskPage["no
     at: iso(note.at),
     author: some(note.author, TEXT.person),
     parts,
-    // A note the board could not read by its headings is shown whole.
-    text: parts.length === 0 ? somePara(note.body, TEXT.note) : undefined,
+    // The note whole: what a note the board could not read by its headings shows, and what the
+    // console's "See the full note" opens beside the parts of one it could (CC-51).
+    text: somePara(note.body, TEXT.note),
   };
 }
 
@@ -521,6 +527,12 @@ export type TaskReview = {
   signals: Signal[];
   grant_details?: { branch?: string; holder?: { path: string; branch?: string }; issued_by?: string; issued_at?: string };
   related: Related;
+  /** CC-51: the commit the task's branch left main at (the dossier's meta). */
+  base_sha?: string;
+  /** CC-51: the state the task's .md record says, which the app shows when it is not the board's. */
+  record_state?: string;
+  /** CC-51: what the board saw, when the dossier carries the review packet (packetFrom). */
+  packet?: ReviewPacket;
 };
 
 /** The spec's part of a task's answer, cut down as the page is. */
@@ -597,7 +609,7 @@ function criterionProof(proof: Record<string, unknown> | null, index: number): C
   return { verdict: verdict.verdict, note: some(verdict.note, TASK_PAGE_TEXT.proof_note), captures: listOf(verdict.evidence).length };
 }
 
-/** The dossier's proof, meta and the grant's details, with the related tasks not asked yet. */
+/** The dossier's proof, meta and review packet, and the grant's details, with the related tasks not asked yet. */
 function taskReviewFrom(base: TaskBase, dossier: Record<string, unknown>, grant: GrantFacts | null | undefined): TaskReview {
   const proof = isObject(dossier.proof) && oneOf(VERDICTS, dossier.proof.verdict) ? dossier.proof : null;
   const meta = isObject(dossier.meta) ? dossier.meta : null;
@@ -617,6 +629,9 @@ function taskReviewFrom(base: TaskBase, dossier: Record<string, unknown>, grant:
     signals: base.state === "In Review" ? signalsOf(reviewOf(listOf(dossier.prs), meta ? [meta] : [])) : [],
     grant_details: grantDetails(grant),
     related: { state: "unread" },
+    base_sha: meta ? some(meta.base_sha, PACKET_TEXT.base_sha) : undefined,
+    record_state: meta ? some(meta.record_state, TEXT.name) : undefined,
+    packet: packetFrom(dossier),
   };
 }
 
@@ -760,6 +775,166 @@ export function cutMentionsToFit(view: Record<string, unknown>, most: number): b
     task.cut = true;
     cut = true;
   }
+  return cut;
+}
+
+// --- What the board saw (CC-51) ----------------------------------------------------------
+
+/**
+ * One file of the hand-in's diff, as the console's "What the board saw" shows it: its status,
+ * the zone it landed in, the mode the task declared that zone in when it did, how the board
+ * knows it, and how many of the task's own events stand behind it.
+ */
+export type PacketFile = {
+  path: string;
+  status: string;
+  zone?: string;
+  declared?: Mode;
+  label: (typeof FILE_LABELS)[number];
+  events: number;
+};
+
+/**
+ * What a task's page shows of the review packet (pow/commitcycle apps/api/src/packet.ts, D-69):
+ * what the console's "What the board saw" draws that the rest of the page does not
+ * (TaskReview.vue). The criteria's labels are the criteria's own checks and evidence, and the
+ * packet's plan is the page's `plan`, which the board builds with the same function
+ * (plan-read.ts, `planContextFor`), so neither is carried twice.
+ */
+export type ReviewPacket = {
+  /** Whether the hook watched the task at all (D-40): no file reads observed from its own events if not. */
+  watched: boolean;
+  /** False in memory mode, where zones are placed, not judged. */
+  zones_judged: boolean;
+  /** Its asserted and undeclared files first, each group in the board's order. */
+  files: Rows<PacketFile>;
+  /** The diff's files labelled asserted, shown or not. */
+  asserted: number;
+  unwitnessed: number;
+  unwatched: number;
+  orphan_claims: Rows<{ n: number; claim: string }>;
+  /** The newest amendments, in the order the board wrote them. */
+  amended: Rows<{ at?: string; by?: string; reason: string }>;
+  decisions: Rows<string>;
+};
+
+/** A file the console flags: asserted, or in a zone the task did not declare while zones are judged. */
+const flagged = (file: PacketFile, judged: boolean) => file.label === "asserted" || (judged && file.zone !== undefined && file.declared === undefined);
+
+/**
+ * The review packet the board spreads into a task's dossier beside its hand-in (packet.ts,
+ * `taskDossier`): `ask`, `files`, `labels`, `counts`, `plan` and `decisions`. Undefined unless
+ * the dossier holds the four the console needs, as a board older than the packet's does not
+ * (lib/task-panel.ts, `packetOf`): its page then reads as it did. A file with no label of its
+ * own reads asserted, as the console reads it.
+ */
+export function packetFrom(dossier: Record<string, unknown>): ReviewPacket | undefined {
+  const { ask, files, labels, counts } = dossier;
+  if (!isObject(ask) || !isObject(files) || !isObject(labels) || !isObject(counts)) return undefined;
+  const labelOf = new Map<string, (typeof FILE_LABELS)[number]>();
+  for (const entry of listOf(labels.files)) {
+    if (isObject(entry) && typeof entry.path === "string" && oneOf(FILE_LABELS, entry.label) && !labelOf.has(entry.path)) {
+      labelOf.set(entry.path, entry.label);
+    }
+  }
+  const judged = files.zones_judged === true;
+  const diff = listOf(files.rows)
+    .filter((row): row is Record<string, unknown> => isObject(row) && typeof row.path === "string" && row.path.trim() !== "")
+    .map(
+      (row): PacketFile => ({
+        path: line(row.path, TEXT.path) ?? "",
+        status: line(row.status, VIEW_TEXT.id) || "touched",
+        zone: some(row.zone, VIEW_TEXT.id),
+        declared: oneOf(ACCESS_MODES, row.declared) ? row.declared : undefined,
+        label: labelOf.get(row.path as string) ?? "asserted",
+        events: listOf(row.events).length,
+      }),
+    );
+  const claims = listOf(ask.orphan_claims)
+    .filter(isObject)
+    .map((claim) => ({ n: claim.n, claim: line(claim.claim, PACKET_TEXT.claim) }))
+    .filter((claim): claim is { n: number; claim: string } => typeof claim.n === "number" && Number.isSafeInteger(claim.n) && claim.n >= 1 && !!claim.claim);
+  const amended = listOf(ask.amended)
+    .filter(isObject)
+    .map((entry) => ({ at: iso(entry.t), by: some(entry.actor, TEXT.person), reason: line(entry.reason, PACKET_TEXT.amended) }))
+    .filter((entry): entry is { at: string | undefined; by: string | undefined; reason: string } => !!entry.reason);
+  const decisions = listOf(dossier.decisions)
+    .map((id) => line(id, PACKET_TEXT.decision))
+    .filter((id): id is string => !!id);
+  // The newest amendments, which the board writes oldest first.
+  const older = Math.max(amended.length - PACKET_ROWS.amended, 0);
+  return {
+    watched: files.watched === true,
+    zones_judged: judged,
+    files: capped([...diff.filter((file) => flagged(file, judged)), ...diff.filter((file) => !flagged(file, judged))], PACKET_ROWS.files),
+    asserted: diff.filter((file) => file.label === "asserted").length,
+    unwitnessed: countOf(counts.unwitnessed),
+    unwatched: countOf(counts.unwatched),
+    orphan_claims: capped(claims, PACKET_ROWS.orphan_claims),
+    amended: { rows: amended.slice(older), left_out: older },
+    decisions: capped(decisions, PACKET_ROWS.decisions),
+  };
+}
+
+/** The bytes a row takes in its list: its JSON, and the comma before the next. */
+const rowBytes = (row: unknown) => Buffer.byteLength(JSON.stringify(row), "utf8") + 1;
+
+/**
+ * What a task's page gives up to fit its line after its scope's draft (CC-51, Pages.fit): the
+ * note's whole text, where its parts show the note by its headings; a note the board could not
+ * read by them keeps it, for it is all the note shows. The page is marked cut. True when it
+ * dropped it.
+ */
+export function dropNoteTextToFit(view: Record<string, unknown>, most: number): boolean {
+  const task = view.task as { note?: { parts: unknown[]; text?: string }; cut?: true } | undefined;
+  const note = task?.note;
+  if (!task || !note || note.text === undefined || note.parts.length === 0) return false;
+  if (Buffer.byteLength(JSON.stringify(view), "utf8") <= most) return false;
+  delete note.text;
+  task.cut = true;
+  return true;
+}
+
+/**
+ * Then what the board saw (CC-51, Pages.fit), before only the oldest mentions (CC-42), least
+ * telling first: its clean files, from the last; its oldest amendments; its decisions cited and
+ * its claims for criteria the task does not have, from the last; and last the files the console
+ * flags, from the last. Each row goes into its list's `left_out`, and the page is marked cut.
+ * What the packet counts, and whether the hook watched, stay. True when it cut a row.
+ */
+export function cutPacketToFit(view: Record<string, unknown>, most: number): boolean {
+  const task = view.task as { packet?: ReviewPacket; cut?: true } | undefined;
+  const packet = task?.packet;
+  if (!task || !packet) return false;
+  const bytes = () => Buffer.byteLength(JSON.stringify(view), "utf8");
+  let over = bytes() - most;
+  if (over <= 0) return false;
+  const clean = (row: unknown) => !flagged(row as PacketFile, packet.zones_judged);
+  // Each step, the list it takes rows from, at which end, and while its rows are of a kind.
+  const steps: { list: Rows<unknown>; oldestFirst?: true; only?: (row: unknown) => boolean }[] = [
+    { list: packet.files, only: clean },
+    { list: packet.amended, oldestFirst: true },
+    { list: packet.decisions },
+    { list: packet.orphan_claims },
+    { list: packet.files },
+  ];
+  let cut = false;
+  for (const { list, oldestFirst, only } of steps) {
+    const next = () => (oldestFirst ? list.rows[0] : list.rows.at(-1));
+    const more = () => list.rows.length > 0 && (!only || only(next()));
+    // A row's bytes are counted as it goes, and the whole is measured again once the rows that
+    // add up to what was over went: a count in left_out can take a digit more.
+    while (over > 0 && more()) {
+      while (over > 0 && more()) {
+        const row = oldestFirst ? list.rows.shift() : list.rows.pop();
+        list.left_out += 1;
+        over -= rowBytes(row);
+        cut = true;
+      }
+      over = bytes() - most;
+    }
+  }
+  if (cut) task.cut = true;
   return cut;
 }
 

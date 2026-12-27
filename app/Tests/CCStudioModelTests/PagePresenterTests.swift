@@ -299,11 +299,13 @@ import Testing
         guard case .facts(let facts) = details.blocks.first else { Issue.record("no facts"); return }
         #expect(facts.first { $0.label == "Plan" } == PageFact(label: "Plan", value: "P-1 #10", place: .plan(StudioFixtures.ccApp, "P-1"), voiceOver: "Plan: P-1 #10. Opens the plan"))
         let criteria = try #require(page.sections.first { $0.id == "criteria" })
-        #expect(criteria.count == "2 of 3 checked")
+        // CC-51: what the last reply said of the third declares it, as the console counts it.
+        #expect(criteria.count == "2 of 3 checked · 1 declared")
         guard case .rows(let checks) = criteria.blocks.first else { Issue.record("no criteria"); return }
-        #expect(checks.map(\.mark) == [.checked, .checked, .open])
+        #expect(checks.map(\.mark) == [.checked, .checked, .declared])
         #expect(checks[0].lines == ["Checked by owner@example.com · 3\(StudioPresenter.noBreak)h ago", "Hand-in: RenderScreens draws 14 states at both sizes."])
-        #expect(checks[2].voiceOver.hasPrefix("Criterion 3 of 3, not checked yet: "))
+        #expect(checks[2].lines == ["Hand-in: A session test reads every file the app wrote."])
+        #expect(checks[2].voiceOver.hasPrefix("Criterion 3 of 3, declared in the hand-in: "))
         let grant = try #require(page.sections.first { $0.id == "grant" })
         guard case .facts(let grantFacts) = grant.blocks.first else { Issue.record("no grant facts"); return }
         #expect(grantFacts.first == PageFact(label: "Grant", value: "2h 40m left"))

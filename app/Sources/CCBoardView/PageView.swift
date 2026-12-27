@@ -237,12 +237,19 @@ public enum PageView: Sendable {
         /// Those records are being read (CC-33).
         public var auditsReading: Bool?
         /// The page was cut to fit the core's line: its oldest history, then its oldest records (CC-33),
-        /// and last its oldest mentions (CC-42).
+        /// then its note's whole text and rows of what the board saw (CC-51), and last its oldest
+        /// mentions (CC-42).
         public var cut: Bool?
         /// CC-38: in Triage and Todo only, what the scoping form needs.
         public var scope: TaskScope?
         /// CC-42: the mentions addressed to it that no acknowledgement discharged; nil from a core before them.
         public var mentions: Mentions?
+        /// CC-51: the commit the task left main at, from the dossier's meta.
+        public var baseSha: String?
+        /// CC-51: the state the task's .md record says, from the dossier's meta.
+        public var recordState: String?
+        /// CC-51: what the board saw (ReviewPacket.swift); nil from a board, or a core, before the packet.
+        public var packet: ReviewPacket?
 
         public init(
             id: String, title: String, state: String, priority: BoardView.Priority, topics: Rows<String> = .init(rows: []),
@@ -256,7 +263,8 @@ public enum PageView: Sendable {
             attention: String? = nil, signals: [BoardView.Signal] = [], grantDetails: GrantDetails? = nil,
             related: Related = .unread,
             audits: Rows<AuditRecord>? = nil, auditsReading: Bool? = nil, cut: Bool? = nil,
-            scope: TaskScope? = nil, mentions: Mentions? = nil
+            scope: TaskScope? = nil, mentions: Mentions? = nil,
+            baseSha: String? = nil, recordState: String? = nil, packet: ReviewPacket? = nil
         ) {
             self.id = id
             self.title = title
@@ -296,6 +304,9 @@ public enum PageView: Sendable {
             self.cut = cut
             self.scope = scope
             self.mentions = mentions
+            self.baseSha = baseSha
+            self.recordState = recordState
+            self.packet = packet
         }
 
         enum CodingKeys: String, CodingKey {
@@ -310,6 +321,10 @@ public enum PageView: Sendable {
             case auditsReading = "audits_reading"
             case scope  // CC-38
             case mentions  // CC-42
+            // CC-51
+            case packet
+            case baseSha = "base_sha"
+            case recordState = "record_state"
             case nonGoals = "non_goals"
             case qualityGate = "quality_gate"
             case requestedBy = "requested_by"
@@ -384,7 +399,8 @@ public enum PageView: Sendable {
         public var at: String?
         public var author: String?
         public var parts: [NotePart]
-        /// The note whole, when it has none of the headings.
+        /// The note whole: all it shows when it has none of the headings, and beside its parts
+        /// when it has them (CC-51), unless the page gave it up to fit the core's line.
         public var text: String?
 
         public init(kind: Kind, at: String? = nil, author: String? = nil, parts: [NotePart] = [], text: String? = nil) {

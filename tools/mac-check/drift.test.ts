@@ -1,7 +1,8 @@
 // CI's App on macOS job and tools/mac-check.sh are one list of steps (CC-22): each step of the
 // job that runs a command runs one step of the script, `tools/mac-check.sh --step <name>`, under
 // the script's title for it as its name, with the script's timeout, in the script's order. The
-// job's only other steps are its plumbing: the checkout, the Core job's cores and the uploads.
+// job's only other steps are its plumbing: the checkout, the Core job's cores, bun for
+// herdr-core's fetch (CC-52) and the uploads.
 // This fails when a step is in one and not the other.
 //
 //   bun test ./tools/mac-check/drift.test.ts
@@ -38,7 +39,7 @@ const scriptSteps: ScriptStep[] = listing.stdout
 
 // The job's own plumbing, which the script has no part in.
 const plumbingRuns = ["mkdir -p core/dist && tar -xf cores.tar -C core/dist"];
-const plumbingUses = /^actions\/(checkout|download-artifact|upload-artifact)@/;
+const plumbingUses = /^(actions\/(checkout|download-artifact|upload-artifact)|oven-sh\/setup-bun)@/;
 const runsStep = /^tools\/mac-check\.sh --step ([a-z0-9-]+)$/;
 
 /** The job's steps that run the script, and every other step that is not its plumbing. */
@@ -82,7 +83,7 @@ function drift(steps: Step[], script: ScriptStep[]): string[] {
 describe("CI's App on macOS job and tools/mac-check.sh", () => {
   test("the script lists its steps", () => {
     expect(listing.exitCode).toBe(0);
-    expect(scriptSteps.length).toBe(24);
+    expect(scriptSteps.length).toBe(25);
     for (const step of scriptSteps) {
       expect(step.id).toMatch(/^[a-z0-9-]+$/);
       expect(step.title.length).toBeGreaterThan(0);
@@ -122,6 +123,7 @@ describe("CI's App on macOS job and tools/mac-check.sh", () => {
     expect(core).toContain("bun run build:darwin-arm64");
     expect(core).toContain("bun run build:stub:darwin-arm64");
     expect(core).toContain("cc-core-darwin-arm64");
+    expect(core).toContain("cc-hook-darwin-arm64");
     expect(core).toContain("stub-board-darwin-arm64");
   });
 
