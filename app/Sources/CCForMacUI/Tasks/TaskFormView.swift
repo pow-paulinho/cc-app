@@ -165,6 +165,10 @@ struct CCTaskFormContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: .infinity)
+            // CC-85: how near the task is to the gate, in sight as the person types.
+            if let readiness = screen.readiness {
+                TaskFormReadinessStrip(readiness: readiness)
+            }
             buttons
         }
         .padding(CCSpace.space6)
@@ -178,6 +182,10 @@ struct CCTaskFormContent: View {
         }
         .onChange(of: screen.voiceOver) { text in
             if !text.isEmpty { CCPairingContent.post(text, asAlert: screen.notice?.tone == .danger) }
+        }
+        // CC-85: the preview of the gate says, politely, each change of what the task lacks.
+        .onChange(of: screen.readiness?.voiceOver) { text in
+            if let text { CCPairingContent.post(text, asAlert: false) }
         }
     }
 
@@ -231,6 +239,42 @@ extension TaskFormField {
     }
 }
 
+/// CC-85: how near the task is to the gate with the answers as they stand, over the buttons,
+/// so that it stays in sight as the person types: the count, and where it stands and what it
+/// lacks, in a line or two; or why the core said nothing of it. The gate's own words about each
+/// answer are under its field.
+struct TaskFormReadinessStrip: View {
+    let readiness: TaskFormReadiness
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: CCSpace.space2) {
+            if case .said(let summary) = readiness {
+                Text(summary.score)
+                    .ccTextStyle(.small, color: summary.tone.text)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, CCSpace.space2)
+                    .background(summary.tone.ground, in: Capsule())
+            }
+            Text(readiness.line)
+                .ccTextStyle(.small, color: isSaid ? CCColor.textPrimary : CCColor.textSecondary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(readiness.line)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(readiness.voiceOver)
+    }
+
+    private var isSaid: Bool {
+        if case .said = readiness { true } else { false }
+    }
+}
+
 /// One question: its label, what a person enters, the board's words or the hint under it,
 /// and the draft's answer with Use.
 struct TaskFormFieldView: View {
@@ -252,15 +296,34 @@ struct TaskFormFieldView: View {
                     .ccTextStyle(.small, color: CCColor.danger)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-            } else if let hint = field.hint {
-                Text(hint)
-                    .ccTextStyle(.small, color: CCColor.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
+            } else {
+                if let hint = field.hint {
+                    Text(hint)
+                        .ccTextStyle(.small, color: CCColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                }
+                // CC-85: the gate's own words about this answer as it stands. An input that
+                // speaks the field's hint speaks them too; under the zones, VoiceOver reads them here.
+                if let gate = field.gate {
+                    Text(gate)
+                        .ccTextStyle(.small, color: CCColor.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .accessibilityHidden(inputSpeaksHint)
+                }
             }
             if let suggestion = field.suggestion {
                 TaskFormSuggestionView(suggestion: suggestion) { model.use(field.id) }
             }
+        }
+    }
+
+    /// The input says the field's hint, and the gate's words, as VoiceOver's hint.
+    private var inputSpeaksHint: Bool {
+        switch field.input {
+        case .text, .paragraph, .lines, .choice: true
+        case .several, .zones, .readOnly: false
         }
     }
 
@@ -275,7 +338,7 @@ struct TaskFormFieldView: View {
                 .ccFocusRing(cornerRadius: CCRadius.radiusSm, isFocused: focus.wrappedValue == field.id)
                 .onSubmit { model.submit() }
                 .accessibilityLabel(field.label)
-                .accessibilityHint(field.error ?? field.hint ?? "")
+                .accessibilityHint(field.spokenHint)
         case .paragraph(_, let placeholder), .lines(_, let placeholder):
             // Several lines: Option-Return starts a new one, and Tab moves on, as in any of the
             // Mac's fields.
@@ -286,7 +349,7 @@ struct TaskFormFieldView: View {
                 .focused(focus, equals: field.id)
                 .ccFocusRing(cornerRadius: CCRadius.radiusSm, isFocused: focus.wrappedValue == field.id)
                 .accessibilityLabel(field.label)
-                .accessibilityHint(field.error ?? field.hint ?? "")
+                .accessibilityHint(field.spokenHint)
         case .choice(let options):
             TaskFormChoice(field: field, options: options, chosen: $observer[choice: field.id])
         case .several(let options):
@@ -356,7 +419,7 @@ struct TaskFormChoice: View {
         .fixedSize()
         .accessibilityLabel(field.label)
         .accessibilityValue(option?.text ?? "")
-        .accessibilityHint(field.error ?? field.hint ?? "")
+        .accessibilityHint(field.spokenHint)
     }
 }
 

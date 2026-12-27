@@ -10,7 +10,8 @@ import Foundation
 /// interview's draft, and with no model to draft; and asking for access, as it opens and
 /// refused. CC-74: the scope form with the title and the files the task expects to touch, and
 /// with the task's spec unread; and the amendment of a started task's ask, as the person
-/// signed in and while nobody is. Each form is the app's own ``TaskForm``, driven to its state
+/// signed in and while nobody is. CC-85: the scope form's preview of the gate as the person
+/// types: answers missing, a zone waiting on its owner, and ready. Each form is the app's own ``TaskForm``, driven to its state
 /// as a person would drive it, with what its write's sheet would answer. Foundation only, so
 /// that the tests on Linux read the same forms as the pictures.
 public enum TaskFormFixtures {
@@ -26,10 +27,15 @@ public enum TaskFormFixtures {
         "scope-refused", "scope-cut", "scope-busy", "scope-drafted", "scope-no-model", "access", "access-refused",
         // CC-74
         "scope-files", "scope-unread", "amend", "amend-signed-out",
+        // CC-85
+        "scope-gate", "scope-gate-waiting", "scope-gate-ready",
     ]
 
     /// The address the board's last done write said it records: the pairer's (CC-29).
     public static let pairer = "owner@example.com"
+
+    /// CC-85: the non-goals the person types into CC-1450's scope form.
+    public static let gateNonGoals = "It does not change who owns a zone, or how a zone's risk is set."
 
     /// CC-1450 in Triage, as its page reads: a title, a goal the person wrote at intake, one
     /// criterion, and the board's auto-triage draft.
@@ -290,6 +296,31 @@ public enum TaskFormFixtures {
             return form
         case "amend-signed-out":
             return TaskForm(.amend(board, task: "CC-1438"), context: context(task: startedTask()), propose: answering(nil))
+        // CC-85: the preview of the gate, as the core answers it for the answers the form holds.
+        case "scope-gate":
+            // CC-1450 as it opens: its goal and one criterion; no non-goals, and no zone declared.
+            let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask()), propose: answering(nil))
+            let gaps = [GateReadinessFixtures.gap(.nonGoals), GateReadinessFixtures.gap(.affectedZones)]
+            form.hold(.said(GateReadiness.Readiness(score: 3, spec: gaps, ready: false)))
+            return form
+        case "scope-gate-waiting":
+            // Its non-goals typed, the schema written and a quality gate chosen: REQ-512 waits on the schema's owner.
+            let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask()), propose: answering(nil))
+            form.edit(.nonGoals, gateNonGoals)
+            form.setZone("schema", .write)
+            form.choose(.qualityGate, "visual review")
+            let message = GateReadinessFixtures.waiting(name: "Database schema", owner: pairer, request: "REQ-512", board: board.description)
+            let check = GateReadiness.ZoneCheck(zone: "schema", why: .approval, request: "REQ-512", message: message)
+            form.hold(.said(GateReadiness.Readiness(score: 5, zones: [check], ready: false)))
+            return form
+        case "scope-gate-ready":
+            // The same, reading the shared contracts rather than writing the schema: nothing waits.
+            let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask()), propose: answering(nil))
+            form.edit(.nonGoals, gateNonGoals)
+            form.setZone("contracts", .read)
+            form.choose(.qualityGate, "visual review")
+            form.hold(.said(GateReadiness.Readiness(score: 5, zones: [], ready: true)))
+            return form
         case "access-refused":
             let form = TaskForm(
                 .askForAccess(board, task: "CC-1440"), context: context(task: todoTask(), pairer: pairer),

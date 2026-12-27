@@ -55,6 +55,9 @@ public struct TaskFormScreen: Equatable, Sendable {
     /// The board's words after a refusal, a draft's notice, or why nothing was sent.
     public let notice: TaskFormNotice?
     public let fields: [TaskFormField]
+    /// CC-85: the scope form's: how near the task is to the gate with the answers as they stand,
+    /// by the board's rules, live as the person types. It keeps nothing from being sent.
+    public let readiness: TaskFormReadiness?
     /// Under the fields: who the board records as asking.
     public let footer: String?
     /// The button that opens the confirmation sheet.
@@ -132,23 +135,34 @@ public struct TaskFormField: Equatable, Sendable, Identifiable {
     public let hint: String?
     /// The board's words about this field after a refusal, or the form's own.
     public let error: String?
+    /// CC-85: in the scope form, the gate's own words about this answer as it stands, by the
+    /// board's rules: what it lacks, and for the zones each zone that waits on its owner. Under
+    /// the hint, until the board's own words after a refusal take their place.
+    public let gate: String?
     public let input: Input
     /// The draft's answer, when it differs: 'Suggested: …', and Use.
     public let suggestion: TaskFormSuggestion?
-    /// The question, then the error or the hint: what VoiceOver reads for the field.
+    /// The question, then the error, or the hint and the gate's words: what VoiceOver reads for
+    /// the field.
     public let voiceOver: String
 
     public init(
-        id: TaskFormFieldID, label: String, hint: String? = nil, error: String? = nil, input: Input,
+        id: TaskFormFieldID, label: String, hint: String? = nil, error: String? = nil, gate: String? = nil, input: Input,
         suggestion: TaskFormSuggestion? = nil
     ) {
         self.id = id
         self.label = label
         self.hint = hint
         self.error = error
+        self.gate = gate
         self.input = input
         self.suggestion = suggestion
-        self.voiceOver = [label, error ?? hint].compactMap { $0 }.joined(separator: ". ")
+        self.voiceOver = ([label] + (error.map { [$0] } ?? [hint, gate].compactMap { $0 })).joined(separator: ". ")
+    }
+
+    /// What VoiceOver says under the question: the error, or the hint and the gate's words.
+    public var spokenHint: String {
+        error ?? [hint, gate].compactMap { $0 }.joined(separator: " ")
     }
 }
 

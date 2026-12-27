@@ -24,6 +24,10 @@ public struct GateReadinessSummary: Equatable, Sendable {
 
     /// "Spec 2/5".
     public let score: String
+    /// "2/5", beside the part's title.
+    public let count: String
+    /// "Spec 2 of 5", as VoiceOver says it.
+    public let spokenScore: String
     /// Where it stands, in a few words: "2 answers missing", "Waiting for an owner", "Ready for the gate".
     public let headline: String
     public let tone: PageTone
@@ -46,11 +50,31 @@ public struct GateReadinessSummary: Equatable, Sendable {
         }
     }
 
+    /// The part's title, on a task's page and in the scope form.
+    public static let title = "Spec for the gate"
+
+    /// Where it stands and what it lacks, in a line: "2 answers missing: What it must NOT do, How
+    /// we know it worked". The scope form keeps it in sight as the person types.
+    public var brief: String {
+        items.isEmpty ? headline : "\(headline): \(items.map(\.title).joined(separator: ", "))"
+    }
+
+    /// The gate's own words about one answer: what it says the answer lacks; for the zones, also
+    /// what it says of each zone it would refuse the task for. The scope form shows them under
+    /// the answer's field.
+    public func words(_ field: GateReadiness.Gap.Field) -> [String] {
+        let gap = items.filter { $0.id == "gap-\(field.rawValue)" }
+        let zones = field == .affectedZones ? items.filter { $0.id.hasPrefix("zone-") } : []
+        return (gap + zones).map(\.message)
+    }
+
     /// The line that says the board decides, when nothing the gate asks is missing.
     public static let readyNote = "The gate would accept it now. The board decides, when the task is moved to In Progress."
 
     public init(_ readiness: GateReadiness.Readiness) {
-        score = "Spec \(readiness.score)/\(GateReadiness.Readiness.total)"
+        count = "\(readiness.score)/\(GateReadiness.Readiness.total)"
+        score = "Spec \(count)"
+        spokenScore = "Spec \(readiness.score) of \(GateReadiness.Readiness.total)"
         let gaps = readiness.spec.map { gap in
             let question = Self.question(gap.field)
             return Item(id: "gap-\(gap.field.rawValue)", title: question, message: gap.message, chip: nil, voiceOver: "\(question): \(gap.message)")
@@ -95,7 +119,7 @@ public struct GateReadinessSummary: Equatable, Sendable {
             case .task: "CC has not read this task's own answers yet, so what it holds of those this form leaves as they are is not known."
             case nil: readiness.ready ? Self.readyNote : nil
             }
-        let spoken = ["Spec \(readiness.score) of \(GateReadiness.Readiness.total)", headline] + items.map(\.voiceOver) + [note].compactMap { $0 }
+        let spoken = [spokenScore, headline] + items.map(\.voiceOver) + [note].compactMap { $0 }
         voiceOver = spoken.joined(separator: ". ")
     }
 
@@ -115,6 +139,6 @@ public struct GateReadinessSummary: Equatable, Sendable {
         }
         if let note { blocks.append(.text(note)) }
         if blocks.isEmpty { blocks.append(.empty(headline)) }
-        return PageSection(id: id, title: "Spec for the gate", count: "\(score.dropFirst("Spec ".count))", chip: Chip(text: headline, tone: tone), blocks: blocks)
+        return PageSection(id: id, title: Self.title, count: count, chip: Chip(text: headline, tone: tone), blocks: blocks)
     }
 }
