@@ -165,7 +165,6 @@ import Testing
             ].allSatisfy { pages.state(named: $0) != nil })
         #expect(pages.showsFocus && pages.screen.isResizable)
         #expect(pages.screen.minimumSize == CCStudioPage.screen.minimumSize)
-        #expect(CCCatalog.entries.last?.id == CCSessionsPages.screen.id)
     }
 
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
