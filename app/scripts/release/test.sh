@@ -546,6 +546,63 @@ replace app/scripts/make-app.sh '"$package/scripts/version.sh" --write "$app/Con
 release -- --no-mac-check
 check "an app that carries no version: exit 64" eval '[ "$status" = 64 ] && says "versions that disagree: the app make-app.sh made carries CFBundleShortVersionString none and CFBundleVersion none" && no_zip'
 
+# --- Ctrl-C, SIGTERM and the terminal closing ---
+
+# gone <pid file>: that process has ended. A zombie has ended too: its parent was ended with it, and
+# what reaps it here may not.
+gone() {
+  local state
+  state="$(ps -o stat= -p "$(cat "$1")" 2>/dev/null)"
+  [ -z "$state" ] || [ "${state#Z}" != "$state" ]
+}
+# interrupted <signal> <status>: a release ended by a signal to its process group, as a terminal
+# sends Ctrl-C or SIGHUP to the command it runs, while the core builds.
+interrupted() {
+  local signal="$1" want="$2" pid waited=0 stopped=""
+  echo "# SIG$signal while the core builds"
+  fresh
+  before=$failures
+  mkdir -p "$fixture/tmp"
+  # A background job of a script ignores SIGINT, unless job control puts it in a group of its own,
+  # as a terminal runs a command.
+  set -m
+  (cd "$tree" && exec env -i PATH="$bin:/usr/bin:/bin" HOME="$home" TMPDIR="$fixture/tmp" STANDIN_STATE="$state" \
+    STANDIN_PYTHON="$python" STANDIN_HANG=bun-build "$script_bash" app/scripts/release.sh --no-mac-check) >"$out" 2>&1 &
+  pid=$!
+  set +m
+  while [ ! -s "$state/hanging" ] && [ "$waited" -lt 600 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  check "the core's build started" [ -s "$state/hanging" ]
+  kill "-$signal" -- "-$pid" 2>/dev/null
+  waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge 300 ]; then
+      stopped=1
+      kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+      [ ! -s "$state/hanging" ] || kill -KILL "$(cat "$state/hanging")" 2>/dev/null
+      break
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+  status=$?
+  check "it ended within 30 s of SIG$signal" [ -z "$stopped" ]
+  check "it answers $want" [ "$status" = "$want" ]
+  check "report.md says SIG$signal ended it, and at which step" \
+    has "$rel/report.md" "SIG$signal ended it at 6. Build the core for darwin-arm64: run it again."
+  check "it prints the line to send back, last" last_line_is " · SIG$signal ended it at 6\\. Build the core for darwin-arm64 · exit $want\$"
+  check "nothing was signed, and there is no zip" eval '[ -z "$(signings)" ] && [ ! -e "$rel/CC-for-Mac-0.1.0.zip" ]'
+  check "the core's build is gone" gone "$state/hanging"
+  check "the release's own temporary folder is gone" eval '[ -z "$(ls -A "$fixture/tmp")" ]'
+  show_on_failure "$before"
+}
+interrupted INT 130
+interrupted TERM 143
+interrupted HUP 129
+
 # --- The checks bite ---
 
 if [ -z "$PLANT" ]; then

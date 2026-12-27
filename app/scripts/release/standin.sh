@@ -39,6 +39,7 @@
 #
 #   STANDIN_FAIL=<name>    that step fails: bun-install, bun-build, swift, iconutil, ditto-x,
 #                          shasum, git-fetch
+#   STANDIN_HANG=bun-build the core's build runs until a signal ends it
 #   STANDIN_PYTHON         the python3 plutil parses property lists with
 set -uo pipefail
 
@@ -113,6 +114,12 @@ case "$name" in
         case "${2:-}" in
           build:darwin-arm64)
             planted_secrets
+            if [ "${STANDIN_HANG:-}" = bun-build ]; then
+              # Until a signal ends it, as a build the owner stops would: its pid in
+              # $STANDIN_STATE/hanging, for the test to wait on.
+              echo "$$" >"$state/hanging"
+              exec sleep 600
+            fi
             if fails bun-build; then
               echo "error: Could not resolve: \"./protocol/dispatch\"" >&2
               exit 1

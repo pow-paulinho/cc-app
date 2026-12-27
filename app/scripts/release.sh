@@ -35,7 +35,8 @@
 #
 # Exit codes: 0, released; 1, a step failed; 3, a prerequisite is missing, and the line names it
 # (an Apple silicon Mac, Xcode's command-line tools, bun 1.4.4, a Developer ID Application
-# identity, the notary profile); 64, a refusal or a usage error; 130 or 143, Ctrl-C or SIGTERM.
+# identity, the notary profile); 64, a refusal or a usage error; 129, 130 or 143, the terminal
+# closing, Ctrl-C or SIGTERM, each still writing the report once there is a folder for it.
 #
 # build/release/<version>/, which git ignores:
 #   CC-for-Mac-<version>.zip         the stapled app, zipped by ditto; there only once every step passed
@@ -729,7 +730,7 @@ the_signing() {
     0) ;;
     "$EXIT_BLOCKED") blocked "$(said_last blocked)" ;;
     "$EXIT_REFUSED") refused "sign-and-notarize.sh refused to sign: $REL/signing/report.md says why" ;;
-    130 | 143) finish "$status" ;;
+    129 | 130 | 143) finish "$status" ;;
     *) failed "sign-and-notarize.sh failed: $(said_last failed); $REL/signing/report.md says where" ;;
   esac
   SUBMISSION_LINE="$(grep -m1 '^- The submission: ' "$REL/signing/report.md" 2>/dev/null)"
@@ -911,7 +912,7 @@ finish() {
     0) OUTCOME=released ;;
     "$EXIT_BLOCKED") OUTCOME=blocked ;;
     "$EXIT_REFUSED") OUTCOME=refused ;;
-    130 | 143) OUTCOME=interrupted ;;
+    129 | 130 | 143) OUTCOME=interrupted ;;
     *) OUTCOME=failed ;;
   esac
   case "$OUTCOME" in
@@ -947,7 +948,11 @@ finish() {
 on_signal() {
   [ -z "$BOUNDED_PID" ] || kill -KILL "$BOUNDED_PID" 2>/dev/null
   WHY="SIG$1 ended it"
-  if [ "$1" = INT ]; then finish 130; else finish 143; fi
+  case "$1" in
+    HUP) finish 129 ;;
+    INT) finish 130 ;;
+    *) finish 143 ;;
+  esac
 }
 
 # --- The run ---
@@ -961,6 +966,7 @@ if [ -z "$WORK" ] || [ ! -d "$WORK" ]; then
 fi
 : >"$WORK/.release" || exit 1
 remove_work() { if [ -f "$WORK/.release" ]; then rm -rf "$WORK"; fi; }
+trap 'on_signal HUP' HUP
 trap 'on_signal INT' INT
 trap 'on_signal TERM' TERM
 trap remove_work EXIT

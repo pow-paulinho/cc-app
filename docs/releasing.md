@@ -78,9 +78,9 @@ the shapes of an app-specific password, an email address, a machine key or a pol
 GitHub token, a URL's user and password, and a private key's lines.
 
 A release takes what the build takes, and then what Apple's notary queue takes, often
-minutes; `sign-and-notarize.sh` waits up to two hours. Ctrl-C stops it, and a release run
-again starts from the beginning: the folder an unfinished run of the same version left is
-removed first.
+minutes; `sign-and-notarize.sh` waits up to two hours. Ctrl-C stops it, and so does closing
+the terminal, which is why it is run in a terminal left open. A release run again starts
+from the beginning: the folder an unfinished run of the same version left is removed first.
 
 ## What it refuses, what blocks it, what fails it
 
@@ -90,7 +90,7 @@ removed first.
 | 64 | a refusal, or a usage error: nothing was built, unless it says the versions disagree once built | changes not committed, untracked files included; a shallow clone; HEAD is not origin/main once main is fetched; a version already released, or a build number no greater than an earlier release's; `app/Info.plist` carrying a version of its own; `core.set` naming a `core-risk-*` set; a Mac check report that failed or skipped a step, names another commit, ran without `--app-steps` or on a tree with changes; no `--mac-check` and no `--no-mac-check`; after the build, a core, an app or a zip whose version is not core/package.json's |
 | 3 | a prerequisite is missing, and the line names it: blocked, not failed | not an Apple silicon Mac, or a terminal under Rosetta; Xcode's command-line tools; bun 1.4.4; a Developer ID Application identity; the notarytool profile; notarytool or stapler |
 | 1 | a step failed | `git fetch`; the core's build; `make-app.sh`; the signing, Apple's answer, the staple or Gatekeeper in `sign-and-notarize.sh`; the zip, unpacked, does not verify |
-| 130, 143 | Ctrl-C or SIGTERM ended it | the line it prints, and the report once there is one, say at which step |
+| 129, 130, 143 | the terminal closing, Ctrl-C or SIGTERM ended it | the line it prints, and the report once there is one, say at which step |
 
 Before it builds anything it checks the prerequisites with `sign-and-notarize.sh
 --prerequisites`, which asks for the identity and the profile and signs nothing, so a
@@ -209,7 +209,8 @@ steps](proofs/signing.md#the-second-mac-by-hand) are the same, with this release
   spctl and the rest, and `app/scripts/release/standin.sh` for bun, swift, plutil, ditto,
   shasum, git and every command that could upload, with the scripts in bash 5 and in bash
   3.2 (`RELEASE_TEST_BASH`). It checks the dry run, each prerequisite, each refusal, each
-  failure and a full release, and that its checks catch planted copies that sign with
+  failure, Ctrl-C, SIGTERM and the terminal closing while the core builds, and a full
+  release, and that its checks catch planted copies that sign with
   `--deep`, sign the app before the core, drop `--timestamp` or `-o runtime`, strip the core,
   upload the zip or log a secret (`RELEASE_TEST_PLANT=<kind>` runs the full release on one,
   and the test then fails).
