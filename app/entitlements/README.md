@@ -23,3 +23,12 @@ The walk, why each set exists, and what to read in a failure before trusting the
 set: [docs/proofs/signing.md](../../docs/proofs/signing.md). A set a recorded failure
 needs that is not here goes in as `core-<name>.plist`, and
 `sign-and-notarize.sh --entitlements <name>` signs with it.
+
+## The release's set (CC-53)
+
+`core.set` names the one set `app/scripts/release.sh` signs the core with: a line with the
+name of one of these files, such as `core-allow-jit`, or `none`; lines starting with `#` are
+comments. It is `core-allow-jit` until CC-3's run on the owner's Mac measures the set the
+core needs, and then the set the walk chose, changed in a task. A release refuses a set
+named `core-risk-…`: a risk is written down in the proof and decided in a task, never
+released by default. [docs/releasing.md](../../docs/releasing.md) says how a release runs.

@@ -94,7 +94,9 @@ app/scripts/sign-and-notarize.sh          # the walk, then sign, notarize, stapl
 the identity when the Mac user holds more than one Developer ID Application identity,
 `--profile <name>` a profile not called `CC-for-Mac`, and `--entitlements <set>` signs
 with one set and walks none. `--dry-run` prints every command in order and runs
-nothing, on any machine.
+nothing, on any machine. `--prerequisites` checks what only the owner can supply, and the
+tools, and signs nothing and needs no app: `app/scripts/release.sh` runs it before it
+builds anything ([docs/releasing.md](../releasing.md), CC-53).
 
 Each run writes `build/signing/<short sha>-<UTC time>/`, which git ignores:
 
