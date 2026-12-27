@@ -170,6 +170,9 @@ public enum PageBlock: Equatable, Sendable {
     /// A form whose button proposes the change its values make: Add a member, Confirm a
     /// pairing code.
     case form(PageForm)
+    // CC-64: the sessions page's Machines.
+    /// A field that names an SSH host, and its Add, which keeps it on this Mac: no board's.
+    case hostEntry(HostEntry)
 }
 
 /// One label and its value.

@@ -805,10 +805,13 @@ interrupted() {
   before=$failures
   mkdir -p "$fixture/tmp"
   # A background job of a script ignores SIGINT, unless job control puts it in a group of its own,
-  # as a terminal runs a command.
+  # as a terminal runs a command. A test that was itself started from a background job begins
+  # with SIGINT and SIGQUIT ignored, which the run would inherit and could not trap: perl puts
+  # both back to their defaults before it starts the run (CC-66).
   set -m
   (cd "$tree" && exec env -i PATH="$bin:/usr/bin:/bin" HOME="$home" TMPDIR="$fixture/tmp" STANDIN_STATE="$state" \
-    STANDIN_PYTHON="$python" STANDIN_HANG=bun-build "$script_bash" app/scripts/release.sh --no-mac-check) >"$out" 2>&1 &
+    STANDIN_PYTHON="$python" STANDIN_HANG=bun-build /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or die "exec: $!\n"' \
+    "$script_bash" app/scripts/release.sh --no-mac-check) >"$out" 2>&1 &
   pid=$!
   set +m
   while [ ! -s "$state/hanging" ] && [ "$waited" -lt 600 ]; do

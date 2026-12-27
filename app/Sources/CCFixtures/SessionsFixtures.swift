@@ -6,8 +6,11 @@ import Foundation
 /// model, at the Studio fixtures' clock: no session; workers and Leads on two boards, a Lead's
 /// sessions found through herdr-core's parent terminal and through the processes' parents, and
 /// one in no board's folder; herdr-core stopped; the core reading, and stopped; and the board's
-/// checkout and the programs chosen, checked, refused and not found. What the catalog draws,
-/// and what the tests on Linux read.
+/// checkout and the programs chosen, checked, refused and not found. Then the sessions on SSH
+/// machines (CC-64): a host read, from each board's page; a host unreachable beside one read;
+/// two hosts read; hosts refused and not read in each way, with a name refused in Machines; the
+/// core reading them; and the core stopped. What the catalog draws, and what the tests on Linux
+/// read.
 public enum SessionsFixtures {
     public static let ccApp = StudioFixtures.ccApp
     public static let commitcycle = StudioFixtures.commitcycle
@@ -27,6 +30,15 @@ public enum SessionsFixtures {
         ("sessions-refused-inside", page(twoBoards, showing: ccApp, mac: refused(insideCheckout))),
         ("sessions-refused-other-board", page(twoBoards, showing: ccApp, mac: refused(otherBoard))),
         ("sessions-not-found", page(none, showing: ccApp, mac: notFound)),
+        // CC-64: the sessions on SSH machines, and Machines.
+        ("sessions-machine-read", machines(page(twoBoards, showing: ccApp), [buildBoxRead])),
+        ("sessions-machine-other-board", machines(page(twoBoards, showing: commitcycle), [buildBoxRead])),
+        ("sessions-machine-unreachable", machines(page(twoBoards, showing: ccApp), [buildBoxRead, miniUnreachable])),
+        ("sessions-machines-two", machines(page(none, showing: ccApp), [buildBoxRead, miniRead])),
+        ("sessions-machine-refused", machines(page(none, showing: ccApp), refusedHosts, refusal: dashRefusal)),
+        ("sessions-machine-not-read", machines(page(none, showing: ccApp), notReadHosts)),
+        ("sessions-machine-reading", machines(page(twoBoards, showing: ccApp), [], named: [buildBox, mini])),
+        ("sessions-machine-core-stopped", machinesCoreStopped()),
     ]
 
     /// The state of a fixture, by name.
@@ -151,6 +163,100 @@ public enum SessionsFixtures {
     /// The core stopped after the sessions were read: the page reads none until it runs.
     static func coreStopped() -> StudioState {
         var state = page(twoBoards, showing: ccApp)
+        state.coreChanged(.stopped)
+        return state
+    }
+
+    // MARK: - SSH machines (CC-64)
+
+    /// The hosts the fixtures name: a Linux machine by its alias, and a Mac with a user before its name.
+    public static let buildBox = "build-box"
+    public static let mini = "someone@mini.local"
+
+    /// A session on a host as the core reports it, started `ago` seconds before the fixtures' clock.
+    public static func hostSession(
+        _ pid: Int, engine: HostsView.Engine = .claude, cwd: String, branch: String? = nil, board: BoardName? = nil,
+        task: String? = nil, startedBy: HostsView.Starter = .you, lead: Int? = nil, ago: TimeInterval
+    ) -> HostsView.Session {
+        HostsView.Session(
+            pid: pid, engine: engine, cwd: cwd, branch: branch, board: board?.description, task: task, startedBy: startedBy, lead: lead,
+            since: StudioFixtures.iso(-ago))
+    }
+
+    /// build-box, read 8 s ago: on pow/cc-app a Lead on main and the session it started for a
+    /// task in review; a Codex session on pow/commitcycle's CC-1431; and one in no board's folder.
+    public static let buildBoxRead = HostsView.Host(
+        host: buildBox, status: .read, checkedAt: StudioFixtures.iso(-8), readAt: StudioFixtures.iso(-8),
+        sessions: HostsView.Sessions(rows: [
+            // The newest first, as the core lists them.
+            hostSession(
+                61207, cwd: "/home/someone/cc-app-wt/cc-5", branch: "task/CC-5-pair-this-mac", board: ccApp, task: "CC-5", startedBy: .lead,
+                lead: 60110, ago: 9 * 60),
+            hostSession(
+                60488, engine: .codex, cwd: "/home/someone/commitcycle-CC-1431", branch: "task/CC-1431-zone-risk", board: commitcycle,
+                task: "CC-1431", ago: 25 * 60),
+            hostSession(60110, cwd: "/home/someone/cc-app", branch: "main", board: ccApp, ago: 41 * 60),
+            hostSession(58012, cwd: "/home/someone/scratch", ago: 2 * 3600),
+        ]))
+
+    /// The Mac, read 3 s ago: a Lead on pow/cc-app's main and a task's session it started, and a
+    /// session on a board this Mac is not paired with.
+    public static let miniRead = HostsView.Host(
+        host: mini, status: .read, checkedAt: StudioFixtures.iso(-3), readAt: StudioFixtures.iso(-3),
+        sessions: HostsView.Sessions(rows: [
+            hostSession(
+                9311, cwd: "/Users/someone/code/cc-app-wt/cc-64", branch: "task/CC-64-sessions-on-an-ssh-machine", board: ccApp, task: "CC-64",
+                startedBy: .lead, lead: 9188, ago: 4 * 60),
+            hostSession(9188, cwd: "/Users/someone/code/cc-app", branch: "main", board: ccApp, ago: 30 * 60),
+            hostSession(8020, engine: .codex, cwd: "/Users/someone/code/site", branch: "main", board: BoardName("acme/site"), ago: 3 * 3600),
+        ]))
+
+    /// The Mac, out of reach for 5 minutes: ssh timed out a moment ago.
+    public static let miniUnreachable = HostsView.Host(
+        host: mini, status: .unreachable, message: "ssh: connect to host mini.local port 22: Operation timed out",
+        checkedAt: StudioFixtures.iso(-4), readAt: StudioFixtures.iso(-5 * 60))
+
+    /// Hosts ssh would not log in to: no host key kept, every key refused, and a host key changed.
+    public static let refusedHosts = [
+        HostsView.Host(
+            host: buildBox, status: .hostKeyUnknown,
+            message: "No ED25519 host key is known for build-box and you have requested strict checking.", checkedAt: StudioFixtures.iso(-6)),
+        HostsView.Host(
+            host: mini, status: .keyRefused, message: "someone@mini.local: Permission denied (publickey).", checkedAt: StudioFixtures.iso(-2),
+            readAt: StudioFixtures.iso(-2 * 3600)),
+        HostsView.Host(
+            host: "ci@runner-7", status: .hostKeyChanged,
+            message: "Host key for runner-7 has changed and you have requested strict checking.", checkedAt: StudioFixtures.iso(-9)),
+    ]
+
+    /// Hosts that answered, or did not, in no way CC reads: too slow, a login shell that printed
+    /// first, and a system that is neither Linux nor macOS.
+    public static let notReadHosts = [
+        HostsView.Host(host: buildBox, status: .tooSlow, message: "It did not answer within 15 s.", checkedAt: StudioFixtures.iso(-1)),
+        HostsView.Host(
+            host: "old-mac", status: .unreadable,
+            message: "Its answer did not start as CC's program starts: its first line was “Welcome to old-mac”.",
+            checkedAt: StudioFixtures.iso(-7), readAt: StudioFixtures.iso(-26 * 60)),
+        HostsView.Host(
+            host: "nas", status: .failed, message: "It is neither Linux nor macOS, the systems CC reads sessions on.",
+            checkedAt: StudioFixtures.iso(-12)),
+    ]
+
+    /// A name typed that starts with a dash, as ssh's options do: not added.
+    public static let dashRefusal = HostRefusal(typed: "-oProxyCommand=sh", fault: .startsWithDash)
+
+    /// The state with the hosts named, and the core's view of `read`: by default, the hosts it read.
+    public static func machines(_ state: StudioState, _ read: [HostsView.Host], named: [String]? = nil, refusal: HostRefusal? = nil) -> StudioState {
+        var state = state
+        state.machinesChanged(hosts: named ?? read.map(\.host), refusal: refusal)
+        if !read.isEmpty { state.receiveHosts(HostsView.Snapshot(hosts: read)) }
+        return state
+    }
+
+    /// The core stopped after the hosts were read: the page reads none until it runs, and Machines
+    /// keeps them.
+    static func machinesCoreStopped() -> StudioState {
+        var state = machines(page(twoBoards, showing: ccApp), [buildBoxRead, miniUnreachable])
         state.coreChanged(.stopped)
         return state
     }

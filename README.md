@@ -31,10 +31,19 @@ signed in and through the same sheet (CC-41). The app opens no console page for 
 Each board's Agent sessions page lists this Mac's Claude Code sessions in its checkouts, those
 with a task first, then the Leads, and holds the board's checkout on this Mac and the claude and
 cycle the app names, each chosen in an open panel (CC-57).
-Codex's sessions are listed there beside Claude Code's, each with its engine, and the codex the
-app names is kept beside claude and cycle. When the app names both, Start a session… and Start
-again let the person choose Claude Code or Codex, started through the gate behind Touch ID the
-same way; a Codex session the app starts tells this Mac when a turn ends (CC-65).
+A scoped task in Todo offers Start a session… on its page and in ⌘K. Behind Touch ID, the core
+fetches origin's main, cuts a worktree beside the board's checkout, runs `cycle start` in it and,
+once the gate passes, asks the app's herdr-core to run the claude the app names there, with no
+prompt. The session's page shows it, and a task In Progress whose worktree holds no session
+offers Start again (CC-60).
+The page's Machines lists the SSH hosts the person names, 10 at most, with each one's claude and
+codex sessions. The core reads them through `/usr/bin/ssh`, with one fixed command, and binds
+them to a board and a task as it binds this Mac's. They are shown, never driven (CC-64).
+Agent sessions lists this Mac's Codex sessions beside its Claude Code sessions, each with its
+engine, and holds the codex the app names beside claude and cycle. When the app names both,
+Start a session… and Start again let the person choose Claude Code or Codex, started through
+the gate behind Touch ID the same way; a Codex session the app starts tells this Mac when a
+turn ends (CC-65).
 From a task In Review, Close and Send back run as cycle in the task's own worktree when this
 Mac can: the core finds the worktree of the board's checkout that has the task's branch checked
 out, and runs `cycle verify --close` or `cycle start <task> --reason` there, once, behind Touch
@@ -69,9 +78,13 @@ plan P-1 "CC for Mac".
   folder of this Mac user's own under `TMPDIR`, and removes the socket as it exits:
   that socket is all it writes to disk, and `.zones/board.json` all it reads. The
   programs it runs are the claude the app names, as `claude agents --json`,
-  `/usr/bin/git`, `/bin/ps` and the app's own herdr-core, hc 0.1.23, whose terminals it
-  lists and never types into: each by its absolute path, in an environment the core
-  builds whole. That herdr-core keeps its own state and data in
+  `/usr/bin/git`, `/bin/ps`, the cycle the app names, for a session's start (CC-60) and for
+  a close or a send-back (CC-62), `/usr/bin/ssh`, for the hosts the person names (CC-64),
+  the codex the app names, for a Codex session's start, and `/usr/sbin/lsof`, for the folder a
+  codex the app did not start works in (CC-65),
+  and the app's own herdr-core, hc 0.1.23. The core lists herdr-core's terminals, starts claude
+  in one for a session's start (CC-60), and never types into them. Each program runs by its
+  absolute path, in an environment the core builds whole. That herdr-core keeps its own state and data in
   `~/Library/Application Support/CC for Mac/herdr/` and its socket in the core's folder,
   and starts itself through launchd, so its terminals outlive the app; the person's own
   hc is never read or touched.

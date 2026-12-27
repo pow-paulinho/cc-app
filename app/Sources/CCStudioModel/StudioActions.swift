@@ -4,9 +4,10 @@ import Foundation
 /// open the pairing window, set the appearance, open the Notifications window, propose a
 /// decision, read more of a task's page (CC-33), copy a task's prompt or branch (CC-35),
 /// save a board's export (CC-36), open a form that writes a task before the gate or asks for
-/// access (CC-38), show another world (CC-50), and choose a checkout, claude or cycle on this
-/// Mac in an open panel (CC-57). The Studio's views get one of these from
-/// their model, and every control calls one of its thirteen members. The window sends nothing
+/// access (CC-38), show another world (CC-50), choose a checkout, claude or cycle on this
+/// Mac in an open panel (CC-57), and add or remove an SSH host on the sessions page's Machines
+/// (CC-64). The Studio's views get one of these from
+/// their model, and every control calls one of its fourteen members. The window sends nothing
 /// to a board itself: a decision it proposes, and a form's write, open the confirmation
 /// sheet, which sends it only once the person confirmed it behind Touch ID or the Mac's
 /// password (CC-29), and every other decision is the console's.
@@ -49,6 +50,11 @@ public struct StudioActions: Sendable {
     /// (CC-57): a board's checkout on this Mac, which the core checks, or the claude or the cycle
     /// the app names. What is chosen is kept in the app's defaults, and nothing else changes.
     public var choose: @MainActor @Sendable (MacChoice) -> Void
+    // CC-64
+    /// Adds an SSH host to the sessions page's Machines, as its Add does, or removes one, as a
+    /// host's Remove does. The name typed is checked before it is kept, in the app's defaults;
+    /// nothing reaches a host but the core's one fixed read, while the window is open.
+    public var hosts: @MainActor @Sendable (HostChange) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
@@ -63,7 +69,9 @@ public struct StudioActions: Sendable {
         compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in },
         plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in },
         showWorld: @escaping @MainActor @Sendable (World) -> Void = { _ in },
-        choose: @escaping @MainActor @Sendable (MacChoice) -> Void = { _ in }
+        choose: @escaping @MainActor @Sendable (MacChoice) -> Void = { _ in },
+        // CC-64
+        hosts: @escaping @MainActor @Sendable (HostChange) -> Void = { _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
@@ -78,6 +86,7 @@ public struct StudioActions: Sendable {
         self.plan = plan
         self.showWorld = showWorld
         self.choose = choose
+        self.hosts = hosts
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -99,6 +108,8 @@ public struct StudioActions: Sendable {
         case .plan(let step): plan(step)
         case .showWorld(let world): showWorld(world)
         case .choose(let choice): choose(choice)
+        // CC-64
+        case .hosts(let change): hosts(change)
         }
     }
 
@@ -108,7 +119,7 @@ public struct StudioActions: Sendable {
     }
 }
 
-/// What one control of the Studio does: one of the thirteen members of ``StudioActions``.
+/// What one control of the Studio does: one of the fourteen members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
@@ -130,6 +141,8 @@ public enum StudioAction: Hashable, Sendable {
     case showWorld(World)
     /// An open panel for a board's checkout on this Mac, or for claude or cycle (CC-57).
     case choose(MacChoice)
+    /// An SSH host added to the sessions page's Machines, or removed (CC-64).
+    case hosts(HostChange)
 }
 
 extension WorldIntent {
@@ -218,9 +231,14 @@ public enum AppDefaults {
     public static let claudePath = "claudePath"
     /// The cycle a person chose in an open panel, by its absolute path.
     public static let cyclePath = "cyclePath"
+    // CC-64: the sessions page's Machines (``HostsStore``), written once a person named a host.
+    /// The SSH hosts a person named, in their order: none removes the key.
+    public static let sshHosts = "sshHosts"
     /// Every key the app owns.
     public static let owned: Set<String> = [
         appearance, onboardingFinished, notifications, showIsland, world, checkouts, claudePath, cyclePath,
+        // CC-64
+        sshHosts,
     ]
 }
 

@@ -147,6 +147,12 @@ public struct StudioState: Equatable, Sendable {
     /// its page and its session's say. Held in memory only, and never written anywhere.
     public internal(set) var sessionStarts: [BoardName: [String: SessionStartEnding]] = [:]
 
+    // CC-64: the sessions page's Machines, Sessions/Machines.swift.
+
+    /// The SSH hosts the person named, the last name refused, and the sessions the core read on
+    /// each. The hosts are kept in the app's defaults (``HostsStore``); nothing else is.
+    public internal(set) var machines = Machines()
+
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
 

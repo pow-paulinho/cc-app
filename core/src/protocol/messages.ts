@@ -2089,6 +2089,67 @@ const cycleRunId = str({ max: 64, pattern: /^[a-z0-9-]{1,64}$/ });
 /** What a run is of: the board, the move, the task and the worktree. */
 const cycleMove = { board: boardId, action: str({ values: CYCLE_ACTIONS }), task: plainId, worktree: checkoutPath };
 
+// --- Sessions on an SSH machine (CC-64) ----------------------------------------------------
+//
+// Read with /usr/bin/ssh from the hosts the person names in the app, and never the board's:
+// the core sends the board nothing of them. See PROTOCOL.md, "Sessions on an SSH machine".
+
+/** The most hosts a request names, so the most a view shows. */
+export const HOSTS_MAX = 10;
+/** The longest host name: an alias of the person's ssh config or a host's name, with a user@ before it or not. */
+export const HOST_NAME_MAX = 255;
+/**
+ * Letters, digits, dots, underscores and dashes, with one user@ before them or none: never an
+ * option, since neither part starts with a dash, and never a path, a port or a shell word.
+ */
+export const HOST_NAME_PATTERN = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+/** How a host's last read went: `reading` until the first ends; then `read`, or why not. */
+export const HOST_STATUSES = [
+  "reading",
+  "read",
+  "unreachable",
+  "key_refused",
+  "host_key_unknown",
+  "host_key_changed",
+  "too_slow",
+  "unreadable",
+  "failed",
+] as const;
+export const HOST_ENGINES = ["claude", "codex"] as const;
+/** Who started a host's session: the person, or a Lead, a session on that host with no task. */
+export const HOST_STARTERS = ["you", "lead"] as const;
+
+const hostName = str({ max: HOST_NAME_MAX, pattern: HOST_NAME_PATTERN });
+/** A folder on the host: an absolute path. */
+const hostPath = str({ max: SESSION_TEXT.path, pattern: /^\/[^\0]*$/ });
+const hostPid = int({ min: 2, max: 2_147_483_647 });
+const hostSession = object(
+  {
+    pid: hostPid,
+    engine: str({ values: HOST_ENGINES }),
+    cwd: hostPath,
+    branch: str({ max: SESSION_TEXT.branch }),
+    board: boardId,
+    task: str({ max: VIEW_TEXT.id, pattern: /^[A-Z]+-\d+$/ }),
+    started_by: str({ values: HOST_STARTERS }),
+    lead: hostPid,
+    since: isoTime,
+  },
+  ["branch", "board", "task", "lead"],
+);
+const hostState = object(
+  {
+    host: hostName,
+    status: str({ values: HOST_STATUSES }),
+    message,
+    checked_at: isoTime,
+    read_at: isoTime,
+    sessions: rows(hostSession, SESSIONS_ROWS),
+  },
+  ["message", "checked_at", "read_at", "sessions"],
+);
+const hostsView = object({ hosts: array(hostState, HOSTS_MAX) });
+
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
     { id: requestId, method: literal(method), params, timeout_ms: int({ min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS }) },
@@ -2210,6 +2271,8 @@ export const params = {
   // CC-41
   "board.mint": anyOf(...MINT_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: mintFields }))),
   "admin.read": object({ board: boardId, list: adminList }),
+  // CC-64: sessions on an SSH machine, from the hosts the person named.
+  "hosts.view": object({ hosts: array(hostName, HOSTS_MAX), revision }, ["revision"]),
 } satisfies Record<string, Schema>;
 
 /**
@@ -2599,6 +2662,8 @@ export const results = {
     object({ board: boardId, list: adminList, status: literal("refused"), http: int({ min: 400, max: 499 }), message: str({ max: WRITE_REFUSAL_MAX }) }),
     object({ board: boardId, list: adminList, status: literal("failed"), message }),
   ),
+  // CC-64: sessions on an SSH machine.
+  "hosts.view": anyOf(object({ revision, view: hostsView }), object({ revision, unchanged: literal(true) })),
 } satisfies Record<Method, Schema>;
 
 // --- Moving a task (CC-40) ----------------------------------------------------------------

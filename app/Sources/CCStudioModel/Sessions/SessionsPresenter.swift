@@ -31,7 +31,11 @@ public enum SessionsPresenter {
         } else {
             loading = RoomLoading(text: "Reading this Mac's sessions…", isBusy: true)
         }
+        // CC-64: each SSH host's sessions, as this Mac's, while the core runs.
+        if around.core.isRunning { sections += hostSections(board, state: state, context: context) }
         sections.append(macSection(board, view: view, mac: state.mac))
+        // CC-64: the hosts the person named, and the field that names another.
+        sections.append(machinesSection(state: state, context: context))
         return PageScreen(
             place: place, back: PagePresenter.back(to: around.under), eyebrow: header.eyebrow, title: header.title,
             voiceOver: "\(header.eyebrow). \(header.title)", lastRead: nil, chips: [], notice: notice, loading: loading, empty: nil,

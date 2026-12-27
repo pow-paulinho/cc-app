@@ -85,6 +85,9 @@ These hold in every task, whatever it touches.
   that worktree and in the person's own cycle login; the core removes no worktree. The cycle
   it runs for a close or a send-back writes what cycle writes when the person runs it, in
   the task's worktree (CC-62).
+  The ssh it runs for the hosts the person names (CC-64) reads the person's own ssh files, as
+  it does in Terminal: their config, `known_hosts` and keys; the core and the app read none
+  of them.
   A Codex session's start writes nothing under Codex's home, `~/.codex`: notify, history and
   the update check go on codex's command line, for that session alone (CC-65).
 - **Never type into the owner's terminals, and never send to their Claude Code
@@ -104,10 +107,13 @@ These hold in every task, whatever it touches.
   herdr-core, `/usr/bin/git`, `/bin/ps`, the claude the app names (CC-52) and the cycle it
   names, for a session's start (CC-60) and for a close or a send-back the person confirmed
   (CC-62).
+  `/usr/bin/ssh` is one of them too, for the hosts the person names (CC-64): it gets a fixed
+  `PATH`, `HOME` and the agent's `SSH_AUTH_SOCK`, and runs one fixed command on each host.
   So too the codex the app names (CC-65), for a session's start, and `/usr/sbin/lsof`, which
   tells the folder a codex the app did not start works in (CC-65).
 - **`SSH_AUTH_SOCK` is in `CoreEnvironment`'s allowlist as an absolute path, and the core
-  gives it to these programs and no other: `/usr/bin/git`'s fetch of origin's main (CC-60).**
+  gives it to these programs and no other: `/usr/bin/git`'s fetch of origin's main (CC-60),
+  and `/usr/bin/ssh`'s read of the hosts the person names, for `hosts.view` (CC-64).**
   That fetch alone reads the person's own git settings, for their credentials; it never asks
   (`GIT_TERMINAL_PROMPT=0`, and the core has no terminal for ssh to ask in), and it stops at a
   time limit. No git the core runs runs a hook: each gets `core.hooksPath=/dev/null` and

@@ -404,6 +404,8 @@ public enum CoreMessages {
         SessionStart.self,
         // CC-62
         WorktreeFind.self, CycleRun.self, CycleWait.self,
+        // CC-64
+        HostsView.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with
