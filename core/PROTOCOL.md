@@ -42,8 +42,9 @@ Protocol version: **1**. It changes when any message changes shape.
   carry a key: `pair.revoke`, which hands the core a key to revoke, and the `pair.wait`
   answer that ends a pairing, which hands the app the key the board made (see
   "Pairing"). The core holds keys and poll tokens in memory only. It reads no keychain, no
-  environment variable but `HOME`, `TMPDIR`, the locale and `SSH_AUTH_SOCK`, which only a
-  session's start hands git fetch (CC-60), and no file but a checkout's
+  environment variable but `HOME`, `TMPDIR`, the locale and `SSH_AUTH_SOCK`, which it hands
+  to git's fetch for a session's start (CC-60) and to `/usr/bin/ssh` for the hosts the
+  person names (CC-64), and to no other program; and no file but a checkout's
   `.zones/board.json`, and it writes nothing to disk but the hooks' socket, in a 0700 folder
   of this Mac user's own (see "This Mac's sessions"): not even the board's export, which the
   app writes where the person chooses (see "The board's export"). Of the programs it starts,
@@ -1795,7 +1796,9 @@ files in the new worktree, since the worktree's git reads none of the person's s
 filter among them.
 
 `SSH_AUTH_SOCK` reaches the core from the app as an absolute path on one line, or not at all,
-and the core hands it to git's fetch and to no other program: not to cycle, herdr-core or claude.
+and the core hands it to git's fetch and to `/usr/bin/ssh`'s read of the hosts the person names
+(CC-64, see "Sessions on an SSH machine"), and to no other program: not to cycle, herdr-core or
+claude.
 
 The terminal carries the labels `cc-for-mac=session`, `cc-for-mac.board=<board>` and
 `cc-for-mac.task=<task>`, has no parent and sends no notes. `--settings` is one JSON string of
