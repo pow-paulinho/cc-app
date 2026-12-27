@@ -131,7 +131,8 @@ public struct OfficeLayout: Equatable, Sendable {
         public let counts: Counts?
         /// A desk for each task In Progress the floor holds, in the room's order, row by row.
         public let desks: [Desk]
-        /// The floor's last place, while the board has more tasks In Progress than it holds.
+        /// The floor's last place, while the board has more tasks In Progress than it holds: the
+        /// last seat, or a line under the desks.
         public let deskMore: More?
         /// The room's words where there is no desk: that no task is In Progress, or, while the
         /// room shows no list, that the board is read for the first time, or why it is not.
@@ -238,7 +239,8 @@ public struct OfficeLayout: Equatable, Sendable {
     /// many more there are, which opens the board's Board page, where they all are.
     public struct More: Equatable, Sendable {
         public let frame: Frame
-        /// An empty desk, on the floor; none in the tray.
+        /// An empty desk, in the floor's last seat; none on the line under the desks, nor in the
+        /// tray.
         public let desk: Frame?
         /// Where its words are.
         public let label: Frame

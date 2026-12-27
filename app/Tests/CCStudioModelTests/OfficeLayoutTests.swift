@@ -463,6 +463,39 @@ import Testing
         #expect(layout.spot(opening: .zones(commitcycle)) == nil)
     }
 
+    /// Through the app's own state and presenter: a desk opens its task's page over the Office,
+    /// whose Back names the Office, and Back shows the Office again with focus for the desk.
+    /// A desk of another board makes that board the one chosen, whose room then comes first.
+    @Test func aPageOpenedFromTheOfficeOpensOverItAndBackReturnsToTheDesk() throws {
+        var state = try state("read-failed")
+        let first = try layout("read-failed")
+        let desk = try #require(try room(commitcycle, in: first).desks.first { $0.item.task == "CC-1428" })
+        let control = try #require(first.controls.first { $0.spot == .desk(desk.id) })
+        guard case .open(let place) = control.intent else {
+            Issue.record("the desk opens nothing")
+            return
+        }
+        state.open(place)
+        let page = StudioPresenter.screen(state, appearance: .system, context: context)
+        #expect(page.page?.place == .task(commitcycle, "CC-1428"))
+        #expect(page.page?.back == BackButton(text: "Back", voiceOver: "Back to Office"))
+        #expect(page.world != nil && page.room == nil)
+        state.back()
+        let back = StudioPresenter.screen(state, appearance: .system, context: context)
+        let world = try #require(back.world)
+        #expect(back.page == nil && world.world == .office)
+        #expect(back.focusOnReturn == place)
+        #expect(OfficeLayout(world, size: Self.minimum).spot(opening: back.focusOnReturn) == .desk(key(.working, "CC-1428")))
+        // A desk of pow/cc-app: its board is chosen, and its room comes first after Back.
+        let other = try #require(try room(ccApp, in: first).desks.first)
+        state.open(other.item.place)
+        state.back()
+        let chosen = try screen(state)
+        #expect(chosen.focus == ccApp)
+        #expect(OfficeLayout(chosen, size: Self.minimum).rooms.map(\.id) == [ccApp, commitcycle])
+        #expect(OfficeLayout(chosen, size: Self.minimum).spot(opening: other.item.place) == .desk(other.id))
+    }
+
     @Test func theSameScreenAtTheSameSizeLaysOutTheSame() throws {
         for (name, state) in OfficeFixtures.named {
             let screen = try screen(state)
