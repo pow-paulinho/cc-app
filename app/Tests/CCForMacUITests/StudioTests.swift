@@ -32,6 +32,10 @@ extension WindowTests {
         let counts = try #require(CCStudioStates.state(named: "counts"))
         let studio = RecordedStudio(counts)
         let expected = readingOrder(of: studio.screen)
+        // Where the walk with Return found the first board and pow/cc-app's, each by what its
+        // press asked for: the window the app's model opens below lays them out the same.
+        var firstBoard: CGRect?
+        var ccAppBoard: CGRect?
         try await withStudio(studio, named: "counts") { keys in
             // ⌘R reads the board shown again, wherever focus is.
             await keys.press(.r, modifiers: .command)
@@ -47,6 +51,8 @@ extension WindowTests {
             if try fullKeyboardAccess() {
                 let walked = await walk(studio, with: keys, pressing: .return, stops: expected.count)
                 check(walked, against: expected, in: "counts, with Return")
+                firstBoard = walked.stops.first { $0.presses == [.select(CCStudioStates.commitcycle)] }?.frame
+                ccAppBoard = walked.stops.first { $0.presses == [.select(CCStudioStates.ccApp)] }?.frame
                 // The walk's last Tab came back to its first stop: Return there with Caps Lock
                 // on does what Return did there.
                 studio.presses = []
@@ -58,21 +64,32 @@ extension WindowTests {
             }
         }
 
-        // With the app's own model, a board pressed shows its room, and calls none of the four.
+        // With the app's own model, pow/cc-app's board pressed shows its room, and calls none of
+        // the four. Tab goes to the board, where the walk with Return found it, and Space presses
+        // it alone: with the app's model, Space on a world's button in the sidebar shows that
+        // world, where no room is (CC-50), and no board's press brings the room back (CC-79).
         let recorded = RecordedActions()
         let model = CCStudioStates.model(counts, actions: recorded.actions)
         try await withStudio(model, named: "counts, the app's model") { keys in
             #expect(model.screen.room?.board == CCStudioStates.commitcycle)
             guard try fullKeyboardAccess() else { return }
-            for _ in 0..<expected.count where model.screen.room?.board != CCStudioStates.ccApp {
+            let first = try #require(firstBoard, "the walk with Return reached no board that shows pow/commitcycle's room")
+            let board = try #require(ccAppBoard, "the walk with Return reached no board that shows pow/cc-app's room")
+            // The window opens with focus on the first board, as the recorded Studio's did.
+            let opened = await poll(within: waitLimit) { stop(keys.focus) == first }
+            let openedAt = describe(stop(keys.focus))
+            #expect(opened, "focus was at \(openedAt) as the window opened, not on the first board at \(describe(first)): \(keys.diagnosis)")
+            var reached: [CGRect?] = []
+            for _ in 0..<expected.count where stop(keys.focus) != board {
                 await keys.press(.tab)
-                let pressed = recorded.presses.count
-                await keys.press(.space)
-                if model.screen.room?.board == CCStudioStates.ccApp {
-                    #expect(recorded.presses.count == pressed, "the board's press called \(recorded.presses.dropFirst(pressed))")
-                }
+                reached.append(stop(keys.focus))
             }
-            #expect(model.screen.room?.board == CCStudioStates.ccApp, "no press showed pow/cc-app's room: \(keys.diagnosis)")
+            let path = reached.map(describe).joined(separator: ", ")
+            try #require(stop(keys.focus) == board, "Tab never reached pow/cc-app's board at \(describe(board)): it went to \(path); \(keys.diagnosis)")
+            await keys.press(.space)
+            _ = await poll(within: waitLimit) { model.screen.room?.board == CCStudioStates.ccApp }
+            #expect(model.screen.room?.board == CCStudioStates.ccApp, "Space on pow/cc-app's board did not show its room: \(keys.diagnosis)")
+            #expect(recorded.presses.isEmpty, "the board's press called \(recorded.presses)")
         }
     }
 
