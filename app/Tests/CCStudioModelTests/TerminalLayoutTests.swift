@@ -673,6 +673,15 @@ private let nb = "\u{00A0}"
         #expect(try answer("   ") == nil)
     }
 
+    @Test func theLineAnsweredShowsOverItsAnswerAfterThePrompt() {
+        #expect(TerminalCommand.prompt == "cc>")
+        #expect(TerminalCommand.echo("  open   CC-14 ") == "cc> open CC-14")
+        #expect(TerminalCommand.echo("help") == "cc> help")
+        #expect(TerminalCommand.label == "Command line")
+        #expect(TerminalCommand.placeholder == "Type help for the commands")
+        #expect(TerminalCommand.hint == "Opens a task, a board or a world: open, board, world or help")
+    }
+
     @Test func everyAnswerThatEmitsOpensAPlaceInTheAppOrShowsAWorld() throws {
         let lines = [
             "open CC-1431", "open CC-15", "open CC-99 on pow/cc-app", "board pow/cc-app", "board cc-app", "world office", "world rooms",

@@ -36,6 +36,11 @@ public enum TerminalCommand {
     /// What VoiceOver reads after the line's name: what it takes.
     public static let hint = "Opens a task, a board or a world: open, board, world or help"
 
+    /// A line answered, as the cc> line shows it over its answer: 'cc> open CC-14'.
+    public static func echo(_ line: String) -> String {
+        "\(prompt) \(line.split(whereSeparator: \.isWhitespace).joined(separator: " "))"
+    }
+
     /// The answer to a line typed: nil for one with no words, which does nothing.
     public static func answer(_ line: String, in screen: WorldScreen) -> TerminalAnswer? {
         let words = line.split(whereSeparator: \.isWhitespace).map(String.init)

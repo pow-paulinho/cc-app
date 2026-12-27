@@ -185,6 +185,23 @@ import Testing
                     labelInset: 8))
     }
 
+    // MARK: The Terminal (CC-63)
+
+    @Test @MainActor func theTerminalIsDrawnForOneBoardThreeBoardsAFailedReadNoSessionAndManySessions() throws {
+        let entry = try #require(CCCatalog.entry(CCStudioTerminal.screen.id))
+        #expect(entry.states.map(\.name) == TerminalFixtures.all.map(\.name))
+        #expect(["one-board", "three-boards", "read-failed", "no-session", "many-sessions"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.title == CCStudioPage.screen.title)
+        // After Orbit's, the worlds in the switcher's order.
+        let ids = CCCatalog.entries.map(\.screen.id)
+        #expect(ids.firstIndex(of: CCStudioTerminal.screen.id) == ids.firstIndex(of: CCStudioOrbit.screen.id).map { $0 + 1 })
+        // The characters a line holds across at the window's two sizes, in the world's monospaced
+        // type: those the tests on Linux lay the Terminal out in.
+        #expect(CCStudioTerminal.cells(in: entry.screen.minimumSize) == 83)
+        #expect(CCStudioTerminal.cells(in: CCCatalog.wideSize) == 144)
+    }
+
     // MARK: This Mac's sessions (CC-57)
 
     @Test func thisMacsSessionsAreDrawnInEveryStateTheTaskNames() throws {
