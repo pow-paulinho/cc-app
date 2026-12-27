@@ -1,10 +1,11 @@
 import Foundation
 
-/// Every word of the onboarding, by its key in Onboarding.strings: the window's, its four
+/// Every word of the onboarding, by its key in Onboarding.strings: the window's, its six
 /// steps' and its footer's, and the items of CC's menu that open it again and set the
 /// appearance. The views ask ``OnboardingCopy`` for a word with one of these, and with
 /// nothing else, so every key a view asks for is a case here, and a test holds the file to
-/// exactly these keys.
+/// exactly these keys. The rows the tools and the repositories host are the sessions page's,
+/// in its words, as the pair step's view is the pairing view's (CC-68).
 public enum OnboardingText: String, CaseIterable, Sendable {
     // The window, and CC's menu.
     case windowTitle = "window.title"
@@ -27,9 +28,6 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     case welcomeCycleGrant = "welcome.cycle.grant"
     case welcomeCycleHandIn = "welcome.cycle.handIn"
     case welcomeCycleClose = "welcome.cycle.close"
-    case welcomeNotYet = "welcome.notYet"
-    case welcomeNotYetSessions = "welcome.notYet.sessions"
-    case welcomeNotYetWorlds = "welcome.notYet.worlds"
 
     // Step 2: pair.
     case pairKeychain = "pair.keychain"
@@ -38,7 +36,23 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     case pairPairedWithMany = "pair.pairedWith.many"
     case pairNoLongerPaired = "pair.noLongerPaired"
 
-    // Step 3: how decisions work.
+    // Step 3: the tools (CC-68), claude and cycle, each what it is for and what cannot be done
+    // without it.
+    case toolsTitle = "tools.title"
+    case toolsLede = "tools.lede"
+    case toolsClaude = "tools.claude"
+    case toolsClaudeWithout = "tools.claude.without"
+    case toolsCycle = "tools.cycle"
+    case toolsCycleWithout = "tools.cycle.without"
+    case toolsLater = "tools.later"
+
+    // Step 4: the repositories (CC-68), each paired board's checkout on this Mac.
+    case repositoriesTitle = "repositories.title"
+    case repositoriesLede = "repositories.lede"
+    case repositoriesNone = "repositories.none"
+    case repositoriesLater = "repositories.later"
+
+    // Step 5: how decisions work.
     case decisionsTitle = "decisions.title"
     case decisionsGrant = "decisions.grant"
     case decisionsAsk = "decisions.ask"
@@ -46,27 +60,63 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     case decisionsConfirm = "decisions.confirm"
     case decisionsNever = "decisions.never"
 
-    // Step 4: appearance.
+    // Step 6: pick a world (CC-68), beside the appearance. The worlds are named as the Studio's
+    // switcher names them, and the appearances as its control does.
+    case worldTitle = "world.title"
+    case worldLede = "world.lede"
+    case worldChoices = "world.choices"
+    case worldRooms = "world.rooms"
+    case worldRoomsDetail = "world.rooms.detail"
+    case worldOffice = "world.office"
+    case worldOfficeDetail = "world.office.detail"
+    case worldOrbit = "world.orbit"
+    case worldOrbitDetail = "world.orbit.detail"
+    case worldTerminal = "world.terminal"
+    case worldTerminalDetail = "world.terminal.detail"
     case appearanceTitle = "appearance.title"
-    case appearanceLede = "appearance.lede"
     case appearanceSystem = "appearance.system"
     case appearanceSystemDetail = "appearance.system.detail"
     case appearanceLight = "appearance.light"
     case appearanceLightDetail = "appearance.light.detail"
     case appearanceDark = "appearance.dark"
     case appearanceDarkDetail = "appearance.dark.detail"
-    case appearanceLater = "appearance.later"
-    case appearanceWorld = "appearance.world"
+    case worldLater = "world.later"
 
     /// The cycle, a word to a line, in its order: Task, Gate, Grant, Hand-in and Close.
     public static let cycle: [OnboardingText] = [
         .welcomeCycleTask, .welcomeCycleGate, .welcomeCycleGrant, .welcomeCycleHandIn, .welcomeCycleClose,
     ]
-    /// What this version does not do yet. Deciding from the Mac left the list once the app made
-    /// its decisions itself (CC-41).
-    public static let notYet: [OnboardingText] = [.welcomeNotYetSessions, .welcomeNotYetWorlds]
     /// How decisions work, in order.
     public static let decisions: [OnboardingText] = [.decisionsGrant, .decisionsAsk, .decisionsConfirm, .decisionsNever]
+
+    /// What each program the tools show is for, then what cannot be done without it (CC-68). A
+    /// program a later build adds to ``MacProgram`` shows as the sessions page shows it, until
+    /// it has words here.
+    public static let tools: [MacProgram: [OnboardingText]] = [
+        .claude: [.toolsClaude, .toolsClaudeWithout],
+        .cycle: [.toolsCycle, .toolsCycleWithout],
+    ]
+
+    /// A world's name, as the onboarding shows it: the switcher's (CC-50).
+    public static func label(of world: World) -> OnboardingText {
+        switch world {
+        case .rooms: .worldRooms
+        case .office: .worldOffice
+        case .orbit: .worldOrbit
+        case .terminal: .worldTerminal
+        }
+    }
+
+    /// How a world shows the boards, under its name in the onboarding: what VoiceOver reads for
+    /// it in the switcher, after its name.
+    public static func detail(of world: World) -> OnboardingText {
+        switch world {
+        case .rooms: .worldRoomsDetail
+        case .office: .worldOfficeDetail
+        case .orbit: .worldOrbitDetail
+        case .terminal: .worldTerminalDetail
+        }
+    }
 
     /// An appearance's name, as the onboarding and CC's menu show it.
     public static func label(of appearance: Appearance) -> OnboardingText {
@@ -141,7 +191,7 @@ public struct OnboardingCopy: Equatable, Sendable {
         words[text.rawValue] ?? text.rawValue
     }
 
-    /// Where the person is: "Step 2 of 4".
+    /// Where the person is: "Step 2 of 6".
     public func step(_ step: OnboardingStep) -> String {
         String(format: self[.footerStep], step.rawValue, OnboardingStep.allCases.count)
     }

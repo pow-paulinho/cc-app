@@ -215,6 +215,30 @@ final class AppStudio {
         window.show()
         _ = desk.propose(write)
     }
+
+    // MARK: - CC-68
+
+    /// Shows a world, as the switcher does: the onboarding's last step, so that Open CC opens
+    /// the Studio in it.
+    func showWorld(_ world: World) {
+        model.actions.showWorld(world)
+    }
+
+    /// Choose… on the onboarding's tools or repositories: the sessions page's open panel, over
+    /// `window` while it is open, and the choice checked and kept as the page's.
+    func choose(_ choice: MacChoice, over window: @escaping @MainActor () -> NSWindow?) {
+        let model = model
+        sessions.choose(choice) { [weak model] choice in
+            await OpenPanel.choose(SessionsPresenter.panel(choice, mac: model?.state.mac ?? MacSetup()), over: window())
+        }
+    }
+
+    /// Looks for claude and cycle again, as the window does as it opens: the onboarding's tools,
+    /// as they show.
+    func lookForPrograms() {
+        let sessions = sessions
+        Task { [weak sessions] in await sessions?.lookForProgramsAgain() }
+    }
 }
 
 /// Where the Studio's action sends a place inside the app: set once the window exists.

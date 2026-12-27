@@ -59,7 +59,7 @@ studio_launch_logged() {
 # The onboarding opens at launch while no board is paired, at its first step, with every
 # word its strings file holds: its title is the file's.
 onboarding_launch_logged() {
-  this_app_log | grep -q -e 'onboarding: opened at launch, titled Set up CC for Mac, at step 1 of 4, as no board is paired' -e 'studio: opened at launch; boards paired: [1-9]'
+  this_app_log | grep -q -e 'onboarding: opened at launch, titled Set up CC for Mac, at step 1 of 6, as no board is paired' -e 'studio: opened at launch; boards paired: [1-9]'
 }
 copy_incomplete_logged() { this_app_log | grep -q 'onboarding: Onboarding.strings lacks'; }
 # Whether this launch found a board paired, as the app said at launch.
@@ -138,7 +138,7 @@ check_window() {
 # at step 2 once it ran to its end and at step 1 before (CC-18).
 reopen_logged() { this_app_log | grep -q -F "reopen: $1; boards paired: "; }
 onboarding_reopened_logged() {
-  this_app_log | grep -q -F "onboarding: opened on a reopen, at step $1 of 4, as no board is paired; finished before: $2"
+  this_app_log | grep -q -F "onboarding: opened on a reopen, at step $1 of 6, as no board is paired; finished before: $2"
 }
 check_reopen() {
   local step="$1" finished choice

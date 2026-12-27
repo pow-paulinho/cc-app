@@ -58,7 +58,7 @@ import Testing
         // menu's pairing window: Return then presses Continue.
         #expect(onboarding.pairing.screen.actions.map(\.operation) == [.pairAnother])
         onboarding.next()
-        #expect(onboarding.step == .decisions)
+        #expect(onboarding.step == .tools)
     }
 
     /// A board with only an older key, its key in use gone, is no board paired: the core
@@ -140,14 +140,14 @@ import Testing
         let (flow, menu, onboarding) = wire(store)
         onboarding.next()
         onboarding.next()
-        #expect(onboarding.step == .decisions)
+        #expect(onboarding.step == .tools)
         // CC's menu, Unpair… for pow/cc-app: the board revokes the key, and the Keychain
         // deletes it.
         flow.showUnpair(board)
         menu.perform(.unpair)
         try await waitUntil(flow) { $0 == .unpaired(board) }
         #expect(store.values.isEmpty)
-        #expect(onboarding.boards.isEmpty && onboarding.step == .decisions && onboarding.canContinue)
+        #expect(onboarding.boards.isEmpty && onboarding.step == .tools && onboarding.canContinue)
         onboarding.next()
         #expect(onboarding.step == .pair)
         #expect(!onboarding.canContinue && onboarding.footer.reason == .footerPairFirst)

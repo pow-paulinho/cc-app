@@ -11,8 +11,9 @@ import os
 
 /// The onboarding's window with the app's own pairing flow, wired as the app wires them, and
 /// a core that hands over a key once the test says its code was typed: its keys, pressed
-/// with the key helper, and the appearance it applies. In ``WindowTests``, whose tests run
-/// one at a time: each brings the app forward and takes the key window.
+/// with the key helper, the open panels its tools and repositories ask for (CC-68), and the
+/// world and the appearance it picks. In ``WindowTests``, whose tests run one at a time: each
+/// brings the app forward and takes the key window.
 ///
 /// AppKit cannot name SwiftUI's buttons, and the proxy views SwiftUI puts in the key view
 /// loop do not always lie over the button that has focus, so a stop Tab reaches is told by
@@ -104,41 +105,82 @@ extension WindowTests {
             await walk.space(afterTabs: 2, fromNoFocus: true, in: "the pair step, paired", goesTo: .welcome)
             await keys.press(.return)
             #expect(model.step == .pair, "Return on the welcome, the board paired")
-            await walk.space(afterTabs: 3, fromNoFocus: true, in: "the pair step, paired", goesTo: .decisions)
-            // Step 3's first stop is Back.
-            await walk.space(afterTabs: 1, fromNoFocus: true, in: "how decisions work", goesTo: .pair)
+            await walk.space(afterTabs: 3, fromNoFocus: true, in: "the pair step, paired", goesTo: .tools)
+            // CC-68: step 3's stops are claude's Choose… and cycle's, then Back.
+            await walk.space(afterTabs: 3, fromNoFocus: true, in: "the tools", goesTo: .pair)
         }
         // Return, once paired, presses Continue wherever the focus is.
         await keys.press(.return)
-        #expect(model.step == .decisions, "Return once paired")
+        #expect(model.step == .tools, "Return once paired")
 
-        // Step 3: Back, then Continue.
+        // Step 3, the tools (CC-68): Space on each Choose… asks for its program's open panel,
+        // then Back, then Continue, which neither program is needed for.
         if everyControl {
-            await walk.space(afterTabs: 2, fromNoFocus: true, in: "how decisions work", goesTo: .appearance)
+            await walk.space(afterTabs: 1, fromNoFocus: true, in: "the tools", pressing: "claude's Choose…") {
+                setUp.asked.list == [.program(.claude)]
+            }
+            await walk.space(afterTabs: 2, fromNoFocus: true, in: "the tools", pressing: "cycle's Choose…") {
+                setUp.asked.list == [.program(.claude), .program(.cycle)]
+            }
+            await walk.space(afterTabs: 4, fromNoFocus: true, in: "the tools", goesTo: .repositories)
         } else {
             await keys.press(.return)
         }
-        #expect(model.step == .appearance)
+        #expect(model.step == .repositories)
 
-        // Step 4: System, Light and Dark, then Back and Open CC. Space picks the appearance
-        // that has focus, and the window shows it at once. The sixth Tab passes Back and
-        // Open CC, and comes round to System.
+        // Step 4, the repositories (CC-68): pow/cc-app's Choose…, then Back, then Continue,
+        // which no checkout is needed for.
         if everyControl {
-            let picks: [(tabs: Int, appearance: Appearance)] = [(2, .light), (3, .dark), (6, .system)]
+            await walk.space(afterTabs: 1, fromNoFocus: true, in: "the repositories", pressing: "pow/cc-app's Choose…") {
+                setUp.asked.list.last == .checkout(board)
+            }
+            await walk.space(afterTabs: 2, fromNoFocus: true, in: "the repositories", goesTo: .tools)
+            await keys.press(.return)
+            #expect(model.step == .repositories, "Return on the tools")
+            await walk.space(afterTabs: 3, fromNoFocus: true, in: "the repositories", goesTo: .decisions)
+        } else {
+            await keys.press(.return)
+        }
+        #expect(model.step == .decisions)
+
+        // Step 5: Back, then Continue.
+        if everyControl {
+            await walk.space(afterTabs: 2, fromNoFocus: true, in: "how decisions work", goesTo: .world)
+        } else {
+            await keys.press(.return)
+        }
+        #expect(model.step == .world)
+
+        // Step 6 (CC-68): Rooms, Office, Orbit and Terminal, then System, Light and Dark, then
+        // Back and Open CC. Space picks the world or the appearance that has focus: the world is
+        // shown in the Studio, and the window shows the appearance at once. The tenth Tab passes
+        // Back and Open CC, and comes round to Rooms.
+        if everyControl {
+            let worlds: [(tabs: Int, world: World)] = [(2, .office), (4, .terminal), (10, .rooms)]
+            for (tabs, world) in worlds {
+                await walk.space(afterTabs: tabs, fromNoFocus: true, in: "the world", pressing: world.rawValue) {
+                    model.world.world == world && setUp.shown.list.last == world
+                }
+            }
+            #expect(setUp.shown.list == [.office, .terminal, .rooms], "\(setUp.shown.list)")
+            let picks: [(tabs: Int, appearance: Appearance)] = [(6, .light), (7, .dark), (5, .system)]
             for (tabs, appearance) in picks {
-                await walk.space(afterTabs: tabs, fromNoFocus: true, in: "the appearance", pressing: "\(appearance.rawValue)") {
+                await walk.space(afterTabs: tabs, fromNoFocus: true, in: "the world", pressing: "\(appearance.rawValue)") {
                     model.appearance.appearance == appearance && setUp.applied.list.last == appearance
                 }
                 #expect(NSApplication.shared.appearance?.name == appearance.nsAppearance?.name, "\(appearance)")
                 #expect(CCTheme(window.effectiveAppearance) == theme(of: appearance), "\(appearance)")
             }
             #expect(setUp.applied.list == [.light, .dark, .system], "\(setUp.applied.list)")
-            // The fourth stop is Back, and Return on step 3 comes back.
-            await walk.space(afterTabs: 4, fromNoFocus: true, in: "the appearance", goesTo: .decisions)
+            #expect(model.world.world == .rooms, "picking an appearance leaves the world")
+            // The eighth stop is Back, and Return on step 5 comes back.
+            await walk.space(afterTabs: 8, fromNoFocus: true, in: "the world", goesTo: .decisions)
             await keys.press(.return)
-            #expect(model.step == .appearance, "Return on how decisions work")
+            #expect(model.step == .world, "Return on how decisions work")
         } else {
+            model.choose(.office)
             model.choose(.dark)
+            #expect(setUp.shown.list == [.office])
             #expect(CCTheme(window.effectiveAppearance) == .dark)
         }
         // Return presses Open CC wherever the focus is: the flag is written, and the app
@@ -151,7 +193,7 @@ extension WindowTests {
     }
 
     @Test func anAppearancePickedAppliesToEveryOpenWindowAtOnce() async throws {
-        let setUp = try OnboardingUnderTest(step: .appearance)
+        let setUp = try OnboardingUnderTest(step: .world)
         defer { setUp.end() }
         // Another window of the app, open beside the onboarding.
         let other = try #require(CCScreenRenderer.nested { setUp.controller.show(CCSpecimen.entry) })
@@ -208,13 +250,13 @@ extension WindowTests {
             "⌘W with Caps Lock on: before it, \(before); after it, \(keys.diagnosis); main menu \(CCMainMenu.describe(application.mainMenu))")
     }
 
-    /// The appearance step with Dark under the pointer is drawn as the same step with nothing
+    /// The world step with Dark under the pointer is drawn as the same step with nothing
     /// under it, but for the Dark card, which is on bg-elev-2: in both themes, the card a
     /// person points at shows it.
     @Test func theCardUnderThePointerIsDrawnOnItsHoverGroundInBothThemes() async throws {
         let entry = CCOnboardingPage.entry
-        let pointed = try #require(entry.state(named: "appearance-hover"))
-        let still = try #require(entry.state(named: "appearance-system"))
+        let pointed = try #require(entry.state(named: "world-hover"))
+        let still = try #require(entry.state(named: "world-rooms"))
         for theme in CCTheme.allCases {
             let hover = try await pixels(of: pointed, in: theme)
             let rest = try await pixels(of: still, in: theme)
@@ -313,8 +355,9 @@ struct OnboardingWalk {
 
 /// The onboarding the tests open: the app's flow with a core that pairs pow/cc-app once the
 /// test says its code was typed, a key store in memory, the flow's views, and a model whose
-/// Open CC is recorded and closes the window, and whose appearance is applied to the app,
-/// as the app's are. Its defaults are a suite of its own, deleted at the end.
+/// Open CC is recorded and closes the window, whose appearance is applied to the app, as the
+/// app's are, and whose Choose… and world picked are recorded (CC-68). Its defaults are a suite
+/// of its own, deleted at the end.
 @MainActor
 final class OnboardingUnderTest {
     let core: PairingCoreThatPairs
@@ -328,6 +371,8 @@ final class OnboardingUnderTest {
     let proposed: ProposedCodes
     let applied: AppliedAppearances
     let finished: FinishedRecord
+    let asked: ChoicesAsked
+    let shown: WorldsShown
     let defaults: UserDefaults
     private let suite: String
 
@@ -338,6 +383,7 @@ final class OnboardingUnderTest {
         let store = MemoryKeys()
         let controller = CCWindowController()
         let (proposed, applied, finished) = (ProposedCodes(), AppliedAppearances(), FinishedRecord())
+        let (asked, shown) = (ChoicesAsked(), WorldsShown())
         let flow = PairingFlow(core: core, store: store, base: "https://dash.commitcycle.com", label: { RecordingCore.label })
         let views = PairingViews(flow)
         let model = OnboardingModel(
@@ -351,7 +397,9 @@ final class OnboardingUnderTest {
                 setAppearance: { appearance in
                     applied.list.append(appearance)
                     appearance.apply(to: NSApplication.shared)
-                }),
+                },
+                showWorld: { shown.list.append($0) },
+                choose: { asked.list.append($0) }),
             step: step)
         // CC-41: a person signed in confirms the code in the app; the test records each proposal.
         flow.signedIn = SignedInPerson(base: "https://dash.commitcycle.com", email: "owner@example.com", memberships: [.init(organization: "pow", isOwner: true)], signedInAt: Date())
@@ -368,6 +416,8 @@ final class OnboardingUnderTest {
         self.proposed = proposed
         self.applied = applied
         self.finished = finished
+        self.asked = asked
+        self.shown = shown
         self.flow = flow
         self.views = views
         self.model = model
@@ -395,6 +445,18 @@ final class FinishedRecord {
 @MainActor
 final class AppliedAppearances {
     var list: [Appearance] = []
+}
+
+/// The choices whose open panel the onboarding asked the app for, in order (CC-68).
+@MainActor
+final class ChoicesAsked {
+    var list: [MacChoice] = []
+}
+
+/// The worlds the onboarding asked the app to show in the Studio, in order (CC-68).
+@MainActor
+final class WorldsShown {
+    var list: [World] = []
 }
 
 /// A key store in memory, which takes the key the core hands over.
@@ -493,8 +555,8 @@ final class PairingCoreThatPairs: PairingCore {
 }
 
 /// The onboarding's catalog entry: each step, the pair step in the pairing view's states, with
-/// a board paired before and with every board unpaired since (CC-18), and each appearance
-/// chosen, at the window's one size.
+/// a board paired before and with every board unpaired since (CC-18), the tools and the
+/// repositories in each state, and each world chosen (CC-68), at the window's one size.
 @Suite struct OnboardingCatalogTests {
     @Test func everyStepAndStateOfTheOnboardingIsInTheCatalogAtTheWindowsOneSize() {
         #expect(CCCatalog.entry("onboarding")?.screen == CCOnboardingPage.screen)
@@ -504,8 +566,9 @@ final class PairingCoreThatPairs: PairingCore {
         #expect(
             CCOnboardingPage.entry.states.map(\.name) == [
                 "welcome", "pair-empty", "pair-asking", "pair-code", "pair-storing-the-key", "pair-paired", "pair-failed",
-                "pair-already-paired", "pair-no-board-any-more", "decisions", "appearance-system", "appearance-light",
-                "appearance-dark", "appearance-hover",
+                "pair-already-paired", "pair-no-board-any-more", "tools-found", "tools-not-found", "tools-chosen", "tools-refused",
+                "repositories-not-chosen", "repositories-chosen", "repositories-checking", "repositories-refused", "decisions",
+                "world-rooms", "world-office", "world-orbit", "world-terminal", "world-hover",
             ])
         let pictures = CCCatalog.pictures.filter { $0.screen == "onboarding" }
         #expect(pictures.count == CCOnboardingPage.entry.states.count * 2)
