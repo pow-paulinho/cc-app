@@ -28,6 +28,7 @@ import Testing
             },
             lookForPrograms: { asked.calls.append("look for programs") },
             accountShown: { asked.calls.append("account shown") },
+            accountHidden: { asked.calls.append("account hidden") },
             notificationsShown: { asked.calls.append("notifications shown") })
     }
 
@@ -176,18 +177,19 @@ import Testing
         #expect(settings.account === account)
         #expect(settings.notifications === notifications)
 
-        // Each time a tab shows, it asks what its window asked each time it opened.
+        // Each time a tab shows, it asks what its window asked each time it opened; the Account
+        // tab, left, says so, as its window's close did (CC-75).
         settings.show(.account)
         #expect(settings.tab == .account && changes == 1)
         settings.show(.notifications)
         settings.show(.general)
-        #expect(asked.calls == ["account shown", "notifications shown"])
+        #expect(asked.calls == ["account shown", "account hidden", "notifications shown"])
         #expect(changes == 3)
         // With no tab named, as Settings… and ⌘, open it: the tab shown last, asked again.
         settings.show(.notifications)
         settings.show()
         #expect(settings.tab == .notifications)
-        #expect(asked.calls == ["account shown", "notifications shown", "notifications shown", "notifications shown"])
+        #expect(asked.calls == ["account shown", "account hidden", "notifications shown", "notifications shown", "notifications shown"])
         #expect(changes == 4)
 
         // A switch flipped on the hosted view goes to the notifier, which keeps it under the key
@@ -197,6 +199,29 @@ import Testing
         #expect(!kept.isOn(.handIns, for: ccApp) && kept.isOn(.requests, for: ccApp))
         // Showing the tabs wrote nothing else: the account's session is the Keychain's.
         #expect(Set((defaults.persistentDomain(forName: suite) ?? [:]).keys) == [AppDefaults.notifications])
+    }
+
+    @Test func theAccountTabAsksForThePersonsProjectsOnlyWhileItShows() {
+        // CC-75: the account flow asks for the person's projects while its view shows, as it did
+        // while the Account window was open, and no more once another tab shows or Settings
+        // closes; Settings opens at the Account tab again, and it asks again.
+        let asked = Asked()
+        let settings = model(actions: actions(asked))
+        settings.show(.account)
+        settings.show(.account)
+        #expect(asked.calls == ["account shown", "account shown"])
+        settings.show(.tools)
+        #expect(Array(asked.calls.suffix(2)) == ["account hidden", "look for programs"])
+        // Closed at Tools, nothing more is said of the account.
+        settings.closed()
+        settings.show(.account)
+        asked.calls = []
+        settings.closed()
+        settings.closed()
+        #expect(asked.calls == ["account hidden"])
+        #expect(settings.tab == .account)
+        settings.show()
+        #expect(asked.calls == ["account hidden", "account shown"])
     }
 
     // MARK: - Tools

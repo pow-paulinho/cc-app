@@ -28,7 +28,7 @@ settles holds, each through the same sheet (CC-39). An owner also changes a boar
 and its copy of the zone map, its organization's members and the machines paired with it,
 confirms a pairing code, and makes an invite ticket or a connector, each as the person
 signed in and through the same sheet (CC-41). The app opens no console page for a decision.
-Signed in, the Account window lists the person's projects, their role in each and each
+Signed in, Settings' Account tab lists the person's projects, their role in each and each
 project's repositories, the boards this Mac is paired with marked; it makes a new project or
 adds a repository to one, each as the person signed in and through the same sheet, and offers
 to pair this Mac with the new board, which the person still asks a code for (CC-75).
@@ -974,7 +974,7 @@ Where each setting is, and where it is kept:
 | --- | --- | --- |
 | General | **Appearance**: System, Light or Dark, System by default, applied to every window at once | the app's defaults, `appearance` |
 | General | **The Island**: Show the Island, on until turned off; CC's menu has it too ([The Island](#the-island)) | the app's defaults, `showIsland`, written only while it is off |
-| Account | **Sign in…** with an emailed code, the person's sessions, **Revoke** and **Sign out** ([Signing in](#signing-in)) | the login keychain |
+| Account | **Sign in…** with an emailed code, the person's projects with **New project…** and **Add a repository…** (CC-75), their sessions, **Revoke** and **Sign out** ([Signing in](#signing-in)) | the login keychain |
 | Notifications | A switch for each kind on each paired board, and **Open System Settings** while System Settings has them off ([Notifications](#notifications)) | the app's defaults, `notifications`, written only once one is off |
 | Tools | claude, codex and cycle, each found in its fixed places or chosen with **Choose…** in an open panel, as each board's Agent sessions page shows them | the app's defaults, `claudePath`, `codexPath` and `cyclePath` |
 
@@ -989,9 +989,10 @@ appearance, the world and the tools once, and Settings and the Studio show what 
   sessions page, shows in Settings at once.
 - The Account and Notifications tabs host the Account window's view and the Notifications
   window's as they are; each reads again what it read as its window opened, the person's
-  sessions and what System Settings allows, each time Settings shows it. Tools looks for the
-  programs again as it shows, as the sessions page does as it opens, and its **Choose…**
-  opens the page's open panel over Settings.
+  sessions and what System Settings allows, each time Settings shows it, and the Account tab
+  asks for the person's projects while it shows, as the window did while it was open (CC-75).
+  Tools looks for the programs again as it shows, as the sessions page does as it opens, and
+  its **Choose…** opens the page's open panel over Settings.
 - The window is the app's own, opened through the window controller as every other window,
   in Settings' look: a row of four tabs under the band, each its icon over its name, the tab
   shown raised, at one size, which holds the Account window's view under the tabs. It is not
@@ -1487,9 +1488,9 @@ added to one, as the person signed in. None of them opens the console.
 The person signs in on the Mac with a code CC mails them, and decides on any board of
 their organizations as the zone's owner (CC-37). There is no password, and no other way in.
 
-- **Sign in…** in CC's menu opens Settings at its Account tab (CC-77). The person types their address, CC
-  mails them a six-digit code, and the code, typed within its 10 minutes, signs this Mac in
-  at that service with the label `mac`: `POST /v1/auth/request-code`, then
+- **Sign in…** in CC's menu opens Settings at its Account tab (CC-77). The person types
+  their address, CC mails them a six-digit code, and the code, typed within its 10 minutes,
+  signs this Mac in at that service with the label `mac`: `POST /v1/auth/request-code`, then
   `POST /v1/auth/verify`, both sent by the core.
 - The session is a secret like a board key. The app keeps it in the login keychain, in an
   item of its own for the service, apart from the machine keys, never synchronized: the
@@ -1497,19 +1498,20 @@ their organizations as the zone's owner (CC-37). There is no password, and no ot
   value behind the item's access list, and no attribute names anything of the person but
   the service's address. The app hands it to the core in memory, as it hands the keys
   (`session.set`); nothing else holds it, no file, log, environment or error text.
-- The window lists the person's sessions at the service, this Mac's marked, and
+- The tab lists the person's sessions at the service, this Mac's marked, and
   **Revoke** ends another (`GET` and `DELETE /v1/auth/sessions`); **Sign out** ends this
   Mac's (`POST /v1/auth/logout`) and deletes its item. A session the service no longer
-  takes, revoked elsewhere or past its 30 days, signs this Mac out, and the window says so.
-- While the window shows, it lists the person's projects as the board holds them now: their
+  takes, revoked elsewhere or past its 30 days, signs this Mac out, and the tab says so.
+- While the tab shows, it lists the person's projects as the board holds them now: their
   role in each, and each project's repositories, every one a board, those this Mac is paired
-  with marked. The app asks every 10 seconds; the core reads `GET /v1/me` with the person's
-  session at most once in 30 seconds, and the organizations and roles it brings are kept in
-  the Keychain item (CC-75). **New project…** and **Add a repository…** propose
-  `POST /v1/projects` and `POST /v1/projects/<project>/repos`, each confirmed in the Studio's
-  sheet behind Touch ID or the Mac's password and sent once, as the person; the board's
-  refusal is shown in its words. Once the board added a repository, the sheet offers to pair
-  this Mac with its board, which opens Pair a board with it typed in: nothing pairs on its own.
+  with marked. The app asks every 10 seconds, and no more once another tab shows or Settings
+  closes (CC-77); the core reads `GET /v1/me` with the person's session at most once in 30
+  seconds, and the organizations and roles it brings are kept in the Keychain item (CC-75).
+  **New project…** and **Add a repository…** propose `POST /v1/projects` and
+  `POST /v1/projects/<project>/repos`, each confirmed in the Studio's sheet behind Touch ID or
+  the Mac's password and sent once, as the person; the board's refusal is shown in its words.
+  Once the board added a repository, the sheet offers to pair this Mac with its board, which
+  opens Pair a board with it typed in: nothing pairs on its own.
 - Signed in as a member of a board's organization, the person decides its access requests
   themselves: the sheet names them as the one the board records, "via mac", with their own
   session, not the board's machine key. Before anything is sent it shows what the board

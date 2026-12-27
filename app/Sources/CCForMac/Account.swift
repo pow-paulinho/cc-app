@@ -1,14 +1,12 @@
-import AppKit
 import CCCoreLink
-import CCForMacUI
 import CCPairing
 import CCStudioModel
 import Foundation
 import os
 import Security
 
-/// What the app says of signing in: that the window opened, and whether somebody is signed
-/// in. Never an address, a code or a session.
+/// What the app says of signing in: that Settings showed its Account tab or left it, and whether
+/// somebody is signed in. Never an address, a code or a session.
 @MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "account")
 
 /// The person's session, in the login keychain (CC-37): one generic password item a service,
@@ -114,10 +112,18 @@ final class AppAccount {
     }
 
     /// Settings shown at its Account tab (CC-77): signed in, the person's sessions are read again,
-    /// as the Account window read them as it opened.
+    /// as the Account window read them as it opened, and their projects are asked for while the
+    /// tab shows (CC-75).
     func shown() {
         flow.shown()
         log.notice("account: shown in Settings")
+    }
+
+    /// The Account tab stopped showing, for another tab or as Settings closed (CC-77): the
+    /// person's projects are asked for no more, as when the Account window closed (CC-75).
+    func hidden() {
+        flow.hidden()
+        log.notice("account: no longer shown in Settings")
     }
 }
 

@@ -33,6 +33,8 @@ final class AppSettings {
     let model: SettingsModel
     private let windows: CCWindowController
     private var island: AnyCancellable?
+    /// The Settings window's close, which the tab it showed hears of (CC-75's Account tab).
+    private var closing: (any NSObjectProtocol)?
 
     init(
         appearance: AppAppearance, island: AppIsland, account: AppAccount, notifications: AppNotifications, studio: AppStudio,
@@ -49,6 +51,7 @@ final class AppSettings {
                 choose: { [weak studio] in studio?.choose($0, over: over) },
                 lookForPrograms: { [weak studio] in studio?.lookForPrograms() },
                 accountShown: { [weak account] in account?.shown() },
+                accountHidden: { [weak account] in account?.hidden() },
                 notificationsShown: { [weak notifications] in notifications?.shown() }))
         self.model = model
         // A choice made in the onboarding shows in General at once.
@@ -72,11 +75,27 @@ final class AppSettings {
     /// app comes forward with it.
     func show(_ tab: SettingsTab? = nil) {
         let model = model
-        windows.show(CCSettingsPage.screen) { CCSettingsView(model: model) }
+        let window = windows.show(CCSettingsPage.screen) { CCSettingsView(model: model) }
+        if closing == nil {
+            // Posted on the main thread as the window closes, whoever closes it, as the Account
+            // window's close was (CC-75).
+            closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.closed() }
+            }
+        }
         model.show(tab)
         let general = model.screen.general
         let chosen = general.appearances.first(where: \.isSelected)?.appearance.rawValue ?? "none"
         log.notice(
             "settings: opened at \(model.tab.rawValue, privacy: .public); General shows \(chosen, privacy: .public) chosen and the Island \(general.island.isOn ? "shown" : "off", privacy: .public)")
+    }
+
+    /// The window closed: the tab it showed hears it, and the next one opens at that tab.
+    private func closed() {
+        if let closing { NotificationCenter.default.removeObserver(closing) }
+        closing = nil
+        model.closed()
+        log.notice("settings: closed at \(self.model.tab.rawValue, privacy: .public)")
     }
 }

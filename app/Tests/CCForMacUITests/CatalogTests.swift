@@ -170,10 +170,10 @@ import Testing
     // MARK: - CC-77
 
     /// Settings, each of its tabs: General with System chosen and with Dark and the Island off,
-    /// Account signed out and signed in, Notifications on and off in System Settings, and Tools
-    /// found, in no usual place and refused. It keeps one size, which holds the Account window's
-    /// view and the Notifications window's under its row of tabs, and comes just before the
-    /// Account window in the catalog.
+    /// Account signed out, and signed in with the person's projects (CC-75), Notifications on and
+    /// off in System Settings, and Tools found, in no usual place and refused. It keeps one size,
+    /// which holds the Account window's view and the Notifications window's under its row of
+    /// tabs, and comes just before the Account window in the catalog.
     @Test func settingsIsDrawnTabByTabAtOneSizeThatHoldsEachWindowItHosts() throws {
         let entry = try #require(CCCatalog.entry(CCSettingsPage.screen.id))
         #expect(
@@ -188,7 +188,7 @@ import Testing
         #expect(entry.screen.title == "Settings")
         // The Account and Notifications tabs are drawn from those windows' fixture states, by
         // name, and a name the fixtures lack would draw their first: each name is there.
-        for name in ["email", "signed-in"] {
+        for name in ["email", "projects"] {
             #expect(AccountFixtures.state(named: name) != nil, "\(name)")
         }
         for name in ["kinds-on", "permission-denied"] {

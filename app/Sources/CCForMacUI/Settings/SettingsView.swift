@@ -30,9 +30,10 @@ public enum CCSettingsPage {
         isResizable: false)
 
     /// Each tab, with fixture data, for RenderScreens: General with System chosen and the Island
-    /// shown, and with Dark chosen and the Island off; Account signed out and signed in;
-    /// Notifications with every kind on, and off in System Settings; and Tools with the programs
-    /// found, in no usual place, and a file chosen that is not the program.
+    /// shown, and with Dark chosen and the Island off; Account signed out, and signed in with the
+    /// person's projects (CC-75); Notifications with every kind on, and off in System Settings;
+    /// and Tools with the programs found, in no usual place, and a file chosen that is not the
+    /// program.
     public static let entry = CCCatalogEntry(screen: screen, states: CCSettingsStates.all, showsFocus: true)
 
     /// The widest the General and Tools pages' column gets: the window's width inside the page's
@@ -59,7 +60,9 @@ enum CCSettingsStates {
             CCSettingsView(model: model(.general, appearance: .dark, islandShown: false))
         },
         CCCatalogState("account-signed-out") { CCSettingsView(model: model(.account, account: "email")) },
-        CCCatalogState("account-signed-in") { CCSettingsView(model: model(.account, account: "signed-in")) },
+        // Signed in, as the app's flow shows it since CC-75: the person's projects read, and their
+        // sessions under them.
+        CCCatalogState("account-signed-in") { CCSettingsView(model: model(.account, account: "projects")) },
         CCCatalogState("notifications") { CCSettingsView(model: model(.notifications, notifications: "kinds-on")) },
         CCCatalogState("notifications-off-in-system-settings") {
             CCSettingsView(model: model(.notifications, notifications: "permission-denied"))

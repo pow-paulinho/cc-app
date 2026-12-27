@@ -16,8 +16,11 @@ public struct SettingsActions: Sendable {
     /// as it opens and the onboarding's tools as they show.
     public var lookForPrograms: @MainActor @Sendable () -> Void
     /// The Account tab showed: signed in, the person's sessions are read again, as they were each
-    /// time the Account window opened.
+    /// time the Account window opened, and their projects are asked for while it shows (CC-75).
     public var accountShown: @MainActor @Sendable () -> Void
+    /// The Account tab stopped showing, for another tab or as Settings closed: the person's
+    /// projects are asked for no more, as when the Account window closed (CC-75).
+    public var accountHidden: @MainActor @Sendable () -> Void
     /// The Notifications tab showed: the app reads again what System Settings allows, as it did
     /// each time the Notifications window opened.
     public var notificationsShown: @MainActor @Sendable () -> Void
@@ -28,6 +31,7 @@ public struct SettingsActions: Sendable {
         choose: @escaping @MainActor @Sendable (MacChoice) -> Void = { _ in },
         lookForPrograms: @escaping @MainActor @Sendable () -> Void = {},
         accountShown: @escaping @MainActor @Sendable () -> Void = {},
+        accountHidden: @escaping @MainActor @Sendable () -> Void = {},
         notificationsShown: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setAppearance = setAppearance
@@ -35,6 +39,7 @@ public struct SettingsActions: Sendable {
         self.choose = choose
         self.lookForPrograms = lookForPrograms
         self.accountShown = accountShown
+        self.accountHidden = accountHidden
         self.notificationsShown = notificationsShown
     }
 
@@ -72,6 +77,9 @@ public final class SettingsModel {
     public var onChange: (@MainActor () -> Void)?
 
     private let actions: SettingsActions
+    /// Whether the Account tab shows in the Settings window: from its showing until another tab
+    /// shows or the window closes (CC-75).
+    private var accountShows = false
 
     public init(
         tab: SettingsTab = .general, appearance: AppearanceStore, island: IslandSettingsStore,
@@ -95,19 +103,37 @@ public final class SettingsModel {
     /// Shows a tab, or, with none, the tab shown last: a click on a tab, Settings… and ⌘,, and
     /// the rows of CC's menu that open a tab of their own. Each time a tab shows, it asks what
     /// its window asked each time it opened: Account the person's sessions, Notifications what
-    /// System Settings allows, and Tools where the programs are.
+    /// System Settings allows, and Tools where the programs are. The Account tab, left for
+    /// another, says it shows no more (CC-75).
     public func show(_ tab: SettingsTab? = nil) {
         let shown = tab ?? self.tab
         if shown != self.tab {
             self.tab = shown
             onChange?()
         }
+        if shown != .account { accountLeft() }
         switch shown {
         case .general: break
-        case .account: actions.accountShown()
+        case .account:
+            accountShows = true
+            actions.accountShown()
         case .notifications: actions.notificationsShown()
         case .tools: actions.lookForPrograms()
         }
+    }
+
+    /// The Settings window closed: the tab it showed shows no more, and Settings opens at it
+    /// again. The Account tab says so (CC-75).
+    public func closed() {
+        accountLeft()
+    }
+
+    /// The Account tab, shown until now, shows no more: its flow stops asking for the person's
+    /// projects (CC-75).
+    private func accountLeft() {
+        guard accountShows else { return }
+        accountShows = false
+        actions.accountHidden()
     }
 
     /// Picks an appearance: kept in the store, then applied by the app to every window at once.
