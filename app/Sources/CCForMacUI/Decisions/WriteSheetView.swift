@@ -52,7 +52,7 @@ public struct CCWriteSheetView: View {
         CCWriteSheetContent(
             screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() }, choose: { model.choose($0) },
             edit: { model.edit($0, $1) },
-            copyMade: { model.copyMade() }, openPlace: { model.openPlace() })
+            copyMade: { model.copyMade() }, openPlace: { model.openPlace() }, chooseEngine: { model.choose(engine: $0) })
     }
 }
 
@@ -69,6 +69,8 @@ struct CCWriteSheetContent: View {
     var copyMade: @MainActor () -> Void = {}
     /// Open the session, once a start started it (CC-60): the sheet closes onto its place.
     var openPlace: @MainActor () -> Void = {}
+    /// What a session's start runs, Claude Code or Codex, while the app names both (CC-65).
+    var chooseEngine: @MainActor (SessionsView.Engine) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: CCSpace.space4) {
@@ -103,6 +105,10 @@ struct CCWriteSheetContent: View {
             }
             if !screen.timeBoxes.isEmpty {
                 WriteSheetTimeBoxes(choices: screen.timeBoxes, choose: choose)
+            }
+            // CC-65: what a session's start runs, while the app names both claude and codex.
+            if !screen.engines.isEmpty {
+                WriteSheetEngines(choices: screen.engines, choose: chooseEngine)
             }
             if let status = screen.status {
                 WriteSheetStatusView(status: status)
@@ -337,6 +343,51 @@ struct WriteSheetTimeBoxes: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: chosen) { box in
             if box != Self.selected(in: choices) { choose(box) }
+        }
+        .onChange(of: choices) { choices in
+            let selected = Self.selected(in: choices)
+            if selected != chosen { chosen = selected }
+        }
+    }
+}
+
+/// What a session's start runs (CC-65): Claude Code or Codex, in the segmented control a time box
+/// is chosen in, while the app names both programs. The words are the model's.
+struct WriteSheetEngines: View {
+    let choices: [WriteSheetEngine]
+    let choose: @MainActor (SessionsView.Engine) -> Void
+    /// The engine the control shows chosen: the sheet's, until another is chosen.
+    @State private var chosen: SessionsView.Engine
+
+    init(choices: [WriteSheetEngine], choose: @escaping @MainActor (SessionsView.Engine) -> Void) {
+        self.choices = choices
+        self.choose = choose
+        _chosen = State(initialValue: Self.selected(in: choices))
+    }
+
+    private static func selected(in choices: [WriteSheetEngine]) -> SessionsView.Engine {
+        choices.first(where: \.isSelected)?.engine ?? choices.first?.engine ?? .claude
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CCSpace.space1) {
+            Text(SessionStartSheetPresenter.engineLabel)
+                .ccTextStyle(.small, color: CCColor.textSecondary)
+                .accessibilityHidden(true)
+            Picker(SessionStartSheetPresenter.engineLabel, selection: $chosen) {
+                ForEach(choices) { choice in
+                    Text(choice.text).tag(choice.engine)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(choices.contains { !$0.isEnabled })
+            .accessibilityLabel(SessionStartSheetPresenter.engineLabel)
+            .accessibilityValue(choices.first { $0.engine == chosen }?.text ?? "")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: chosen) { engine in
+            if engine != Self.selected(in: choices) { choose(engine) }
         }
         .onChange(of: choices) { choices in
             let selected = Self.selected(in: choices)

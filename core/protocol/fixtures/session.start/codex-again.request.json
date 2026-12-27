@@ -1,0 +1,1 @@
+{"id":66,"method":"session.start","params":{"board":"pow/cc-app","task":"CC-65","checkout":"/Users/someone/code/cc-app","codex":"/opt/homebrew/bin/codex","cycle":"/opt/homebrew/bin/cycle","again":true},"timeout_ms":60000}

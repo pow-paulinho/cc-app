@@ -4,6 +4,9 @@ import Foundation
 // session": the data only, with no core. CCCoreLink makes it the `session.start` method, which
 // only the confirmation sheet sends, once the person confirmed it behind Touch ID or the Mac's
 // password; the Studio's model words the answer.
+//
+// CC-65: the same start may run Codex's codex in claude's place, the one or the other: the
+// request names `codex` for `claude`, and the answer of a start that started says so.
 
 /// A scoped task's session, started in a worktree of its own: the core fetches origin's main in
 /// the board's checkout, cuts the worktree beside it, runs `cycle start` there, and once the gate
@@ -11,7 +14,8 @@ import Foundation
 /// claude in the worktree it cut. Nothing is ever removed.
 public enum SessionStart: Sendable {
     /// What the core is asked to start: the board and the task, the board's checkout on this Mac,
-    /// and the claude and the cycle the app names, each an absolute path.
+    /// and the claude and the cycle the app names, each an absolute path; or, since CC-65, the
+    /// codex the app names in claude's place.
     public struct Params: Codable, Sendable, Hashable {
         /// A start, as the confirmation sheet sends it.
         public enum Kind: Sendable, Hashable, CaseIterable {
@@ -20,7 +24,7 @@ public enum SessionStart: Sendable {
             /// From the origin/main the checkout already has, as the person chose once a fetch
             /// failed, and confirmed again: the core fetches nothing (`skip_fetch`).
             case fromHeldMain
-            /// claude alone, in the worktree the core cut for the task (`again`).
+            /// claude, or codex, alone, in the worktree the core cut for the task (`again`).
             case again
         }
 
@@ -30,18 +34,35 @@ public enum SessionStart: Sendable {
         public var task: String
         /// The board's checkout on this Mac, as the core accepted it.
         public var checkout: String
-        public var claude: String
+        /// CC-65: what runs in the worktree, Claude Code or Codex, as ``program`` is claude or codex.
+        public var engine: SessionsView.Engine
+        /// The claude the app names, or the codex: an absolute path to a program of that name.
+        public var program: String
         public var cycle: String
         public var kind: Kind
 
         public init(board: String, task: String, checkout: String, claude: String, cycle: String, kind: Kind = .start) {
+            self.init(board: board, task: task, checkout: checkout, engine: .claude, program: claude, cycle: cycle, kind: kind)
+        }
+
+        /// CC-65: a start that runs `program`, the claude or the codex the app names, as `engine` says.
+        public init(
+            board: String, task: String, checkout: String, engine: SessionsView.Engine, program: String, cycle: String, kind: Kind = .start
+        ) {
             self.board = board
             self.task = task
             self.checkout = checkout
-            self.claude = claude
+            self.engine = engine
+            self.program = program
             self.cycle = cycle
             self.kind = kind
         }
+
+        /// The claude the app names, for a Claude Code session: nil for a Codex session's start.
+        public var claude: String? { engine == .claude ? program : nil }
+
+        /// CC-65: the codex the app names, for a Codex session: nil for a Claude Code session's start.
+        public var codex: String? { engine == .codex ? program : nil }
 
         /// The worktree the core cuts for the task, or starts again in.
         public var worktree: String { SessionStart.worktree(checkout: checkout, task: task) }
@@ -49,6 +70,8 @@ public enum SessionStart: Sendable {
         enum CodingKeys: String, CodingKey {
             case board, task, checkout, claude, cycle, again
             case skipFetch = "skip_fetch"
+            // CC-65
+            case codex
         }
 
         public init(from decoder: any Decoder) throws {
@@ -56,7 +79,18 @@ public enum SessionStart: Sendable {
             board = try container.decode(String.self, forKey: .board)
             task = try container.decode(String.self, forKey: .task)
             checkout = try container.decode(String.self, forKey: .checkout)
-            claude = try container.decode(String.self, forKey: .claude)
+            // The core takes claude or codex, the one or the other, and never both.
+            switch (try container.decodeIfPresent(String.self, forKey: .claude), try container.decodeIfPresent(String.self, forKey: .codex)) {
+            case (let claude?, nil):
+                engine = .claude
+                program = claude
+            case (nil, let codex?):
+                engine = .codex
+                program = codex
+            default:
+                throw DecodingError.dataCorruptedError(
+                    forKey: .claude, in: container, debugDescription: "a start names claude or codex, the one or the other")
+            }
             cycle = try container.decode(String.self, forKey: .cycle)
             // The core takes either flag only as true, and never both.
             let again = try container.decodeIfPresent(Bool.self, forKey: .again)
@@ -76,7 +110,7 @@ public enum SessionStart: Sendable {
             try container.encode(board, forKey: .board)
             try container.encode(task, forKey: .task)
             try container.encode(checkout, forKey: .checkout)
-            try container.encode(claude, forKey: .claude)
+            try container.encode(program, forKey: engine == .codex ? .codex : .claude)
             try container.encode(cycle, forKey: .cycle)
             switch kind {
             case .start: break
@@ -99,7 +133,7 @@ public enum SessionStart: Sendable {
         public var message: String?
         /// The worktree: the one cut, started in, or kept; the one at the path a refusal names.
         public var worktree: String?
-        /// Started: herdr-core's address of the terminal claude runs in.
+        /// Started: herdr-core's address of the terminal claude, or codex, runs in.
         public var terminal: String?
         /// Started: the branch the gate's grant binds, as the worktree holds it.
         public var branch: String?
@@ -108,11 +142,14 @@ public enum SessionStart: Sendable {
         /// A fetch that failed: the origin/main the checkout already has, which a start may be
         /// cut from instead once the person confirms it again.
         public var originMain: String?
+        /// CC-65: started, a Codex session's start says `codex`; Claude Code's says nothing of
+        /// its engine.
+        public var engine: SessionsView.Engine?
 
         public init(
             board: String, task: String, status: Status, step: Step? = nil, reason: Refusal? = nil, message: String? = nil,
             worktree: String? = nil, terminal: String? = nil, branch: String? = nil, printed: String? = nil,
-            originMain: String? = nil
+            originMain: String? = nil, engine: SessionsView.Engine? = nil
         ) {
             self.board = board
             self.task = task
@@ -125,11 +162,13 @@ public enum SessionStart: Sendable {
             self.branch = branch
             self.printed = printed
             self.originMain = originMain
+            self.engine = engine
         }
 
         enum CodingKeys: String, CodingKey {
             case board, task, status, step, reason, message, worktree, terminal, branch, printed
             case originMain = "origin_main"
+            case engine
         }
     }
 
@@ -149,6 +188,8 @@ public enum SessionStart: Sendable {
         case gate
         /// herdr-core did not run claude. The worktree is kept.
         case claude
+        /// CC-65: herdr-core did not run codex. The worktree is kept.
+        case codex
     }
 
     /// Why the core refused a start before anything ran.
@@ -157,6 +198,8 @@ public enum SessionStart: Sendable {
         case busy
         /// The claude named is not one the core runs.
         case claudePath = "claude_path"
+        /// CC-65: the codex named is not one the core runs.
+        case codexPath = "codex_path"
         /// The checkout is not the board's checkout on this Mac any more.
         case checkout
         /// A session already works in the task's worktree.

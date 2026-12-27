@@ -10,7 +10,9 @@ import SwiftUI
 /// held offered, claude not run, no answer, and Start again; a task's page offering a start,
 /// lacking what it needs, and offering Start again; and the session's place started, just started
 /// and not heard of yet, refused, ended and with the core stopped, each through the app's own
-/// model and presenters. The data is ``SessionStartFixtures``', which the tests on Linux read too.
+/// model and presenters. Since CC-65, the sheet with the choice of Claude Code or Codex, each
+/// chosen, and Start again with it; a task's page offering either; and a Codex session's place.
+/// The data is ``SessionStartFixtures``', which the tests on Linux read too.
 public enum CCSessionStartPages {
     public static let sheetScreen = CCScreen(
         id: "session-start-sheet", title: "Start a session", minimumSize: CCWriteSheetPage.size, isResizable: false)

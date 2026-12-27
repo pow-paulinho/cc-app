@@ -214,6 +214,88 @@ describe("only for a terminal a session of the view runs in", () => {
   }, 40_000);
 });
 
+// CC-65: a Codex session CC started runs in a terminal of the app's herdr-core, as Claude Code's
+// does, and is given no prompt: the person types its first words there. So its terminal is
+// attached as Claude Code's is, by the same rule: only a terminal a session of the view runs in.
+describe("CC-65: a Codex session's terminal", () => {
+  test("attached as Claude Code's is, while its session runs; refused for a terminal labelled Codex's that no session runs in, an unlabelled one, and once it has finished", async () => {
+    const tmp = shortTmp();
+    const bin = mkdtempSync(join(root, "hc-"));
+    const hc = join(bin, "herdr-core");
+    writeFileSync(hc, "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
+    mkdirSync(join(tmp, "cc-for-mac"), { mode: 0o700 });
+    const worktree = mkdtempSync(join(root, "codex-wt-"));
+    const terminals: Array<Record<string, unknown>> = [
+      // Codex as a start of CC's runs it: labelled, in the worktree, waiting for the person to sign in.
+      {
+        address: "t5",
+        state: "live",
+        labels: { "cc-for-mac.engine": "codex" },
+        pid: 424_242,
+        cwd: worktree,
+        status: { state: "blocked", kind: "auth" },
+        cols: 100,
+        rows: 30,
+      },
+      // Labelled so, with no folder: no session the core can place there.
+      { address: "t6", state: "live", labels: { "cc-for-mac.engine": "codex" }, pid: 424_243 },
+      // Unlabelled, and no session's.
+      { address: "t7", state: "live", labels: {}, pid: 999_998 },
+    ];
+    const connections = new Set<Socket>();
+    const server = createServer((connection) => {
+      connections.add(connection);
+      let buffered = "";
+      connection.setEncoding("utf8");
+      connection.on("data", (chunk: string) => {
+        buffered += chunk;
+        for (let end = buffered.indexOf("\n"); end >= 0; end = buffered.indexOf("\n")) {
+          const call = JSON.parse(buffered.slice(0, end)) as { id: number; method: string };
+          buffered = buffered.slice(end + 1);
+          const result = call.method === "hello" ? { version: "0.1.23", generation: 1, methods: ["hello", "terminal.list"] } : { terminals };
+          connection.write(`${JSON.stringify({ jsonrpc: "2.0", id: call.id, result })}\n`);
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(join(tmp, "cc-for-mac", "hc.sock"), resolve));
+    const { runtime, clock } = testRuntime();
+    const env = { HOME: home, TMPDIR: tmp, LANG: "C.UTF-8" };
+    const sessions = new LocalSessions(runtime, { env, hc, configHome: bin, platform: "linux" });
+    opened.push(sessions);
+    try {
+      let row: Record<string, unknown> | undefined;
+      expect(
+        await until(async () => {
+          clock.mono += 3000;
+          const answer = await sessions.view({});
+          row = "view" in answer ? (answer.view.sessions.rows.find((found) => found.terminal === "t5") as Record<string, unknown> | undefined) : undefined;
+          return row !== undefined;
+        }),
+      ).toBe(true);
+      expect(row).toMatchObject({ id: "codex:424242", engine: "codex", cwd: worktree, started_by: "cc", terminal: "t5", state: "waiting", waiting_for: "auth" });
+
+      const ok = await sessions.attach("t5");
+      const places = { hc, configHome: bin, home: herdrHome(home), runtime: join(tmp, "cc-for-mac") };
+      expect(ok).toEqual({ terminal: "t5", status: "ok", ...attachCommand(places, env, "t5", "linux"), cols: 100, rows: 30 });
+      expect(problems(resultSchema, { id: 1, result: ok })).toEqual([]);
+      expect(await sessions.attach("t6")).toEqual({ terminal: "t6", status: "refused", reason: "not_listed" });
+      expect(await sessions.attach("t7")).toEqual({ terminal: "t7", status: "refused", reason: "not_listed" });
+
+      // Codex quit, and herdr-core's terminal finished: the session has ended, and nothing is attached.
+      terminals[0] = { ...terminals[0], state: "exited" };
+      expect(await sessions.attach("t5")).toEqual({ terminal: "t5", status: "refused", reason: "terminal_ended" });
+      clock.mono += 3000;
+      const after = await sessions.view({});
+      expect("view" in after ? after.view.sessions.rows.find((found) => found.id === "codex:424242")?.state : undefined).toBe("ended");
+    } finally {
+      for (const connection of connections) connection.destroy();
+      sessions.stop();
+      server.close();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 40_000);
+});
+
 describe("terminal.attach through the core's dispatch", () => {
   const runtime: Runtime = {
     fetch: () => Promise.reject(new Error("no network here")),

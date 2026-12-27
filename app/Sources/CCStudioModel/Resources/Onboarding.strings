@@ -45,7 +45,9 @@
 "tools.title" = "Tools";
 "tools.lede" = "CC looks for each program in the usual install places, or you choose it. It checks the file, and does not run it to find it.";
 "tools.claude" = "Lists this Mac's agent sessions, and starts a task's session.";
-"tools.claude.without" = "Without it, CC lists only the sessions whose hooks tell it of them, and starts no session.";
+"tools.claude.without" = "Without it, CC starts no Claude Code session, and lists only those whose hooks tell it of them.";
+"tools.codex" = "Starts a task's session in Codex.";
+"tools.codex.without" = "Without it, CC starts no Codex session, and still lists those that run.";
 "tools.cycle" = "Starts a task's session, and closes a task or sends it back in its own checkout.";
 "tools.cycle.without" = "Without it, CC starts no session, and closes or sends back a task on the board instead.";
 "tools.later" = "None is needed to continue. You can choose them later on any board's Agent sessions page.";

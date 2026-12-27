@@ -39,6 +39,11 @@ offers Start again (CC-60).
 The page's Machines lists the SSH hosts the person names, 10 at most, with each one's claude and
 codex sessions. The core reads them through `/usr/bin/ssh`, with one fixed command, and binds
 them to a board and a task as it binds this Mac's. They are shown, never driven (CC-64).
+Agent sessions lists this Mac's Codex sessions beside its Claude Code sessions, each with its
+engine, and holds the codex the app names beside claude and cycle. When the app names both,
+Start a session… and Start again let the person choose Claude Code or Codex, started through
+the gate behind Touch ID the same way; a Codex session the app starts tells this Mac when a
+turn ends (CC-65).
 ⌘K finds this Mac's sessions and the hosts' beside the tasks, by name, task, folder or branch,
 and opens each where the app shows it (CC-69).
 From a task In Review, Close and Send back run as cycle in the task's own worktree when this
@@ -78,6 +83,8 @@ plan P-1 "CC for Mac".
   programs it runs are the claude the app names, as `claude agents --json`,
   `/usr/bin/git`, `/bin/ps`, the cycle the app names, for a session's start (CC-60) and for
   a close or a send-back (CC-62), `/usr/bin/ssh`, for the hosts the person names (CC-64),
+  the codex the app names, for a Codex session's start, and `/usr/sbin/lsof`, for the folder a
+  codex the app did not start works in (CC-65),
   and the app's own herdr-core, hc 0.1.23. The core lists herdr-core's terminals, starts claude
   in one for a session's start (CC-60), and names the attach the app's terminal view runs for a
   session's terminal (CC-61), in which the person types: only their keys and paste reach the
@@ -87,6 +94,14 @@ plan P-1 "CC for Mac".
   `~/Library/Application Support/CC for Mac/herdr/` and its socket in the core's folder,
   and starts itself through launchd, so its terminals outlive the app; the person's own
   hc is never read or touched.
+- Since CC-65 the core lists Codex's sessions too, with their engine: those the app starts in
+  its herdr-core, with the state Codex reports in their terminals and the turn's end that
+  `cc-hook` sends when Codex runs it as its notify program (`cc-hook <socket> <payload>`, with
+  nothing of the conversation), and any other codex `/bin/ps` names, in the folder `lsof`
+  tells, as not reported. A Codex start runs the codex the app names with its settings on the
+  command line alone, and writes nothing under `~/.codex` (`core/PROTOCOL.md`, "Codex's
+  sessions" and "A Codex session"). Its terminal is attached on its page as a Claude Code
+  session's is (CC-61), for the person to type in.
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
@@ -801,6 +816,10 @@ host's at its task's page, and a Lead, which has no task, at the board's Agent s
 nothing in the panel starts, stops or answers a session. An empty field lists no session,
 and while the core is not running the panel shows none, as the sessions page does.
 
+A Codex session's row names Codex on this Mac as on a host (CC-65): 'Codex on this Mac'. A codex
+CC did not start says 'Not reported' where another session's state goes, as its chip on the
+sessions page does; the page's line says why.
+
 ## The Island
 
 A small panel at the top of the screen that has the menu bar (CC-28). Where the Mac has a
@@ -982,6 +1001,10 @@ did. An onboarding already open comes forward as it stands. The choice is
    with **Choose…**, the page's open panel, here over the onboarding. Each says what it is
    for and what cannot be done without it. As the step shows, the app looks for both again,
    with a stat; it runs neither to find it.
+
+   Since CC-65 codex is one of them, between claude and cycle, and found and chosen the same
+   way: it starts a task's session in Codex, and without it CC starts no Codex session, and
+   still lists those that run. It is kept under `codexPath`, as the sessions page keeps it.
 4. **Repositories** (CC-68): each paired board's checkout on this Mac, the row its sessions
    page shows, under the board's name, with **Choose…**, which the core checks as on the page.
 5. **How decisions work**, as text.

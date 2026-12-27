@@ -188,8 +188,8 @@ extension WindowTests {
         }
         defaults.removeObject(forKey: AppDefaults.appearance)
         // CC-57: the sessions page's choices start from none too, and are put back as they were;
-        // so do the SSH hosts named in Machines (CC-64).
-        let choiceKeys = [AppDefaults.checkouts, AppDefaults.claudePath, AppDefaults.cyclePath, AppDefaults.sshHosts]
+        // so do the SSH hosts named in Machines (CC-64), and the codex chosen (CC-65).
+        let choiceKeys = [AppDefaults.checkouts, AppDefaults.claudePath, AppDefaults.cyclePath, AppDefaults.sshHosts, AppDefaults.codexPath]
         let choicesBefore = choiceKeys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(choiceKeys, choicesBefore) { defaults.set(value, forKey: key) } }
         for key in choiceKeys { defaults.removeObject(forKey: key) }
@@ -228,7 +228,7 @@ extension WindowTests {
         let written = after.keys.filter { after[$0] != before[$0] }.sorted()
         report("the session wrote these defaults: \(written)")
         #expect(written.contains(AppDefaults.appearance))
-        // Opening pages chooses nothing: no checkout, claude or cycle is written, and no host.
+        // Opening pages chooses nothing: no checkout, claude, codex or cycle is written, and no host.
         #expect(choiceKeys.allSatisfy { after[$0] == nil }, "\(written)")
         // The last choice the session made, System, is the one kept.
         #expect(after[AppDefaults.appearance] == Appearance.system.rawValue, "appearance: \(after[AppDefaults.appearance] ?? "none")")

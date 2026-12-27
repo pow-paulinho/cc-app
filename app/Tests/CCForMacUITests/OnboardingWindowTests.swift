@@ -106,23 +106,26 @@ extension WindowTests {
             await keys.press(.return)
             #expect(model.step == .pair, "Return on the welcome, the board paired")
             await walk.space(afterTabs: 3, fromNoFocus: true, in: "the pair step, paired", goesTo: .tools)
-            // CC-68: step 3's stops are claude's Choose… and cycle's, then Back.
-            await walk.space(afterTabs: 3, fromNoFocus: true, in: "the tools", goesTo: .pair)
+            // CC-68: step 3's stops are claude's Choose…, codex's (CC-65) and cycle's, then Back.
+            await walk.space(afterTabs: 4, fromNoFocus: true, in: "the tools", goesTo: .pair)
         }
         // Return, once paired, presses Continue wherever the focus is.
         await keys.press(.return)
         #expect(model.step == .tools, "Return once paired")
 
         // Step 3, the tools (CC-68): Space on each Choose… asks for its program's open panel,
-        // then Back, then Continue, which neither program is needed for.
+        // then Back, then Continue, which no program is needed for.
         if everyControl {
             await walk.space(afterTabs: 1, fromNoFocus: true, in: "the tools", pressing: "claude's Choose…") {
                 setUp.asked.list == [.program(.claude)]
             }
-            await walk.space(afterTabs: 2, fromNoFocus: true, in: "the tools", pressing: "cycle's Choose…") {
-                setUp.asked.list == [.program(.claude), .program(.cycle)]
+            await walk.space(afterTabs: 2, fromNoFocus: true, in: "the tools", pressing: "codex's Choose…") {
+                setUp.asked.list == [.program(.claude), .program(.codex)]
             }
-            await walk.space(afterTabs: 4, fromNoFocus: true, in: "the tools", goesTo: .repositories)
+            await walk.space(afterTabs: 3, fromNoFocus: true, in: "the tools", pressing: "cycle's Choose…") {
+                setUp.asked.list == [.program(.claude), .program(.codex), .program(.cycle)]
+            }
+            await walk.space(afterTabs: 5, fromNoFocus: true, in: "the tools", goesTo: .repositories)
         } else {
             await keys.press(.return)
         }

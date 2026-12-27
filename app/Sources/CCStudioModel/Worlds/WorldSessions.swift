@@ -56,14 +56,14 @@ public struct WorldSession: Equatable, Sendable, Identifiable {
     public let key: Key
     /// Its name, as Claude Code's list gives one, or its folder's: the page's title for its row.
     public let agent: String
-    /// 'Claude Code'.
+    /// 'Claude Code', or 'Codex' (CC-65), as the sessions page names it.
     public let engine: String
     /// Its task's id, such as CC-14: nil for a Lead, on a branch that binds no task.
     public let task: String?
     /// Its state, as the page's chip says it: 'Working', 'Needs you', 'Idle'.
     public let state: Chip
     /// How long its state has lasted, in the page's units: '4 min'. Nil when the core gave no
-    /// time the app could read.
+    /// time the app could read, and for a Codex session whose state nothing reports (CC-65).
     public let lasted: String?
     /// What it waits for, in the page's words for it: 'your permission', 'your answer'. Nil
     /// unless it waits on the person.
@@ -203,7 +203,8 @@ extension WorldPresenter {
         return WorldSession(
             key: WorldSession.Key(board: board, id: session.id), agent: SessionsPresenter.agentName(session),
             engine: SessionsPresenter.engineName(session.engine), task: session.task, state: SessionsPresenter.stateChip(session.state),
-            lasted: since.map { SessionsPresenter.lasted($0, context: context) },
+            // CC-65: a state nothing reports has lasted no time the app can say.
+            lasted: session.state == .notReported ? nil : since.map { SessionsPresenter.lasted($0, context: context) },
             waitingFor: waits ? waitingFor(session.waitingFor) : nil,
             waitingSince: waits ? since.map { StudioPresenter.ago($0, context: context) } : nil, grant: grant?.text,
             grantTone: grant?.tone, isRunning: session.state != .ended,

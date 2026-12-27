@@ -281,6 +281,32 @@ import Testing
         #expect(calling == ["CCPairing/WriteLink.swift", "CCStudioModel/Decisions/WriteConfirmation.swift"])
     }
 
+    /// CC-65: a Codex session's start is a session's start as Claude Code's is: the engine
+    /// changes only while the sheet waits for the person, before Touch ID, in the confirmation
+    /// alone, and the start reaches the core only as the confirmed write, in the one branch the
+    /// test above holds, whole.
+    @Test func aCodexStartIsChosenBeforeTouchIDAndReachesTheCoreOnlyAsTheConfirmedWrite() throws {
+        // The one call that makes a start run the other engine is the confirmation's, but for the fixtures'.
+        let running = try Self.naming(#"\.running\((engine|\.codex|\.claude)\)"#)
+        #expect(running == ["CCFixtures/SessionStartFixtures.swift", "CCStudioModel/Decisions/WriteConfirmation.swift"])
+        let confirmation = try #require(try Self.files().first { $0.path == "CCStudioModel/Decisions/WriteConfirmation.swift" }?.text)
+        let choose = try #require(confirmation.range(of: "    public func choose(engine: SessionsView.Engine) {\n"))
+        let guarded = try #require(
+            confirmation.range(
+                of: "        guard case .ready = state, case .session(let session) = write.kind, let running = session.running(engine) else { return }\n        write.kind = .session(running)\n    }\n"
+            ))
+        #expect(choose.upperBound == guarded.lowerBound)
+        // The params name codex as the Mac's setup or that choice made them, and nothing after
+        // changes it: the writer and the core's link pass the start on whole.
+        for path in ["CCPairing/WriteLink.swift", "CCCoreLink/SessionStart.swift"] {
+            let text = try #require(try Self.files().first { $0.path == path }?.text, "\(path)")
+            #expect(!text.contains("codex") && !text.contains("engine"), "\(path)")
+        }
+        // The start's params are made by the Mac's setup alone, and by the fixtures.
+        let made = try Self.naming(#"SessionStart\.Params\("#)
+        #expect(made == ["CCFixtures/SessionStartFixtures.swift", "CCStudioModel/Sessions/SessionStartWrite.swift"])
+    }
+
     @Test func onlyTheConfirmationMakesAConfirmedWriteAndOnlyOnceTouchIDPassed() throws {
         let made = try Self.naming(#"ConfirmedWrite\s*\("#)
         #expect(made == ["CCStudioModel/Decisions/WriteConfirmation.swift"])

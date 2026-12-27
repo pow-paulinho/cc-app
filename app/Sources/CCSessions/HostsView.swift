@@ -140,11 +140,9 @@ public enum HostsView: Sendable {
         }
     }
 
-    /// The program the session runs.
-    public enum Engine: String, Codable, Sendable, CaseIterable {
-        case claude
-        case codex
-    }
+    /// The program the session runs: this Mac's sessions' engines, the same values and the same
+    /// words, Claude Code and Codex (CC-65).
+    public typealias Engine = SessionsView.Engine
 
     /// Who started a session on a host.
     public enum Starter: String, Codable, Sendable, CaseIterable {

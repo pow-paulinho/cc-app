@@ -221,9 +221,9 @@ struct OnboardingBoardsNote: View {
     }
 }
 
-/// Steps 3 and 4 (CC-68): the tools, claude and cycle, and the repositories, each paired board's
-/// checkout on this Mac. Each is a row of each board's Agent sessions page, drawn as the page
-/// draws it, in a card: where the program or the checkout is, or that it is not, and Choose…,
+/// Steps 3 and 4 (CC-68): the tools, claude, codex (CC-65) and cycle, and the repositories, each
+/// paired board's checkout on this Mac. Each is a row of each board's Agent sessions page, drawn
+/// as the page draws it, in a card: where the program or the checkout is, or that it is not, and Choose…,
 /// which opens the page's open panel over the onboarding. Under the card, that none of it is
 /// needed to continue. With no row, `none` stands in the card's place: no board is paired. The
 /// rows scroll, the card's Choose… brought into sight as Tab reaches it, in the room the pairing

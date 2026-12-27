@@ -7,6 +7,11 @@
 // process that ran the hook, which is Claude Code's own (the settings run it in exec form).
 // Never the prompt, a tool's input or answer, a message, the model or the transcript's path.
 //
+// CC-65: and what cc-hook sends when Codex runs it as its notify program, after each turn
+// Codex completes: the payload's type, the thread's and the turn's ids, the session's folder,
+// and the process that ran it, which is Codex's own. Never the person's messages
+// (input-messages), Codex's answer (last-assistant-message) or anything else of the payload.
+//
 // This file imports nothing, so that the hook, which runs once for every hook of every
 // session, loads no more than it needs.
 
@@ -96,14 +101,18 @@ export function hookMessage(input: unknown, pid: number): HookMessage | null {
   return message;
 }
 
-/** One line from the hooks' socket, read back; null unless it is exactly a hook message. */
-export function readHookMessage(line: string): HookMessage | null {
+/**
+ * One line from the hooks' socket, read back; null unless it is exactly a hook message, or
+ * since CC-65 exactly a Codex turn's end.
+ */
+export function readHookMessage(line: string): HookLine | null {
   let value: unknown;
   try {
     value = JSON.parse(line);
   } catch {
     return null;
   }
+  if (isObject(value) && Object.hasOwn(value, "engine")) return readCodexMessage(value);
   if (!isObject(value) || Object.keys(value).some((key) => !FIELDS.has(key))) return null;
   if (value.v !== 1 || !isPid(value.pid)) return null;
   const message = hookMessage(
@@ -120,5 +129,82 @@ export function readHookMessage(line: string): HookMessage | null {
   // A field the hook would not have sent is not a message the hook sent.
   if (value.tool !== undefined && message.tool !== value.tool) return null;
   if (value.notification !== undefined && message.notification !== value.notification) return null;
+  return message;
+}
+
+// --- CC-65: Codex's notify --------------------------------------------------------------
+//
+// Codex runs the notify program given on its command line after each turn it completes, with
+// the payload, one JSON object, as one more argument (docs/proofs/codex.md, CC-54):
+//
+//   cc-hook <socket> <payload>
+//
+// Of the payload, the hook reads its type, which must be the one Codex sends, thread-id and
+// turn-id, each kept only when it is an id, and cwd, which must be an absolute folder.
+
+/** What Codex's notify reports: "currently only agent-turn-complete", a turn's end. */
+export const CODEX_EVENTS = ["agent-turn-complete"] as const;
+export type CodexEvent = (typeof CODEX_EVENTS)[number];
+
+export type CodexMessage = {
+  v: 1;
+  engine: "codex";
+  type: CodexEvent;
+  /** Codex's id of the session's thread, when it is one. */
+  thread_id?: string;
+  /** Codex's id of the turn that ended, when it is one. */
+  turn_id?: string;
+  cwd: string;
+  /** The process that ran the hook: the session's Codex, which runs it itself. */
+  pid: number;
+};
+
+/** A line of the hooks' socket: one hook of Claude Code's, or one turn's end of Codex's. */
+export type HookLine = HookMessage | CodexMessage;
+
+/**
+ * The most UTF-16 code units of a payload the hook reads. Codex passes it as one argument, so
+ * the system's limit on a program's arguments holds it first; past this, it sends nothing.
+ */
+export const MAX_PAYLOAD_CHARS = 4 * 1024 * 1024;
+
+const CODEX_FIELDS = new Set(["v", "engine", "type", "thread_id", "turn_id", "cwd", "pid"]);
+
+function codexMessageOf(input: unknown, pid: number): CodexMessage | null {
+  if (!isObject(input) || !isPid(pid) || !oneOf(CODEX_EVENTS, input.type) || !isFolder(input.cwd)) return null;
+  const thread = input["thread-id"];
+  const turn = input["turn-id"];
+  return {
+    v: 1,
+    engine: "codex",
+    type: input.type,
+    ...(isSessionId(thread) ? { thread_id: thread } : {}),
+    ...(isSessionId(turn) ? { turn_id: turn } : {}),
+    cwd: input.cwd,
+    pid,
+  };
+}
+
+/** The message for one turn's end, from the payload Codex gave notify; null when it is not one. */
+export function codexMessage(payload: string, pid: number): CodexMessage | null {
+  if (payload.length > MAX_PAYLOAD_CHARS) return null;
+  let input: unknown;
+  try {
+    input = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  return codexMessageOf(input, pid);
+}
+
+/** A Codex turn's end, read back from the socket; null unless it is exactly one the hook sent. */
+function readCodexMessage(value: Record<string, unknown>): CodexMessage | null {
+  if (Object.keys(value).some((key) => !CODEX_FIELDS.has(key))) return null;
+  if (value.v !== 1 || value.engine !== "codex") return null;
+  const message = codexMessageOf({ type: value.type, "thread-id": value.thread_id, "turn-id": value.turn_id, cwd: value.cwd }, value.pid as number);
+  if (message === null) return null;
+  // An id the hook would not have sent is not a message the hook sent.
+  if (value.thread_id !== undefined && message.thread_id !== value.thread_id) return null;
+  if (value.turn_id !== undefined && message.turn_id !== value.turn_id) return null;
   return message;
 }

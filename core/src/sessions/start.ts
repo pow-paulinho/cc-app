@@ -27,6 +27,13 @@
 // To start again, in a worktree whose task is In Progress and that holds no session: the same
 // checks, then that the worktree is there and on the task's branch, then step 5 alone.
 //
+// CC-65: a start that names the codex the app names, in claude's place, starts a Codex session
+// the same way, and at step 5 herdr-core runs that codex in the worktree with only command-line
+// settings (codexArgs): cc-hook as its notify program, which tells the core when a turn ends, no
+// history of the prompts, and no check for an update. No prompt, no --trust and no sandbox or
+// approval flag: the person's own Codex settings apply, and nothing is written under Codex's
+// home or to any setting of theirs. Its terminal carries ENGINE_LABEL besides the others.
+//
 // Each program runs by its absolute path in an environment the core builds whole (below), with
 // stdin empty, and each step has a time limit inside the request's minute. A step that fails or
 // refuses ends the start there, with the program's own words as it printed them. The worktree is
@@ -40,7 +47,7 @@ import { START_PRINTED_MAX, type START_REFUSALS, type START_STEPS, SESSION_TEXT 
 import { cut } from "../protocol/schema.ts";
 import { bindingOf, gitEnv } from "./binding.ts";
 import { type CheckoutAnswer, checkCheckout } from "./checkout.ts";
-import { BOARD_LABEL, CALL_MS, CC_LABEL, type CoreEnvironment, type HerdrClient, TASK_LABEL } from "./herdr.ts";
+import { BOARD_LABEL, CALL_MS, CC_LABEL, type CoreEnvironment, ENGINE_LABEL, type HerdrClient, TASK_LABEL, type TerminalStart } from "./herdr.ts";
 import { GIT, GIT_SAFE, type Programs, type Ran, SYSTEM_PATH } from "./programs.ts";
 
 export type StartStep = (typeof START_STEPS)[number];
@@ -50,16 +57,29 @@ export type StartParams = {
   board: string;
   task: string;
   checkout: string;
-  claude: string;
   cycle: string;
   /** A start again: claude alone, in the worktree the core cut. */
   again?: true;
   /** A start from the origin/main the checkout already has, confirmed again once a fetch failed. */
   skip_fetch?: true;
-};
+} & (
+  | { claude: string; codex?: undefined }
+  /** CC-65: a Codex session's start, which names the codex the app names in claude's place. */
+  | { codex: string; claude?: undefined }
+);
 
 export type StartAnswer =
-  | { board: string; task: string; status: "started"; worktree: string; terminal: string; branch?: string; printed?: string }
+  | {
+      board: string;
+      task: string;
+      status: "started";
+      /** CC-65: a Codex session's start says so; Claude Code's says nothing of its engine. */
+      engine?: "codex";
+      worktree: string;
+      terminal: string;
+      branch?: string;
+      printed?: string;
+    }
   | {
       board: string;
       task: string;
@@ -214,6 +234,28 @@ export function claudeEnv(claude: string, cycle: string, core: CoreEnvironment, 
 }
 
 /**
+ * CC-65: codex's environment in its terminal, the only one it gets: claude's, with codex's own
+ * folder first on PATH, where npm puts node beside it for the `#!/usr/bin/env node` its codex
+ * starts through. No CODEX_HOME: Codex keeps its records where it keeps them when the person runs
+ * it, under their HOME.
+ */
+export function codexEnv(codex: string, cycle: string, core: CoreEnvironment, platform: string): Record<string, string> {
+  return claudeEnv(codex, cycle, core, platform);
+}
+
+/**
+ * CC-65: codex's arguments, and nothing else (docs/proofs/codex.md, CC-54): no daemon, so that
+ * the session is the program herdr-core's terminal runs; cc-hook as its notify program, with
+ * the core's socket as its first argument, to which Codex adds each turn's payload; no history
+ * of the person's prompts; no check for an update at start-up. Each -c applies to this session
+ * alone, as the session's own overrides, and replaces nothing in the person's settings files.
+ * No prompt, no --trust, and no sandbox or approval flag: the person's own settings decide.
+ */
+export function codexArgs(hook: string, socket: string): string[] {
+  return ["--no-daemon", "-c", `notify=${JSON.stringify([hook, socket])}`, "-c", 'history.persistence="none"', "-c", "check_for_update_on_startup=false"];
+}
+
+/**
  * The settings a started session gets in --settings, as one JSON string: hooks and nothing else,
  * each running cc-hook in exec form with the core's socket as its one argument, for exactly the
  * events, tools and notifications the core relies on (src/hook/message.ts, CC-9's list). They
@@ -284,7 +326,10 @@ function checkoutWords(answer: Exclude<CheckoutAnswer, { status: "ok" }>, board:
  * the environment above, within START_BUDGET_MS and the request's `signal`.
  */
 export async function startSession(host: StartHost, params: StartParams, signal?: AbortSignal): Promise<StartAnswer> {
-  const { board, task, checkout, claude, cycle } = params;
+  const { board, task, checkout, cycle } = params;
+  // CC-65: the program the session runs, claude or codex, and the step herdr-core runs it at.
+  const engine: "claude" | "codex" = params.codex !== undefined ? "codex" : "claude";
+  const program = params.codex ?? params.claude ?? "";
   const again = params.again === true;
   const deadline = host.monotonic() + START_BUDGET_MS;
   const refused = (reason: StartRefusal, message: string, worktree?: string): StartAnswer => ({
@@ -307,10 +352,13 @@ export async function startSession(host: StartHost, params: StartParams, signal?
   });
 
   // --- The core's checks: nothing runs before they all pass -------------------------------
-  // /usr/bin/env takes a word with = in it for a variable, so a claude whose path has one
-  // could not be started through it.
-  if (claude.includes("=")) {
-    return refused("claude_path", "CC starts claude through /usr/bin/env, which reads a path with = in it as a variable: choose a claude whose path has none.");
+  // /usr/bin/env takes a word with = in it for a variable, so a claude (or a codex) whose path
+  // has one could not be started through it.
+  if (program.includes("=")) {
+    return refused(
+      engine === "codex" ? "codex_path" : "claude_path",
+      `CC starts ${engine} through /usr/bin/env, which reads a path with = in it as a variable: choose a ${engine} whose path has none.`,
+    );
   }
   const checked = await checkCheckout(host.programs, board, checkout);
   if (checked.status === "failed") return failed("check", checked.message);
@@ -351,7 +399,7 @@ export async function startSession(host: StartHost, params: StartParams, signal?
     const binding = await bindingOf(host.programs, worktree);
     if (binding.checkout !== worktree || binding.board !== board || binding.task !== task) {
       const on = binding.branch !== undefined ? `on ${binding.branch}` : "on no branch of the task";
-      return refused("not_the_task", `${task}'s worktree is ${on}, not ${task}'s branch on ${board}: CC starts claude again only on the task's own branch.`, worktree);
+      return refused("not_the_task", `${task}'s worktree is ${on}, not ${task}'s branch on ${board}: CC starts ${engine} again only on the task's own branch.`, worktree);
     }
     branch = binding.branch;
   }
@@ -422,19 +470,25 @@ export async function startSession(host: StartHost, params: StartParams, signal?
   }
 
   // A request whose time ran out was answered already: claude does not start after it.
-  if (signal?.aborted) return failed("claude", "The request's time ran out before claude started. The worktree is kept.", worktree);
+  if (signal?.aborted) return failed(engine, `The request's time ran out before ${engine} started. The worktree is kept.`, worktree);
+  const labels = { [CC_LABEL.key]: CC_LABEL.value, [BOARD_LABEL]: board, [TASK_LABEL]: task };
+  const start: TerminalStart =
+    engine === "codex"
+      ? {
+          program,
+          args: codexArgs(hook, socket),
+          env: codexEnv(program, cycle, host.env, host.platform),
+          cwd: worktree,
+          labels: { ...labels, [ENGINE_LABEL.key]: ENGINE_LABEL.value },
+        }
+      : { program, args: ["--settings", hookSettings(hook, socket)], env: claudeEnv(program, cycle, host.env, host.platform), cwd: worktree, labels };
   try {
-    const terminal = await herdr.startTerminal({
-      program: claude,
-      args: ["--settings", hookSettings(hook, socket)],
-      env: claudeEnv(claude, cycle, host.env, host.platform),
-      cwd: worktree,
-      labels: { [CC_LABEL.key]: CC_LABEL.value, [BOARD_LABEL]: board, [TASK_LABEL]: task },
-    });
+    const terminal = await herdr.startTerminal(start);
     return {
       board,
       task,
       status: "started",
+      ...(engine === "codex" ? { engine } : {}),
       worktree,
       terminal: terminal.address,
       ...(branch !== undefined ? { branch } : {}),
@@ -442,6 +496,6 @@ export async function startSession(host: StartHost, params: StartParams, signal?
     };
   } catch (error) {
     const why = cut((error as Error).message, START_PRINTED_MAX);
-    return failed("claude", `herdr-core did not start claude${again ? "" : `, after the gate started ${task}`}. The worktree is kept.`, worktree, why);
+    return failed(engine, `herdr-core did not start ${engine}${again ? "" : `, after the gate started ${task}`}. The worktree is kept.`, worktree, why);
   }
 }

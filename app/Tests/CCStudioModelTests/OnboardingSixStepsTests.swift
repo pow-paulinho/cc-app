@@ -4,8 +4,8 @@ import Testing
 @testable import CCStudioModel
 
 /// The onboarding in six steps (CC-68): Back and Continue take the steps in their order, and
-/// only the pair step waits; the tools show claude and cycle, and the repositories each paired
-/// board's checkout, as each board's Agent sessions page shows them (CC-57), each with its
+/// only the pair step waits; the tools show claude, codex (CC-65) and cycle, and the repositories
+/// each paired board's checkout, as each board's Agent sessions page shows them (CC-57), each with its
 /// Choose…, and neither is needed to continue; the world is kept under its own key and shown in
 /// the Studio, and the appearance under its own; and a second run starts from what those stores
 /// kept, as the onboarding keeps nothing of its own but its finished flag.
@@ -13,7 +13,7 @@ import Testing
     let ccApp = OnboardingFixtures.ccApp
     let commitcycle = OnboardingFixtures.commitcycle
     let home = OnboardingFixtures.home
-    /// Where the fixtures' Mac looks for claude and cycle, as the sessions page lists them.
+    /// Where the fixtures' Mac looks for claude, codex and cycle, as the sessions page lists them.
     let usualPlaces =
         "/Users/someone/.local/bin, /Users/someone/.claude/local, /opt/homebrew/bin, /usr/local/bin or /Users/someone/.bun/bin"
 
@@ -102,48 +102,60 @@ import Testing
 
     // MARK: - The tools
 
-    @Test func theToolsShowClaudeAndCycleFoundNotFoundChosenAndRefusedAsTheSessionsPageDoes() {
+    @Test func theToolsShowClaudeCodexAndCycleFoundNotFoundChosenAndRefusedAsTheSessionsPageDoes() {
         let claudeFor = "Lists this Mac's agent sessions, and starts a task's session."
-        let claudeWithout = "Without it, CC lists only the sessions whose hooks tell it of them, and starts no session."
+        // CC-65: without claude, CC still starts Codex's sessions and lists them.
+        let claudeWithout = "Without it, CC starts no Claude Code session, and lists only those whose hooks tell it of them."
+        let codexFor = "Starts a task's session in Codex."
+        let codexWithout = "Without it, CC starts no Codex session, and still lists those that run."
         let cycleFor = "Starts a task's session, and closes a task or sends it back in its own checkout."
         let cycleWithout = "Without it, CC starts no session, and closes or sends back a task on the board instead."
 
         // Found in the usual install places.
         let found = model(mac: OnboardingFixtures.toolsFound).tools
-        #expect(found.map(\.id) == ["claude", "cycle"])
-        #expect(found.map(\.title) == ["claude", "cycle"])
+        #expect(found.map(\.id) == ["claude", "codex", "cycle"])
+        #expect(found.map(\.title) == ["claude", "codex", "cycle"])
         #expect(found.map(\.lines) == [
-            [claudeFor, claudeWithout, "Found in a usual install place"], [cycleFor, cycleWithout, "Found in a usual install place"],
+            [claudeFor, claudeWithout, "Found in a usual install place"], [codexFor, codexWithout, "Found in a usual install place"],
+            [cycleFor, cycleWithout, "Found in a usual install place"],
         ])
-        #expect(found.map(\.code) == [["\(home)/.local/bin/claude"], ["/opt/homebrew/bin/cycle"]])
-        #expect(found.map(\.chip) == [nil, nil])
+        #expect(found.map(\.code) == [["\(home)/.local/bin/claude"], ["/opt/homebrew/bin/codex"], ["/opt/homebrew/bin/cycle"]])
+        #expect(found.map(\.chip) == [nil, nil, nil])
         #expect(
             found.first?.voiceOver
                 == "claude: \(home)/.local/bin/claude. Found in a usual install place. \(claudeFor) \(claudeWithout)")
+        #expect(found[1].voiceOver == "codex: /opt/homebrew/bin/codex. Found in a usual install place. \(codexFor) \(codexWithout)")
 
         // In none of them: where it was looked for, each with the page's chip, claude's a warning.
         let notFound = model(mac: OnboardingFixtures.toolsNotFound).tools
         #expect(notFound.map(\.lines) == [
-            [claudeFor, claudeWithout, "Not in \(usualPlaces)"], [cycleFor, cycleWithout, "Not in \(usualPlaces)"],
+            [claudeFor, claudeWithout, "Not in \(usualPlaces)"], [codexFor, codexWithout, "Not in \(usualPlaces)"],
+            [cycleFor, cycleWithout, "Not in \(usualPlaces)"],
         ])
-        #expect(notFound.map(\.code) == [[], []])
-        #expect(notFound.map(\.chip) == [Chip(text: "Not found", tone: .warning), Chip(text: "Not found", tone: .neutral)])
+        #expect(notFound.map(\.code) == [[], [], []])
+        #expect(notFound.map(\.chip) == [
+            Chip(text: "Not found", tone: .warning), Chip(text: "Not found", tone: .neutral), Chip(text: "Not found", tone: .neutral),
+        ])
         #expect(
-            !notFound.contains { $0.lines.contains("Without it, CC lists only the sessions whose hooks tell it of them.") },
+            !notFound.contains { $0.lines.contains("Without it, CC lists only the Claude Code sessions whose hooks tell it of them.") },
             "the page's shorter line gives way to the onboarding's")
+        #expect(
+            notFound[1].lines.filter { $0 == codexWithout }.count == 1,
+            "codex's line on the page is the onboarding's own, said once")
 
         // Chosen by the person, from a folder the app does not look in.
         let chosen = model(mac: OnboardingFixtures.toolsChosen).tools
-        #expect(chosen.map { $0.lines.last } == ["Chosen by you", "Chosen by you"])
-        #expect(chosen.map(\.code) == [["\(home)/.npm-global/bin/claude"], ["\(home)/tools/cycle"]])
+        #expect(chosen.map { $0.lines.last } == ["Chosen by you", "Chosen by you", "Chosen by you"])
+        #expect(chosen.map(\.code) == [["\(home)/.npm-global/bin/claude"], ["\(home)/.npm-global/bin/codex"], ["\(home)/tools/cycle"]])
 
         // A file chosen that is not cycle: the page's refusal, and its chip.
         let refused = model(mac: OnboardingFixtures.toolsRefused).tools
-        #expect(refused[1].lines == [
+        #expect(refused.map(\.id) == ["claude", "codex", "cycle"])
+        #expect(refused[2].lines == [
             cycleFor, cycleWithout, "Not in \(usualPlaces)",
             "Not taken: \(home)/Downloads/cycle-0.1.26.tar.gz is not named cycle. Choose the program named cycle.",
         ])
-        #expect(refused[1].chip == Chip(text: "Refused", tone: .danger))
+        #expect(refused[2].chip == Chip(text: "Refused", tone: .danger))
 
         // Every state: the page's own row, its lines after the onboarding's two, its path, chip and
         // Choose…, which opens the program's open panel.
@@ -158,7 +170,7 @@ import Testing
         }
         #expect(
             model(mac: OnboardingFixtures.toolsFound).tools.flatMap(\.actions).map(\.voiceOver)
-                == ["Choose the claude CC names to the core", "Choose the cycle CC names"])
+                == ["Choose the claude CC names to the core", "Choose the codex CC starts Codex sessions with", "Choose the cycle CC names"])
     }
 
     @Test func eachToolSaysWhatItIsForAndWhatCannotBeDoneWithoutIt() {
@@ -173,6 +185,9 @@ import Testing
         #expect(copy[.toolsClaude].contains("Lists this Mac's agent sessions") && copy[.toolsClaude].contains("starts a task's session"))
         #expect(copy[.toolsCycle].contains("Starts a task's session") && copy[.toolsCycle].contains("closes a task or sends it back"))
         #expect(copy[.toolsCycleWithout].contains("on the board instead"))
+        // CC-65: codex starts a task's session in Codex; without it, Codex's sessions are still listed.
+        #expect(copy[.toolsCodex].contains("in Codex") && copy[.toolsCodexWithout].contains("starts no Codex session"))
+        #expect(copy[.toolsClaudeWithout].contains("starts no Claude Code session"))
         // How the app finds them: a look in the usual places, or the person's choice, and no run.
         #expect(copy[.toolsLede].contains("usual install places") && copy[.toolsLede].contains("does not run it to find it"))
     }
@@ -234,9 +249,9 @@ import Testing
             onboarding.rowActions.perform(button.action)
         }
         // pow/commitcycle's folder is being checked: its Choose… opens nothing, as on the page.
-        #expect(asked.list == [.program(.claude), .program(.cycle), .checkout(ccApp)])
+        #expect(asked.list == [.program(.claude), .program(.codex), .program(.cycle), .checkout(ccApp)])
         onboarding.choose(.checkout(commitcycle))
-        #expect(asked.list.count == 3)
+        #expect(asked.list.count == 4)
         // Checked: it opens again.
         var done = onboarding.mac
         done.checking = [:]
@@ -246,7 +261,7 @@ import Testing
         // The rows' other actions do nothing here.
         onboarding.rowActions.perform(StudioAction.open(.sessions(ccApp)))
         onboarding.rowActions.perform(StudioAction.readAgain(ccApp))
-        #expect(asked.list.count == 4)
+        #expect(asked.list.count == 5)
     }
 
     @Test func theToolsAndTheRepositoriesAreDrawnAgainWhenTheMacChanges() {
@@ -258,7 +273,7 @@ import Testing
         onboarding.macChanged(OnboardingFixtures.toolsChosen)
         #expect(changes == 1)
         #expect(onboarding.mac == OnboardingFixtures.toolsChosen)
-        #expect(onboarding.tools.map { $0.lines.last } == ["Chosen by you", "Chosen by you"])
+        #expect(onboarding.tools.map { $0.lines.last } == ["Chosen by you", "Chosen by you", "Chosen by you"])
         var chosen = OnboardingFixtures.toolsChosen
         chosen.checkouts[ccApp] = "\(home)/code/cc-app"
         onboarding.macChanged(chosen)
@@ -381,13 +396,16 @@ import Testing
             let kept = MacSetupStore(defaults: defaults)
             let mac = MacSetup(
                 checkouts: kept.checkouts,
-                programs: [.claude: .notFound(searched: MacProgram.usualPlaces(home: home)), .cycle: .chosen(try #require(kept.chosen(.cycle)))])
+                programs: [
+                    .claude: .notFound(searched: MacProgram.usualPlaces(home: home)),
+                    .codex: .notFound(searched: MacProgram.usualPlaces(home: home)), .cycle: .chosen(try #require(kept.chosen(.cycle))),
+                ])
             let second = model(
                 mac: mac, appearance: AppearanceStore(defaults: defaults), world: WorldStore(defaults: defaults), defaults: defaults)
             #expect(second.step == .welcome && second.isFinished)
             #expect(second.world.world == .terminal && second.appearance.appearance == .light)
-            #expect(second.tools.map { $0.lines.dropFirst(2).first } == ["Not in \(usualPlaces)", "Chosen by you"])
-            #expect(second.tools.map(\.code) == [[], ["\(home)/tools/cycle"]])
+            #expect(second.tools.map { $0.lines.dropFirst(2).first } == ["Not in \(usualPlaces)", "Not in \(usualPlaces)", "Chosen by you"])
+            #expect(second.tools.map(\.code) == [[], [], ["\(home)/tools/cycle"]])
             #expect(second.repositories.map(\.code) == [["\(home)/code/cc-app"]])
             // The onboarding wrote its flag alone; the rest is the stores' own.
             #expect(

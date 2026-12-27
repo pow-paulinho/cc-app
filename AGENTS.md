@@ -88,6 +88,8 @@ These hold in every task, whatever it touches.
   The ssh it runs for the hosts the person names (CC-64) reads the person's own ssh files, as
   it does in Terminal: their config, `known_hosts` and keys; the core and the app read none
   of them.
+  A Codex session's start writes nothing under Codex's home, `~/.codex`: notify, history and
+  the update check go on codex's command line, for that session alone (CC-65).
 - **Never type into the owner's terminals, and never send to their Claude Code
   sessions.** The app watches and shows; it does not drive. A session the person starts
   from the app (CC-60) gets no prompt: it finds its task in `CLAUDE.local.md`, which
@@ -96,6 +98,9 @@ These hold in every task, whatever it touches.
   session, with a terminal's standard answers to what the attach asks of it, such as device
   attributes, the cursor's position, its colours and focus reports. It sends no mouse report
   and no arrow key for the wheel, answers no OSC 52 or kitty clipboard read, and opens no link.
+  Their Codex sessions are held to the same (CC-65): a Codex session the app starts gets no
+  prompt, no `--trust`, and no sandbox or approval flag, and its terminal is the person's to
+  type in, as a Claude Code session's is.
 - **Keys and the person's session live in the Keychain**: never in a file, a log, the
   environment or a message other than the one that hands them to the core. A machine key
   is a full key to the board and does not expire; a person's session opens their boards
@@ -109,6 +114,8 @@ These hold in every task, whatever it touches.
   (CC-62).
   `/usr/bin/ssh` is one of them too, for the hosts the person names (CC-64): it gets a fixed
   `PATH`, `HOME` and the agent's `SSH_AUTH_SOCK`, and runs one fixed command on each host.
+  So too the codex the app names (CC-65), for a session's start, and `/usr/sbin/lsof`, which
+  tells the folder a codex the app did not start works in (CC-65).
   The one program the app starts besides the core is the attach the core names for a session's
   terminal (CC-61): herdr-core by its absolute path, in a pseudo-terminal, with the environment
   the core built whole, the app's herdr-core's and `TERM`, and none of the app's descriptors.
@@ -119,10 +126,10 @@ These hold in every task, whatever it touches.
   (`GIT_TERMINAL_PROMPT=0`, and the core has no terminal for ssh to ask in), and it stops at a
   time limit. No git the core runs runs a hook: each gets `core.hooksPath=/dev/null` and
   `core.fsmonitor=false`.
-- **The app finds claude and cycle in fixed places**: `~/.local/bin`, `~/.claude/local`,
+- **The app finds claude, codex and cycle in fixed places**: `~/.local/bin`, `~/.claude/local`,
   `/opt/homebrew/bin`, `/usr/local/bin` and `~/.bun/bin`, or a file the person chooses in an
   open panel, told with a stat and never run to find out. It runs no shell and reads no profile
-  or `PATH` to find one (CC-57).
+  or `PATH` to find one (CC-57; codex, CC-65).
 - **Never strip the core or cc-hook**, and sign from the inside out: herdr-core and
   cc-hook, then the core, then the app. Never `codesign --deep`.
 - Apple silicon only, macOS 13 or later.

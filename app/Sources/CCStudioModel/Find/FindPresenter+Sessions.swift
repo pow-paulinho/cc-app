@@ -10,7 +10,8 @@ import Foundation
 // is sent to one.
 
 extension FindPresenter {
-    /// Where this Mac's sessions run, in a row: 'Claude Code on this Mac'.
+    /// Where this Mac's sessions run, in a row: 'Claude Code on this Mac', and since CC-65 'Codex on
+    /// this Mac', each in the sessions page's name for its engine.
     public static let thisMac = "this Mac"
 
     /// The sessions that answer the folded query `q`, best first, each with its rank: on a board
@@ -140,8 +141,11 @@ struct FoundSession {
 
     /// Its state and since when, in the sessions page's words: 'Waiting 2 min for your
     /// permission', 'Turn ended 12 min ago'; a host's, 'Running for 9 min', as Machines' rows say.
+    /// A codex CC did not start (CC-65) runs in a state nothing reports: 'Not reported', as its
+    /// chip on the sessions page says, whose line says why at more length than the row holds.
     func state(_ context: StudioContext) -> String {
         switch source {
+        case .mac(let session) where session.state == .notReported: SessionsPresenter.stateChip(session.state).text
         case .mac(let session): SessionsPresenter.stateWords(session, context: context)
         case .host(_, let session): SessionsPresenter.runningWords(session, context: context)
         }

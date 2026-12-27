@@ -5,7 +5,7 @@ import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rm
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HookMessage } from "../../src/hook/message.ts";
+import type { HookLine, HookMessage } from "../../src/hook/message.ts";
 import { CONNECTION_MS, HookListener, privateFolderProblem, SOCKET_FOLDER, socketFolder } from "../../src/sessions/socket.ts";
 
 const root = mkdtempSync(join(tmpdir(), "cc-socket-"));
@@ -86,7 +86,7 @@ describe("the hooks' folder", () => {
 describe("the hooks' listener", () => {
   test("takes one hook message a connection, drops any other line, and removes its socket when it closes", async () => {
     const folder = socketFolder(tmp("listen"));
-    const heard: HookMessage[] = [];
+    const heard: HookLine[] = [];
     const listener = new HookListener(folder, (said) => heard.push(said));
     await listener.listen();
     expect(lstatSync(listener.path).isSocket()).toBe(true);
@@ -111,6 +111,47 @@ describe("the hooks' listener", () => {
 
     listener.close();
     expect(existsSync(listener.path)).toBe(false);
+  });
+
+  test("CC-65: takes a Codex turn's end as cc-hook sends it, and drops one with anything else, of the conversation least", async () => {
+    const folder = socketFolder(tmp("codex"));
+    const heard: HookLine[] = [];
+    const listener = new HookListener(folder, (said) => heard.push(said));
+    await listener.listen();
+    try {
+      const turn = {
+        v: 1,
+        engine: "codex",
+        type: "agent-turn-complete",
+        thread_id: "0199a213-81c0-7800-8aa1-bbab2a035a53",
+        turn_id: "0199a213-8f1c-7d21-9c3e-2a0e5c1d9b77",
+        cwd: folder,
+        pid: process.pid,
+      };
+      await send(listener.path, `${JSON.stringify(turn)}\n`);
+      const { thread_id: _thread, turn_id: _turn, ...noIds } = turn;
+      await send(listener.path, `${JSON.stringify(noIds)}\n`);
+      await waitFor(() => heard.length === 2);
+      expect(heard).toEqual([turn, noIds] as HookLine[]);
+
+      for (const line of [
+        { ...turn, "input-messages": ["the person's prompt"] },
+        { ...turn, "last-assistant-message": "Codex's answer" },
+        { ...turn, client: "codex-tui" },
+        { ...turn, engine: "claude" },
+        { ...turn, type: "agent-turn-start" },
+        { ...turn, thread_id: "has space" },
+        { ...turn, cwd: "relative/folder" },
+        { ...turn, pid: 1 },
+        { ...turn, v: 2 },
+      ]) {
+        await send(listener.path, `${JSON.stringify(line)}\n`);
+      }
+      await Bun.sleep(100);
+      expect(heard.length).toBe(2);
+    } finally {
+      listener.close();
+    }
   });
 
   test("closes a connection that sends no line within its time", async () => {

@@ -83,6 +83,11 @@ import Testing
         #expect(copy[.toolsTitle] == "Tools" && copy[.repositoriesTitle] == "Repositories")
         #expect(copy[.worldTitle] == "Pick a world" && copy[.appearanceTitle] == "Appearance")
         #expect(copy[.toolsLater] == "None is needed to continue. You can choose them later on any board's Agent sessions page.")
+        // CC-65: codex, between claude and cycle, and claude's cost, now Claude Code's alone.
+        #expect(copy[.toolsCodex] == "Starts a task's session in Codex.")
+        #expect(copy[.toolsCodexWithout] == "Without it, CC starts no Codex session, and still lists those that run.")
+        #expect(
+            copy[.toolsClaudeWithout] == "Without it, CC starts no Claude Code session, and lists only those whose hooks tell it of them.")
         #expect(copy[.worldLater].contains("the Studio's sidebar") && copy[.worldLater].contains("CC's menu, under Appearance"))
         // The worlds carry the names the Studio's switcher gives them.
         for world in World.allCases {

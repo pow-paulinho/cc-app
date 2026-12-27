@@ -92,9 +92,10 @@ import Testing
         let onboarding = wired.onboarding
         var changes = 0
         onboarding.onChange = { changes += 1 }
-        // claude in the first usual place, cycle in none, and no checkout: as the Studio found them.
+        // claude in the first usual place, codex and cycle in none, and no checkout: as the Studio
+        // found them.
         #expect(onboarding.mac == wired.studio.state.mac)
-        #expect(onboarding.tools.map(\.code) == [["\(Self.home)/.local/bin/claude"], []])
+        #expect(onboarding.tools.map(\.code) == [["\(Self.home)/.local/bin/claude"], [], []])
         #expect(onboarding.repositories.map(\.code) == [[]])
 
         // Choose… on cycle: the open panel, then the stat, and the page's row says Chosen by you.
@@ -122,7 +123,7 @@ import Testing
         #expect(Set((defaults.persistentDomain(forName: suite) ?? [:]).keys) == [AppDefaults.cyclePath, AppDefaults.checkouts])
     }
 
-    @Test func theToolsLookForClaudeAndCycleAgainAsTheyShow() async throws {
+    @Test func theToolsLookForClaudeCodexAndCycleAgainAsTheyShow() async throws {
         let suite = "com.commitcycle.mac.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -132,13 +133,16 @@ import Testing
         #expect(onboarding.tools.allSatisfy { $0.chip?.text == "Not found" })
         // Installed while the onboarding is open, on the welcome.
         files.add("/opt/homebrew/bin/claude")
+        files.add("/usr/local/bin/codex")
         files.add("\(Self.home)/.bun/bin/cycle")
         onboarding.next()
         onboarding.next()
         #expect(onboarding.step == .tools)
         try await until { onboarding.tools.allSatisfy { $0.chip == nil } }
-        #expect(onboarding.tools.map(\.code) == [["/opt/homebrew/bin/claude"], ["\(Self.home)/.bun/bin/cycle"]])
-        #expect(onboarding.tools.map { $0.lines.last } == ["Found in a usual install place", "Found in a usual install place"])
+        #expect(onboarding.tools.map(\.code) == [["/opt/homebrew/bin/claude"], ["/usr/local/bin/codex"], ["\(Self.home)/.bun/bin/cycle"]])
+        #expect(onboarding.tools.map { $0.lines.last } == [
+            "Found in a usual install place", "Found in a usual install place", "Found in a usual install place",
+        ])
         #expect(wired.studio.state.mac.programs[.claude] == .found("/opt/homebrew/bin/claude"), "the Studio's too")
         #expect(defaults.persistentDomain(forName: suite)?.isEmpty ?? true, "a program found is not kept: it is looked for")
     }

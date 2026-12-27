@@ -2,6 +2,8 @@
 // git, a stand-in cycle that records how it was run and answers as cycle start does, and a
 // stand-in herdr-core that records the terminal it is asked for. The last part asks a scratch
 // core of Linux's hc 0.1.23, named by CC_HC_BIN, for the terminal, and is skipped without it.
+// CC-65: and a Codex session's, through the same gate, with a stand-in codex that records how
+// it was run and runs its notify program as Codex does; nothing under Codex's home changes.
 //
 // The stand-ins read their own environment from /proc, as the kernel handed it to them: Linux's.
 import { afterAll, describe, expect, test } from "bun:test";
@@ -19,6 +21,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { HookMessage } from "../../src/hook/message.ts";
@@ -28,7 +31,7 @@ import type { Runtime } from "../../src/runtime/index.ts";
 import { HERDR_CALLS, type HerdrClient, herdrEnv, herdrHome, RUN_METHOD, runRequest, type TerminalStart } from "../../src/sessions/herdr.ts";
 import { Programs, type Ran, type RunOptions } from "../../src/sessions/programs.ts";
 import { LocalSessions, type SessionsView } from "../../src/sessions/sessions.ts";
-import { agentSocket, fetchEnv, hookSettings, type StartHost, type StartParams, startSession, worktreeOf } from "../../src/sessions/start.ts";
+import { agentSocket, codexArgs, fetchEnv, hookSettings, type StartHost, type StartParams, startSession, worktreeOf } from "../../src/sessions/start.ts";
 import { git } from "./git-fixtures.ts";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
@@ -179,6 +182,80 @@ const CLAUDE_ARGV_ENV = [
 ];
 const CLAUDE_ENV = Object.fromEntries(CLAUDE_ARGV_ENV.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
 
+// --- CC-65: codex, which the stand-in herdr-core never runs either --------------------------
+
+const codexBin = join(root, "codex-bin");
+mkdirSync(codexBin);
+const codex = join(codexBin, "codex");
+const codexRecord = join(root, "codex-record");
+writeFileSync(
+  codex,
+  `#!/bin/sh
+# A stand-in codex (CC-65's tests): it records how herdr-core ran it; once the test writes go,
+# it runs its notify program as Codex does after a turn, with the turn's payload as one more
+# argument, its stdio on /dev/null, not waited for; then it waits as a session does. It writes
+# nothing under Codex's home.
+mkdir -p '${codexRecord}'
+printf '%s\\n' "$@" > '${codexRecord}/argv'
+pwd -P > '${codexRecord}/cwd'
+tr '\\0' '\\n' < /proc/$$/environ > '${codexRecord}/env'
+notify=''
+for arg in "$@"; do
+  case "$arg" in notify=*) notify="$arg" ;; esac
+done
+inner=\${notify#'notify=["'}
+inner=\${inner%'"]'}
+hook=\${inner%%'","'*}
+socket=\${inner#*'","'}
+payload='{"type":"agent-turn-complete","thread-id":"0199a213-81c0-7800-8aa1-bbab2a035a53","turn-id":"0199a213-8f1c-7d21-9c3e-2a0e5c1d9b77","cwd":"'"$(pwd -P)"'","client":"codex-tui","input-messages":["CANARY the prompt"],"last-assistant-message":"CANARY the answer"}'
+echo $$ > '${codexRecord}/pid.tmp' && mv '${codexRecord}/pid.tmp' '${codexRecord}/pid'
+i=0
+while [ ! -f '${codexRecord}/go' ] && [ $i -lt 300 ]; do
+  /bin/sleep 0.1
+  i=$((i + 1))
+done
+if [ -f '${codexRecord}/go' ] && [ -n "$notify" ]; then
+  "$hook" "$socket" "$payload" </dev/null >/dev/null 2>&1 &
+fi
+exec /bin/sleep 300
+`,
+  { mode: 0o755 },
+);
+const CODEX_ARGV_ENV = CLAUDE_ARGV_ENV.map((pair) => (pair.startsWith("PATH=") ? `PATH=${codexBin}:${cycleBin}:${SYSTEM}` : pair));
+const CODEX_ENV = Object.fromEntries(CODEX_ARGV_ENV.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
+/** codex's arguments, written out: notify is cc-hook and the hooks' socket; no prompt, no trust, no sandbox or approval flag. */
+const CODEX_ARGS = [
+  "--no-daemon",
+  "-c",
+  'notify=["/Applications/CC for Mac.app/Contents/MacOS/cc-hook","/var/folders/xy/abc/T/cc-for-mac/hook.sock"]',
+  "-c",
+  'history.persistence="none"',
+  "-c",
+  "check_for_update_on_startup=false",
+];
+
+/** Codex's home, in the HOME every program the start runs is given: the person's settings and sessions, which the start leaves as they are. */
+const codexHome = join(home, ".codex");
+mkdirSync(join(codexHome, "sessions"), { recursive: true });
+writeFileSync(join(codexHome, "config.toml"), 'model_reasoning_effort = "high"\nnotify = ["/usr/local/bin/my-notifier"]\n');
+writeFileSync(join(codexHome, "sessions", "earlier.jsonl"), '{"turn":1}\n');
+
+/** Every path under `folder`, with its kind, mode and bytes: two hashes match only when nothing under it changed. */
+function treeHash(folder: string): string {
+  const hash = createHash("sha256");
+  const walk = (at: string): void => {
+    for (const name of readdirSync(at).sort()) {
+      const path = join(at, name);
+      const stat = lstatSync(path);
+      hash.update(`${path}\0${stat.mode}\0`);
+      if (stat.isDirectory()) walk(path);
+      else if (stat.isFile()) hash.update(readFileSync(path));
+    }
+  };
+  walk(folder);
+  return hash.digest("hex");
+}
+
 // --- A scratch origin, and the board's checkout cloned from it -----------------------------
 
 type Scratch = { origin: string; checkout: string; first: string; tip: string };
@@ -251,7 +328,10 @@ function hostOf(programs: Programs, herdr: HerdrClient, more: Partial<StartHost>
   };
 }
 
-const paramsOf = (scratch: Scratch, task: string, more: Partial<StartParams> = {}): StartParams => ({
+/** A start of Claude Code's: CC-65's of Codex's name codex in its place (codexParamsOf). */
+type ClaudeParams = StartParams & { claude: string; codex?: undefined };
+
+const paramsOf = (scratch: Scratch, task: string, more: { again?: true; skip_fetch?: true } = {}): ClaudeParams => ({
   board: BOARD,
   task,
   checkout: scratch.checkout,
@@ -261,6 +341,21 @@ const paramsOf = (scratch: Scratch, task: string, more: Partial<StartParams> = {
 });
 
 const labelsOf = (task: string) => ({ "cc-for-mac": "session", "cc-for-mac.board": BOARD, "cc-for-mac.task": task });
+
+/** CC-65: a start of Codex's: codex named where claude is. */
+type CodexParams = StartParams & { codex: string; claude?: undefined };
+
+const codexParamsOf = (scratch: Scratch, task: string, more: { again?: true; skip_fetch?: true } = {}): CodexParams => ({
+  board: BOARD,
+  task,
+  checkout: scratch.checkout,
+  codex,
+  cycle,
+  ...more,
+});
+
+/** CC-65: a Codex session's terminal carries one more label, which Claude Code's do not. */
+const codexLabelsOf = (task: string) => ({ ...labelsOf(task), "cc-for-mac.engine": "codex" });
 
 // --- A start ---------------------------------------------------------------------------
 
@@ -638,6 +733,112 @@ describe("a start again", () => {
   }, 30_000);
 });
 
+// --- CC-65: a Codex session's start, through the same gate --------------------------------
+
+describe("a Codex start (CC-65)", () => {
+  test("fetches, cuts the worktree, passes the gate and asks herdr-core for codex: its argv, environment and labels exactly; nothing under Codex's home changes", async () => {
+    const scratch = scratchOrigin("codex-start");
+    cycleAnswers("pass");
+    const programs = new RecordingPrograms();
+    const herdr = standInHerdr();
+    const worktree = worktreeOf(scratch.checkout, "CC-80");
+    const before = treeHash(codexHome);
+
+    const answer = await startSession(hostOf(programs, herdr.client), codexParamsOf(scratch, "CC-80"));
+
+    expect(answer).toEqual({
+      board: BOARD,
+      task: "CC-80",
+      status: "started",
+      engine: "codex",
+      worktree,
+      terminal: "t9",
+      branch: "task/CC-80-start-a-session",
+      printed: "\nCC-80 is In Progress on `task/CC-80-start-a-session`\n",
+    });
+    // The same steps as Claude Code's, in the same order, with the same environments.
+    expect(programs.runs.map((run) => run.argv)).toEqual([checkArgv(scratch.checkout), FETCH_ARGV, addArgv(worktree), [cycle, "start", "CC-80"], ...bindingArgv(worktree)]);
+    expect(programs.runs[1]!.env).toEqual(FETCH_ENV);
+    expect(programs.runs[2]!.env).toEqual(GIT_ENV);
+    expect(cycleRan()).toEqual({ argv: ["start", "CC-80"], cwd: worktree, env: CYCLE_ENV });
+
+    // herdr-core is asked for codex in the worktree, by its path, with notify, history off and
+    // no update check on its command line, the environment built whole, and the engine's label.
+    expect(codexArgs(HOOK, SOCKET)).toEqual(CODEX_ARGS);
+    expect(herdr.asked).toEqual([{ program: codex, args: CODEX_ARGS, env: CODEX_ENV, cwd: worktree, labels: codexLabelsOf("CC-80") }]);
+    expect(runRequest(herdr.asked[0]!)).toEqual({
+      method: RUN_METHOD,
+      params: {
+        argv: ["/usr/bin/env", "-i", ...CODEX_ARGV_ENV, codex, ...CODEX_ARGS],
+        cwd: worktree,
+        labels: codexLabelsOf("CC-80"),
+        no_parent: true,
+        no_notify: true,
+      },
+    });
+    // No prompt, no trust, no sandbox or approval flag: the person answers Codex in the terminal.
+    expect(CODEX_ARGS.every((arg, at) => arg.startsWith("--") || arg === "-c" || CODEX_ARGS[at - 1] === "-c")).toBe(true);
+    expect(CODEX_ARGS.join(" ")).not.toMatch(/trust|sandbox|approval|bypass|full-auto|yolo|dangerously/i);
+    expect(treeHash(codexHome)).toBe(before);
+  }, 30_000);
+
+  test("a start again runs codex alone in the task's worktree, with the engine's label", async () => {
+    const scratch = scratchOrigin("codex-again");
+    cycleAnswers("pass");
+    await startSession(hostOf(new RecordingPrograms(), standInHerdr().client), codexParamsOf(scratch, "CC-81"));
+    const worktree = worktreeOf(scratch.checkout, "CC-81");
+    cycleAnswers("pass");
+    const programs = new RecordingPrograms();
+    const herdr = standInHerdr();
+    const before = treeHash(codexHome);
+    const answer = await startSession(hostOf(programs, herdr.client), codexParamsOf(scratch, "CC-81", { again: true }));
+    expect(answer).toEqual({ board: BOARD, task: "CC-81", status: "started", engine: "codex", worktree, terminal: "t9", branch: "task/CC-81-start-a-session" });
+    expect(programs.runs.map((run) => run.argv)).toEqual([checkArgv(scratch.checkout), ...bindingArgv(worktree)]);
+    expect(cycleRan()).toBeUndefined();
+    expect(herdr.asked).toEqual([{ program: codex, args: CODEX_ARGS, env: CODEX_ENV, cwd: worktree, labels: codexLabelsOf("CC-81") }]);
+    expect(treeHash(codexHome)).toBe(before);
+  }, 30_000);
+
+  test("a codex whose path has = is refused before anything runs; herdr-core's refusal to start codex comes back in its words, the worktree kept", async () => {
+    const scratch = scratchOrigin("codex-refused");
+    cycleAnswers("pass");
+    const programs = new RecordingPrograms();
+    const herdr = standInHerdr();
+    expect(await startSession(hostOf(programs, herdr.client), { ...codexParamsOf(scratch, "CC-82"), codex: "/opt/a=b/codex" })).toEqual({
+      board: BOARD,
+      task: "CC-82",
+      status: "refused",
+      step: "check",
+      reason: "codex_path",
+      message: "CC starts codex through /usr/bin/env, which reads a path with = in it as a variable: choose a codex whose path has none.",
+    });
+    expect(programs.runs).toEqual([]);
+    expect(cycleRan()).toBeUndefined();
+    expect(herdr.asked).toEqual([]);
+
+    const refusing = standInHerdr("herdr-core refused: spawn_failed: No such file or directory");
+    expect(await startSession(hostOf(new RecordingPrograms(), refusing.client), codexParamsOf(scratch, "CC-83"))).toEqual({
+      board: BOARD,
+      task: "CC-83",
+      status: "failed",
+      step: "codex",
+      message: "herdr-core did not start codex, after the gate started CC-83. The worktree is kept.",
+      worktree: worktreeOf(scratch.checkout, "CC-83"),
+      printed: "herdr-core refused: spawn_failed: No such file or directory",
+    });
+    expect(existsSync(worktreeOf(scratch.checkout, "CC-83"))).toBe(true);
+
+    // A start again on another task's branch names codex in its refusal.
+    const elsewhere = worktreeOf(scratch.checkout, "CC-84");
+    git(scratch.checkout, "worktree", "add", "-q", "-b", "task/CC-99-another-task", elsewhere);
+    expect(await startSession(hostOf(new RecordingPrograms(), herdr.client), codexParamsOf(scratch, "CC-84", { again: true }))).toMatchObject({
+      reason: "not_the_task",
+      message: "CC-84's worktree is on task/CC-99-another-task, not CC-84's branch on pow/cc-app: CC starts codex again only on the task's own branch.",
+    });
+    expect(herdr.asked).toEqual([]);
+  }, 30_000);
+});
+
 // --- Through the core's sessions: one at a time, and as sessions.view sees them -----------
 
 function testRuntime() {
@@ -661,7 +862,8 @@ function shortTmp(): string {
 
 function openSessions(env: Record<string, string>, extra: { hc?: string; configHome?: string; hook?: string } = {}) {
   const { runtime, clock } = testRuntime();
-  const sessions = new LocalSessions(runtime, { env, ...extra });
+  // CC-65: the Codex sessions the core looks for are this test's own, whatever else the machine runs.
+  const sessions = new LocalSessions(runtime, { env, codexUnder: root, ...extra });
   opened.push(sessions);
   return { sessions, clock };
 }
@@ -734,18 +936,23 @@ describe("the session.start fixtures", () => {
   const folder = join(REPO, "core", "protocol", "fixtures", "session.start");
   const files = readdirSync(folder).filter((file) => file.endsWith(".json"));
 
-  test("the folder holds a start again, a start with skip_fetch, and an answer of each kind", () => {
+  test("the folder holds a start again, a start with skip_fetch, and an answer of each kind; CC-65: Codex's start, start again and answers", () => {
     expect(files.sort()).toEqual([
       "again.request.json",
+      "codex-again.request.json",
+      "codex.request.json",
       "failed-claude.result.json",
+      "failed-codex.result.json",
       "failed-fetch.result.json",
       "refused-busy.result.json",
       "refused-checkout.result.json",
+      "refused-codex-path.result.json",
       "refused-gate.result.json",
       "refused-holds-session.result.json",
       "refused-worktree-exists.result.json",
       "skip-fetch.request.json",
       "started-again.result.json",
+      "started-codex.result.json",
     ]);
   });
 
@@ -776,6 +983,62 @@ describe("what the core takes, and hands on", () => {
     ]) {
       expect(problems(schema, wrong)).not.toEqual([]);
     }
+  });
+
+  test("CC-65: a start names claude or codex, never both or neither; a codex only by an absolute path to a program named codex; only Codex's answer names its engine", () => {
+    const start = { board: BOARD, task: "CC-65", checkout: "/Users/someone/code/cc-app", codex: "/opt/homebrew/bin/codex", cycle: "/opt/homebrew/bin/cycle" };
+    const schema = PARAMS["session.start"];
+    expect(problems(schema, start)).toEqual([]);
+    expect(problems(schema, { ...start, again: true })).toEqual([]);
+    expect(problems(schema, { ...start, skip_fetch: true })).toEqual([]);
+    const { codex: _codex, ...neither } = start;
+    for (const wrong of [
+      { ...start, claude: "/Users/someone/.local/bin/claude" },
+      neither,
+      { ...start, again: true, skip_fetch: true },
+      { ...start, codex: "/opt/homebrew/bin/codex-x" },
+      { ...start, codex: "codex" },
+      { ...start, codex: "/opt/homebrew/bin/codex\n" },
+      { ...start, codex: "/opt/homebrew/bin/claude" },
+      { ...start, engine: "codex" },
+      { ...start, prompt: "do the task" },
+    ]) {
+      expect(problems(schema, wrong)).not.toEqual([]);
+    }
+    const result = MESSAGE_TYPES["session.start.result"]!;
+    const started = { board: BOARD, task: "CC-65", status: "started", worktree: "/Users/someone/code/cc-app-CC-65", terminal: "t5" };
+    expect(problems(result, { id: 1, result: started })).toEqual([]);
+    expect(problems(result, { id: 1, result: { ...started, engine: "codex" } })).toEqual([]);
+    expect(problems(result, { id: 1, result: { ...started, engine: "claude" } })).not.toEqual([]);
+  });
+
+  test("CC-65: only session.start reaches a Codex start: the one call that starts a terminal is the start's, and only the request starts one", () => {
+    const sources = join(REPO, "core", "src");
+    const files: Array<{ path: string; text: string }> = [];
+    const walk = (at: string): void => {
+      for (const name of readdirSync(at).sort()) {
+        const path = join(at, name);
+        if (lstatSync(path).isDirectory()) walk(path);
+        else if (name.endsWith(".ts")) files.push({ path: path.slice(sources.length + 1), text: readFileSync(path, "utf8") });
+      }
+    };
+    walk(sources);
+    const naming = (pattern: RegExp) => files.filter((file) => pattern.test(file.text)).map((file) => file.path);
+    /** The files that call `name`, its definition left out. */
+    const calling = (name: string) =>
+      files
+        .filter((file) => file.text.split("\n").some((line) => line.includes(`${name}(`) && !new RegExp(`(function|async) ${name}\\(`).test(line)))
+        .map((file) => file.path);
+    // codex's arguments, and the label that marks its terminal as a Codex session's, go only into the start's terminal.
+    expect(naming(/(^|[^A-Za-z0-9_.])codexArgs\(/m)).toEqual(["sessions/start.ts"]);
+    expect(naming(/\.startTerminal\(/)).toEqual(["sessions/start.ts"]);
+    expect(naming(/\[ENGINE_LABEL\.key\]: ENGINE_LABEL\.value/)).toEqual(["sessions/start.ts"]);
+    // The start is called by the core's sessions alone, which the dispatch calls for session.start alone.
+    expect(calling("startSession")).toEqual(["protocol/dispatch.ts", "sessions/sessions.ts"]);
+    expect(naming(/return await startSession\(this\.startHost\(\), params, signal\);/)).toEqual(["sessions/sessions.ts"]);
+    const dispatch = files.find((file) => file.path === "protocol/dispatch.ts")!.text;
+    expect(dispatch.match(/startSession\(/g)?.length).toBe(1);
+    expect(dispatch).toContain('"session.start": (params, signal) => this.localSessions.startSession(params as StartParams, signal),');
   });
 
   test("the ssh agent's socket reaches git's fetch as an absolute path on one line, or not at all", () => {
@@ -917,5 +1180,149 @@ describe.skipIf(!HC)("a start against a scratch herdr-core (CC_HC_BIN)", () => {
       rmSync(tmp, { recursive: true, force: true });
     }
     // Four waits of 15 s at most, and the starts between them.
+  }, 120_000);
+
+  test("CC-65: herdr-core runs the codex the app names in the worktree, with the arguments written out and exactly the environment built; its notify, through cc-hook, ends the session's turn; the view shows it as Codex's, started through CC; nothing under Codex's home changes", async () => {
+    const tmp = shortTmp();
+    const scratchHome = join(root, "hc-codex-home");
+    // Codex's home in the HOME the start hands codex: the person's settings and an earlier session.
+    const scratchCodexHome = join(scratchHome, ".codex");
+    mkdirSync(join(scratchCodexHome, "sessions"), { recursive: true });
+    writeFileSync(join(scratchCodexHome, "config.toml"), 'notify = ["/usr/local/bin/my-notifier"]\n');
+    writeFileSync(join(scratchCodexHome, "sessions", "earlier.jsonl"), '{"turn":1}\n');
+    const configHome = join(root, "hc-codex-config");
+    mkdirSync(join(configHome, "herdr-core"), { recursive: true });
+    copyFileSync(join(REPO, "app", "Resources", "herdr-core", "config.toml"), join(configHome, "herdr-core", "config.toml"));
+    // The real cc-hook: the one built beside the compiled core, or the source run with this bun.
+    const built = process.env.CC_CORE_BIN ? join(dirname(process.env.CC_CORE_BIN), "cc-hook") : "";
+    let hook = built;
+    if (!built || !existsSync(built)) {
+      hook = join(root, "cc-hook-from-source");
+      writeFileSync(hook, `#!/bin/sh\nexec '${process.execPath}' '${join(REPO, "core", "src", "hook", "main.ts")}' "$@"\n`, { mode: 0o755 });
+    }
+    const scratch = scratchOrigin("hc-codex");
+    const env = { HOME: scratchHome, TMPDIR: tmp, LANG: "C.UTF-8" };
+    const { sessions, clock } = openSessions(env, { hc: HC!, configHome, hook });
+    const places = { hc: HC!, configHome, home: herdrHome(scratchHome), runtime: join(tmp, "cc-for-mac") };
+    const cli = (args: string[]) => {
+      const out = Bun.spawnSync([HC!, ...args], { env: herdrEnv(places, env), cwd: scratchHome, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+      if (out.exitCode !== 0) throw new Error(`${args.join(" ")}: ${out.stderr.toString()}`);
+      return out.stdout.toString();
+    };
+    const terminals: string[] = [];
+    rmSync(codexRecord, { recursive: true, force: true });
+    cycleAnswers("pass");
+    const before = treeHash(scratchCodexHome);
+    try {
+      const params = codexParamsOf(scratch, "CC-85");
+      const worktree = worktreeOf(scratch.checkout, "CC-85");
+      const answer = await sessions.startSession(params);
+      expect(answer).toMatchObject({ board: BOARD, task: "CC-85", status: "started", engine: "codex", worktree, branch: "task/CC-85-start-a-session" });
+      const terminal = (answer as { terminal: string }).terminal;
+      terminals.push(terminal);
+
+      // 15 s for each wait below, as above (CC-58).
+      let deadline = performance.now() + 15_000;
+      while (!existsSync(join(codexRecord, "pid")) && performance.now() < deadline) await Bun.sleep(100);
+      const pid = Number(readFileSync(join(codexRecord, "pid"), "utf8").trim());
+      const socket = join(tmp, "cc-for-mac", "hook.sock");
+      // How the stand-in codex was run, from inside it: by its path, in the worktree, with
+      // exactly these arguments and the environment the core built, nothing of herdr-core's own.
+      expect(lines(join(codexRecord, "argv"))).toEqual([
+        "--no-daemon",
+        "-c",
+        `notify=["${hook}","${socket}"]`,
+        "-c",
+        'history.persistence="none"',
+        "-c",
+        "check_for_update_on_startup=false",
+      ]);
+      expect(lines(join(codexRecord, "cwd"))).toEqual([worktree]);
+      expect(envOf(join(codexRecord, "env"))).toEqual({
+        PATH: `${codexBin}:${cycleBin}:${SYSTEM}`,
+        SHELL: "/bin/sh",
+        TERM: "xterm-256color",
+        COLORTERM: "truecolor",
+        HOME: scratchHome,
+        TMPDIR: tmp,
+        LANG: "C.UTF-8",
+        USER: me,
+        LOGNAME: me,
+      });
+
+      // herdr-core lists it with the engine's label: the view shows a Codex session started through CC, on the task.
+      const id = `codex:${pid}`;
+      let v = await view(sessions);
+      deadline = performance.now() + 15_000;
+      while (v.sessions.rows.find((r) => r.id === id)?.task === undefined && performance.now() < deadline) {
+        await Bun.sleep(100);
+        clock.mono += 3000;
+        v = await view(sessions);
+      }
+      // With its size in cells, as herdr-core gives it (CC-61).
+      const { cols, rows } = JSON.parse(cli(["get", terminal, "--json"])) as { cols: number; rows: number };
+      expect(sessions.terminals.find((t) => t.address === terminal)).toEqual({
+        address: terminal,
+        labels: codexLabelsOf("CC-85"),
+        pid,
+        live: true,
+        cols,
+        rows,
+        cwd: worktree,
+      });
+      expect(v.sessions.rows.find((r) => r.id === id)).toEqual({
+        id,
+        engine: "codex",
+        cwd: worktree,
+        branch: "task/CC-85-start-a-session",
+        board: BOARD,
+        task: "CC-85",
+        started_by: "cc",
+        terminal,
+        state: "started",
+        since: "2026-12-27T10:00:00.000Z",
+        pid,
+        heard_from: "herdr",
+      });
+
+      // A turn ends: the stand-in runs its notify program as Codex does, and cc-hook tells the core.
+      clock.wall += 30_000;
+      writeFileSync(join(codexRecord, "go"), "");
+      deadline = performance.now() + 15_000;
+      while (v.sessions.rows.find((r) => r.id === id)?.state !== "turn_ended" && performance.now() < deadline) {
+        await Bun.sleep(100);
+        clock.mono += 3000;
+        v = await view(sessions);
+      }
+      expect(v.sessions.rows.find((r) => r.id === id)).toMatchObject({
+        engine: "codex",
+        state: "turn_ended",
+        since: "2026-12-27T10:00:30.000Z",
+        started_by: "cc",
+        terminal,
+        task: "CC-85",
+        heard_from: "hooks",
+      });
+      expect(JSON.stringify(v)).not.toContain("CANARY");
+
+      // While it works there, a start again is refused, whichever program it would start.
+      expect(await sessions.startSession({ ...params, again: true })).toMatchObject({ status: "refused", reason: "holds_session" });
+      expect(await sessions.startSession({ ...paramsOf(scratch, "CC-85"), again: true })).toMatchObject({ status: "refused", reason: "holds_session" });
+
+      // Nothing under Codex's home changed, and the core called no method but the three it may.
+      expect(treeHash(scratchCodexHome)).toBe(before);
+      expect(new Set(sessions.herdrCalls)).toEqual(new Set(HERDR_CALLS));
+    } finally {
+      sessions.stop();
+      for (const terminal of terminals) {
+        try {
+          cli(["kill", terminal]);
+        } catch {}
+      }
+      try {
+        cli(["server", "stop", "--json"]);
+      } catch {}
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }, 120_000);
 });
