@@ -2,8 +2,9 @@ import Foundation
 
 /// Whether the Island shows, kept in the app's defaults under one key,
 /// ``AppDefaults/showIsland``, as the notification settings are under theirs (CC-28). It shows
-/// until a person turns it off in CC's menu, and the key is written only while it is off. It
-/// holds the choice and nothing else: the app shows the panel or takes it away.
+/// until a person turns it off in CC's menu or in Settings' General tab (CC-77), which share
+/// it, and the key is written only while it is off. It holds the choice and nothing else: the
+/// app shows the panel or takes it away.
 @MainActor
 public final class IslandSettingsStore {
     private let defaults: UserDefaults?

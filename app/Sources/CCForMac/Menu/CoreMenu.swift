@@ -13,18 +13,19 @@ final class AppMenu: ObservableObject {
     private let pairing: AppPairing
     private let notifications: AppNotifications
     private let island: AppIsland
-    private let account: AppAccount
+    // CC-77: Settings, which the account row, Notifications… and Settings… open.
+    private let settings: AppSettings
     private var keyed: [BoardName]
 
     init(
         core: CoreModel, studio: AppStudio, pairing: AppPairing, notifications: AppNotifications, island: AppIsland,
-        account: AppAccount
+        settings: AppSettings
     ) {
         self.studio = studio
         self.pairing = pairing
         self.notifications = notifications
         self.island = island
-        self.account = account
+        self.settings = settings
         keyed = core.boards
         screen = studio.model.menu(keyed: core.boards, notificationsDenied: notifications.notifier.authorization == .denied)
         studio.model.observe { [weak self] in self?.update() }
@@ -42,7 +43,9 @@ final class AppMenu: ObservableObject {
     }
 
     /// Does what a row does. A place opens through the Studio's own action, the one route
-    /// every place takes: the Studio comes forward at its page.
+    /// every place takes: the Studio comes forward at its page. The account row and
+    /// Notifications… open Settings at their tabs, and Settings… at the tab it showed last
+    /// (CC-77).
     func perform(_ action: MenuAction) {
         switch action {
         case .openStudio: studio.show()
@@ -51,9 +54,10 @@ final class AppMenu: ObservableObject {
         case .open(let place): studio.open(place)
         case .showPairing: pairing.showPairing()
         case .unpair(let board): pairing.showUnpair(board)
-        case .showNotifications: notifications.show()
+        case .showNotifications: settings.show(.notifications)
         case .openNotificationSettings: AppNotifications.openSystemSettings()
-        case .showAccount: account.show()
+        case .showAccount: settings.show(.account)
+        case .showSettings: settings.show()
         case .quit: NSApplication.shared.terminate(nil)
         case .compose(let kind): studio.compose(kind)
         }
@@ -62,15 +66,15 @@ final class AppMenu: ObservableObject {
 
 /// The menu of CC's menu bar item: Open CC first; a section per board, its row opening the
 /// board, its parts and what stops them being current, its rows and its Board page; Pair a
-/// board… and Unpair; the core's state, Set up CC for Mac…, Notifications…, with a line while
-/// System Settings has them off, Show the Island and Appearance; and Quit CC. macOS draws it
-/// and moves through it with the keyboard and VoiceOver; every word comes from the
-/// presenter, tested on Linux.
+/// board… and Unpair; the core's state, the account row, Set up CC for Mac…, Notifications…,
+/// with a line while System Settings has them off, Show the Island and Settings…, with ⌘,
+/// (CC-77); and Quit CC. The appearance is Settings' now, not the menu's. macOS draws it and
+/// moves through it with the keyboard and VoiceOver; every word comes from the presenter,
+/// tested on Linux.
 struct CoreMenu: View {
     @ObservedObject var core: CoreModel
     @ObservedObject var menu: AppMenu
     let onboarding: AppOnboarding
-    @ObservedObject var appearance: AppAppearance
     @ObservedObject var island: AppIsland
 
     var body: some View {
@@ -121,7 +125,7 @@ struct CoreMenu: View {
         }
         Divider()
         Text(core.status)
-        // Sign in…, or who is signed in: the Account window (CC-37).
+        // Sign in…, or who is signed in (CC-37): Settings, at its Account tab (CC-77).
         row(screen.account)
         Button(copy[.menuSetUp]) { onboarding.showFromTheStart() }
         row(screen.notifications)
@@ -130,13 +134,10 @@ struct CoreMenu: View {
         }
         // Checked while the Island shows; turned off, the panel goes at once.
         Toggle(screen.showIsland, isOn: $island.choice)
-        // A submenu of the three appearances, the one chosen checked.
-        Picker(copy[.menuAppearance], selection: $appearance.choice) {
-            ForEach(Appearance.allCases, id: \.self) { choice in
-                Text(copy[OnboardingText.label(of: choice)]).tag(choice)
-            }
-        }
-        .pickerStyle(.menu)
+        // CC-77: Settings, at the tab it showed last. ⌘, works while the menu is open, and in the
+        // main menu while any of the app's windows is.
+        row(screen.settings)
+            .keyboardShortcut(",")
         Divider()
         row(screen.quit)
             .keyboardShortcut("q")

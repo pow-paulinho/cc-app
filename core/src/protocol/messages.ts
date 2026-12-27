@@ -2311,7 +2311,7 @@ const terminalCells = int({ min: 1, max: 10_000 });
 
 // --- Who you are, and a new project or repository (CC-75) ---------------------------------
 //
-// What the Account window reads with the person's session, GET /v1/me, and the two writes it
+// What Settings' Account tab reads with the person's session, GET /v1/me, and the two writes it
 // proposes as the person: a new project and a repository added to one. See PROTOCOL.md, "Who
 // you are, and a new project or repository".
 

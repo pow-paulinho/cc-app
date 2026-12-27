@@ -171,6 +171,52 @@ import os
             #expect(error.description.contains("points, not \(wrong.width)x"), "\(error)")
         }
     }
+
+    // MARK: - CC-77
+
+    /// Settings…, Command-comma, in the app menu once the app has set it, after About and its
+    /// line, once only, its target the app's; and an item that answers Command-comma already, as
+    /// the Settings item SwiftUI makes, runs the app's command rather than sit beside a second.
+    @Test func settingsIsKeptInTheAppMenuOnceTheAppSetsIt() throws {
+        let application = NSApplication.shared
+        let saved = (menu: application.mainMenu, find: CCMainMenu.find, settings: CCMainMenu.settings)
+        defer {
+            application.mainMenu = saved.menu
+            CCMainMenu.find = saved.find
+            CCMainMenu.settings = saved.settings
+        }
+        let app = NSMenu(title: "CC")
+        app.addItem(NSMenuItem(title: "About CC", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
+        app.addItem(.separator())
+        app.addItem(NSMenuItem(title: "Quit CC", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        let appItem = NSMenuItem(title: "CC", action: nil, keyEquivalent: "")
+        appItem.submenu = app
+        let menu = NSMenu()
+        menu.addItem(appItem)
+        application.mainMenu = menu
+        CCMainMenu.find = nil
+        CCMainMenu.settings = nil
+        CCMainMenu.keepFileMenu(in: application)
+        #expect(!CCMainMenu.hasSettings(application.mainMenu))
+
+        let command = CCMenuCommand {}
+        CCMainMenu.settings = command
+        CCMainMenu.keepFileMenu(in: application)
+        CCMainMenu.keepFileMenu(in: application)
+        let titles = app.items.map { $0.isSeparatorItem ? "-" : $0.title }
+        #expect(titles == ["About CC", "-", "Settings…", "-", "Quit CC"], "\(CCMainMenu.describe(application.mainMenu))")
+        let settings = try #require(app.items.first { $0.title == "Settings…" })
+        #expect(CCMainMenu.hasSettings(application.mainMenu))
+        #expect(settings.keyEquivalent == "," && settings.target === command && settings.action == #selector(CCMenuCommand.run(_:)))
+
+        // SwiftUI's own Settings item, which opens nothing in an app without a Settings scene.
+        let theirs = NSMenuItem(title: "Settings…", action: Selector(("showSettingsWindow:")), keyEquivalent: ",")
+        app.removeItem(settings)
+        app.insertItem(theirs, at: 2)
+        CCMainMenu.keepFileMenu(in: application)
+        #expect(app.items.filter { $0.keyEquivalent == "," }.count == 1)
+        #expect(theirs.target === command && theirs.action == #selector(CCMenuCommand.run(_:)))
+    }
 }
 
 /// Shows a catalog entry through the controller, which brings the app forward, in an

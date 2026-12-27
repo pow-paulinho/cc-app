@@ -38,7 +38,7 @@ import VirtualDisplay
 //
 // The third form draws where keyboard focus is, which the catalog's pictures cannot show:
 // CI draws them before it turns keyboard navigation on. With it on, it walks the focus
-// through states of the Studio, its pages, the pairing view and the onboarding (`focusWalks`), each at
+// through states of the Studio, its pages, the pairing view, the onboarding and Settings (`focusWalks`), each at
 // its minimum size, light and dark: it takes the window as it opens, then presses Tab and
 // takes the window after each press, round the window's controls once, until focus is back
 // on the first, or for as many Tabs as the walk gives: <screen>-<state>-<theme>-focus-<n>.png,
@@ -515,9 +515,9 @@ enum RenderScreens {
         // Every stop of a board's room, from the first board in the sidebar round to it again.
         FocusWalk(screen: CCStudioPage.screen.id, state: "counts"),
         // To the button on the room's warning line, Retry: the two boards, This Mac's Pair a
-        // board… and Notifications…, the four worlds (CC-55, CC-56, CC-63), the three appearances,
-        // New task in the console, then Retry.
-        FocusWalk(screen: CCStudioPage.screen.id, state: "cannot-be-reached", tabs: 12),
+        // board… and Notifications…, the four worlds (CC-55, CC-56, CC-63), New task in the
+        // console, then Retry. Three fewer since the appearances went to Settings (CC-77).
+        FocusWalk(screen: CCStudioPage.screen.id, state: "cannot-be-reached", tabs: 9),
         // The empty room's Pair a board….
         FocusWalk(screen: CCStudioPage.screen.id, state: "no-board-paired"),
         // The board's field and Ask for a code.
@@ -542,32 +542,40 @@ enum RenderScreens {
         // The access requests: each row that opens its task, and Approve and Deny beside
         // each request that waits on a decision (CC-29; no console button since CC-37).
         FocusWalk(screen: CCStudioPages.screen(.requests).id, state: "content"),
-        // A plan, forty-three stops (CC-70): the sidebar's eleven, Back, the title, where focus
+        // A plan, forty stops (CC-70): the sidebar's eight, Back, the title, where focus
         // lands as it opens, and the plan's four steps, Change the plan…, Close…, Propose a
         // change… and Link a task…; then its parts' rows, each opening its task, with the steps
         // beside them: the task it holds, with Keep as unplanned, Move… and Take out of the plan;
         // the two proposals, each with Accept as is and Reject…; the reader phase's two tasks and
         // Check… on its two exit criteria; the studio phase's three tasks, one with Already
         // satisfies it, and its three exit criteria's Check… and Uncheck…; the unplanned task,
-        // with Move… and Take out of the plan; and the two changes. Past roundLimit since the
-        // switcher gained its four worlds (CC-55, CC-56, CC-63).
-        FocusWalk(screen: CCStudioPages.screen(.plan).id, state: "content", round: 43),
+        // with Move… and Take out of the plan; and the two changes. Forty-three, past roundLimit,
+        // since the switcher gained its four worlds (CC-55, CC-56, CC-63), and three fewer since
+        // the appearances went to Settings (CC-77): at roundLimit now, its round still named.
+        FocusWalk(screen: CCStudioPages.screen(.plan).id, state: "content", round: 40),
         // The Notifications window (CC-7): Open System Settings on the canvas, then each
         // board's switches on its card.
         FocusWalk(screen: CCNotificationsPage.screen.id, state: "permission-denied"),
-        // CC-55: the Office round, twenty-two stops: the sidebar's ten, then the room's sign, each
+        // CC-55: the Office round, nineteen stops: the sidebar's seven, then the room's sign, each
         // desk and its bubble, the tray's two papers, and the four papers of the person's office.
         FocusWalk(screen: CCStudioOffice.screen.id, state: "one-board"),
-        // Orbit (CC-56), eighteen stops: the sidebar's ten, then the board's body and its seven
+        // Orbit (CC-56), fifteen stops: the sidebar's seven, then the board's body and its seven
         // items, each on its ring, round to the first board again.
         FocusWalk(screen: CCStudioOrbit.screen.id, state: "one-board"),
-        // The Terminal (CC-63), twenty-three stops: the sidebar's ten, then its lines, the four
+        // The Terminal (CC-63), twenty stops: the sidebar's seven, then its lines, the four
         // things waiting, the table's three sessions and the five latest events, and the cc>
         // line, round to the first board again.
         FocusWalk(screen: CCStudioTerminal.screen.id, state: "one-board"),
         // CC-61: a session's terminal, closed with the session running on in herdr-core: its
         // one stop, Open the terminal, round to itself.
         FocusWalk(screen: CCSessionTerminalPages.screen.id, state: "terminal-detached"),
+        // CC-77: Settings' General tab, eight stops: the four tabs, the three appearances' cards
+        // and Show the Island's switch, round to the first tab again. Under roundLimit, as the
+        // Tools tab's round is, so neither names its round.
+        FocusWalk(screen: CCSettingsPage.screen.id, state: "general"),
+        // CC-77: Settings' Tools tab, seven stops: the four tabs, then claude's, codex's and
+        // cycle's Choose… on their card, round to the first tab again.
+        FocusWalk(screen: CCSettingsPage.screen.id, state: "tools-not-found"),
     ]
 
     /// The most Tabs a round may take before it fails for not coming back to its first stop,

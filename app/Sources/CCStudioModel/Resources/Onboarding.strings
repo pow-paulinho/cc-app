@@ -1,5 +1,5 @@
-/* The onboarding's copy (CC-15, CC-68): every word its window shows, and the items of CC's
-   menu that open it again and set the appearance. OnboardingCopy loads this file, and the views
+/* The onboarding's copy (CC-15, CC-68): every word its window shows, and the item of CC's
+   menu that opens it again. OnboardingCopy loads this file, and the views
    ask it for each word by key (OnboardingText); OnboardingCopyTests checks that every key is
    here and that nothing else is. The rows the tools and the repositories show are each board's
    Agent sessions page's, in its words, as the pair step's view is the pairing view's. The
@@ -9,7 +9,6 @@
 /* The window, and CC's menu. */
 "window.title" = "Set up CC for Mac";
 "menu.setUp" = "Set up CC for Mac…";
-"menu.appearance" = "Appearance";
 
 /* The footer of every step. The step's number, then how many steps there are. */
 "footer.step" = "Step %1$d of %2$d";
@@ -50,7 +49,7 @@
 "tools.codex.without" = "Without it, CC starts no Codex session, and still lists those that run.";
 "tools.cycle" = "Starts a task's session, and closes a task or sends it back in its own checkout.";
 "tools.cycle.without" = "Without it, CC starts no session, and closes or sends back a task on the board instead.";
-"tools.later" = "None is needed to continue. You can choose them later on any board's Agent sessions page.";
+"tools.later" = "None is needed to continue. You can choose them later in Settings, under Tools, or on any board's Agent sessions page.";
 
 /* Step 4: the repositories. Each paired board's row is the checkout its Agent sessions page
    shows, under the board's name. "repositories.none" stands in their place while no board is
@@ -69,7 +68,8 @@
 
 /* Step 6: pick a world, beside the appearance. The four worlds are named as the Studio's
    switcher names them, each over what VoiceOver reads for it there after its name. The three
-   appearances are the Studio's control's, and CC's menu offers them too. */
+   appearances are named and described as Settings' General tab shows them, which offers them
+   too (CC-77). */
 "world.title" = "Pick a world";
 "world.lede" = "Choose how the Studio shows your boards, and how CC looks. Every window changes at once.";
 "world.choices" = "World";
@@ -88,4 +88,4 @@
 "appearance.light.detail" = "Always light";
 "appearance.dark" = "Dark";
 "appearance.dark.detail" = "Always dark";
-"world.later" = "Change the world later in the Studio's sidebar, and the appearance there or in CC's menu, under Appearance.";
+"world.later" = "Change the world later in the Studio's sidebar, and the appearance in Settings, under General.";
