@@ -134,6 +134,8 @@ export class Core {
         this.localSessions.worktree(params.board as string, params.checkout as string, params.branch as string),
       "cycle.run": (params) => this.runCycle(params),
       "cycle.wait": (params, signal) => this.waitCycle(params.run as string, signal),
+      // CC-61: the attach the app's terminal view runs for a session's terminal. The core runs none.
+      "terminal.attach": (params) => this.localSessions.attach(params.terminal as string),
       "page.open": (params) => this.openPage(params),
       "page.view": (params) => this.pageView(params),
       "page.close": (params) => this.closePage(params),
