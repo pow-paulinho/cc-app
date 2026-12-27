@@ -1,0 +1,1 @@
+{"id":91,"method":"board.write","params":{"board":"pow/cc-app","action":"task.scope","fields":{"task":"CC-7","title":"The menu's spec","expected_files":["app/Sources/CCStudioModel/Tasks/**","core/src/board/ask-writes.ts"]}},"timeout_ms":20000}

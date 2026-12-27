@@ -710,20 +710,78 @@ export const ADMIN_TEXT = {
   url: 300,
 } as const;
 
+// --- The ask after the gate, a person's cancel, and a task's spec whole (CC-74) ------------
+
+/**
+ * A task's writes as the person signed in on this Mac (CC-74), after CC-39's plans and before
+ * CC-41's administration in WRITE_ACTIONS: the ask amended after the gate, which the board takes
+ * only from a person; and a cancel of a task on a plan's item that the rest of the item would
+ * stand for without it, which the board takes only from a person too.
+ */
+export const ASK_ACTIONS = ["task.amend", "task.cancel.person"] as const;
+/** The ask: what a task was started to do, which only a person amends after the gate (store.ts, ASK_FIELDS). */
+export const ASK_FIELDS = ["goal", "non_goals", "acceptance_criteria"] as const;
+/**
+ * The most UTF-16 code units of each text of a task's spec that task.spec answers whole, and
+ * that task.scope and task.amend send (CC-74): what the app edits whole. The board keeps any
+ * length; a text past these stays as the board holds it, and the app says so.
+ */
+export const SPEC_WHOLE_TEXT = {
+  /** A title: as SPEC_TEXT's. */
+  title: SPEC_TEXT.title,
+  /** A goal and non-goals. */
+  long: 20_000,
+  /** A criterion. */
+  line: 2_000,
+  /** A quality gate and a topic: as SPEC_TEXT's. */
+  name: SPEC_TEXT.name,
+  /** An expected file: a path or a glob, as a page's paths. */
+  path: PAGE_TEXT.path,
+} as const;
+/** The most rows of each list of a task's spec that task.spec answers whole, and that task.scope and task.amend send. */
+export const SPEC_WHOLE_ROWS = {
+  criteria: 100,
+  zones: SPEC_ROWS.zones,
+  topics: SPEC_ROWS.topics,
+  /** The most the board keeps (overlap.ts, MAX_EXPECTED_FILES). */
+  expected_files: 200,
+} as const;
+/** The fields of a task's spec that task.spec answers, each whole or named in its `cut`. */
+export const SPEC_WHOLE_FIELDS = [
+  "title",
+  "goal",
+  "non_goals",
+  "acceptance_criteria",
+  "affected_zones",
+  "quality_gate",
+  "topics",
+  "expected_files",
+] as const;
+/** How task.spec ended: the spec, or why there is none. */
+export const TASK_SPEC_STATUSES = ["content", "not_found", "unreachable", "not_paired", "refused"] as const;
+/** The most bytes task.spec may encode to: half of the app's 1 MiB line, as plan.body's. */
+export const TASK_SPEC_MAX_BYTES = 512 * 1024;
+/**
+ * An expected file as the board keeps it (overlap.ts, normalizeExpectedFiles): trimmed, without
+ * a leading `./` or `/`, not empty, never above the repository, and without a control character.
+ */
+export const EXPECTED_FILE = /^(?!\.\.)(?!\.\/)(?!\/)[^\s\x00-\x1f\x7f](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?$/;
+
 /**
  * The writes the core can send a board (CC-29): a closed list, each with its typed fields,
  * which board.write names by action. Never a method or a path: the core maps each action to
  * its one request itself (board/writes.ts, WRITES).
  */
 // CC-37's decision as the person signed in after CC-38's tasks, CC-40's moves after it,
-// CC-39's plans after them (PLAN_WRITE_ACTIONS, under "Plans from the Mac"), and CC-41's
-// administration last.
+// CC-39's plans after them (PLAN_WRITE_ACTIONS, under "Plans from the Mac"), CC-74's writes
+// of a task as the person after those, and CC-41's administration last.
 export const WRITE_ACTIONS = [
   "access.decide",
   ...TASK_WRITE_ACTIONS,
   "access.decide.person",
   ...MOVE_ACTIONS,
   ...PLAN_WRITE_ACTIONS,
+  ...ASK_ACTIONS,
   ...ADMIN_ACTIONS,
   ...MINT_ACTIONS,
 ] as const;
@@ -2264,6 +2322,8 @@ export const params = {
     ...moveWriteParams(),
     // CC-39: plans.
     ...planWrites,
+    // CC-74: a task's writes as the person signed in on this Mac.
+    ...askWriteParams(),
     // CC-41: the board's settings, members, machines and the pairing code.
     ...ADMIN_ACTIONS.map((action) => object({ board: boardId, action: literal(action), fields: adminFields[action] })),
   ),
@@ -2291,26 +2351,33 @@ export const params = {
   "admin.read": object({ board: boardId, list: adminList }),
   // CC-64: sessions on an SSH machine, from the hosts the person named.
   "hosts.view": object({ hosts: array(hostName, HOSTS_MAX), revision }, ["revision"]),
+  // CC-74: a task's spec whole, for a person to change.
+  "task.spec": object({ board: boardId, task: plainId }),
 } satisfies Record<string, Schema>;
 
 /**
  * board.write's options for the writes of a task before the gate and of asking for access
  * (CC-38), one per action of TASK_WRITE_ACTIONS, with its fields. Every text is trimmed and
- * not empty; task.scope sends only the fields a person changed, at least one.
+ * not empty; task.scope sends only the fields a person changed, at least one. CC-74: task.scope
+ * sends a title and the expected files too, and texts as long as task.spec answers whole.
  */
 function taskWriteParams(): Schema[] {
   const said = (max: number) => str({ max, pattern: /\S/ });
   const write = (action: (typeof TASK_WRITE_ACTIONS)[number], fields: Schema) => object({ board: boardId, action: literal(action), fields });
   const spec = {
     task: plainId,
-    goal: said(SPEC_TEXT.long),
-    non_goals: str({ max: SPEC_TEXT.long }),
-    acceptance_criteria: array(said(SPEC_TEXT.line), SPEC_ROWS.criteria),
+    // CC-74
+    title: said(SPEC_WHOLE_TEXT.title),
+    goal: said(SPEC_WHOLE_TEXT.long),
+    non_goals: str({ max: SPEC_WHOLE_TEXT.long }),
+    acceptance_criteria: array(said(SPEC_WHOLE_TEXT.line), SPEC_WHOLE_ROWS.criteria),
     affected_zones: array(object({ id: plainId, mode }), SPEC_ROWS.zones),
     quality_gate: said(SPEC_TEXT.name),
     mode: str({ values: TASK_MODES }),
     topics: array(said(SPEC_TEXT.name), SPEC_ROWS.topics),
     priority: str({ values: PRIORITIES }),
+    // CC-74: as the board keeps them, so that what is sent is what it holds.
+    expected_files: array(str({ max: SPEC_WHOLE_TEXT.path, pattern: EXPECTED_FILE }), SPEC_WHOLE_ROWS.expected_files),
   };
   return [
     write("task.create", object({ title: said(SPEC_TEXT.title), requested_by: said(SPEC_TEXT.person) }, ["requested_by"])),
@@ -2582,6 +2649,8 @@ export const results = {
     ...moveResults(),
     // CC-39: what a plan's write adds to its answer.
     planWriteDone,
+    // CC-74: the task a person's write concerns, and its refusal field by field.
+    ...askWriteResults(),
   ),
   "page.more": object({ page: pageId, outcome: str({ values: MORE_OUTCOMES }) }),
   "pair.ticket": anyOf(object({ status: literal("waiting"), pairing: pairingId }), object({ status: literal("failed"), message })),
@@ -2697,6 +2766,8 @@ export const results = {
     object({ board: boardId, list: adminList, status: literal("refused"), http: int({ min: 400, max: 499 }), message: str({ max: WRITE_REFUSAL_MAX }) }),
     object({ board: boardId, list: adminList, status: literal("failed"), message }),
   ),
+  // CC-74: a task's spec whole, for a person to change.
+  "task.spec": taskSpecResult(),
   // CC-64: sessions on an SSH machine.
   "hosts.view": anyOf(object({ revision, view: hostsView }), object({ revision, unchanged: literal(true) })),
 } satisfies Record<Method, Schema>;
@@ -2778,6 +2849,81 @@ function moveResults(): Schema[] {
       failures: array(object({ field: viewText(VIEW_TEXT.id), message: str({ max: WRITE_REFUSAL_MAX }) }), WRITE_FAILURES_MAX),
     }),
   ];
+}
+
+// --- The ask after the gate, a person's cancel, and a task's spec whole (CC-74) ------------
+
+/**
+ * board.write's options for CC-74's writes of a task as the person signed in: task.amend, the
+ * ask's fields a person changed, at least one, each as task.scope takes it; and
+ * task.cancel.person, a cancel's fields.
+ */
+function askWriteParams(): Schema[] {
+  const said = (max: number) => str({ max, pattern: /\S/ });
+  const write = (action: (typeof ASK_ACTIONS)[number], fields: Schema) => object({ board: boardId, action: literal(action), fields });
+  const ask = {
+    task: plainId,
+    goal: said(SPEC_WHOLE_TEXT.long),
+    non_goals: str({ max: SPEC_WHOLE_TEXT.long }),
+    acceptance_criteria: array(said(SPEC_WHOLE_TEXT.line), SPEC_WHOLE_ROWS.criteria),
+  };
+  return [
+    write("task.amend", object(ask, [...ASK_FIELDS])),
+    write("task.cancel.person", object({ task: plainId, reason: said(MOVE_TEXT.reason) })),
+  ];
+}
+
+/**
+ * board.write's answer to CC-74's writes: done with the task it concerns, as task.scope's and a
+ * move's are; refused with the board's words field by field when it gave them so, as theirs
+ * are: the ask a machine may not change, the plan a machine may not cancel a task of.
+ */
+function askWriteResults(): Schema[] {
+  const action = str({ values: ASK_ACTIONS });
+  return [
+    object({ board: boardId, action, status: literal("done"), recorded_by: pageText(PAGE_TEXT.person), task: plainId }, ["recorded_by"]),
+    object({
+      board: boardId,
+      action,
+      status: literal("refused"),
+      http: int({ min: 400, max: 499 }),
+      message: str({ max: WRITE_REFUSAL_MAX }),
+      failures: array(object({ field: viewText(VIEW_TEXT.id), message: str({ max: WRITE_REFUSAL_MAX }) }), WRITE_FAILURES_MAX),
+    }),
+  ];
+}
+
+/**
+ * task.spec's answer (CC-74): a task's spec whole, as the board holds it, every field it
+ * could answer whole; one it could not, past SPEC_WHOLE_TEXT or SPEC_WHOLE_ROWS, holding a text
+ * shaped like a key, or one the app's fields cannot give back as it is, is left out and named
+ * in `cut`. Or why there is none.
+ */
+function taskSpecResult(): Schema {
+  const status = str({ values: TASK_SPEC_STATUSES.filter((value) => value !== "content") });
+  return anyOf(
+    object(
+      {
+        board: boardId,
+        task: plainId,
+        status: literal("content"),
+        state: str({ values: BOARD_LIST_STATES }),
+        title: str({ max: SPEC_WHOLE_TEXT.title }),
+        goal: str({ max: SPEC_WHOLE_TEXT.long }),
+        non_goals: str({ max: SPEC_WHOLE_TEXT.long }),
+        acceptance_criteria: array(str({ max: SPEC_WHOLE_TEXT.line }), SPEC_WHOLE_ROWS.criteria),
+        affected_zones: array(object({ id: plainId, mode: str({ values: ACCESS_MODES }) }), SPEC_WHOLE_ROWS.zones),
+        quality_gate: str({ max: SPEC_WHOLE_TEXT.name }),
+        mode: str({ values: TASK_MODES }),
+        topics: array(str({ max: SPEC_WHOLE_TEXT.name }), SPEC_WHOLE_ROWS.topics),
+        priority: str({ values: PRIORITIES }),
+        expected_files: array(str({ max: SPEC_WHOLE_TEXT.path }), SPEC_WHOLE_ROWS.expected_files),
+        cut: array(str({ values: SPEC_WHOLE_FIELDS }), SPEC_WHOLE_FIELDS.length),
+      },
+      [...SPEC_WHOLE_FIELDS],
+    ),
+    object({ board: boardId, task: plainId, status, message }),
+  );
 }
 
 /**
