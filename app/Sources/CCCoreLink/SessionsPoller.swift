@@ -22,8 +22,6 @@ public actor SessionsPoller {
     private var polling: Task<Void, Never>?
     /// The round under way, which the next waits for.
     private var asking: Task<Void, Never>?
-    /// How many rounds have ended: the tests wait on it.
-    private(set) var rounds = 0
 
     /// A poller asking `core`, the supervisor, every `interval` while the window is open.
     public init(core: any CoreCalling, interval: Duration = .seconds(2)) {
@@ -84,7 +82,6 @@ public actor SessionsPoller {
     }
 
     private func ask() async {
-        defer { rounds += 1 }
         do {
             let result = try await core.sessionsView(claude: claude, holding: revision)
             revision = result.revision
@@ -92,13 +89,6 @@ public actor SessionsPoller {
         } catch {
             // The core started again, or did not answer: the next round asks for the whole view.
             revision = nil
-        }
-    }
-
-    /// Waits until `count` rounds have ended, or a second has passed: the tests'.
-    func roundsEnded(_ count: Int) async {
-        for _ in 0..<200 where rounds < count {
-            try? await Task.sleep(for: .milliseconds(5))
         }
     }
 }
