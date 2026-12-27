@@ -1,8 +1,8 @@
 import Foundation
 
 /// Every word of the onboarding, by its key in Onboarding.strings: the window's, its six
-/// steps' and its footer's, and the items of CC's menu that open it again and set the
-/// appearance. The views ask ``OnboardingCopy`` for a word with one of these, and with
+/// steps' and its footer's, and the item of CC's menu that opens it again. The views ask
+/// ``OnboardingCopy`` for a word with one of these, and with
 /// nothing else, so every key a view asks for is a case here, and a test holds the file to
 /// exactly these keys. The rows the tools and the repositories host are the sessions page's,
 /// in its words, as the pair step's view is the pairing view's (CC-68).
@@ -10,7 +10,6 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     // The window, and CC's menu.
     case windowTitle = "window.title"
     case menuSetUp = "menu.setUp"
-    case menuAppearance = "menu.appearance"
 
     // The footer of every step.
     case footerStep = "footer.step"
@@ -64,7 +63,7 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     case decisionsNever = "decisions.never"
 
     // Step 6: pick a world (CC-68), beside the appearance. The worlds are named as the Studio's
-    // switcher names them, and the appearances as its control does.
+    // switcher names them, and the appearances as Settings' General tab does (CC-77).
     case worldTitle = "world.title"
     case worldLede = "world.lede"
     case worldChoices = "world.choices"
@@ -122,7 +121,7 @@ public enum OnboardingText: String, CaseIterable, Sendable {
         }
     }
 
-    /// An appearance's name, as the onboarding and CC's menu show it.
+    /// An appearance's name, as the onboarding and Settings' General tab show it (CC-77).
     public static func label(of appearance: Appearance) -> OnboardingText {
         switch appearance {
         case .system: .appearanceSystem
@@ -131,7 +130,7 @@ public enum OnboardingText: String, CaseIterable, Sendable {
         }
     }
 
-    /// What an appearance does, under its name in the onboarding.
+    /// What an appearance does, under its name in the onboarding and in Settings' General tab.
     public static func detail(of appearance: Appearance) -> OnboardingText {
         switch appearance {
         case .system: .appearanceSystemDetail

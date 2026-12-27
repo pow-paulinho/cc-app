@@ -36,7 +36,7 @@ it: the sheet shows it once, inside the command or settings that client takes, w
 app keeps no copy. The page then waits for its first call, reading the machines list while the
 Studio is open and for 15 minutes at most, hands over the setup prompt to paste into the client,
 and shows what the setup wrote. The app runs no client and writes no file (CC-82).
-Signed in, the Account window lists the person's projects, their role in each and each
+Signed in, Settings' Account tab lists the person's projects, their role in each and each
 project's repositories, the boards this Mac is paired with marked; it makes a new project or
 adds a repository to one, each as the person signed in and through the same sheet, and offers
 to pair this Mac with the new board, which the person still asks a code for (CC-75).
@@ -490,7 +490,7 @@ and the other misses shows. The script needs
 `jq`, which macOS includes from 15; on 13 and 14, `brew install jq`.
 
 With `--focus <folder>` it draws keyboard focus instead, walking it through states of the
-Studio, its pages, the pairing view, the onboarding and the Notifications window (`focusWalks` in RenderScreens), each at its
+Studio, its pages, the pairing view, the onboarding, the Notifications window and Settings (`focusWalks` in RenderScreens), each at its
 minimum size, in light and in dark: the window as it opens, then after each press of Tab,
 round the window's controls once, until focus is back on the first, or, for the Studio's
 warning line, as far as its Retry. Each picture is `<screen>-<state>-<theme>-focus-<n>.png`,
@@ -602,16 +602,18 @@ outline, never `shadow-glow`.
   controls take focus nor their order.
 - The design system's buttons draw it themselves: `.cc(...)` is a primitive style, which
   draws the button it is given as a button of its own, so it can turn that button's ring
-  off. The Studio's boards, rows and appearance options, the onboarding's world and appearance
-  cards and the pairing view's field take the modifier where they are built.
+  off. The Studio's boards and rows, the onboarding's world and appearance cards, which
+  Settings' General tab draws too, Settings' tabs (CC-77) and the pairing view's field take
+  the modifier where they are built.
 - The outline lies outside the control, so whatever holds a control gives it room: the
   Studio's cards keep their rows `space-2` inside their edge, the sidebar's list of boards
-  `space-1` from the top and bottom of its scroll view, and the appearance control its
+  `space-1` from the top and bottom of its scroll view, and the worlds' switcher its
   options `space-2` apart. A focused control draws over its neighbours. A scroll view that
   takes `.ccScrollsToFocus()`, as the Studio's do, scrolls as little as brings the control
   that takes focus into sight with the outline's reach clear of its edge, so that Tab never
   takes focus below the fold unseen, nor cuts its outline there.
-- The Notifications window's switches are the app's own (CC-45): a button drawn as a switch,
+- The Notifications window's switches, on Settings' Notifications tab since CC-77, and Show
+  the Island's on its General tab, are the app's own (CC-45): a button drawn as a switch,
   its track `primary` while on and `ink-500` while off, its knob `ink-50`, which Tab and
   Space reach as they reach the app's other buttons, and which VoiceOver reads and flips as
   the system's switch.
@@ -642,7 +644,7 @@ console and as macOS draws its own ring:
 - A text being edited, a field or an editor, keeps it however it got focus, as macOS keeps a
   field's ring: a field clicked into shows it, and typing in a field keeps it.
 - No window of CC's shows it as it opens: the Studio, the onboarding, the pairing window, Find,
-  the sheets, the Notifications and the Account windows. Their first focus stays where it
+  the sheets and Settings. Their first focus stays where it
   was, for the keyboard, and shows once a key moves it; a field a window gives focus to too,
   so Find opens ready to type in, with no outline round its field.
 - Every other key changes nothing: a shortcut with ⌘; Return, Space and Escape, which act on
@@ -751,9 +753,9 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   left with only an older key stays in the menu, to unpair), each its repo over its
   tenant, with **N waiting** when it has access requests pending, tasks In Review or
   questions of the sessions the person started (CC-67), and the This Mac card: whether
-  the core runs and which, that this Mac's keys read and send a decision only once the person confirms it with Touch ID, **Pair a board…** and **Notifications…** ([Notifications](#notifications)). The appearance control at its foot, System, Light or
-  Dark, is kept under the one defaults key the Studio writes, `appearance`, and applies
-  to every window at once.
+  the core runs and which, that this Mac's keys read and send a decision only once the person confirms it with Touch ID, **Pair a board…** and **Notifications…**, which opens Settings at its Notifications tab ([Settings](#settings)). The worlds' switcher under it is the
+  sidebar's last control: the appearance control that lay under the switcher went to
+  Settings' General tab (CC-77).
 - A board's room shows its last read, its counts (Triage, Todo, In Progress, In Review
   and Done), its tasks In Progress with their plan chip and grant, what waits (its
   access requests, the questions of the sessions the person started, and its tasks In
@@ -821,8 +823,8 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   signed in; its other controls open a page in the app, read a board again, list more rows,
   turn a list to its next or previous page (CC-72),
   show a task's earlier events or its audit record (CC-33), copy a task's prompt for Claude
-  Code or its branch (CC-35), open the pairing window, set the appearance, open the
-  Notifications window or save the board's
+  Code or its branch (CC-35), open the pairing window, open Settings at its
+  Notifications tab or save the board's
   export, to the file the person chooses in a save panel (CC-36).
 - A task's page shows the mentions waiting on it (CC-42): what another task's agent told it
   through the board and nobody acknowledged, newest first, each from which task, when, by
@@ -834,7 +836,7 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   in…** in CC's menu, and the core asks the board nothing: the board shows the plan to a
   person, never to a Mac's key.
 - Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
-  its boards, the This Mac card's two buttons and the appearance control, then through the room's
+  its boards, the This Mac card's two buttons and the worlds' switcher, then through the room's
   rows from the top. The window opens with focus on the first board. Return opens the
   row that has focus, ⌘R reads the board shown again, and ⌘W closes the window, leaving
   the menu bar item and the core running. With keyboard navigation on, the page Return
@@ -952,9 +954,9 @@ displays change. The notch is read from NSScreen's `auxiliaryTopLeftArea`,
   with Apple's spring, about 0.4 seconds and close to critically damped, as the wings do
   when something starts to wait and once nothing does; under Reduce Motion it cross-fades,
   and for a key it changes at once.
-- **Show the Island**, in CC's menu, is on until turned off, kept in the app's defaults
-  under `showIsland`, written only while it is off; turned off, the panel goes at once and
-  the shortcut is let go.
+- **Show the Island**, in CC's menu and on Settings' General tab (CC-77), is on until
+  turned off, kept in the app's defaults under `showIsland`, written only while it is off;
+  turned off, the panel goes at once and the shortcut is let go.
 
 It reads nothing of its own: `IslandPresenter` (CCStudioModel) makes it from the Studio's
 state with `MenuPresenter`'s counts, `IslandModel` decides what each pointer move and key
@@ -989,10 +991,12 @@ shows (see [The Island](#the-island)), then a section for each board the Studio 
   the Studio**, which opens the board's room. Five keeps two boards' sections
   under ten rows each, so the whole menu opens without scrolling on a 13-inch Mac.
 - **Pair a board…**, **Unpair**, the core's state, **Sign in…** (**Signed in as
-  <address>…** once somebody is, [Signing in](#signing-in)), **Set up CC for Mac…**,
-  **Notifications…** (with 'Notifications are off · Open System Settings…' under it while
-  System Settings has them off for CC), **Show the Island**, **Appearance** and **Quit CC**
-  open no console page. The menu decides nothing on the board.
+  <address>…** once somebody is, [Signing in](#signing-in)), which opens Settings at its
+  Account tab, **Set up CC for Mac…**, **Notifications…**, which opens it at its
+  Notifications tab (with 'Notifications are off · Open System Settings…' under it while
+  System Settings has them off for CC), **Show the Island**, **Settings…**, which ⌘,
+  chooses too ([Settings](#settings)), and **Quit CC** open no console page. The appearance is
+  Settings', no longer the menu's (CC-77). The menu decides nothing on the board.
 
 Every row the menu opens goes through the Studio's own action, `StudioActions.open`,
 which brings the Studio forward at the row's page; no row opens the console (CC-41).
@@ -1007,6 +1011,62 @@ minutes apart; every task is read again every 15 minutes.
 `tools/capture-menu/capture.sh` captures the menu on CI, light and dark, while it loads,
 with counts, when the board cannot be reached and when it is not paired any more, into
 the `screens` artifact under `menu/`.
+
+## Settings
+
+One window, as Mac apps have it (CC-77): ⌘, opens it from any of the app's windows, and
+**Settings…** from CC's menu, where ⌘, works too. It opens at the tab it showed last, General
+the first time after a launch. **Sign in…** in CC's menu (**Signed in as <address>…** once somebody
+is) opens it at Account, and **Notifications…**, in the menu and on the Studio's This Mac
+card, at Notifications. It is the app's own, not a board's Settings page in the Studio,
+which is the board's (CC-41).
+
+Where each setting is, and where it is kept:
+
+| Tab | Setting | Kept |
+| --- | --- | --- |
+| General | **Appearance**: System, Light or Dark, System by default, applied to every window at once | the app's defaults, `appearance` |
+| General | **The Island**: Show the Island, on until turned off; CC's menu has it too ([The Island](#the-island)) | the app's defaults, `showIsland`, written only while it is off |
+| Account | **Sign in…** with an emailed code, the person's projects with **New project…** and **Add a repository…** (CC-75), their sessions, **Revoke** and **Sign out** ([Signing in](#signing-in)) | the login keychain |
+| Notifications | A switch for each kind on each paired board, and **Open System Settings** while System Settings has them off ([Notifications](#notifications)) | the app's defaults, `notifications`, written only once one is off |
+| Tools | claude, codex and cycle, each found in its fixed places or chosen with **Choose…** in an open panel, as each board's Agent sessions page shows them | the app's defaults, `claudePath`, `codexPath` and `cyclePath` |
+
+Elsewhere: the world, Rooms, Office, Orbit or Terminal, is the Studio's switcher's, at the
+foot of its sidebar (`world`); a board's checkout on this Mac, and the SSH hosts the person
+names, are its Agent sessions page's (`checkouts`, `sshHosts`). The onboarding offers the
+appearance, the world and the tools once, and Settings and the Studio show what it chose.
+
+- Each tab reads and writes what its window or control did before: no setting changes what
+  it does, and none is new. A choice made in Settings shows everywhere at once, and one made
+  elsewhere, Show the Island in CC's menu, the appearance in the onboarding or a program on a
+  sessions page, shows in Settings at once.
+- The Account and Notifications tabs host the Account window's view and the Notifications
+  window's as they are; each reads again what it read as its window opened, the person's
+  sessions and what System Settings allows, each time Settings shows it, and the Account tab
+  asks for the person's projects while it shows, as the window did while it was open (CC-75).
+  Tools looks for the programs again as it shows, as the sessions page does as it opens, and
+  its **Choose…** opens the page's open panel over Settings.
+- The window is the app's own, opened through the window controller as every other window,
+  in Settings' look: a row of four tabs under the band, each its icon over its name, the tab
+  shown raised, at one size, which holds the Account window's view under the tabs. It is not
+  SwiftUI's Settings scene, which opens one way on macOS 13, a `showSettingsWindow:` action
+  the system refuses from macOS 14, and another from 14, `SettingsLink` or `openSettings`,
+  which only a SwiftUI view holds: neither the main menu's AppKit item nor CC's menu could
+  open it on every version. Through the controller it opens the same way on all of them,
+  brings the app forward as a menu bar app must, gives its fields the Edit menu to paste
+  with, and RenderScreens draws it and walks its focus as every other window. The main
+  menu keeps **Settings…** (⌘,) in the app menu while any window is open.
+- Keys, with keyboard navigation on: Tab goes along the tabs, then into the tab shown and
+  back to the tabs; Space shows the tab that has focus, or presses the control that has it.
+  ⌘W closes the window. VoiceOver reads each tab by its name and its place, 'General, 1 of
+  4', the tab shown selected.
+- `SettingsPresenter` and `SettingsModel` (CCStudioModel) decide what each tab shows and
+  does, tested on Linux with the stores the app uses; `CCSettingsView` (CCForMacUI) lays it
+  out, and `AppSettings` (CCForMac) wires it to the app's stores and windows.
+- `app/scripts/appearance-smoke.sh` checks the appearance in the built app, through
+  Settings and System Events: it opens Settings from CC's menu and chooses on its General
+  tab; a choice applies to every open window at once and survives a restart, after which
+  ⌘, opens Settings with the choice kept; and System follows the Mac into dark mode and back.
 
 ## Notifications
 
@@ -1080,9 +1140,10 @@ been opened.
   kinds turned off, per board, in the app's defaults under `notifications`, written only
   once one is off. The core writes nothing.
 - **How to turn them off**: **Notifications…**, in CC's menu and on the Studio's This Mac
-  card, opens the Notifications window: a switch for each kind on each paired board, all
+  card, opens Settings at its Notifications tab ([Settings](#settings)), the Notifications
+  window's view: a switch for each kind on each paired board, all
   on until turned off, from the next refresh. System Settings › Notifications › CC turns
-  them all off, and their sound; while it has them off, the window and the menu say so,
+  them all off, and their sound; while it has them off, the tab and the menu say so,
   with **Open System Settings**. macOS asks once whether CC may notify, at the first
   notification or as a kind is turned on, never while the onboarding is open. Nothing
   waits for the answer, which can come much later: what is scheduled or taken back goes to
@@ -1143,7 +1204,7 @@ did. An onboarding already open comes forward as it stands. The choice is
    **Open CC** closes the onboarding and opens the Studio, in the world picked.
 
 Only step 2 is needed to continue: the tools and the repositories can be left as they are,
-and chosen later on any board's Agent sessions page.
+and chosen later on any board's Agent sessions page, the tools in Settings too (CC-77).
 
 If every board is unpaired, in CC's menu, while the onboarding is past step 2, **Continue**
 and **Open CC** take the person back to step 2, which says why, **This Mac is no longer
@@ -1156,9 +1217,9 @@ paired with a board.**, and waits for a key again; nothing is written and no Stu
   name in the board's field, Return asks for a code, as in the pairing window. The window
   draws one primary button at a time. Space presses the control that has focus, opens a
   Choose…, and picks a world or an appearance. ⌘W closes the window.
-- **Appearance**, in the menu, changes the choice later, with a check on the one chosen.
-  The Studio's control, the onboarding and the menu share one choice; the Studio's switcher
-  and the onboarding share the world.
+- Settings' General tab changes the appearance later, and the Studio's switcher the world
+  (CC-77): Settings and the onboarding share one choice of appearance, and the Studio's
+  switcher and the onboarding share the world.
 - The onboarding keeps one thing of its own, in the app's defaults: `onboardingFinished`,
   once Open CC is pressed. What it shows is kept where the rest of the app keeps it: the
   world under `world`, as the switcher keeps it, the appearance under `appearance`, and
@@ -1170,9 +1231,6 @@ paired with a board.**, and waits for a key again; nothing is written and no Stu
   which make-app.sh copies into the app's Resources. A test holds the file to the keys
   the views ask for, and fails on Connected, Guarded, Installed, Watch, Approve, Sign in
   or CommitCycle, as whole words in any case: "never approves" passes.
-- `app/scripts/appearance-smoke.sh` checks the appearance in the built app, through the
-  menu and System Events: a choice applies to the open window at once and survives a
-  restart, and System follows the Mac into dark mode and back.
 
 To see the onboarding from no board again, choose **Unpair…** under each board in the
 menu, then quit CC and open it again.
@@ -1223,7 +1281,7 @@ stays off the network, and the core is its only link to CC (CC-2).
 key, and your session, in the login keychain, and Homebrew removes neither: a machine key is
 a full key to its board, and does not expire. In CC's menu, choose **Unpair…** under each
 board, which has the board revoke the key and deletes it from the Keychain
-([Pair a board](#pair-a-board)), and **Sign out** in the Account window, which ends this
+([Pair a board](#pair-a-board)), and **Sign out** in Settings, under Account, which ends this
 Mac's session and deletes its item ([Signing in](#signing-in)). Then quit CC for Mac from
 its menu, and uninstall it:
 
@@ -1497,9 +1555,9 @@ opens the console.
 The person signs in on the Mac with a code CC mails them, and decides on any board of
 their organizations as the zone's owner (CC-37). There is no password, and no other way in.
 
-- **Sign in…** in CC's menu opens the Account window. The person types their address, CC
-  mails them a six-digit code, and the code, typed within its 10 minutes, signs this Mac in
-  at that service with the label `mac`: `POST /v1/auth/request-code`, then
+- **Sign in…** in CC's menu opens Settings at its Account tab (CC-77). The person types
+  their address, CC mails them a six-digit code, and the code, typed within its 10 minutes,
+  signs this Mac in at that service with the label `mac`: `POST /v1/auth/request-code`, then
   `POST /v1/auth/verify`, both sent by the core.
 - The session is a secret like a board key. The app keeps it in the login keychain, in an
   item of its own for the service, apart from the machine keys, never synchronized: the
@@ -1507,19 +1565,20 @@ their organizations as the zone's owner (CC-37). There is no password, and no ot
   value behind the item's access list, and no attribute names anything of the person but
   the service's address. The app hands it to the core in memory, as it hands the keys
   (`session.set`); nothing else holds it, no file, log, environment or error text.
-- The window lists the person's sessions at the service, this Mac's marked, and
+- The tab lists the person's sessions at the service, this Mac's marked, and
   **Revoke** ends another (`GET` and `DELETE /v1/auth/sessions`); **Sign out** ends this
   Mac's (`POST /v1/auth/logout`) and deletes its item. A session the service no longer
-  takes, revoked elsewhere or past its 30 days, signs this Mac out, and the window says so.
-- While the window shows, it lists the person's projects as the board holds them now: their
+  takes, revoked elsewhere or past its 30 days, signs this Mac out, and the tab says so.
+- While the tab shows, it lists the person's projects as the board holds them now: their
   role in each, and each project's repositories, every one a board, those this Mac is paired
-  with marked. The app asks every 10 seconds; the core reads `GET /v1/me` with the person's
-  session at most once in 30 seconds, and the organizations and roles it brings are kept in
-  the Keychain item (CC-75). **New project…** and **Add a repository…** propose
-  `POST /v1/projects` and `POST /v1/projects/<project>/repos`, each confirmed in the Studio's
-  sheet behind Touch ID or the Mac's password and sent once, as the person; the board's
-  refusal is shown in its words. Once the board added a repository, the sheet offers to pair
-  this Mac with its board, which opens Pair a board with it typed in: nothing pairs on its own.
+  with marked. The app asks every 10 seconds, and no more once another tab shows or Settings
+  closes (CC-77); the core reads `GET /v1/me` with the person's session at most once in 30
+  seconds, and the organizations and roles it brings are kept in the Keychain item (CC-75).
+  **New project…** and **Add a repository…** propose `POST /v1/projects` and
+  `POST /v1/projects/<project>/repos`, each confirmed in the Studio's sheet behind Touch ID or
+  the Mac's password and sent once, as the person; the board's refusal is shown in its words.
+  Once the board added a repository, the sheet offers to pair this Mac with its board, which
+  opens Pair a board with it typed in: nothing pairs on its own.
 - Signed in as a member of a board's organization, the person decides its access requests
   themselves: the sheet names them as the one the board records, "via mac", with their own
   session, not the board's machine key. Before anything is sent it shows what the board

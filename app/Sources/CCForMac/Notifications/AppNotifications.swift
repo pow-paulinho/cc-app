@@ -4,12 +4,13 @@ import CCStudioModel
 import os
 import UserNotifications
 
-/// What the app says of its notifications: that the window opened, and what System Settings
+/// What the app says of its notifications: that Settings showed them, and what System Settings
 /// allows. Never a title, a body or a key.
 @MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "notifications")
 
-/// CC's notifications (CC-7), and the Notifications window: the notifier on the Studio's
-/// model, which the board reader feeds, so that it reads nothing of its own; macOS's
+/// CC's notifications (CC-7), and the model of Settings' Notifications tab (CC-77), the
+/// Notifications window's view: the notifier on the Studio's model, which the board reader
+/// feeds, so that it reads nothing of its own; macOS's
 /// notification center behind it; the ledger of what it notified in Application Support;
 /// and which kinds are off per board in the app's defaults. A click on a notification opens
 /// its page in the Studio (``NotificationClicks``).
@@ -19,9 +20,8 @@ import UserNotifications
 @MainActor
 final class AppNotifications {
     let notifier: Notifier
-    /// The Notifications window's model.
+    /// The Notifications window's model, which Settings' Notifications tab shows (CC-77).
     let window: NotificationsWindowModel
-    private let windows: CCWindowController
     /// What makes it read again what System Settings allows: the app coming forward, a menu
     /// opening, CC's among them, and another app coming forward, System Settings left.
     private var rereads: [any NSObjectProtocol] = []
@@ -45,8 +45,7 @@ final class AppNotifications {
     }
 
     /// The notifications of the Studio's `model`. `mayAsk` says whether macOS may ask now.
-    init(model: StudioModel, windows: CCWindowController, mayAsk: @escaping @MainActor () -> Bool) {
-        self.windows = windows
+    init(model: StudioModel, mayAsk: @escaping @MainActor () -> Bool) {
         let center: any CCNotificationCenter
         if Self.isBundled {
             center = SystemNotificationCenter(center: UNUserNotificationCenter.current())
@@ -87,13 +86,13 @@ final class AppNotifications {
         ]
     }
 
-    /// Opens the Notifications window, or brings it forward: from CC's menu and from the
-    /// Studio's This Mac card.
-    func show() {
-        let model = window
-        windows.show(CCNotificationsPage.screen) { CCNotificationsView(model: model) }
+    // MARK: - CC-77
+
+    /// Settings shown at its Notifications tab, from CC's menu or the Studio's This Mac card:
+    /// what System Settings allows is read again, as the Notifications window read it as it opened.
+    func shown() {
         notifier.rereadAuthorization()
-        log.notice("notifications: the window opened; System Settings has them \(self.notifier.authorization.rawValue, privacy: .public)")
+        log.notice("notifications: shown in Settings; System Settings has them \(self.notifier.authorization.rawValue, privacy: .public)")
     }
 
     /// Opens the system's Notifications settings, where a person turns CC's notifications on.

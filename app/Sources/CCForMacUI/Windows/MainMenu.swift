@@ -12,7 +12,9 @@ import CCStudioModel
 /// window scenes. So the controller also adds a File menu with Close, Command-W, to any main
 /// menu without it, again each time SwiftUI makes its menu anew while a window is open, and
 /// the window closes as every Mac window does. Once the app has set ``find``, the File menu
-/// keeps Find…, Command-K, after Close the same way: the find panel (CC-24).
+/// keeps Find…, Command-K, after Close the same way: the find panel (CC-24). Once it has set
+/// ``settings``, the app menu keeps Settings…, Command-comma, the same way: the Settings window
+/// (CC-77).
 @MainActor
 public enum CCMainMenu {
     /// Find…, Command-K: what opens the find panel over the Studio. The app sets it once, and
@@ -20,11 +22,65 @@ public enum CCMainMenu {
     public static var find: CCMenuCommand?
 
     /// What the window controller keeps in the main menu while a window is open: Close and,
-    /// once the app set ``find``, Find….
+    /// once the app set ``find``, Find…; and Settings…, once it set ``settings`` (CC-77).
     public static func keepFileMenu(in application: NSApplication) {
         addCloseIfMissing(in: application)
         if let find {
             addFindIfMissing(in: application, command: find)
+        }
+        if let settings {
+            keepSettings(in: application, command: settings)
+        }
+    }
+
+    // MARK: - CC-77
+
+    /// Settings…, Command-comma: what opens the Settings window, from any of the app's windows.
+    /// The app sets it once, and the window controller keeps it in the app menu from then on, as
+    /// a Mac app has it. Nil adds nothing.
+    public static var settings: CCMenuCommand?
+
+    /// Keeps Settings…, Command-comma, running `command`: an item of the main menu that answers
+    /// Command-comma already, as a Settings item SwiftUI makes would, runs it; with none, one goes
+    /// in the app menu, after About and its line where the menu has them, with a line after it.
+    public static func keepSettings(in application: NSApplication, command: CCMenuCommand) {
+        guard let menu = application.mainMenu else { return }
+        let run = #selector(CCMenuCommand.run(_:))
+        let answering = allItems(menu).first { item in
+            item.keyEquivalent == "," && item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+        }
+        if let item = answering {
+            if item.target !== command || item.action != run {
+                item.target = command
+                item.action = run
+            }
+            return
+        }
+        guard let app = menu.items.first?.submenu else { return }
+        let settings = item(SettingsPresenter.menuText, run, ",")
+        settings.target = command
+        var index = 0
+        let about = #selector(NSApplication.orderFrontStandardAboutPanel(_:))
+        if let found = app.items.firstIndex(where: { $0.action == about }) {
+            index = found + 1
+            if index < app.numberOfItems, app.items[index].isSeparatorItem {
+                index += 1
+            } else {
+                app.insertItem(.separator(), at: index)
+                index += 1
+            }
+        }
+        app.insertItem(settings, at: index)
+        if index + 1 >= app.numberOfItems || !app.items[index + 1].isSeparatorItem {
+            app.insertItem(.separator(), at: index + 1)
+        }
+    }
+
+    /// Whether a menu, or a menu in it, answers Command-comma.
+    public static func hasSettings(_ menu: NSMenu?) -> Bool {
+        guard let menu else { return false }
+        return allItems(menu).contains { item in
+            item.keyEquivalent == "," && item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
         }
     }
 
@@ -124,6 +180,8 @@ public enum CCMainMenu {
         guard let menu else { return "none" }
         let titles = menu.items.map { $0.submenu?.title ?? $0.title }.joined(separator: ", ")
         return "\(titles); Edit shortcuts: \(hasEditShortcuts(menu) ? "all" : "missing"); Close: \(hasClose(menu) ? "Command-W" : "missing")"
+            // CC-77
+            + "; Settings: \(hasSettings(menu) ? "Command-comma" : "missing")"
     }
 
     private static func allItems(_ menu: NSMenu) -> [NSMenuItem] {
@@ -171,7 +229,7 @@ public enum CCMainMenu {
     }
 }
 
-/// A menu item's target that runs what the app gave it: Find… in the main menu. AppKit sends
+/// A menu item's target that runs what the app gave it: Find… and Settings… in the main menu. AppKit sends
 /// a menu item's action on the main thread. Its action is `run(_:)`: NSObject already has a
 /// `perform(_:)`, which a selector of that name would make ambiguous.
 @MainActor

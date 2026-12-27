@@ -1,7 +1,6 @@
 import AppKit
 import CCForMacUI
 import CCStudioModel
-import Combine
 import os
 
 /// What the app says of its appearance: each choice, where it was made, and how every open
@@ -9,22 +8,20 @@ import os
 /// launch. app/scripts/appearance-smoke.sh reads it.
 @MainActor private let log = Logger(subsystem: "com.commitcycle.mac", category: "appearance")
 
-/// The app's appearance: one choice, kept in the app's defaults by the one store the Studio,
-/// the onboarding and CC's menu share, and applied to every window at once. Each place a
-/// person can choose is told of a choice made in another, to draw its control again.
+/// The app's appearance: one choice, kept in the app's defaults by the one store Settings and
+/// the onboarding share, and applied to every window at once. Each place a person can choose is
+/// told of a choice made in the other, to draw its choice again. Settings' General tab and the
+/// onboarding's last step are the places (CC-77): the Studio's sidebar and CC's menu offer it no
+/// more.
 @MainActor
-final class AppAppearance: ObservableObject {
-    /// Where a choice was made.
-    enum Place: String {
-        case menu = "CC's menu"
-        case studio = "the Studio"
-        case onboarding = "the onboarding"
-    }
+final class AppAppearance {
+    /// Where a choice was made: Settings, or the onboarding.
+    typealias Place = AppearancePlace
 
     let store: AppearanceStore
-    /// The choice, for CC's menu, which checks it.
-    @Published private(set) var current: Appearance
-    private var listeners: [Place: @MainActor () -> Void] = [:]
+    /// The choice, as last applied.
+    private(set) var current: Appearance
+    private let listeners = AppearanceListeners()
     private var macAppearance: NSKeyValueObservation?
     private let windows: CCWindowController
 
@@ -45,29 +42,15 @@ final class AppAppearance: ObservableObject {
 
     /// Tells `place` of each choice made anywhere else.
     func listen(as place: Place, _ listener: @escaping @MainActor () -> Void) {
-        listeners[place] = listener
+        listeners.listen(as: place, listener)
     }
 
-    /// The choice as CC's menu shows and sets it.
-    var choice: Appearance {
-        get { current }
-        set { choose(newValue) }
-    }
-
-    /// A choice made in CC's menu: kept, then applied.
-    func choose(_ appearance: Appearance) {
-        store.appearance = appearance
-        applied(appearance, in: .menu)
-    }
-
-    /// A choice kept already, by the Studio's control or the onboarding: applied to every
-    /// window at once, and shown in every other place a person chooses.
+    /// A choice kept already, by Settings or the onboarding: applied to every window at once,
+    /// and shown in the other place a person chooses.
     func applied(_ appearance: Appearance, in place: Place) {
         appearance.apply(to: NSApplication.shared)
         current = appearance
-        for (other, listener) in listeners where other != place {
-            listener()
-        }
+        listeners.chosen(in: place)
         log.notice(
             "appearance: \(appearance.rawValue, privacy: .public), chosen in \(place.rawValue, privacy: .public); windows: \(self.windowsDrawn(), privacy: .public)")
     }

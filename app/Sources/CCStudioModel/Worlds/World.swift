@@ -64,7 +64,7 @@ public struct WorldSwitcher: Equatable, Sendable {
         public var id: World { world }
     }
 
-    /// What VoiceOver calls the switcher, as it calls the appearance control 'Appearance'.
+    /// What VoiceOver calls the switcher, as it calls Settings' appearances 'Appearance' (CC-77).
     public static let title = "World"
 
     /// The worlds, in order.

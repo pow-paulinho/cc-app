@@ -209,7 +209,7 @@ jobs:
       - name: The signed app registered its bundled fonts at launch
         if: ${{ !cancelled() }}
         run: tools/mac-check.sh --step fonts-log
-      - name: An appearance chosen in CC's menu applies to the open window at once and survives a restart, and System follows the Mac's setting
+      - name: An appearance chosen in Settings applies to every open window at once and survives a restart, and System follows the Mac's setting
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: tools/mac-check.sh --step appearance-smoke

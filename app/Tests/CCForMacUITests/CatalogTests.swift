@@ -171,6 +171,43 @@ import Testing
         #expect(["team-ready", "team-owner-check", "team-placeholder", "team-session-ended"].allSatisfy { sheet.state(named: $0) != nil })
     }
 
+    // MARK: - CC-77
+
+    /// Settings, each of its tabs: General with System chosen and with Dark and the Island off,
+    /// Account signed out, and signed in with the person's projects (CC-75), Notifications on and
+    /// off in System Settings, and Tools found, in no usual place and refused. It keeps one size,
+    /// which holds the Account window's view and the Notifications window's under its row of
+    /// tabs, and comes just before the Account window in the catalog.
+    @Test func settingsIsDrawnTabByTabAtOneSizeThatHoldsEachWindowItHosts() throws {
+        let entry = try #require(CCCatalog.entry(CCSettingsPage.screen.id))
+        #expect(
+            entry.states.map(\.name) == [
+                "general", "general-dark-island-off", "account-signed-out", "account-signed-in", "notifications",
+                "notifications-off-in-system-settings", "tools-found", "tools-not-found", "tools-refused",
+            ])
+        // Every tab is drawn, by the name its states start with.
+        let drawn = Set(entry.states.map { String($0.name.prefix { $0 != "-" }) })
+        #expect(drawn == Set(SettingsTab.allCases.map(\.rawValue)))
+        #expect(entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.title == "Settings")
+        // The Account and Notifications tabs are drawn from those windows' fixture states, by
+        // name, and a name the fixtures lack would draw their first: each name is there.
+        for name in ["email", "projects"] {
+            #expect(AccountFixtures.state(named: name) != nil, "\(name)")
+        }
+        for name in ["kinds-on", "permission-denied"] {
+            #expect(NotificationFixtures.state(named: name) != nil, "\(name)")
+        }
+        let size = entry.screen.minimumSize
+        for hosted in [CCAccountPage.screen, CCNotificationsPage.screen] {
+            #expect(size.width >= hosted.minimumSize.width, "\(hosted.id)")
+            #expect(size.height >= hosted.minimumSize.height + CCSettingsPage.tabBar, "\(hosted.id)")
+        }
+        let ids = CCCatalog.entries.map(\.id)
+        let index = try #require(ids.firstIndex(of: CCSettingsPage.screen.id))
+        #expect(ids[index + 1] == CCAccountPage.screen.id)
+    }
+
     @Test func theAccountWindowsProjectsAndTheSheetsOfANewProjectAndRepositoryAreDrawn() throws {
         // CC-75: the projects read, being read and failed, the forms, and each sheet, the offer to
         // pair among them; the sheet's entry right after the Account window's.
@@ -351,7 +388,7 @@ import Testing
         let pictures = CCCatalog.pictures
         // A window a person can resize is drawn at its minimum size and at 1440x960; the one
         // that keeps one size, the onboarding's, the find panel's, the Island's, the
-        // confirmation sheet's, a task's form's or a plan's sheets', at that size only.
+        // confirmation sheet's, a task's form's, a plan's sheets' or Settings', at that size only.
         let resizable = CCCatalog.entries.filter(\.screen.isResizable).reduce(0) { $0 + $1.states.count }
         let fixed = CCCatalog.entries.filter { !$0.screen.isResizable }.reduce(0) { $0 + $1.states.count }
         #expect(
@@ -359,6 +396,8 @@ import Testing
                 "onboarding", "find", "island", "write-sheet", "task-form", "move-sheet",
                 // CC-39.
                 "plan-sheet", "plan-write-sheet",
+                // CC-77: Settings, as a Mac app's Settings window, one size.
+                "settings",
                 // CC-75: a new project or repository, after the Account window.
                 "project-sheet",
                 // CC-41.

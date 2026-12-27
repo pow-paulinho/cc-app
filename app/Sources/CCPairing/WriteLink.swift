@@ -78,7 +78,7 @@ public struct CoreWriter: WriteSending {
 
     /// What an error a project write's call met means: whether it may have left the Mac.
     static func accountOutcome(of error: any Error) -> WriteOutcome {
-        let mayHave = "The board may have done it: the Account window shows it after its next read."
+        let mayHave = "The board may have done it: Settings' Account tab shows it after its next read."
         switch error {
         case CoreProcess.Failure.refused(let refusal):
             switch refusal.code {
