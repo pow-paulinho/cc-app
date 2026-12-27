@@ -1033,6 +1033,15 @@ the board has, so its input stays open a moment):
   send_key, CGEventPost, AppleScript and osascript, TIOCSTI, tmux and screen send-keys, and
   input frames outside the terminal view, `app/Sources/CCTerminal/`, which is not written
   yet. It reads text, so it is a tripwire, not a proof.
+- A world reads the Studio's state and emits intents, a place to open or a world to show,
+  and nothing else (CC-50). `bun tools/guards/worlds/guard.ts app` reads every Swift file in
+  a folder named `Worlds` under `app/Sources`, and no other, and fails on an import of any
+  module but Foundation, SwiftUI, CCStudioModel, CCBoardView, CCDesign and CCTokens, or with
+  `@testable`, `@_spi` or `@_exported`, and on a name that reaches the network, a process or
+  another app, the Keychain, the disk, the defaults, the browser, the pasteboard, the
+  notification centers, the core, a decision, or code found by name. What the Studio does
+  for a world, the action an intent maps to and the world kept in the defaults, lives
+  outside those folders. It reads text, so it is a tripwire, not a proof.
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.

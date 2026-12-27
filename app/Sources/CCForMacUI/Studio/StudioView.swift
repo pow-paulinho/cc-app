@@ -370,12 +370,18 @@ public struct CCStudioContent: View {
         return screen.boards.first.map { StudioFocus.board($0.board) }
     }
 
-    /// The canvas, with no background of its own: the logo, the boards, and at its foot the
-    /// This Mac card and the appearance control.
+    /// The canvas, with no background of its own: the logo, the worlds' switcher while there
+    /// are two worlds or more (CC-50), the boards, and at its foot the This Mac card and the
+    /// appearance control.
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             StudioLogo()
                 .padding(CCSpace.space4)
+            if let worlds = screen.worlds {
+                StudioWorldControl(switcher: worlds) { actions.perform($0) }
+                    .padding(.horizontal, CCSpace.space3)
+                    .padding(.bottom, CCSpace.space3)
+            }
             // No title over an empty list: the room says no board is paired.
             if !screen.boards.isEmpty {
                 Text(StudioScreen.boardsTitle)
@@ -413,7 +419,8 @@ public struct CCStudioContent: View {
     }
 
     /// The page open over the room, the room, or what the window says while no board is
-    /// paired, on the inset panel. Each page is a view of its own, as the room is: a page
+    /// paired, on the inset panel; while the world is not Rooms, the world in the room's place
+    /// (CC-50). Each page is a view of its own, as the room is: a page
     /// that takes another's place opens as one does over the room, at its top, with an
     /// anchor of its own for its title's focus.
     private var panel: some View {
@@ -429,6 +436,9 @@ public struct CCStudioContent: View {
                 StudioRoom(room: room, actions: actions, showMore: showMore, focus: $focus, returnTo: screen.focusOnReturn)
             } else if let empty = screen.empty {
                 StudioEmptyRoom(empty: empty) { actions.showPairing() }
+            } else if let world = screen.world {
+                // A world other than Rooms (CC-50): every paired board at once, in the room's place.
+                StudioWorld(screen: world, emit: { actions.perform($0) }, focus: $focus, returnTo: screen.focusOnReturn)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

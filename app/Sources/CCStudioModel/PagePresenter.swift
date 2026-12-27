@@ -345,9 +345,9 @@ public enum PagePresenter {
     // MARK: A task
 
     /// A task's parts in the console's order (CC-35): its facts, the plan it serves and what
-    /// auto-triage drafted; its code; how we know it is done; the hand-in; the scope; the
-    /// risky areas; the mentions waiting on it (CC-42) and the tasks related to it; a Done
-    /// task's audit records (CC-33); and its history.
+    /// auto-triage drafted; its code; how we know it is done; the hand-in and what the board
+    /// saw (CC-51); the scope; the risky areas; the mentions waiting on it (CC-42) and the tasks
+    /// related to it; a Done task's audit records (CC-33); and its history.
     /// `canMove`: the app can send a move now, the core running (CC-40). `signedIn`: the person
     /// signed in (CC-37), whose session a reviewer's move goes with.
     static func taskSections(
@@ -364,6 +364,8 @@ public enum PagePresenter {
         sections.append(expectedFiles(task, context: context))
         sections.append(criteria(task, context: context, checks: canMove ? board : nil, reviewer: reviewer))
         sections.append(note(task, context: context))
+        // CC-51: what the board saw, after the hand-in (TaskReviewPresenter.swift).
+        if let saw = boardSaw(task, context: context) { sections.append(saw) }
         sections.append(
             PageSection(id: "goal", title: "Goal", blocks: [task.goal.map(PageBlock.text) ?? .empty("The task has no goal written yet.")]))
         if let nonGoals = task.nonGoals {
@@ -400,28 +402,30 @@ public enum PagePresenter {
             facts.append(PageFact(label: "Plan", value: value, place: .plan(board, plan), voiceOver: "Plan: \(value). Opens the plan"))
         }
         facts += kindFacts(task, context: context)
-        return PageSection(id: "details", title: "Details", blocks: [.facts(facts)])
+        // CC-51: first, the console's notice when the task's .md record disagrees with the board.
+        let notice = recordNotice(task).map { [PageBlock.text($0)] } ?? []
+        return PageSection(id: "details", title: "Details", blocks: notice + [.facts(facts)])
     }
 
-    /// The criteria, each with the person's check, what the hand-in said of it and the
-    /// verifier's verdict (CC-35); then the proof's whole. `checks`: the board, while the app
-    /// can send a move: a task in review then offers Check on each (CC-40).
+    /// The criteria, each with its state in the console's words (CC-51: checked, declared in the
+    /// hand-in, met at close, or not checked yet), what the hand-in said of it and the verifier's
+    /// verdict (CC-35); then the proof's whole. `checks`: the board, while the app can send a
+    /// move: a task in review then offers Check on each (CC-40).
     static func criteria(
         _ task: PageView.TaskPage, context: StudioContext, checks board: BoardName? = nil, reviewer: ProposedWrite.Decider = .pairedMac
     ) -> PageSection {
         let rows = task.criteria.rows
         let total = rows.count + task.criteria.leftOut
-        let checked = rows.filter { $0.checkedBy != nil }.count
+        let states = rows.map { criterionState($0, of: task, context: context) }
         let shown = rows.enumerated().map { index, criterion in
-            let check = criterion.checkedBy.map { by in
-                ["Checked by \(by)", criterion.checkedAt.flatMap(PairingPresenter.date).map { StudioPresenter.ago($0, context: context) }]
-                    .compactMap { $0 }.joined(separator: " · ")
-            }
+            let state = states[index]
             let proof = criterionProof(criterion.proof, context: context)
-            let lines = [check ?? "Not checked yet", criterion.evidence.map { "Hand-in: \($0)" }, proof?.line].compactMap { $0 }
+            // What the hand-in said of a checked criterion stays under the check; an unchecked one's state says it.
+            let evidence = criterion.checkedBy == nil ? nil : criterion.evidence.map { "Hand-in: \($0)" }
+            let lines = [state.line, evidence, proof?.line].compactMap { $0 }
             return PageRow(
-                id: "criterion-\(index)", title: criterion.text, lines: lines, chip: proof?.chip, mark: criterion.checkedBy == nil ? .open : .checked,
-                voiceOver: "Criterion \(index + 1) of \(total), \(check?.lowercasedFirst ?? "not checked yet"): \(criterion.text)"
+                id: "criterion-\(index)", title: criterion.text, lines: lines, chip: proof?.chip, mark: state.mark,
+                voiceOver: "Criterion \(index + 1) of \(total), \(state.spoken): \(criterion.text)"
                     + (criterion.evidence.map { ". Hand-in: \($0)" } ?? "") + (proof.map { ". \($0.line)" } ?? ""),
                 decisions: board.map { criterionChecks(task, criterion: criterion, at: index, board: $0, context: context, reviewer: reviewer) }
                     ?? [])
@@ -431,8 +435,7 @@ public enum PagePresenter {
             blocks.append(.more("\(StudioPresenter.number(task.criteria.leftOut, context)) more not listed here"))
         }
         if let summary = proofSummary(task, context: context) { blocks.append(summary) }
-        let count = total == 0 ? nil : "\(StudioPresenter.number(checked, context)) of \(StudioPresenter.number(total, context)) checked"
-        return PageSection(id: "criteria", title: "Criteria", count: count, blocks: blocks)
+        return PageSection(id: "criteria", title: "Criteria", count: criteriaCount(states, total: total, context: context), blocks: blocks)
     }
 
     /// The grant as the reader holds it, and each zone the task declared, with its own grant.
@@ -488,8 +491,9 @@ public enum PagePresenter {
         return PageSection(id: "files", title: "Files touched", count: total == 0 ? nil : StudioPresenter.number(total, context), blocks: blocks)
     }
 
-    /// The hand-in note by its headings, the review among them; or, while the task is under
-    /// way, the agent's last reply.
+    /// The hand-in note by its headings, the review among them, what is different from the ask
+    /// flagged, and the note whole after them (CC-51); or, while the task is under way, the
+    /// agent's last reply.
     static func note(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
         guard let note = task.note else {
             return PageSection(id: "note", title: "Hand-in", blocks: [.empty("No hand-in yet.")])
@@ -507,13 +511,20 @@ public enum PagePresenter {
             blocks.append(
                 .rows(
                     part.items.rows.enumerated().map { index, item in
-                        PageRow(id: "\(part.part.rawValue)-\(index)", title: item, voiceOver: item)
+                        var row = PageRow(id: "\(part.part.rawValue)-\(index)", title: item, voiceOver: item)
+                        // CC-51: the console flags what is different from the ask.
+                        if part.part == .different { row.titleTone = .warning }
+                        return row
                     }))
             if part.items.leftOut > 0 {
                 blocks.append(.more("\(StudioPresenter.number(part.items.leftOut, context)) more not listed here"))
             }
         }
-        if let text = note.text { blocks.append(.text(text)) }
+        if let text = note.text {
+            // CC-51: a note read by its headings keeps its whole text, after its parts.
+            if !note.parts.isEmpty { blocks.append(.subheading("The full note")) }
+            blocks.append(.text(text))
+        }
         if note.parts.isEmpty, note.text == nil { blocks.append(.empty("The note is empty.")) }
         return PageSection(id: "note", title: isHandIn ? "Hand-in" : "Last reply", blocks: blocks)
     }
@@ -531,7 +542,8 @@ public enum PagePresenter {
     }
 
     /// The task's pull requests, whether GitHub confirmed each, and why the closing gate
-    /// refused a merge (CC-35); with none, the console's words.
+    /// refused a merge (CC-35); with none, the console's words. CC-51: in review, the console's
+    /// next step on them first; and where the task left main, before the gate's refusal.
     static func pullRequests(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
         var rows = task.prs.rows.map { pr in
             let state = pr.state.rawValue.uppercasedFirst
@@ -541,10 +553,21 @@ public enum PagePresenter {
                 id: "pr-\(pr.number)", eyebrow: "#\(pr.number)", title: pr.title, lines: lines, chip: Chip(text: state, tone: tone),
                 voiceOver: (["Pull request \(pr.number), \(pr.title), \(state)"] + lines).joined(separator: ", "))
         }
-        if let attention = attention(task) { rows.append(attention) }
+        let step = reviewStep(task, context: context)
+        let left = leftMain(task)
+        let attention = attention(task)
+        if left == nil, let attention { rows.append(attention) }
         let total = task.prs.rows.count + task.prs.leftOut
         var blocks: [PageBlock] = rows.isEmpty ? [] : [.rows(rows)]
-        if task.prs.rows.isEmpty { blocks.insert(.empty("No pull request linked to \(task.id)."), at: 0) }
+        if task.prs.rows.isEmpty {
+            blocks.insert(.empty(step ?? "No pull request linked to \(task.id)."), at: 0)
+        } else if let step {
+            blocks.insert(.text(step), at: 0)
+        }
+        if let left {
+            blocks.append(.more(left))
+            if let attention { blocks.append(.rows([attention])) }
+        }
         return PageSection(id: "prs", title: "Pull requests", count: total == 0 ? nil : StudioPresenter.number(total, context), blocks: blocks)
     }
 

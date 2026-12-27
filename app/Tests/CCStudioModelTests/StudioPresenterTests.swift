@@ -488,17 +488,18 @@ private let nb = "\u{00A0}"
 
 /// The appearance store, and the actions value's eleven members.
 @Suite @MainActor struct StudioActionsTests {
-    @Test func theActionsValueHasExactlyElevenMembers() {
+    @Test func theActionsValueHasExactlyTwelveMembers() {
         let labels = Mirror(reflecting: StudioActions.none).children.compactMap(\.label)
         // The fifth, CC-7's: the Notifications window. The sixth, CC-29's: a decision, which
         // opens the confirmation sheet and sends nothing itself. The seventh, CC-33's: more of
         // a task's page, which reads and writes nothing. The eighth, CC-35's: the pasteboard.
         // The ninth, CC-36's: Export. The tenth, CC-38's: a form, whose write goes through the
         // same sheet. The eleventh, CC-39's: a plan's step, whose write goes through it too.
+        // The twelfth, CC-50's: another world, which shows the boards another way.
         #expect(
             labels == [
                 "open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide", "showMore", "copy",
-                "exportBoard", "compose", "plan",
+                "exportBoard", "compose", "plan", "showWorld",
             ])
     }
 
@@ -517,8 +518,8 @@ private let nb = "\u{00A0}"
         #expect(keys == ["appearance"])
         #expect(keys.isSubset(of: AppDefaults.owned))
         // The third, CC-7's: the kinds of notification turned off, board by board; the fourth,
-        // CC-28's: whether the Island shows.
-        #expect(AppDefaults.owned == ["appearance", "onboardingFinished", "notifications", "showIsland"])
+        // CC-28's: whether the Island shows; the fifth, CC-50's: the world a person chose.
+        #expect(AppDefaults.owned == ["appearance", "onboardingFinished", "notifications", "showIsland", "world"])
     }
 
     @Test func theModelKeepsTheChoiceThenHandsItToTheApp() {

@@ -11,7 +11,9 @@ import { buildView, type GrantFacts, type PlanFacts, revisionOf, type TaskFacts 
 import { PAGES, Pages } from "../../src/board/pages.ts";
 import {
   cutMentionsToFit,
+  cutPacketToFit,
   dropDraftToFit,
+  dropNoteTextToFit,
   mentionsFrom,
   type PlanPage,
   planPageFrom,
@@ -26,6 +28,9 @@ import { Core } from "../../src/protocol/dispatch.ts";
 import {
   MESSAGE_TYPES,
   NOTE_PARTS,
+  // CC-51.
+  PACKET_ROWS,
+  PACKET_TEXT,
   PAGE_MAX_BYTES,
   PAGE_ROWS,
   PAGE_TEXT,
@@ -295,7 +300,11 @@ describe("a task's page", () => {
         { part: "different", items: { rows: ["No web view."], left_out: 0 } },
         { part: "verification", items: { rows: ["bun test"], left_out: 0 } },
       ],
+      // CC-51: and the note whole, which the console's "See the full note" opens.
+      text: "## Done\n- The pages.",
     });
+    // A board that sends no review packet: the page holds nothing of one (CC-51).
+    expect(task.packet).toBeUndefined();
     // The history, newest first, worded as the console's drawer words it.
     expect(task.history).toEqual({
       rows: [
@@ -1678,7 +1687,14 @@ describe("size", () => {
       reply: null,
       checks: many(PAGE_ROWS.criteria, (i) => ({ task_id: "CC-1", idx: i, checked_by: wide(PAGE_TEXT.person + 5), checked_at: at, text_hash: null })),
       prs: many(PAGE_ROWS.prs + 3, (i) => ({ number: Number.MAX_SAFE_INTEGER - i, title: wide(PAGE_TEXT.title + 5), state: "MERGED", verified: true })),
-      meta: { task_id: "CC-1", attention: wide(TASK_PAGE_TEXT.summary + 5), stale_since: at },
+      // CC-51: the meta's commit and record too.
+      meta: {
+        task_id: "CC-1",
+        attention: wide(TASK_PAGE_TEXT.summary + 5),
+        stale_since: at,
+        base_sha: wide(PACKET_TEXT.base_sha + 5),
+        record_state: wide(PAGE_TEXT.name + 5),
+      },
       proof: {
         task_id: "CC-1",
         verdict: "unclear",
@@ -1689,6 +1705,29 @@ describe("size", () => {
         criteria: many(PAGE_ROWS.criteria + 3, (i) => ({ n: i + 1, verdict: "unclear", note: wide(TASK_PAGE_TEXT.proof_note + 5), evidence: many(999, () => "u") })),
         evidence: many(999, () => "u"),
       },
+      // CC-51: the review packet, every list three past full and every text past its length, half
+      // its files flagged (asserted) and half clean.
+      ask: {
+        orphan_claims: many(PACKET_ROWS.orphan_claims + 3, (i) => ({ n: Number.MAX_SAFE_INTEGER - i, claim: wide(PACKET_TEXT.claim + 5) })),
+        amended: many(PACKET_ROWS.amended + 3, () => ({ t: at, actor: wide(PAGE_TEXT.person + 5), reason: wide(PACKET_TEXT.amended + 5) })),
+      },
+      files: {
+        recorded_at: at,
+        watched: true,
+        zones_judged: true,
+        rows: many(PACKET_ROWS.files + 3, (i) => ({
+          path: `${wide(PAGE_TEXT.path)}${i}`,
+          status: wide(VIEW_TEXT.id + 5),
+          zone: wide(VIEW_TEXT.id + 5),
+          declared: "write",
+          events: many(999, () => ({ t: at, tool: "Edit" })),
+          on_board: true,
+        })),
+      },
+      labels: { files: many(PACKET_ROWS.files + 3, (i) => ({ path: `${wide(PAGE_TEXT.path)}${i}`, label: i % 2 === 0 ? "asserted" : "observed" })) },
+      counts: { unwitnessed: Number.MAX_SAFE_INTEGER, unwatched: Number.MAX_SAFE_INTEGER },
+      plan: null,
+      decisions: many(PACKET_ROWS.decisions + 3, () => wide(PACKET_TEXT.decision + 5)),
     };
     const files = { files: many(PAGE_ROWS.files + 3, (i) => ({ path: `${wide(PAGE_TEXT.path)}${i}`, status: wide(PAGE_TEXT.name + 5) })) };
     const events = {
@@ -1780,15 +1819,44 @@ describe("size", () => {
     const answer = { id: Number.MAX_SAFE_INTEGER, result: { page: view.page, revision: "0123456789abcdef", view } };
     expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
     expect(page.note?.parts.map((part) => part.part)).toEqual([...NOTE_PARTS]);
+    // CC-51: the note whole beside its parts, the meta, and what the board saw, each list full.
+    expect(page.note?.text?.length).toBe(PAGE_TEXT.note);
+    expect([page.base_sha?.length, page.record_state?.length]).toEqual([PACKET_TEXT.base_sha, PAGE_TEXT.name]);
+    const packet = page.packet!;
+    expect([packet.files, packet.orphan_claims, packet.amended, packet.decisions].map((list) => list.rows.length)).toEqual([
+      PACKET_ROWS.files,
+      PACKET_ROWS.orphan_claims,
+      PACKET_ROWS.amended,
+      PACKET_ROWS.decisions,
+    ]);
     // With its scope's draft too, it would pass its line: the page drops the draft, and keeps
     // the rest of its scope (CC-38, Pages.fit).
+    const most = PAGE_MAX_BYTES - 1_024;
     expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeGreaterThan(PAGE_MAX_BYTES);
-    expect(dropDraftToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(true);
+    expect(dropDraftToFit(view, most)).toBe(true);
     expect(page.scope).toEqual({ mode: "standard", cut: [...SCOPE_FIELDS] });
-    expect(dropDraftToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(false);
+    expect(dropDraftToFit(view, most)).toBe(false);
+    // And still: then the note's whole text, its parts kept, and rows of what the board saw,
+    // least telling first, the page saying it was cut (CC-51).
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeGreaterThan(most);
+    expect(dropNoteTextToFit(view, most)).toBe(true);
+    expect(page.note?.text).toBeUndefined();
+    expect(cutPacketToFit(view, most)).toBe(true);
+    expect(cutPacketToFit(view, most)).toBe(false);
+    expect(page.cut).toBe(true);
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
+    // It keeps the first of the files it flags, and gives up every other list's rows and every clean file.
+    expect(packet.files.rows).toHaveLength(LARGEST_TASK_PAGE_PACKET_FILES);
+    expect(packet.files.rows.every((file) => file.label === "asserted")).toBe(true);
+    expect(packet.files.left_out).toBe(PACKET_ROWS.files + 3 - LARGEST_TASK_PAGE_PACKET_FILES);
+    expect([packet.orphan_claims, packet.amended, packet.decisions].map((list) => [list.rows.length, list.left_out])).toEqual([
+      [0, PACKET_ROWS.orphan_claims + 3],
+      [0, PACKET_ROWS.amended + 3],
+      [0, PACKET_ROWS.decisions + 3],
+    ]);
     const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
-    expect(bytes).toBeLessThan(PAGE_MAX_BYTES);
-    // PROTOCOL.md states this figure; it moves only when the caps do.
+    expect(bytes).toBeLessThanOrEqual(most);
+    // PROTOCOL.md states these figures; they move only when the caps do.
     expect(bytes).toBe(LARGEST_TASK_PAGE_BYTES);
     // CC-42: and its mentions, each at its length, three more than it holds. They are the last
     // thing it gives up, the oldest first: it keeps what fits, says it was cut, and counts the rest.
@@ -1807,6 +1875,10 @@ describe("size", () => {
     );
     expect(page.mentions.state === "read" && page.mentions.rows.rows).toHaveLength(TASK_MENTIONS.rows);
     expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeGreaterThan(PAGE_MAX_BYTES - 1_024);
+    // What the board saw gives up the rest of its rows first (CC-51), and the mentions still pass the line.
+    expect(cutPacketToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(true);
+    expect(packet.files).toEqual({ rows: [], left_out: PACKET_ROWS.files + 3 });
     expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeGreaterThan(PAGE_MAX_BYTES - 1_024);
     expect(cutMentionsToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(true);
     expect(page.cut).toBe(true);
@@ -2217,8 +2289,11 @@ describe("the zones' owners and the board's settings", () => {
 /** The largest page.view answers of CC-34's pages, in bytes, as PROTOCOL.md states them. */
 const LARGEST_CC34_PAGES_BYTES: Record<"zones" | "owners" | "settings", number> = { zones: 481_544, owners: 130_064, settings: 27_788 };
 
-/** The largest page.view answer of a task, in bytes, as PROTOCOL.md states it. */
-const LARGEST_TASK_PAGE_BYTES = 513_657;
+/** The largest page.view answer of a task, in bytes, cut to fit as PROTOCOL.md states it. */
+const LARGEST_TASK_PAGE_BYTES = 523_036;
+
+/** How many of the files of what the board saw the largest task page keeps, as PROTOCOL.md states it (CC-51). */
+const LARGEST_TASK_PAGE_PACKET_FILES = 7;
 
 /** How many of its mentions, each at its length, the largest task page keeps, as PROTOCOL.md states it (CC-42). */
 const LARGEST_TASK_PAGE_MENTIONS = 2;

@@ -7,7 +7,9 @@ import Testing
 /// A task's page, complete (CC-35): each part the console's drawer shows, in its order and
 /// its words, with its empty state; Copy prompt and Copy branch; the board's signals on the
 /// room's rows and the menu's; and related tasks that open their pages in the app. A spike,
-/// a held task, a task whose proof failed and a task with no facts are each read here.
+/// a held task, a task whose proof failed and a task with no facts are each read here; and
+/// what the board saw beside the hand-in, with the criteria's states, the note whole, where
+/// the task left main, its record and its next step in review (CC-51).
 @Suite @MainActor struct TaskPageTests {
     static let context = StudioFixtures.model(StudioState()).context
     let board = StudioFixtures.ccApp
@@ -299,6 +301,257 @@ import Testing
         #expect(pasteboard.copied.last == "task/CC-14-the-studio-window")
         // With no pasteboard, nothing happens.
         StudioActions.none.perform(.copy("x"))
+    }
+
+    // MARK: - What the board saw beside the hand-in (CC-51)
+
+    func subheadings(_ section: PageSection) -> [String] {
+        section.blocks.compactMap { block -> String? in
+            if case .subheading(let text) = block { return text }
+            return nil
+        }
+    }
+
+    func files(_ section: PageSection) -> [PageRow] {
+        rows(section).filter { $0.id.hasPrefix("packet-file-") }
+    }
+
+    @Test func theReviewPageShowsWhatTheBoardSawAfterTheHandInInTheConsolesWords() throws {
+        let page = try screen("review")
+        let ids = page.sections.map(\.id)
+        #expect(ids.firstIndex(of: "board-saw") == ids.firstIndex(of: "note").map { $0 + 1 }, "\(ids)")
+        let saw = try section(page, "board-saw")
+        #expect(saw.title == "What the board saw")
+        #expect(saw.count == "1 asserted · 1 unwitnessed · 2 unwatched")
+        #expect(saw.blocks.first == .more("The hook watched this task."))
+        // An undeclared zone and a file only the agent named lead, as the core orders them.
+        let shown = files(saw)
+        #expect(shown.map(\.code) == [
+            ["docs/studio.md"], ["tools/tokens/icons.txt"], ["app/Sources/CCForMacUI/Studio/StudioView.swift"],
+            ["app/Sources/CCStudioModel/StudioPresenter.swift"], ["app/Package.swift"],
+        ])
+        #expect(shown[0].eyebrow == "A" && shown[0].title == "studio.md" && shown[0].lines.isEmpty)
+        #expect(shown[0].tag == Chip(text: "No zone", tone: .neutral))
+        #expect(shown[0].chip == Chip(text: "Asserted", tone: .info))
+        #expect(shown[0].voiceOver == "docs/studio.md, status A, no zone, asserted")
+        #expect(shown[1].tag == Chip(text: "brand · not declared", tone: .warning, voiceOver: "Zone brand, not declared"))
+        #expect(shown[1].chip == Chip(text: "Observed", tone: .success))
+        #expect(shown[1].lines == ["1 event"])
+        #expect(shown[1].voiceOver == "tools/tokens/icons.txt, status M, zone brand, not declared, observed, 1 event")
+        #expect(shown[2].tag == Chip(text: "app", tone: .neutral, voiceOver: "Zone app") && shown[2].lines == ["6 events"])
+        // What nothing watched, counted.
+        #expect(saw.blocks.contains(.more("Unwitnessed files: 1 · tool calls let through unwatched: 2")))
+        // Then the claims, the amendments and the plan, each under the console's heading.
+        #expect(subheadings(saw) == ["Claims for criteria the task does not have", "The ask was amended", "Plan"])
+        let claim = try #require(rows(saw).first { $0.id == "claim-0" })
+        #expect(claim.title == "4. The Island opens the room of its board.")
+        #expect(claim.titleTone == .warning)
+        #expect(claim.voiceOver == "A claim for criterion 4, which the task does not have: The Island opens the room of its board.")
+        let amended = try #require(rows(saw).first { $0.id == "amended-0" })
+        #expect(amended.title == "Ask amended — the goal was \"A window that shows each paired board.\"")
+        #expect(amended.lines == ["By owner@example.com · 26\(StudioPresenter.noBreak)h ago"])
+        #expect(amended.voiceOver == "\(amended.title), By owner@example.com · 26\(StudioPresenter.noBreak)h ago")
+        // The plan is the page's own, read from the same plan context.
+        let plan = try #require(rows(saw).first { $0.id == "packet-plan" })
+        #expect(plan.title == "P-1 rev 3 · CC for Mac · 10: The Studio window")
+        #expect(plan.voiceOver == "Plan: P-1 rev 3 · CC for Mac · 10: The Studio window")
+        #expect(saw.blocks.last == .text("Decisions cited: D-12, D-69"))
+        // Every row only reads: none opens a page, decides, links or offers a form.
+        #expect(rows(saw).allSatisfy { $0.place == nil && $0.decisions.isEmpty && $0.links.isEmpty && $0.actions.isEmpty })
+    }
+
+    @Test func aCleanPacketReadsAllObservedAndFlagsNothing() throws {
+        let saw = try section(try screen("review-merged"), "board-saw")
+        #expect(saw.count == "3 files, all observed")
+        #expect(saw.blocks.first == .more("The hook watched this task."))
+        #expect(files(saw).map(\.chip?.text) == ["Observed", "Observed", "Observed"])
+        #expect(files(saw).map(\.tag) == Array(repeating: Chip(text: "app", tone: .neutral, voiceOver: "Zone app"), count: 3))
+        #expect(saw.blocks.contains(.more("Unwitnessed files: 0 · tool calls let through unwatched: 0")))
+        #expect(subheadings(saw) == ["Plan"])
+        #expect(!rows(saw).contains { $0.titleTone != nil })
+        // One file: the console's singular.
+        var one = PageFixtures.completeTask("review-merged")
+        one.packet?.files.rows.removeLast(2)
+        #expect(try section(try page(one), "board-saw").count == "1 file, all observed")
+        // No diff at all: its words, and no rows.
+        one.packet?.files.rows = []
+        let none = try section(try page(one), "board-saw")
+        #expect(none.count == "No diff recorded" && files(none).isEmpty)
+    }
+
+    @Test func aHookThatNeverWatchedAndMemoryModeSaySoAndNoZoneIsJudged() throws {
+        let saw = try section(try screen("review-unwatched"), "board-saw")
+        #expect(saw.count == "3 files, the hook never watched")
+        #expect(saw.blocks.first == .more(
+            "The hook never watched this task: no file can read observed from its own events. Memory mode: zones are placed, not judged."))
+        // In memory mode a zone the task did not declare is placed, not flagged.
+        #expect(files(saw).map(\.tag) == [
+            Chip(text: "app", tone: .neutral, voiceOver: "Zone app"), Chip(text: "app", tone: .neutral, voiceOver: "Zone app"),
+            Chip(text: "brand", tone: .neutral, voiceOver: "Zone brand"),
+        ])
+        #expect(files(saw).allSatisfy { $0.chip == Chip(text: "Asserted", tone: .info) && $0.lines.isEmpty })
+        // A hook that watched, in memory mode: it says both, and judges no zone.
+        var memory = PageFixtures.completeTask("review")
+        memory.packet?.zonesJudged = false
+        let placed = try section(try page(memory), "board-saw")
+        #expect(placed.blocks.first == .more("The hook watched this task. Memory mode: zones are placed, not judged."))
+        #expect(files(placed)[1].tag == Chip(text: "brand", tone: .neutral, voiceOver: "Zone brand"))
+        #expect(files(placed)[1].voiceOver == "tools/tokens/icons.txt, status M, zone brand, observed, 1 event")
+    }
+
+    @Test func whatTheBoardSawSaysWhatItLeavesOut() throws {
+        var task = PageFixtures.completeTask("review")
+        task.packet?.files.leftOut = 95
+        task.packet?.orphanClaims.leftOut = 2
+        task.packet?.amended.leftOut = 3
+        task.packet?.decisions.leftOut = 28
+        let saw = try section(try page(task), "board-saw")
+        #expect(saw.blocks.contains(.more("95 more files not listed here")))
+        let more = saw.blocks.compactMap { block -> String? in
+            if case .more(let text) = block, text.hasSuffix("more not listed here") { return text }
+            return nil
+        }
+        #expect(more == ["2 more not listed here", "3 more not listed here", "28 more not listed here"])
+        // Its counts are the board's, whatever the page shows of the files.
+        #expect(saw.count == "1 asserted · 1 unwitnessed · 2 unwatched")
+        task.packet?.asserted = 0
+        task.packet?.unwitnessed = 0
+        task.packet?.unwatched = 0
+        #expect(try section(try page(task), "board-saw").count == "100 files, all observed")
+    }
+
+    @Test func withNoPacketThePageHasNoPartOfIt() throws {
+        // A board older than the packet sends none, and no meta: the page shows nothing of them.
+        var old = PageFixtures.completeTask("review")
+        old.packet = nil
+        old.baseSha = nil
+        old.recordState = nil
+        let shown = try self.page(old)
+        #expect(!shown.sections.contains { $0.id == "board-saw" })
+        #expect(try section(shown, "details").blocks.count == 1)
+        let prs = try section(shown, "prs")
+        #expect(prs.blocks == [.text("1 of 1 PRs still open. Review and merge before closing."), .rows(rows(prs))])
+        // Nor does a task's page before review, whose pull requests read as they did.
+        let content = try screen("content")
+        #expect(!content.sections.contains { $0.id == "board-saw" })
+        let open = try section(content, "prs")
+        #expect(open.blocks == [.rows(rows(open))])
+    }
+
+    @Test func eachCriterionReadsCheckedDeclaredInTheHandInMetAtCloseOrNotCheckedYet() throws {
+        let noBreak = StudioPresenter.noBreak
+        // In review: one a person checked, two the hand-in declared by what it said of them.
+        let review = try section(try screen("review"), "criteria")
+        #expect(review.count == "1 of 3 checked · 2 declared")
+        #expect(rows(review).map(\.mark) == [.checked, .declared, .declared])
+        #expect(rows(review).map(\.lines) == [
+            ["Checked by owner@example.com · 20\(noBreak)min ago", "Hand-in: RenderScreens draws 14 states at both sizes."],
+            ["Hand-in: StudioTests walks every state."], ["Hand-in: A session test reads every file the app wrote."],
+        ])
+        #expect(rows(review)[1].voiceOver.hasPrefix("Criterion 2 of 3, declared in the hand-in: Tab reaches every control in reading order."))
+        #expect(rows(review)[1].voiceOver.hasSuffix(" Hand-in: StudioTests walks every state."))
+        // Declared in the hand-in note alone, which said nothing of it.
+        let merged = try section(try screen("review-merged"), "criteria")
+        #expect(merged.count == "2 of 3 checked · 1 declared")
+        #expect(rows(merged)[2].lines == ["Declared in the hand-in note"] && rows(merged)[2].mark == .declared)
+        #expect(rows(merged)[2].voiceOver == "Criterion 3 of 3, declared in the hand-in note: Nothing read from the board is written to disk.")
+        // Or in the agent's last reply.
+        let unwatched = rows(try section(try screen("review-unwatched"), "criteria"))
+        #expect(unwatched.map(\.lines) == Array(repeating: ["Declared in the agent's last reply"], count: 3))
+        // Or in the note its move into review carried, when the board holds no note.
+        var moved = PageFixtures.completeTask("review-unwatched")
+        moved.note = nil
+        moved.history = .init(rows: [.init(at: StudioFixtures.iso(-3600), head: "In Progress → In Review", note: "handed in", by: "agent")], more: false)
+        #expect(rows(try section(try page(moved), "criteria")).first?.lines == ["Declared in the note on the move"])
+        // With none of them: not checked yet.
+        moved.history = .init(rows: [], more: false)
+        let none = try section(try page(moved), "criteria")
+        #expect(none.count == "0 of 3 checked" && rows(none).map(\.mark) == [.open, .open, .open])
+        #expect(rows(none)[0].lines == ["Not checked yet"])
+        #expect(rows(none)[0].voiceOver == "Criterion 1 of 3, not checked yet: Each state of the room is drawn, light and dark, at both sizes.")
+        // Under way, a reply declares only what it said of a criterion.
+        var underWay = PageFixtures.completeTask("review-unwatched")
+        underWay.state = "In Progress"
+        #expect(rows(try section(try page(underWay), "criteria")).first?.lines == ["Not checked yet"])
+        // Closed: checked, declared, and met at close, which counts among the checked.
+        let done = try section(try screen("done"), "criteria")
+        #expect(done.count == "2 of 3 checked · 1 declared")
+        #expect(rows(done).map(\.mark) == [.checked, .declared, .checked])
+        #expect(rows(done).map { $0.lines.first } == ["Checked by owner@example.com · 3\(noBreak)h ago", "Hand-in: StudioTests walks every state.", "Met at close"])
+        #expect(rows(done)[2].voiceOver == "Criterion 3 of 3, met at close: Nothing read from the board is written to disk.")
+    }
+
+    @Test func aStructuredNoteKeepsItsFullTextAndFlagsWhatIsDifferentFromTheAsk() throws {
+        let note = try section(try screen("review"), "note")
+        #expect(subheadings(note) == ["Done", "Different from the ask", "Verification", "The full note"])
+        let different = rows(note).filter { $0.id.hasPrefix("different-") }
+        #expect(different.map(\.title) == ["The sidebar counts each board's tasks from the view, not from a page of its own."])
+        #expect(different.map(\.titleTone) == [.warning])
+        #expect(rows(note).filter { !$0.id.hasPrefix("different-") }.allSatisfy { $0.titleTone == nil })
+        // The note whole, last, which the console's "See the full note" opens.
+        let text = try #require(PageFixtures.completeTask("review").note?.text)
+        #expect(text.hasPrefix("## Done\n- The room, its rows and its notices."))
+        #expect(Array(note.blocks.suffix(2)) == [.subheading("The full note"), .text(text)])
+        // A note with none of the headings is its text alone, as before.
+        let reply = try section(try screen("review-unwatched"), "note")
+        #expect(!subheadings(reply).contains("The full note"))
+        #expect(reply.blocks.last == .text("The room and the sidebar are drawn in every state. swift test passes on Linux; the pictures wait for the Mac."))
+        // A note whose whole text the page gave up to fit its line keeps its parts.
+        var cut = PageFixtures.completeTask("review")
+        cut.note?.text = nil
+        #expect(subheadings(try section(try page(cut), "note")) == ["Done", "Different from the ask", "Verification"])
+    }
+
+    @Test func thePullRequestsSayWhereTheTaskLeftMainAndInReviewTheConsolesNextStep() throws {
+        // Open: how many, and the console's next step, first; where the task left main after them.
+        let review = try section(try screen("review"), "prs")
+        #expect(review.blocks.first == .text("1 of 1 PRs still open. Review and merge before closing."))
+        #expect(review.blocks.last == .more("Left main at 4f2a9c1"))
+        #expect(rows(review).map(\.id) == ["pr-41"])
+        // Every one on main, as GitHub confirmed: what is left is the task's gate.
+        #expect(try section(try screen("review-merged"), "prs").blocks.first == .text(
+            "The 2 PRs are on main. What is left is the standard: check the criteria against the evidence and close."))
+        var one = PageFixtures.completeTask("review-merged")
+        one.prs = .init(rows: [.init(number: 41, title: "CC-14: The Studio window", state: .merged, verified: true)])
+        #expect(try section(try page(one), "prs").blocks.first == .text(
+            "The PR is on main. What is left is the standard: check the criteria against the evidence and close."))
+        // A merge GitHub has not confirmed is not on main, and only open and draft ones are open.
+        one.prs = .init(rows: [
+            .init(number: 41, title: "CC-14: The Studio window", state: .merged, verified: false),
+            .init(number: 45, title: "CC-14: The sidebar", state: .draft),
+        ])
+        one.signals = []
+        #expect(try section(try page(one), "prs").blocks.first == .text("1 of 2 PRs still open. Review and merge before closing."))
+        // None linked: the console's words, with "review" for a task that names no gate.
+        var none = PageFixtures.completeTask("review-unwatched")
+        #expect(try section(try page(none), "prs").blocks == [
+            .empty("No pull request is linked to this task. Check the branch before reviewing; what is left is the standard.")
+        ])
+        none.qualityGate = "none"
+        #expect(try section(try page(none), "prs").blocks == [
+            .empty("No pull request is linked to this task. Check the branch before reviewing; what is left is the review.")
+        ])
+        // Closed: no next step, and still where it left main.
+        let done = try section(try screen("done"), "prs")
+        #expect(done.blocks == [.rows(rows(done)), .more("Left main at 4f2a9c1")])
+        // Where it left main comes before the closing gate's refusal, as the console's Code sets them.
+        var refused = PageFixtures.completeTask("failed-proofs")
+        refused.baseSha = "0123456789abcdef0123456789abcdef01234567"
+        let refusal = try section(try page(refused), "prs")
+        #expect(refusal.blocks.first == .text("1 of 2 PRs still open. Review and merge before closing."))
+        let attention = try #require(rows(refusal).last)
+        #expect(attention.id == "attention")
+        #expect(Array(refusal.blocks.suffix(2)) == [.more("Left main at 0123456"), .rows([attention])])
+    }
+
+    @Test func theDetailsSayWhenTheTasksRecordDisagreesWithTheBoard() throws {
+        let details = try section(try screen("review"), "details")
+        #expect(details.blocks.first == .text(
+            "The .md record says In Progress, the board says In Review. The record was not updated on the last move."))
+        // A record that agrees, or none, says nothing.
+        #expect(try section(try screen("review-merged"), "details").blocks.count == 1)
+        #expect(try section(try screen("review-unwatched"), "details").blocks.count == 1)
+        #expect(try section(try screen("done"), "details").blocks.count == 1)
     }
 
     // MARK: - Signals in the room and the menu
