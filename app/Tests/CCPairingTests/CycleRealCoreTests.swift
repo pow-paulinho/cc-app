@@ -5,12 +5,12 @@ import CCStudioModel
 import Foundation
 import Testing
 
-/// Close and send back in the task's own worktree through the real core (CC-62), in a checkout
-/// made with /usr/bin/git and a worktree of it with CC-14's branch checked out, with a stand-in
-/// cycle that records its arguments, its folder and its environment, then prints what it is
-/// told to and ends as it is told to. The desk looks for the worktree through the core; nothing
-/// runs before Touch ID's stand-in passes, then the core runs the stand-in once, in the
-/// worktree, with exactly the arguments the person confirmed, and the sheet shows its words.
+/// Hand in, close and send back in the task's own worktree through the real core (CC-62, CC-83),
+/// in a checkout made with /usr/bin/git and a worktree of it with CC-14's branch checked out,
+/// with a stand-in cycle that records its arguments, its folder and its environment, then prints
+/// what it is told to and ends as it is told to. The desk looks for the worktree through the
+/// core; nothing runs before Touch ID's stand-in passes, then the core runs the stand-in once, in
+/// the worktree, with exactly the arguments the person confirmed, and the sheet shows its words.
 @MainActor @Suite(.serialized) struct CycleRealCoreTests {
     typealias Checkouts = SessionsRealCoreTests
     let board = BoardName(tenant: "pow", repo: "cc-app")!
@@ -34,9 +34,9 @@ import Testing
         }
     }
 
-    /// The stand-in cycle and the folder it records in: each run writes its arguments one a
-    /// line, its folder and its environment, and adds a line to `runs`; then it prints `stdout`
-    /// and `stderr`, and ends with `exit`.
+    /// The stand-in cycle and the folder it records in: each run writes its arguments, a NUL
+    /// after each, so that one of several lines is one; its folder and its environment, and adds
+    /// a line to `runs`; then it prints `stdout` and `stderr`, and ends with `exit`.
     struct StandIn {
         let folder: URL
         var path: String { folder.appendingPathComponent("cycle").path }
@@ -45,7 +45,7 @@ import Testing
             #!/bin/sh
             here=$(cd "$(dirname "$0")" && pwd -P)
             : > "$here/argv"
-            for argument in "$@"; do printf '%s\\n' "$argument" >> "$here/argv"; done
+            for argument in "$@"; do printf '%s\\0' "$argument" >> "$here/argv"; done
             pwd -P > "$here/cwd"
             env > "$here/env"
             echo run >> "$here/runs"
@@ -75,20 +75,22 @@ import Testing
         }
 
         var runs: Int { read("runs")?.split(separator: "\n").count ?? 0 }
-        var arguments: [String] { read("argv")?.split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init) ?? [] }
+        var arguments: [String] { read("argv")?.split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init) ?? [] }
         var folderItRanIn: String? { read("cwd")?.trimmingCharacters(in: .newlines) }
         var environment: [String] { read("env")?.split(separator: "\n").map(String.init) ?? [] }
     }
 
-    /// A close or a send-back of CC-14, In Review, on `branch`, with what was typed.
+    /// A close or a send-back of CC-14, In Review, or a hand-in, In Progress, on `branch`, with
+    /// what was typed.
     func move(_ step: TaskMove.Step, typed: [TaskMove.Field: String], task: String = "CC-14", branch: String? = nil) -> ProposedWrite {
-        var move = TaskMove(step: step, task: task, state: "In Review", context: TaskMove.Context(branch: branch ?? self.branch))
+        let state = step == .handIn ? "In Progress" : "In Review"
+        var move = TaskMove(step: step, task: task, state: state, context: TaskMove.Context(branch: branch ?? self.branch))
         for (field, text) in typed { move.set(field, text) }
         return ProposedWrite(board: board, move: move)
     }
 
     @Test(.enabled(if: Fixtures.realCore != nil, "set CC_CORE_BIN to the compiled core"))
-    func aConfirmedCloseAndSendBackRunAsCycleInTheTasksWorktreeOnceAndNothingElseRunsIt() async throws {
+    func aConfirmedCloseSendBackAndHandInRunAsCycleInTheTasksWorktreeOnceAndNothingElseRunsIt() async throws {
         let root = try Fixtures.directory()
         defer { try? FileManager.default.removeItem(at: root) }
         let checkout = try Checkouts.checkout(root.appendingPathComponent("cc-app"), naming: "pow/cc-app")
@@ -172,12 +174,41 @@ import Testing
         #expect(cycle.arguments == ["start", "CC-14", "--reason", "Shift-Tab skips the chips; see the review."])
         sendBack.cancel()
 
+        // CC-83: a hand-in, found, confirmed, and cycle submit run once in the worktree, the note
+        // whole, its lines, quotes and all, the one argument after --note.
+        try cycle.answer(stdout: MoveFixtures.handedIn, stderr: "", exit: 0)
+        let note = "## Done\nThe room, with \"quotes\", $(no shell) and `none`.\n\n## Verification\n--help is the note's here.\n\n## Criteria\n1. Met."
+        let handIn = try #require(desk.propose(move(.handIn, typed: [.note: "\n\(note)\n\n"])))
+        try await until { handIn.screen.lede.hasPrefix("This runs") }
+        #expect(handIn.screen.lede == "This runs cycle submit --note in \(foundWorktree), once, after Touch ID or your Mac's password. Nothing runs before.")
+        #expect(cycle.runs == 2)
+        handIn.confirm()
+        try await until { handIn.state.isOver }
+        #expect(passes.asked.last == "hand in CC-14 of pow/cc-app by running cycle submit --note in \(foundWorktree)")
+        #expect(handIn.state == .ran(CycleRan(end: .done, stdout: MoveFixtures.handedIn)))
+        #expect(handIn.screen.printed?.text.contains("CC-14 is now In Review") == true)
+        #expect(cycle.runs == 3)
+        #expect(cycle.arguments == ["submit", "--note", note])
+        #expect(cycle.folderItRanIn == Checkouts.real(worktree))
+        let handedInEnvironment = cycle.environment
+        #expect(handedInEnvironment.contains("HOME=\(root.path)") && handedInEnvironment.contains("LC_ALL=C"))
+        #expect(handedInEnvironment.contains("PATH=\(cycle.folder.path):/usr/bin:/bin:/usr/sbin:/sbin"))
+        #expect(!handedInEnvironment.contains { $0.hasPrefix("CC_") || $0.hasPrefix("TMPDIR=") || $0.hasPrefix("LANG=") })
+        handIn.cancel()
+
         // A task whose branch no worktree has goes to the board, saying why, and runs nothing.
         let other = try #require(desk.propose(move(.close, typed: [:], task: "CC-15", branch: "task/CC-15-elsewhere")))
         try await until { other.screen.facts.contains { $0.label == "Why" } }
         #expect(other.screen.facts.first { $0.label == "Why" }?.value == "No worktree of \(Checkouts.real(checkout)) has task/CC-15-elsewhere checked out.")
         #expect(other.write.cycleRun == nil)
         other.cancel()
-        #expect(cycle.runs == 2)
+        // A hand-in so too, with the note alone (CC-83).
+        let alone = try #require(desk.propose(move(.handIn, typed: [.note: note], task: "CC-15", branch: "task/CC-15-elsewhere")))
+        try await until { alone.screen.facts.contains { $0.label == "Why" } }
+        #expect(alone.screen.facts.contains { $0.label == "Files" } && alone.write.cycleRun == nil)
+        guard case .move(let aloneMove) = alone.write.kind else { return }
+        #expect(alone.write.params == BoardWrite.Params(board: "pow/cc-app", fields: .move(aloneMove.move)))
+        alone.cancel()
+        #expect(cycle.runs == 3)
     }
 }

@@ -4,10 +4,11 @@
 // claude the app names; nothing else, and never one a request could choose but claude, whose
 // arguments are fixed. CC-60 adds the cycle the app names, with fixed arguments too
 // (`start <task>`), and git's fetch and worktree add for a session's start (start.ts); CC-62
-// adds it with the arguments of a close or a send-back a person confirmed (cycle.ts). CC-65
-// adds the codex the app names, for a Codex session's start, with fixed arguments too
-// (start.ts); asks ps for each process's program as well, which tells a codex; and runs lsof,
-// the system's, for the folder each codex works in, and nothing else of it.
+// adds it with the arguments of a close or a send-back a person confirmed (cycle.ts), and CC-83
+// with a hand-in's note (`submit --note`). CC-65 adds the codex the app names, for a Codex
+// session's start, with fixed arguments too (start.ts); asks ps for each process's program as
+// well, which tells a codex; and runs lsof, the system's, for the folder each codex works in, and
+// nothing else of it.
 //
 // Each run the core starts is ended by its own pid when the core stops, and none outlives
 // its limit.

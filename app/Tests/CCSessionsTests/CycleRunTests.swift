@@ -2,8 +2,8 @@ import CCSessions
 import Foundation
 import Testing
 
-/// worktree.find's, cycle.run's and cycle.wait's messages as the core writes them (CC-62): the
-/// ones at the top of the fixtures and those in each method's folder decode to the same JSON,
+/// worktree.find's, cycle.run's and cycle.wait's messages as the core writes them (CC-62, CC-83):
+/// the ones at the top of the fixtures and those in each method's folder decode to the same JSON,
 /// each status carries what it says, and the app knows every reason, move and status the core
 /// gives.
 @Suite struct CycleRunTests {
@@ -67,9 +67,25 @@ import Testing
     func eachRunDecodesAgainToTheSameJSON(_ name: String) throws {
         let params = try Self.roundTrip(Request<CycleRun.Params>.self, name).params
         switch params.action {
-        case .close: #expect(params.fields.evidence != nil && params.fields.reason == nil, "\(name)")
-        case .sendBack: #expect(params.fields.reason != nil && params.fields.evidence == nil && params.fields.override == nil, "\(name)")
+        case .close: #expect(params.fields.evidence != nil && params.fields.reason == nil && params.fields.note == nil, "\(name)")
+        case .sendBack:
+            #expect(params.fields.reason != nil && params.fields.evidence == nil && params.fields.override == nil && params.fields.note == nil, "\(name)")
+        case .handIn:
+            #expect(params.fields.note != nil && params.fields.reason == nil && params.fields.evidence == nil && params.fields.override == nil, "\(name)")
         }
+    }
+
+    @Test func theRunFixturesHoldEveryMoveTheCoreRunsAndAHandInsNoteWhole() throws {
+        let actions = try Self.fixtures("cycle.run", "request").map { name in
+            try JSONDecoder().decode(Request<CycleRun.Params>.self, from: CoreFiles.fixture(name)).params.action
+        }
+        #expect(Set(actions) == Set(CycleRun.Action.allCases))
+        // CC-83: the note, its lines and all, as the one value of `note`.
+        let handIn = try Self.roundTrip(Request<CycleRun.Params>.self, "cycle.run/hand-in.request.json").params
+        #expect(handIn.action == .handIn)
+        #expect(handIn.fields == .handIn(
+            task: "CC-14",
+            note: "## Done\nThe room, its rows and its notices.\n## Verification\nswift test on Linux: 107 tests pass.\n## Criteria\n1. Met: RenderScreens draws 14 states."))
     }
 
     @Test func theLookAndTheWaitAskAsTheCoreTakesThem() throws {
