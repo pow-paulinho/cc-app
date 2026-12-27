@@ -582,7 +582,8 @@ the task's `updated_at`, and leaves no event for the notes, the checks or the pu
 autopilot.ts). Its files are recorded only with a move, which sets `updated_at` (store.ts
 and d1.ts, `commitMove`): the reader's reads show those. So no signal the reader holds
 covers the rest, and no single GET does: the dossier holds the notes, the checks and the pull
-requests, and the history is its own route. The cheapest cover is those two: once a minute
+requests, and the review packet of a board that keeps one (CC-51), and the history is its own
+route. The cheapest cover is those two: once a minute
 has passed since the page's last read, the next `page.view` of a task's page owes it
 `GET tasks/<id>/dossier` and `GET tasks/<id>/events?limit=25&order=newest`, which it shows
 with the task and the files its last full read brought. The app reads with `page.view` only
@@ -651,7 +652,7 @@ What each holds, each list `{rows, left_out}` as in a view:
 
 | Page | Holds |
 | --- | --- |
-| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?, n?}`: who checked it, and what the hand-in note said of it; `n`, its place on the board from 1, which a check names, only when it is not its place in the list (a blank criterion before it was left out, CC-40); `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
+| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?, n?}`: who checked it, and what the hand-in note said of it; `n`, its place on the board from 1, which a check names, only when it is not its place in the list (a blank criterion before it was left out, CC-40); `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), none when it has none of them, and its whole `text` either way (CC-51), which the console's "See the full note" opens; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
 | `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
 | `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. And what is live on it, from what the reader holds (CC-34): `resolution`, whether its owner is a member as GET zone-owners says it (`member`, `stranger`, `unowned`, or `unknown` when the board could not say); `open`, the tasks In Progress whose grant names it; `waiting`, its pending requests; `owner_zones` and `owner_waiting`, the zones its owner answers for and the requests pending across them; `declared` (3) `{task_id, title, state, mode, granted, waiting}`, the tasks that declared it, those holding write access first, then those waiting, then in the board's order. |
 | `zone_owners` | `{determined, reason?, seats?}`: whether the board could say who is a member, why not when it could not, as the board or the console words it, and the organization's seats when it could (CC-34). |
@@ -689,6 +690,10 @@ A task's page also holds, from the same reads (CC-35):
   or `{"state": "failed", "message"}`.
 - `mentions?`, the mentions addressed to it that no acknowledgement discharged (CC-42):
   see "A task's mentions and the organization's plan".
+- From the dossier's meta (CC-51): `base_sha?`, the commit the task left main at, cut to 64;
+  and `record_state?`, the state the task's `.md` record says, cut to 100, which the console
+  sets beside the board's when the two disagree. And `packet?`, what the board saw: see "What
+  the board saw" below.
 
 Text is cut and cleaned as in a view: ids 40; titles, headings and items' text 300 (a
 plan's tasks' titles 120); goals and non-goals 3,000; criteria and their evidence, a
@@ -699,11 +704,13 @@ why a task is on hold, a proposal, why a proposal was decided and a revision's n
 closed plan's summary 2,000. Goals, non-goals, reasons, alternatives, a note shown whole, a
 proposal and a plan's summary keep their line breaks. The largest task page, every list
 full and every text at its length in three-byte characters, its `scope` too but for its
-draft, is 513,657 bytes with its newest 25 lines of history and none of its records (more
-of either is cut to fit, as "The audit trail and the files' history" says, and then the
-scope's draft, CC-38, and last its oldest mentions, CC-42: with its ten at their length, it
-keeps the newest 2), and the largest plan page, every part full, 508,895: both under
-512 KiB, half the app's 1 MiB line. Tests build them, and the largest list of requests;
+draft, is 523,036 bytes with its newest 25 lines of history and none of its records, its
+note by its parts without its whole text, and of what the board saw only the first 7 of the
+files it flags (the rest is cut to fit: history and records as "The audit trail and the
+files' history" says, then the scope's draft, CC-38, then the note's whole text and the
+packet's rows, CC-51, and last its oldest mentions, CC-42: with its ten at their length, it
+gives up the packet's other files and keeps the newest 2), and the largest plan page, every
+part full, 508,895: both under 512 KiB, half the app's 1 MiB line. Tests build them, and the largest list of requests;
 and the largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings,
 27,788 (CC-34).
 
@@ -725,6 +732,53 @@ one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/p
 `core/protocol/fixtures/page.view/plan.result.json` is a plan's page with every part: the
 page the core builds of an active plan, from an answer the board's own `planView` gave,
 recorded in `core/test/board/recorded/`.
+
+### What the board saw (CC-51)
+
+The board's review packet (pow/commitcycle D-69, `apps/api/src/packet.ts`) rides in the
+dossier the page already reads, beside the hand-in: `ask`, `files`, `labels` and `counts`,
+with `plan` and `decisions`. The console's review shows it only when those four are there
+(`apps/dashboard/src/lib/task-panel.ts`, `packetOf`), and so the page carries `packet` only
+then: a board older than the packet sends none, and the page reads as it did. No request is
+added and none moves: the packet comes with the dossier, at the minute of the page's own
+reads (above).
+
+`packet` is `{watched, zones_judged, files, asserted, unwitnessed, unwatched, orphan_claims,
+amended, decisions}`:
+
+- `watched`, whether the hook watched the task at all; `zones_judged`, false in memory
+  mode, where zones are placed, not judged.
+- `files` (100) `{path, status, zone?, declared?, label, events}`, the diff the board
+  recorded: the files the console flags first (`asserted`, or in a zone the task did not
+  declare while zones are judged), then the rest, each in the board's order. `status` is the
+  board's (`A`, `M`, …), `zone` the zone the path landed in, `declared` the mode the task
+  declared that zone in (`read`, `write`), `label` `observed` or `asserted`, and `events` how
+  many of the task's tool calls touched it. A file the board gave no label of its own reads
+  `asserted`, as the console reads it.
+- `asserted`, how many of the diff's files read `asserted`, shown or not; `unwitnessed` and
+  `unwatched`, the board's counts: files nothing witnessed, and tool calls the hook let
+  through unwatched.
+- `orphan_claims` (12) `{n, claim}`: what the hand-in claims for criteria the task does not
+  have, by the number it gave them.
+- `amended` (12) `{at?, by?, reason}`: the newest amendments of the ask, in the order the
+  board wrote them, `reason` in its words (`Ask amended — the goal was "…"`).
+- `decisions` (30), the decisions the task cites (`D-3`, …).
+
+Neither the criteria's labels nor the packet's plan is carried twice: each criterion's
+`checked_by` and `evidence` and the task's state say what the labels say, and the page's
+`plan` is read from the `plan_context` the board builds the packet's with
+(`plan-read.ts`, `planContextFor`). Text is cut as above: a path 300, a status and a zone
+40, a claim 500, a reason 3,000, a decision 20, each on one line as the console shows them.
+
+The note's whole text and the packet are what a page gives up to fit its line after its
+history, its records and its scope's draft, and before only its oldest mentions: first the
+note's whole text, where its parts show the note (one with no parts keeps it, for it is all
+the note shows); then the packet's rows, least telling first: its clean files from the last,
+its oldest amendments, its decisions and its claims from the last, and last the files it
+flags, from the last. Each row goes into its list's `left_out`, what the packet counts stays,
+and the page says it was `cut`. Beside the fixtures of `page.view`,
+`core/protocol/fixtures/page.view/task-review.result.json` is a task In Review with its
+packet, as the core builds it from the stub board.
 
 ### The audit trail and the files' history
 

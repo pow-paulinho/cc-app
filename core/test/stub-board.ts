@@ -295,6 +295,44 @@ export type StubFile = { task_id: string; path: string; status: string; source: 
 /** A record a task's close wrote: apps/api/src/store.ts, `AuditRecord`, as GET tasks/<id>/audit gives it (CC-33). */
 export type StubAudit = { task_id: string; closed_at: string; closed_by: string; body: string };
 
+/**
+ * The review packet the dossier spreads beside the hand-in (CC-51): apps/api/src/packet.ts,
+ * `reviewPacket`, as a test writes it here itself, for the board builds it from records this
+ * stub does not keep (its events by path, its zones' globs, the close's D-20 set).
+ */
+export type StubPacket = {
+  ask: {
+    goal: string | null;
+    non_goals: string | null;
+    criteria: { n: number; text: string; claim: string | null }[];
+    orphan_claims: { n: number; claim: string }[];
+    topics: string[];
+    zones: { id: string; mode: "read" | "write" }[];
+    expected_files: string[];
+    amended: { t: string; actor: string; reason: string }[];
+  };
+  files: {
+    recorded_at: string | null;
+    watched: boolean;
+    zones_judged: boolean;
+    rows: {
+      path: string;
+      status: string;
+      zone: string | null;
+      declared: "read" | "write" | null;
+      events: { t: string; tool: string | null }[];
+      on_board: boolean;
+    }[];
+  };
+  labels: {
+    criteria: { n: number; label: "verified" | "asserted" | null; by: string | null }[];
+    files: { path: string; label: "observed" | "asserted" }[];
+  };
+  counts: { unwitnessed: number; unwatched: number };
+  plan: { id: string; title: string; rev: number; item: { ref: string; text: string; state: string; why: string } | null } | null;
+  decisions: string[];
+};
+
 /** Everything the stub holds for one board, which a test changes between reads. */
 export type BoardFacts = {
   tasks: StubTask[];
@@ -318,6 +356,8 @@ export type BoardFacts = {
   proofs: Map<string, StubProof>;
   /** GET tasks/<id>'s plan_context (plan-read.ts, `PlanContext`), by task id. */
   planContexts: Map<string, Record<string, unknown>>;
+  /** CC-51: the review packet each task's dossier carries, by task id; none, as a board older than it sends. */
+  packets: Map<string, StubPacket>;
   /** What GET related finds, by the task it is asked for (its `task`): none, and search off, for any other. */
   related: Map<string, StubRelated[]>;
   /** A plan's revisions as GET plans/<id> gives them beside its view (routes/plans.ts:322), by plan id. */
@@ -672,6 +712,37 @@ export function stubNote(fields: Partial<StubNote> & { task_id: string; body: st
   return { kind: "hand_in", at: AT, author: "agent", summary: null, criteria: {}, ...fields };
 }
 
+/** A review packet with nothing in it, the hook watching and zones judged, with `fields` over it (CC-51). */
+export function stubPacket(
+  fields: {
+    ask?: Partial<StubPacket["ask"]>;
+    files?: Partial<StubPacket["files"]>;
+    labels?: Partial<StubPacket["labels"]>;
+    counts?: Partial<StubPacket["counts"]>;
+    plan?: StubPacket["plan"];
+    decisions?: string[];
+  } = {},
+): StubPacket {
+  return {
+    ask: {
+      goal: null,
+      non_goals: null,
+      criteria: [],
+      orphan_claims: [],
+      topics: [],
+      zones: [],
+      expected_files: [],
+      amended: [],
+      ...fields.ask,
+    },
+    files: { recorded_at: AT, watched: true, zones_judged: true, rows: [], ...fields.files },
+    labels: { criteria: [], files: [], ...fields.labels },
+    counts: { unwitnessed: 0, unwatched: 0, ...fields.counts },
+    plan: fields.plan ?? null,
+    decisions: fields.decisions ?? [],
+  };
+}
+
 export function stubPr(fields: Partial<StubPr> & { task_id: string; number: number; title: string }): StubPr {
   return {
     state: "OPEN",
@@ -722,6 +793,7 @@ const emptyFacts = (): BoardFacts => ({
   metas: [],
   proofs: new Map(),
   planContexts: new Map(),
+  packets: new Map(),
   related: new Map(),
   planRevisions: new Map(),
   members: 1,
@@ -1025,7 +1097,8 @@ export function startStubBoard(
       return grant ? { body: { grant } } : { status: 404, body: { grant: null } };
     }
     // GET tasks/<id>/dossier: routes/tasks.ts:622-639, a 404 for a task the board has not,
-    // else each kind's latest note, the checks, the pull requests, its meta and its proof.
+    // else each kind's latest note, the checks, the pull requests, its meta and its proof;
+    // and, from a board that builds one, the review packet beside them (packet.ts, CC-51).
     if (first === "tasks" && second && third === "dossier" && rest.length === 3) {
       if (!facts.tasks.some((task) => task.id === second)) return { status: 404, body: { error: "no such task" } };
       const latest = (kind: StubNote["kind"]) => facts.notes.filter((note) => note.task_id === second && note.kind === kind).pop() ?? null;
@@ -1037,6 +1110,7 @@ export function startStubBoard(
           prs: facts.prs.filter((pr) => pr.task_id === second),
           meta: facts.metas.find((meta) => meta.task_id === second) ?? null,
           proof: facts.proofs.get(second) ?? null,
+          ...facts.packets.get(second),
         },
       };
     }

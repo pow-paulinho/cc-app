@@ -3,7 +3,8 @@
 //
 // It serves one board, pow/cc-app, on this machine's loopback, with a few of every
 // fact the reader reads, and what the app's pages read of CC-4 and P-1, the record CC-1's
-// close wrote, CC-4's file and the audit trail its events make (CC-33), and writes one line to stdout: where it listens, the board, and
+// close wrote, CC-4's file and the audit trail its events make (CC-33), and what the board saw
+// of CC-4's hand-in (CC-51), and writes one line to stdout: where it listens, the board, and
 // the key it accepts. Then it reads commands from stdin, one JSON object a line, and
 // answers each with one line:
 //
@@ -108,6 +109,7 @@ import {
   stubMention,
   stubMentionAck,
   stubNote,
+  stubPacket,
   stubPlan,
   stubPr,
   stubQueuedProof,
@@ -175,6 +177,46 @@ facts.notes.push(
 facts.checks.push({ task_id: "CC-4", idx: 1, checked_by: "owner@example.com", checked_at: at(-4e5), text_hash: null });
 facts.files.push({ task_id: "CC-4", path: "app/Sources/Studio.swift", status: "added", source: "diff", recorded_at: at(-5e5) });
 facts.prs.push(stubPr({ task_id: "CC-4", number: 4, title: "CC-4: The window", state: "OPEN" }));
+// CC-51: where CC-4 left main, its .md record still In Progress as the last move left it, and
+// what the board saw of its hand-in. CC-2's page has neither, as a board older than them reads.
+facts.metas.push({
+  task_id: "CC-4",
+  base_sha: "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+  record_state: "In Progress",
+  record_owner: null,
+  record_seen_at: null,
+});
+facts.packets.set(
+  "CC-4",
+  stubPacket({
+    ask: {
+      goal: "A window that shows the board.",
+      criteria: [
+        { n: 1, text: "It shows the board.", claim: "The Studio shows it." },
+        { n: 2, text: "It reads nothing it does not show.", claim: null },
+      ],
+      orphan_claims: [{ n: 3, claim: "It opens from the menu bar." }],
+      zones: [{ id: "core", mode: "read" }],
+    },
+    files: {
+      recorded_at: at(-5e5),
+      rows: [
+        { path: "app/Sources/Studio.swift", status: "A", zone: null, declared: null, events: [{ t: at(-5.5e5), tool: "Write" }], on_board: true },
+        { path: "core/src/reader.ts", status: "M", zone: "core", declared: "read", events: [], on_board: false },
+      ],
+    },
+    labels: {
+      criteria: [
+        { n: 1, label: "asserted", by: null },
+        { n: 2, label: "verified", by: "owner@example.com" },
+      ],
+      files: [{ path: "app/Sources/Studio.swift", label: "observed" }],
+    },
+    counts: { unwitnessed: 1, unwatched: 0 },
+    plan: { id: "P-1", title: "CC for Mac", rev: 2, item: { ref: "P-1#2", text: "The window", state: "in_review", why: "CC-4 is In Review" } },
+    decisions: ["D-69"],
+  }),
+);
 facts.audits.push({
   task_id: "CC-1",
   closed_at: at(-9e6),
