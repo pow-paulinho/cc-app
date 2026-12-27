@@ -1444,10 +1444,11 @@ so nothing was sent.` The board's 401 to the session is `refused`, and the core 
   cancel would be one more request whose answer could be stale by the time the cancel lands,
   and a copy of the board's rule that could drift from it. So the core sends `task.cancel`, and
   the board's 403 about `plan` comes back `refused`, with its `failures`; the board changed
-  nothing. The app then shows the board's words and waits for the person to confirm the cancel
-  again, behind Touch ID or the Mac's password, as `task.cancel.person`. The board never sees
-  two cancels for one confirmation: the core sends nothing on its own after a refusal, and
-  never sends a write again.
+  nothing. The app then shows the board's words and waits for the person signed in for the
+  board to confirm the cancel again, behind Touch ID or the Mac's password, as
+  `task.cancel.person`; with nobody signed in, it says to sign in from CC's menu, and sends
+  nothing. The board never sees two cancels for one confirmation: the core sends nothing on its
+  own after a refusal, and never sends a write again.
 - **`done`** carries the `task` the write concerns, from the board's answer: an amendment's
   `{task, overlaps, …}`, as `task.scope`'s; a cancel's `{ok: true, task, …}`, as a move's. The
   board's next full read comes soon, and the task's page reads again. **`refused`** carries
