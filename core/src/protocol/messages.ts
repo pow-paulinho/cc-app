@@ -169,7 +169,7 @@ export const PAGE_TEXT = {
    * alternative, a line of history, a phase's goal, why an item is in its state.
    */
   line: 500,
-  /** A hand-in note the board could not read by its headings, whole. */
+  /** A hand-in note whole, whether the board read it by its headings or not (CC-51). */
   note: 8_000,
   /** A file's path. */
   path: 300,
@@ -229,6 +229,39 @@ export const TASK_PAGE_TEXT = {
   related: 120,
   /** A related task's state. */
   state: 40,
+} as const;
+
+// --- What the board saw, on a task's page (CC-51) ----------------------------------------
+
+/**
+ * How the board knows a file of the hand-in's diff (pow/commitcycle apps/api/src/packet.ts,
+ * `labels.files`): observed, an event of the task's own, or of any task, stands behind it;
+ * asserted, only the agent said so.
+ */
+export const FILE_LABELS = ["observed", "asserted"] as const;
+
+/** The most rows each list of the review packet holds on a task's page (CC-51). */
+export const PACKET_ROWS = {
+  /** The hand-in's diff, its asserted and undeclared files first: as many as the task's own files. */
+  files: 100,
+  /** Claims for criteria the task does not have. */
+  orphan_claims: 12,
+  /** The ask's amendments, the newest. */
+  amended: 12,
+  /** The decisions cited. */
+  decisions: 30,
+} as const;
+
+/** The most UTF-16 code units each text the review packet adds holds, its ellipsis included (CC-51). */
+export const PACKET_TEXT = {
+  /** A claim for a criterion the task does not have: as long as a criterion's evidence. */
+  claim: 500,
+  /** An amendment, which quotes what the ask said before it: as long as a goal. */
+  amended: 3_000,
+  /** A decision cited: D-69. */
+  decision: 20,
+  /** The commit the task's branch left main at (the dossier's meta): a SHA-256 commit's 64. */
+  base_sha: 64,
 } as const;
 
 // --- The zones' owners and the board's settings (CC-34) ---------------------------------
@@ -1007,6 +1040,45 @@ const mentionRow = object(
   { at: isoTime, from_task: viewText(VIEW_TEXT.id), words: pageText(TASK_MENTIONS.words), by: pageText(PAGE_TEXT.person) },
   ["at", "from_task", "by"],
 );
+/**
+ * What the board saw (CC-51): the review packet the dossier carries beside the hand-in, as the
+ * console's "What the board saw" shows it. Each file of the hand-in's diff, its asserted and
+ * undeclared files first, with its zone, the mode the task declared that zone in, how the
+ * board knows it and how many of the task's own events stand behind it; whether the hook
+ * watched the task, and whether zones are judged (false: memory mode); the files labelled
+ * asserted, the files nothing witnessed and the tool calls let through unwatched, counted;
+ * claims for criteria the task does not have; the ask's amendments; the decisions cited.
+ */
+const reviewPacket = object({
+  watched: bool(),
+  zones_judged: bool(),
+  files: rows(
+    object(
+      {
+        path: pageText(PAGE_TEXT.path),
+        status: viewText(VIEW_TEXT.id),
+        zone: viewText(VIEW_TEXT.id),
+        declared: mode,
+        label: str({ values: FILE_LABELS }),
+        events: count,
+      },
+      ["zone", "declared"],
+    ),
+    PACKET_ROWS.files,
+  ),
+  asserted: count,
+  unwitnessed: count,
+  unwatched: count,
+  orphan_claims: rows(
+    object({ n: int({ min: 1, max: Number.MAX_SAFE_INTEGER }), claim: pageText(PACKET_TEXT.claim) }),
+    PACKET_ROWS.orphan_claims,
+  ),
+  amended: rows(
+    object({ at: isoTime, by: pageText(PAGE_TEXT.person), reason: pageText(PACKET_TEXT.amended) }, ["at", "by"]),
+    PACKET_ROWS.amended,
+  ),
+  decisions: rows(pageText(PACKET_TEXT.decision), PACKET_ROWS.decisions),
+});
 /** What a task's page adds to the console's drawer of CC-21: each part the board returns (CC-35). */
 const taskPageComplete = {
   mode: str({ values: TASK_MODES }),
@@ -1067,8 +1139,13 @@ const taskPageComplete = {
     object({ state: literal("read"), rows: rows(mentionRow, TASK_MENTIONS.rows) }),
     object({ state: literal("failed"), message }),
   ),
+  // CC-51: from the dossier's meta, the commit the branch left main at, and the state the
+  // task's .md record says; and what the board saw, from a dossier that carries the packet.
+  base_sha: pageText(PACKET_TEXT.base_sha),
+  record_state: pageText(PAGE_TEXT.name),
+  packet: reviewPacket,
 };
-const TASK_PAGE_OPTIONAL = ["time_box", "suggestion", "plan", "proof", "attention", "grant_details", "mentions"];
+const TASK_PAGE_OPTIONAL = ["time_box", "suggestion", "plan", "proof", "attention", "grant_details", "mentions", "base_sha", "record_state", "packet"];
 
 const taskPage = object(
   {

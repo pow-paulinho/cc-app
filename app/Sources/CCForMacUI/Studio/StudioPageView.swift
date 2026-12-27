@@ -451,8 +451,9 @@ struct StudioPageRow: View {
                 if let eyebrow = row.eyebrow {
                     Text(eyebrow).ccTextStyle(.small, color: CCColor.textSecondary).lineLimit(1)
                 }
+                // CC-51: a line the console flags in a tone of its own.
                 Text(row.title)
-                    .ccTextStyle(.body, color: CCColor.textPrimary)
+                    .ccTextStyle(.body, color: row.titleTone?.text ?? CCColor.textPrimary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(Array(row.lines.enumerated()), id: \.offset) { _, line in
@@ -470,6 +471,10 @@ struct StudioPageRow: View {
             }
             .frame(maxWidth: CCStudioPage.measure, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // CC-51: a file's zone, before how the board knows it.
+            if let tag = row.tag {
+                StudioChip(chip: tag)
+            }
             if let chip = row.chip {
                 StudioChip(chip: chip)
             }
@@ -519,8 +524,9 @@ struct StudioDecisionButtons: View {
     }
 }
 
-/// A criterion's mark: the check in success where a person checked it, an empty ring where
-/// nobody has yet. The row's line says which in words.
+/// A criterion's mark: the check in success where a person checked it, in info where the
+/// hand-in declared it (CC-51), an empty ring where nobody has yet. The row's line says which
+/// in words.
 struct StudioMark: View {
     let mark: PageMark
 
@@ -529,6 +535,8 @@ struct StudioMark: View {
             switch mark {
             case .checked:
                 CCIconView(.checkmarkCircle02).foregroundStyle(CCColor.success)
+            case .declared:
+                CCIconView(.checkmarkCircle02).foregroundStyle(CCColor.info)
             case .open:
                 // A ring as wide as the icons' strokes, inside the icon's square as theirs are.
                 Circle()
