@@ -662,6 +662,7 @@ enum RenderScreens {
     /// Presses Tab in a window as a person does: the key down and up go on this app's queue,
     /// come off it, and go through `sendEvent`, as the tests' key helper presses keys.
     static func pressTab(in window: NSWindow) async {
+        await keepForward(window)
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard
                 let event = NSEvent.keyEvent(
@@ -674,6 +675,20 @@ enum RenderScreens {
             if let taken = application.nextEvent(matching: mask, until: Date(timeIntervalSinceNow: 1), inMode: .default, dequeue: true) {
                 CCScreenRenderer.nested { application.sendEvent(taken) }
             }
+        }
+        await CCScreenRenderer.settle(for: .milliseconds(400))
+    }
+
+    /// Brings RenderScreens and the walk's window forward again before a Tab, where the system
+    /// put another app in front during the walk: a Tab of an app in the back goes to no window,
+    /// and each one after it failed for leaving focus where it was (CC-79). The tests' key
+    /// helper does the same before each key. Said in the log each time it was needed.
+    static func keepForward(_ window: NSWindow) async {
+        guard window.isVisible, !(application.isActive && window.isKeyWindow) else { return }
+        say("before a Tab, RenderScreens active: \(application.isActive) and the window key: \(window.isKeyWindow); bringing them forward")
+        CCScreenRenderer.nested {
+            application.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
         }
         await CCScreenRenderer.settle(for: .milliseconds(400))
     }
