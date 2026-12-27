@@ -15,7 +15,8 @@ public struct StudioScreen: Equatable, Sendable {
     /// What the window shows while no board is paired.
     public let empty: EmptyRoom?
     public let thisMac: ThisMacCard
-    /// The appearance the control shows chosen.
+    /// The appearance chosen, as the app's one store holds it. The sidebar no longer shows it:
+    /// Settings' General tab does (CC-77).
     public let appearance: Appearance
     /// While the room shows after Back closed a page over it: the place of the room's row
     /// that opened that page, which takes focus again.
@@ -32,8 +33,6 @@ public struct StudioScreen: Equatable, Sendable {
 
     /// The sidebar's heading over the boards.
     public static let boardsTitle = "Boards"
-    /// What VoiceOver calls the appearance control.
-    public static let appearanceTitle = "Appearance"
 }
 
 /// How a line of the room reads: the design system's semantic colours.

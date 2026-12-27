@@ -20,9 +20,10 @@ public struct StudioActions: Sendable {
     public var readAgain: @MainActor @Sendable (BoardName) -> Void
     /// Opens the pairing window, as Pair a board… and Pair again do.
     public var showPairing: @MainActor @Sendable () -> Void
-    /// Sets the app's appearance, in every window at once.
+    /// Sets the app's appearance, in every window at once. No control of the Studio's calls it
+    /// since the appearance moved to Settings' General tab (CC-77).
     public var setAppearance: @MainActor @Sendable (Appearance) -> Void
-    /// Opens the Notifications window, as This Mac's Notifications… does (CC-7).
+    /// Opens Settings at its Notifications tab, as This Mac's Notifications… does (CC-7, CC-77).
     public var showNotifications: @MainActor @Sendable () -> Void
     /// Proposes one decision, as a page's Approve and Deny do (CC-29): it opens the
     /// confirmation sheet, and sends nothing itself.
@@ -199,7 +200,7 @@ public final class HeldPasteboard: Pasteboard {
 public enum Appearance: String, CaseIterable, Sendable {
     case system, light, dark
 
-    /// Its name in the appearance control.
+    /// Its name, as Settings' General tab and the onboarding show it (CC-77), from their words.
     public var label: String {
         switch self {
         case .system: "System"
@@ -247,8 +248,8 @@ public enum AppDefaults {
 }
 
 /// The appearance a person chose, kept in the app's defaults under one key, `appearance`.
-/// The Studio's appearance control sets it; the onboarding and the menu will too. It holds
-/// a choice and nothing else: the app applies it to its windows.
+/// Settings' General tab and the onboarding set it (CC-77), as the Studio's sidebar and CC's
+/// menu did before. It holds a choice and nothing else: the app applies it to its windows.
 @MainActor
 public final class AppearanceStore {
     private let defaults: UserDefaults?

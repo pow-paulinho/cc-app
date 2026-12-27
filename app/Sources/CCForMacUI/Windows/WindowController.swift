@@ -113,7 +113,8 @@ public final class CCWindowController {
     }
 
     /// Keeps Close, Command-W, in the main menu while any of these windows is open, and Find…,
-    /// Command-K, once the app has set it (``CCMainMenu/find``). SwiftUI
+    /// Command-K, once the app has set it (``CCMainMenu/find``), and Settings…, Command-comma
+    /// (``CCMainMenu/settings``, CC-77). SwiftUI
     /// makes its main menu again as the app runs, as the app comes forward for one, and the
     /// menu it makes has no File menu: each time the main run loop has done its work and is
     /// about to wait, after SwiftUI's own updates, Close and Find… go back in if they went,

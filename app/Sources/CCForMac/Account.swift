@@ -95,30 +95,28 @@ struct KeychainSessionStore: SessionStore {
     }
 }
 
-/// The Account window (CC-37), and the flow behind it: sign in at CC's service with an
-/// emailed code, through the core; the session in the Keychain, handed to the core at each
-/// start and after each change; the person's sessions, and Sign out. The Studio's pages
-/// decide as the person signed in, on the boards of their organizations.
+/// The account (CC-37), the flow behind Settings' Account tab (CC-77): sign in at CC's service
+/// with an emailed code, through the core; the session in the Keychain, handed to the core at
+/// each start and after each change; the person's sessions, and Sign out. The Studio's pages
+/// decide as the person signed in, on the boards of their organizations. CC's menu's account
+/// row opens Settings at the tab, which shows the Account window's view on this flow, as the
+/// window did, and reads the person's sessions again each time it shows.
 @MainActor
 final class AppAccount {
     let flow: AccountFlow
-    private let windows: CCWindowController
 
-    init(core: CoreModel, store: any SessionStore, studio: StudioModel, windows: CCWindowController) {
-        self.windows = windows
+    init(core: CoreModel, store: any SessionStore, studio: StudioModel) {
         let link: any AccountCore = if let supervisor = core.supervisor { supervisor } else { NoAccountCore() }
         flow = AccountFlow(core: link, store: store, base: CCAddress.base, studio: studio)
         let who = flow.person == nil ? "nobody is signed in" : "somebody is signed in"
         log.notice("account: \(who, privacy: .public) at launch")
     }
 
-    /// Opens the Account window, or brings it forward: from CC's menu. Signed in, the
-    /// person's sessions are read again.
-    func show() {
-        let model = flow
-        windows.show(CCAccountPage.screen) { CCAccountView(model: model) }
+    /// Settings shown at its Account tab (CC-77): signed in, the person's sessions are read again,
+    /// as the Account window read them as it opened.
+    func shown() {
         flow.shown()
-        log.notice("account: the window opened")
+        log.notice("account: shown in Settings")
     }
 }
 

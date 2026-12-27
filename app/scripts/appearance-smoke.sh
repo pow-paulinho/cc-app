@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# Checks the appearance in the built app (CC-15): a choice made in CC's menu applies to the
-# open window at once, survives a restart, and System follows the Mac's setting.
+# Checks the appearance in the built app (CC-15): a choice made in Settings applies to every
+# open window at once, survives a restart, and System follows the Mac's setting. Settings'
+# General tab is where the appearance is chosen since CC-77, not CC's menu.
 #
 #   app/scripts/appearance-smoke.sh "<path to CC for Mac.app>"
 #
-# It chooses through CC's menu, Appearance, with System Events, and reads which of the
-# three choices the submenu checks; it quits the app (SIGTERM, which the app handles as
-# Quit) and opens it again; and it switches the Mac to dark mode and back. The app logs
-# each choice with how every open window draws right after it, and the Mac's appearance as
-# it changes while System is chosen; this script reads those lines. At the end it puts
+# It opens Settings from CC's menu, Settings…, with System Events, and chooses by clicking
+# the appearance's card on its General tab; it quits the app (SIGTERM, which the app handles
+# as Quit), opens it again, and opens Settings with Command-comma from the app's open window;
+# and it switches the Mac to dark mode and back. The app logs each choice with how every open
+# window draws right after it, what General shows as Settings opens, and the Mac's appearance
+# as it changes while System is chosen; this script reads those lines. At the end it puts
 # back the Mac's appearance and the app's choice as it found them.
 #
 # A window is open throughout: the onboarding while no board is paired, the Studio while
-# one is. Needs a logged-in session on an Apple silicon Mac where this process may drive
-# System Events, as CI's runner allows. Quit CC for Mac first.
+# one is, and Settings once it opens. Needs a logged-in session on an Apple silicon Mac where
+# this process may drive System Events, as CI's runner allows. Quit CC for Mac first.
 set -euo pipefail
 
 app="${1:?usage: appearance-smoke.sh <path to CC for Mac.app>}"
@@ -58,37 +60,52 @@ system_events() { osascript -e "tell application \"System Events\" to $1"; }
 mac_is_dark() { [ "$(system_events 'tell appearance preferences to get dark mode')" = true ]; }
 set_mac_dark() { system_events "tell appearance preferences to set dark mode to $1" >/dev/null; }
 
-# The Appearance submenu of CC's menu, as System Events names it.
-submenu='menu 1 of menu item "Appearance" of menu 1 of menu bar item 1 of menu bar 2'
-
-# choose <System|Light|Dark>: opens CC's menu, says which choice its Appearance submenu
-# checks, then clicks the choice, which closes the menu. Clicking a menu bar item through
-# System Events can block while the menu is open, so that click runs in the background.
-choose() {
+# open_settings_from_the_menu: opens CC's menu and clicks Settings…, which closes the menu.
+# Clicking a menu bar item through System Events can block while the menu is open, so that
+# click runs in the background.
+open_settings_from_the_menu() {
   : >"$errors"
   system_events 'tell process "CCForMac" to click menu bar item 1 of menu bar 2' >/dev/null 2>>"$errors" &
   local click=$!
   sleep 2
-  system_events "tell process \"CCForMac\" to click menu item \"Appearance\" of menu 1 of menu bar item 1 of menu bar 2" \
-    >/dev/null 2>>"$errors" || true
-  sleep 1
-  checked="$(osascript 2>>"$errors" <<EOF || true
-tell application "System Events" to tell process "CCForMac"
-  set checkedNames to ""
-  repeat with anItem in menu items of $submenu
-    set mark to value of attribute "AXMenuItemMarkChar" of anItem
-    if mark is not missing value and mark is not "" then set checkedNames to checkedNames & name of anItem
-  end repeat
-  return checkedNames
-end tell
-EOF
-)"
-  echo "The Appearance submenu checks: ${checked:-nothing}."
-  if ! system_events "tell process \"CCForMac\" to click menu item \"$1\" of $submenu" >/dev/null 2>>"$errors"; then
+  if ! system_events 'tell process "CCForMac" to click menu item "Settings…" of menu 1 of menu bar item 1 of menu bar 2' \
+    >/dev/null 2>>"$errors"; then
     system_events 'key code 53' >/dev/null 2>&1 || true
-    fail "CC's menu has no Appearance submenu with $1 that System Events can click: $(head -c 400 "$errors")"
+    fail "CC's menu has no Settings… that System Events can click: $(head -c 400 "$errors")"
   fi
   wait_for 50 gone_pid "$click" || kill "$click" 2>/dev/null || true
+}
+
+# open_settings_with_the_keys: brings the app forward and presses Command-comma, which the
+# main menu answers while any of the app's windows is open.
+open_settings_with_the_keys() {
+  system_events 'tell process "CCForMac" to set frontmost to true' >/dev/null
+  sleep 1
+  system_events 'keystroke "," using command down' >/dev/null
+}
+
+# choose <System|Light|Dark>: clicks the appearance's card on Settings' General tab, a button
+# VoiceOver names as the card does.
+choose() {
+  : >"$errors"
+  if ! osascript >/dev/null 2>>"$errors" <<EOF
+tell application "System Events" to tell process "CCForMac"
+  set found to missing value
+  repeat with anElement in (entire contents of window "Settings")
+    try
+      if role of anElement is "AXButton" and (description of anElement is "$1" or name of anElement is "$1") then
+        set found to anElement
+        exit repeat
+      end if
+    end try
+  end repeat
+  if found is missing value then error "Settings has no button named $1."
+  click found
+end tell
+EOF
+  then
+    fail "Settings' General tab has no $1 that System Events can click: $(head -c 400 "$errors")"
+  fi
 }
 
 # What the app's menu held, and its log, then fail.
@@ -97,6 +114,8 @@ fail() {
   if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
     echo "--- CC's menu, as System Events reads it" >&2
     system_events 'tell process "CCForMac" to get name of every menu item of menu 1 of menu bar item 1 of menu bar 2' >&2 2>&1 || true
+    echo "--- the app's windows, as System Events reads them" >&2
+    system_events 'tell process "CCForMac" to get name of every window' >&2 2>&1 || true
   fi
   if [ -n "$app_pid" ]; then
     echo "--- the app's log" >&2
@@ -144,12 +163,18 @@ defaults delete "$domain" appearance 2>/dev/null || true
 open_app
 expect 0 "appearance: system at launch; $(windows_draw light)" "With System chosen on a light Mac, the app's window did not draw light at launch."
 
-# A choice applies to the open window at once: the app reads each window's appearance as
+# Settings… in CC's menu opens Settings at General, which shows System chosen.
+line="settings: opened at general; General shows system chosen"
+before="$(matches "$line")"
+open_settings_from_the_menu
+expect "$before" "$line" "Settings…, in CC's menu, did not open Settings at General with System chosen."
+
+# A choice applies to every open window at once: the app reads each window's appearance as
 # soon as it has applied the choice, before anything else runs.
-line="appearance: dark, chosen in CC's menu; $(windows_draw dark)"
+line="appearance: dark, chosen in Settings; $(windows_draw dark)"
 before="$(matches "$line")"
 choose Dark
-expect "$before" "$line" "Dark, chosen in CC's menu, did not apply to the open window at once."
+expect "$before" "$line" "Dark, chosen in Settings, did not apply to every open window at once."
 [ "$(defaults read "$domain" appearance)" = dark ] || fail "Dark was not kept in the app's defaults."
 
 # It survives a restart: quit, open again, and the window draws dark from the start.
@@ -160,20 +185,25 @@ echo "The app quit."
 open_app
 expect 0 "appearance: dark at launch; $(windows_draw dark)" "Dark did not survive a restart: the window did not draw dark at launch."
 
+# Command-comma, from the app's open window, opens Settings at General, which shows Dark.
+line="settings: opened at general; General shows dark chosen"
+before="$(matches "$line")"
+open_settings_with_the_keys
+expect "$before" "$line" "After the restart, Command-comma did not open Settings at General with Dark chosen."
+
 # System follows the Mac's setting, which System Events switches to dark and back.
-line="appearance: system, chosen in CC's menu; $(windows_draw light)"
+line="appearance: system, chosen in Settings; $(windows_draw light)"
 before="$(matches "$line")"
 choose System
-[ "$checked" = Dark ] || fail "After the restart, the Appearance submenu checked ${checked:-nothing}, not Dark."
-expect "$before" "$line" "System, chosen on a light Mac, did not draw the open window light."
+expect "$before" "$line" "System, chosen on a light Mac, did not draw every open window light."
 line="appearance: system, and the Mac draws dark; $(windows_draw dark)"
 before="$(matches "$line")"
 set_mac_dark true
-expect "$before" "$line" "With System chosen, the window did not follow the Mac to dark mode."
+expect "$before" "$line" "With System chosen, the windows did not follow the Mac to dark mode."
 line="appearance: system, and the Mac draws light; $(windows_draw light)"
 before="$(matches "$line")"
 set_mac_dark false
-expect "$before" "$line" "With System chosen, the window did not follow the Mac back to light."
+expect "$before" "$line" "With System chosen, the windows did not follow the Mac back to light."
 [ "$(defaults read "$domain" appearance)" = system ] || fail "System was not kept in the app's defaults."
 
-echo "The appearance applies to the open window at once, survives a restart, and System follows the Mac."
+echo "The appearance chosen in Settings applies to every open window at once, survives a restart, and System follows the Mac."

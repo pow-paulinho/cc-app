@@ -44,7 +44,7 @@ public final class StudioModel: StudioViewModel {
             for observer in observers { observer() }
         }
     }
-    /// The appearance chosen, which the appearance control sets.
+    /// The appearance chosen: the app's one store, which Settings and the onboarding set (CC-77).
     public let appearance: AppearanceStore
     /// The world chosen, which the switcher sets (CC-50): the state shows it.
     public let world: WorldStore
@@ -153,12 +153,6 @@ public final class StudioModel: StudioViewModel {
 
     public func filter(_ board: BoardName, _ filters: BoardList.Filters) {
         state.filter(board, filters)
-    }
-
-    /// The appearance was set elsewhere, in the onboarding or in CC's menu: the control
-    /// draws the choice again.
-    public func appearanceChanged() {
-        onChange?()
     }
 
     // MARK: - What the app hands the Studio

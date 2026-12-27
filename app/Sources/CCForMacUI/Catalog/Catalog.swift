@@ -33,6 +33,8 @@ public enum CCCatalog {
         + [CCStudioOrbit.entry]
         // CC-63: the Terminal, every board's sessions in one table.
         + [CCStudioTerminal.entry]
+        // CC-77: Settings, each of its tabs.
+        + [CCSettingsPage.entry]
         // Signing in (CC-37): the Account window.
         + [CCAccountPage.entry]
         // CC-41: an owner's administration, its pages and the sheet of each change.
@@ -124,8 +126,8 @@ public enum CCCatalogMargin: Sendable {
     ///   studio-session-terminal do, keeps space-6 (24 points) of canvas round it.
     ///
     /// Not 16 points in from the left, where every other screen's margin is read: that is the
-    /// sidebar's foot, the This Mac card, the worlds' switcher and the appearance control, which
-    /// grows with the card's sessions line (CC-57) above half a 640-point window.
+    /// sidebar's foot, the This Mac card and the worlds' switcher, which grows with the card's
+    /// sessions line (CC-57) above half a 640-point window.
     case studio
 
     /// The column, in pixels from the left, of a picture `width` pixels wide drawn at `scale`

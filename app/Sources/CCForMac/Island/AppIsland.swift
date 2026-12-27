@@ -10,17 +10,18 @@ import os
 
 /// The Island (CC-28): the small panel at the top of the screen that has the menu bar, around
 /// the notch where the Mac has one, from the Studio's own model. It shows while Show the
-/// Island is on in CC's menu, which it is until a person turns it off, kept in the app's
-/// defaults across launches; turned off, the panel goes at once. A row opens its page in the
-/// Studio, through the Studio's own action; the Island decides nothing and asks the core for
-/// nothing.
+/// Island is on, in CC's menu and in Settings' General tab (CC-77), which it is until a person
+/// turns it off, kept in the app's defaults across launches; turned off, the panel goes at
+/// once. A row opens its page in the Studio, through the Studio's own action; the Island
+/// decides nothing and asks the core for nothing.
 @MainActor
 final class AppIsland: ObservableObject {
     /// Whether the Island shows, for CC's menu, which checks Show the Island.
     @Published private(set) var isShown: Bool
     /// Called after Show the Island is turned on or off: the sessions' poll follows it (CC-67).
     var onChange: (@MainActor () -> Void)?
-    private let store: IslandSettingsStore
+    /// Where Show the Island is kept: Settings' General tab shares it (CC-77).
+    let store: IslandSettingsStore
     private let model: IslandModel
     private let panel: CCIslandPanel
     private let hotKey = IslandHotKey()
@@ -47,14 +48,15 @@ final class AppIsland: ObservableObject {
         set { choose(newValue) }
     }
 
-    /// Show the Island turned on or off in CC's menu: kept, then the panel shows or goes at once.
-    func choose(_ shown: Bool) {
+    /// Show the Island turned on or off in CC's menu, or in `place`: kept, then the panel shows
+    /// or goes at once.
+    func choose(_ shown: Bool, in place: String = "CC's menu") {
         guard shown != isShown else { return }
         store.isShown = shown
         isShown = shown
         if shown { show() } else { hide() }
         onChange?()
-        log.notice("island: \(shown ? "shown" : "turned off", privacy: .public) from CC's menu")
+        log.notice("island: \(shown ? "shown" : "turned off", privacy: .public) from \(place, privacy: .public)")
     }
 
     /// The shortcut, or Open the Island in CC's menu: it opens with the keyboard.

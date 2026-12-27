@@ -24,9 +24,9 @@ private func catchSignal(_: Int32) {}
 /// shows the answer. The menu opens the Studio, the window with a room for each paired
 /// board, and shows each paired board's parts, 'N waiting · M working', with the requests
 /// and tasks that wait or are under way, each opening its page of the console; then Pair a
-/// board… and Unpair; Set up CC for Mac… opens the onboarding again, and Appearance sets
-/// how every window looks. The Island, at the top of the screen, shows what waits until Show
-/// the Island is turned off.
+/// board… and Unpair; Set up CC for Mac… opens the onboarding again, and Settings…, with ⌘,,
+/// opens Settings, where the appearance sets how every window looks (CC-77). The Island, at the
+/// top of the screen, shows what waits until Show the Island is turned off.
 /// Quitting closes the core's input and waits for it to exit before the app goes.
 @main
 struct CCForMacApp: App {
@@ -34,9 +34,7 @@ struct CCForMacApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            CoreMenu(
-                core: appDelegate.core, menu: appDelegate.menu, onboarding: appDelegate.onboarding,
-                appearance: appDelegate.appearance, island: appDelegate.island)
+            CoreMenu(core: appDelegate.core, menu: appDelegate.menu, onboarding: appDelegate.onboarding, island: appDelegate.island)
         } label: {
             MenuBarLabel(icon: MenuBarIcon.image)
         }
@@ -104,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.availabilityChanged = { [weak pairing] in pairing?.flow.coreChanged($0) }
         return pairing
     }()
-    /// The app's appearance, which the Studio, the onboarding and the menu set.
+    /// The app's appearance, which Settings and the onboarding set (CC-77).
     lazy var appearance: AppAppearance = AppAppearance(defaults: .standard, windows: windows)
     /// The Studio window, and what feeds it. Its ``AppStudio/show()`` is every way in: Open
     /// CC, a reopen from Finder or the Dock, a launch with a board paired, and the onboarding.
@@ -112,10 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // each other, and Swift cannot infer either type from the other.
     lazy var studio: AppStudio = AppStudio(
         core: core, windows: windows, appearance: appearance, showPairing: { [weak self] in self?.pairing.showPairing() },
-        showNotifications: { [weak self] in self?.notifications.show() })
-    /// CC's notifications (CC-7), on the Studio's model, and the Notifications window. macOS
-    /// asks whether CC may notify never while the onboarding is open.
-    lazy var notifications: AppNotifications = AppNotifications(model: studio.model, windows: windows) { [weak self] in
+        showNotifications: { [weak self] in self?.settings.show(.notifications) })
+    /// CC's notifications (CC-7), on the Studio's model, and the model of Settings' Notifications
+    /// tab. macOS asks whether CC may notify never while the onboarding is open.
+    lazy var notifications: AppNotifications = AppNotifications(model: studio.model) { [weak self] in
         self?.windows.window(for: CCOnboardingPage.screen) == nil
     }
     /// A click on one of CC's notifications: its page, in the Studio.
@@ -125,11 +123,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launched = false
     /// CC's menu, from the Studio's model: one state for the window and the menu.
     lazy var menu: AppMenu = AppMenu(
-        core: core, studio: studio, pairing: pairing, notifications: notifications, island: island, account: account)
-    /// The Account window (CC-37): sign in with an emailed code, and the person's sessions. Made
-    /// at launch, so that the Studio decides as the person kept in the Keychain from the start.
+        core: core, studio: studio, pairing: pairing, notifications: notifications, island: island, settings: settings)
+    /// The account flow (CC-37), which Settings' Account tab shows: sign in with an emailed code,
+    /// and the person's sessions. Made at launch, so that the Studio decides as the person kept in
+    /// the Keychain from the start.
     lazy var account: AppAccount = {
-        let account = AppAccount(core: self.core, store: self.sessions, studio: self.studio.model, windows: self.windows)
+        let account = AppAccount(core: self.core, store: self.sessions, studio: self.studio.model)
         // CC-41: the pairing view confirms a code as the person signed in, as the Studio's
         // pages change a board's settings, members and machines as them.
         let flow = account.flow
@@ -139,6 +138,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
     /// The Island (CC-28), on the Studio's model, at the top of the screen with the menu bar.
     lazy var island: AppIsland = AppIsland(studio: studio, defaults: .standard)
+    /// CC-77: Settings, one window of four tabs, General, Account, Notifications and Tools: ⌘,
+    /// from any of the app's windows, Settings… and the account and notifications rows in CC's
+    /// menu, and This Mac's Notifications… in the Studio. Made at launch, so that ⌘, opens it from
+    /// the first window.
+    lazy var settings: AppSettings = AppSettings(
+        appearance: appearance, island: island, account: account, notifications: notifications, studio: studio, windows: windows)
     /// The onboarding's window: at launch while no board is paired, and from the menu's
     /// Set up CC for Mac…. Its Open CC opens the Studio, in the world it picked (CC-68).
     lazy var onboarding: AppOnboarding = AppOnboarding(
@@ -191,6 +196,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = notifications
         _ = island
         _ = account
+        // CC-77
+        _ = settings
         _ = menu
         _ = onboarding
         core.start()
