@@ -99,3 +99,4 @@ What the app's windows and pictures taught, learned one close at a time.
 - Apple's values are allowed in the Island alone, written once in IslandStyle, each with its no-raw-values reason (app/Sources/CCForMacUI/Island/IslandView.swift) (CC-78)
 - A list the board sends whole in a read the core already makes is paged in the core from memory: each page costs no request, and the read budget holds (core/src/board/pages.ts) (CC-72)
 - A write the person makes as themselves goes through the one sheet and Touch ID like a board's, but with their session and never a machine key, and the read that shows its result is budgeted apart from the board's reads (core/src/auth/account.ts) (CC-75)
+- Where the focus outline shows is decided once, from keys and clicks, in a Foundation-only model the app feeds; every ccFocusRing follows its answer (app/Sources/CCStudioModel/FocusVisibility.swift) (CC-76)
