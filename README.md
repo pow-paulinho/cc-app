@@ -28,6 +28,9 @@ settles holds, each through the same sheet (CC-39). An owner also changes a boar
 and its copy of the zone map, its organization's members and the machines paired with it,
 confirms a pairing code, and makes an invite ticket or a connector, each as the person
 signed in and through the same sheet (CC-41). The app opens no console page for a decision.
+Each board's Agent sessions page lists this Mac's Claude Code sessions in its checkouts, those
+with a task first, then the Leads, and holds the board's checkout on this Mac and the claude and
+cycle the app names, each chosen in an open panel (CC-57).
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
 (CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
