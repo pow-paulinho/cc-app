@@ -878,37 +878,56 @@ sessions page does; the page's line says why.
 
 ## The Island
 
-A small panel at the top of the screen that has the menu bar (CC-28). Where the Mac has a
-notch it hangs from it, centred and at least as wide; without one it hangs at the top
-centre, just under the menu bar. It sits under the menu bar, so it never covers a menu or
-an item of it, and the menus the menu bar opens draw over it; it moves with the menu bar
-when displays change.
+A small black panel at the top of the screen that has the menu bar (CC-28), drawn as part of
+the Mac (CC-78). Where the Mac has a notch, the Island is the notch grown: pure black, the
+notch's own colour, in light and in dark alike, joined to it with no border and no seam, its
+top corners curving outward into the menu bar as the notch's do, its bottom corners round.
+Without a notch, the same black shape hangs from the menu bar's bottom edge at the top centre
+of the screen, as wide as what it shows. It floats at the status bar's level, under every
+menu, so the menus the menu bar opens draw over it, and it moves with the menu bar when
+displays change. The notch is read from NSScreen's `auxiliaryTopLeftArea`,
+`auxiliaryTopRightArea` and `safeAreaInsets`.
 
-- Collapsed, it shows the CC mark and, while something waits, 'N waiting' across the
-  paired boards, counted as the menu counts: pending access requests, tasks In Review and
-  the questions of the sessions the owner started (CC-67, [The Studio](#the-studio)).
-  VoiceOver reads 'CC, 7 waiting', 'CC, nothing waiting', 'CC, not read yet' or 'CC, no
-  board is paired'.
-- Opened, each board the Studio lists: its name and 'N waiting · M working', the menu's
-  line when its counts may not be current, and its newest pending access request, its
-  newest task In Review and each of its questions, newest first, each with how long ago, a
-  question with **Answer in its terminal** under its words. A board's row opens its
-  room, a request the board's access requests, a hand-in its task's page, a question the
-  session's page, inside the app through `StudioActions.open`, and the Island closes. It
-  decides nothing, and answers nothing.
+- Closed, while something waits, it shows its glance in two narrow wings beside the notch,
+  inside the menu bar's height, or side by side under the menu bar without one: at the left
+  the CC mark, the menu bar's own template image drawn white, and at the right how many
+  things wait across the paired boards, in white, in the system font with monospaced
+  digits, '999+' past 999. They are counted as the menu counts: pending access requests,
+  tasks In Review and the questions of the sessions the owner started (CC-67,
+  [The Studio](#the-studio)). Each wing is as wide as the notch is tall and 8 points more,
+  and no wider; 40 points without a notch. With nothing waiting, nothing read yet or no
+  board paired, it is the notch alone, or nothing at all without a notch: nothing is drawn
+  and it takes no click, though the shortcut still opens it. VoiceOver reads 'CC, 7
+  waiting', 'CC, nothing waiting', 'CC, not read yet' or 'CC, no board is paired'.
+- Opened, it grows down and wider, its corners growing with it: from the notch, over the
+  menu bar beside it until it closes, or from the menu bar's bottom edge. It lists each board the Studio lists: its name and
+  'N waiting · M working', the menu's line when its counts may not be current, and its
+  newest pending access request, its newest task In Review and each of its questions,
+  newest first, each with how long ago, a question with **Answer in its terminal** under
+  its words. Each row is white and the system's secondary grey, in the system font at
+  macOS's sizes, after its kind's SF Symbol: a board's columns, a request's key, a hand-in's
+  tray, a question's mark; the row chosen lies on a translucent white. A board's row opens
+  its room, a request the board's access requests, a hand-in its task's page, a question
+  the session's page, inside the app through `StudioActions.open`, and the Island closes.
+  It decides nothing, and answers nothing.
 - The pointer resting on it opens it, and leaving it closes it; a click opens it with the
   keyboard, and so do Control-Option-Command-I anywhere and **Open the Island** in CC's
   menu, the first row chosen. Up and Down, Tab and Shift-Tab choose, Return opens, and
   Escape or a click elsewhere closes it. VoiceOver reads each row. It grows and shrinks
-  with the motion tokens, at once under Reduce Motion or for a key.
+  with Apple's spring, about 0.4 seconds and close to critically damped, as the wings do
+  when something starts to wait and once nothing does; under Reduce Motion it cross-fades,
+  and for a key it changes at once.
 - **Show the Island**, in CC's menu, is on until turned off, kept in the app's defaults
   under `showIsland`, written only while it is off; turned off, the panel goes at once and
   the shortcut is let go.
 
 It reads nothing of its own: `IslandPresenter` (CCStudioModel) makes it from the Studio's
 state with `MenuPresenter`'s counts, `IslandModel` decides what each pointer move and key
-does, and `IslandPlacement` places it; all three are tested on Linux. `CCIslandPanel`
-(CCForMacUI) lays it out and hands it the events.
+does, `IslandPlacement` gives its shape on the screen, the notch alone, the glance or open,
+with a notch and without, and `IslandMotion` how it moves from one to the next; all four are
+tested on Linux. `CCIslandPanel` (CCForMacUI) draws the shape it is given and hands it the
+events. The Island is the one screen in Apple's own look, the owner's choice: the system's
+black, white and grey, its font and SF Symbols. Every other screen keeps the CC tokens.
 
 ## The menu
 
