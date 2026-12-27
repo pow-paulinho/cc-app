@@ -44,11 +44,11 @@ outside any CC-bound repository, emptied before each run. The control runs leave
   `--trust` (which saves trust for good, even with `--ephemeral`). The other `-c` keep
   the prompts out of `history.jsonl`, skip the update check, and send the TUI's approvals
   to the person whatever reviewer their settings name, so that a wait run waits for the
-  person rather than for Codex's automatic reviewer. exec runs with
-  `--ephemeral`, which keeps no session file; the TUI has no such flag. The person's own
-  settings apply to every session, as they would to a session the app starts: the harness
-  does not pass `--ignore-user-config`. Codex's home (`$CODEX_HOME`, or `~/.codex`) is
-  hashed before the first session, between each set of runs and after the last (below).
+  person rather than for Codex's automatic reviewer. exec runs with `--ephemeral`, which
+  keeps no session file; the TUI has no such flag. The person's own settings apply to
+  every session, as they would to a session the app starts: the harness does not pass
+  `--ignore-user-config`. Codex's home (`$CODEX_HOME`, or `~/.codex`) is hashed before the
+  first session, between each set of runs and after the last (below).
 - **The notify program** (`notify.ts`, compiled by bun into one executable, as the core
   is) is what Codex runs after a turn, with the payload appended as one last argument. It
   sends the listener one JSON line of the payload's top-level field names, JSON types and
@@ -82,18 +82,18 @@ outside any CC-bound repository, emptied before each run. The control runs leave
   `config.toml` sets a `notify` of their own, and records only that, the program's file
   name and how many arguments it has.
 - **The herdr-core runner** (`herdr.ts`, with its own narrow wrapper of `hc` in `hc.ts`)
-  installs the pinned herdr-core with CC-8's installer and checks (`tools/herdr-proof/lib/
-  install.ts`, `pins.json`), starts a scratch core of its own with nothing inherited from
-  the owner's environment (its state in the private folder, its socket in a folder under
-  `/tmp` that it removes), runs each TUI session as a terminal of it with
-  `hc run --bg --no-parent`, and reads `hc get --json` every 150 ms. Of each
-  answer it records the terminal's OSC 7501 state (`idle`, `working`, `blocked`, `done`,
-  `error`), a blocked state's kind (`permission`, `question`, `auth`), the program's
-  `app`, the core's time of the last change (`status_ms`), its turn counter, whether the
-  program ever reported, the ids of other records when the source names them (start-up
-  dialogs; any other id is "(other)"), and the exit code and signal: words, times and
-  counts only. It never reads
-  the screen. It ends each session with `hc kill`, which is a signal, and removes it.
+  installs the pinned herdr-core with CC-8's installer and its checks
+  (`tools/herdr-proof/lib/install.ts`, `pins.json`), and starts a scratch core of its own
+  with nothing inherited from the owner's environment: its state in the private folder,
+  its socket in a folder under `/tmp` that it removes. It runs each TUI session as a
+  terminal of that core with `hc run --bg --no-parent`, and reads `hc get --json` every
+  150 ms. Of each answer it records the terminal's OSC 7501 state (`idle`, `working`,
+  `blocked`, `done`, `error`), a blocked state's kind (`permission`, `question`, `auth`),
+  the program's `app`, the core's time of the last change (`status_ms`), its turn counter,
+  whether the program ever reported, the ids of other records when the source names them
+  (start-up dialogs; any other id is "(other)"), and the exit code and signal: words,
+  times and counts only. It never reads the screen. It ends each session with `hc kill`,
+  which is a signal, and removes it.
 - **The self-test** (`selftest.ts`) times the notify program alone, without Codex, 20
   tries in each of six cases: no socket, a refused one, a listener that reads, a listener
   that accepts and never reads, stdin left open, and a payload of 100 KiB.
