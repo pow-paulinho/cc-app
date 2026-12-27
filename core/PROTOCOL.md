@@ -2130,6 +2130,12 @@ The core answers `ok` only for a terminal a session of its sessions view runs in
 reads herdr-core's list again, and makes the view again from it, before it answers. Before
 the app's first `sessions.view` it starts nothing, and refuses.
 
+A Codex session a start of CC's runs (CC-65) is a session of the view in its terminal, as a
+Claude Code session is, so its terminal is attached the same way: it was given no prompt, and
+the person types its first words there. A terminal labelled as a Codex session's in which the
+view places no session is refused, `not_listed`, as any terminal is that no session of the view
+runs in.
+
 | Answer | When |
 | --- | --- |
 | `ok` | A session of the view runs in the terminal, and herdr-core lists it live. |

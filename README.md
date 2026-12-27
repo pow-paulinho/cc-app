@@ -97,7 +97,8 @@ plan P-1 "CC for Mac".
   nothing of the conversation), and any other codex `/bin/ps` names, in the folder `lsof`
   tells, as not reported. A Codex start runs the codex the app names with its settings on the
   command line alone, and writes nothing under `~/.codex` (`core/PROTOCOL.md`, "Codex's
-  sessions" and "A Codex session").
+  sessions" and "A Codex session"). Its terminal is attached on its page as a Claude Code
+  session's is (CC-61), for the person to type in.
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
