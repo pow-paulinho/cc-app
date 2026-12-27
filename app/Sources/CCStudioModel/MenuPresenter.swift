@@ -44,8 +44,8 @@ public struct MenuSection: Equatable, Sendable, Identifiable {
     /// known, which brings the Studio forward at the board's room. VoiceOver reads
     /// '<tenant>/<repo>, N waiting, M working'.
     public let header: MenuRow
-    /// What N and M are made of: '2 requests · 5 in review · 3 working', each part left out
-    /// at zero. Nil until the board has been read, and once its key stopped working.
+    /// What N and M are made of: '2 requests · 5 in review · 1 question · 3 working', each part
+    /// left out at zero. Nil until the board has been read, and once its key stopped working.
     public let parts: String?
     /// Why the parts may not be current: 'Cannot be reached · last good read at 14:02', 'Not
     /// paired any more', 'Reading for the first time…'. Nil while the board reads as it should.
@@ -128,7 +128,8 @@ public enum MenuPresenter {
     ) -> MenuScreen {
         let sections = state.boards.map { board in
             var made = section(
-                board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), context: context)
+                board, held: state.views[board], core: state.core, unheld: state.isUnheld(board),
+                questions: state.questions(on: board).count, context: context)
             made.newTask = newTask(board, state: state)  // CC-38
             return made
         }
@@ -163,8 +164,11 @@ public enum MenuPresenter {
     }
 
     /// A board's section. `unheld`: the core holds no key for it, so nothing reads it.
+    /// `questions`: how many questions of the sessions the owner started wait on it (CC-67),
+    /// which its counts add once the board has been read.
     public static func section(
-        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, context: StudioContext
+        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, questions: Int = 0,
+        context: StudioContext
     ) -> MenuSection {
         let name = board.description
         let view = held?.view
@@ -179,7 +183,7 @@ public enum MenuPresenter {
         }
         let status = Self.status(board, held: held, core: core, unheld: unheld, context: context)
         let boardPage = BoardPagePresenter.menuRow(board, view: view, context: context)
-        guard let view, let tally = tally(view) else {
+        guard let view, let tally = tally(view, questions: questions) else {
             return MenuSection(
                 board: board, header: MenuRow(text: name, voiceOver: "\(name), not read yet", action: boardLink),
                 parts: nil, status: status, rows: [], boardPage: boardPage)
@@ -192,24 +196,28 @@ public enum MenuPresenter {
         return MenuSection(
             board: board,
             header: MenuRow(text: shown, voiceOver: status.map { "\(spoken), \($0)" } ?? spoken, action: boardLink),
-            parts: parts(requests: requests, review: review, working: working, context: context), status: status,
+            parts: parts(requests: requests, review: review, questions: questions, working: working, context: context),
+            status: status,
             rows: rows(view, board: board, context: context), boardPage: boardPage)
     }
 
-    /// A board's 'N waiting · M working', as the menu counts it: N its pending access requests
-    /// and its tasks In Review, M its tasks In Progress, whoever they are for. Nil until the
-    /// board has been read. The Island counts with it too (CC-28), so the two never disagree.
-    public static func tally(_ view: BoardView.Snapshot) -> (waiting: Int, working: Int)? {
+    /// A board's 'N waiting · M working', as the menu counts it: N its pending access requests,
+    /// its tasks In Review and the `questions` of the sessions the owner started (CC-67), M its
+    /// tasks In Progress, whoever they are for. Nil until the board has been read. The Island
+    /// counts with it too (CC-28), so the two never disagree.
+    public static func tally(_ view: BoardView.Snapshot, questions: Int = 0) -> (waiting: Int, working: Int)? {
         guard let waiting = StudioPresenter.waiting(in: view) else { return nil }
-        return (waiting, view.counts?.inProgress ?? view.inProgress?.total ?? 0)
+        return (waiting + questions, view.counts?.inProgress ?? view.inProgress?.total ?? 0)
     }
 
-    /// '2 requests · 5 in review · 3 working', each part left out at zero, or 'Nothing
-    /// waiting or working' when all three are.
-    public static func parts(requests: Int, review: Int, working: Int, context: StudioContext) -> String {
+    /// '2 requests · 5 in review · 1 question · 3 working', each part left out at zero, or
+    /// 'Nothing waiting or working' when all are.
+    public static func parts(requests: Int, review: Int, questions: Int = 0, working: Int, context: StudioContext) -> String {
         var parts: [String] = []
         if requests > 0 { parts.append("\(number(requests, context)) \(requests == 1 ? "request" : "requests")") }
         if review > 0 { parts.append("\(number(review, context)) in review") }
+        // CC-67: the questions of the sessions the owner started.
+        if questions > 0 { parts.append("\(number(questions, context)) \(questions == 1 ? "question" : "questions")") }
         if working > 0 { parts.append("\(number(working, context)) working") }
         return parts.isEmpty ? "Nothing waiting or working" : parts.joined(separator: " · ")
     }

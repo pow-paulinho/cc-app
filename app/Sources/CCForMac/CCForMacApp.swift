@@ -148,6 +148,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var terminationSignal: DispatchSourceSignal?
     private var windowSignals: [DispatchSourceSignal] = []
+    /// Whether the sessions' poll asks while the window is closed, as last told (CC-67).
+    private var pollsWhileClosed: Bool?
 
     /// macOS hands the click that launched the app to the delegate set by now.
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -196,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = onboarding
         core.start()
         island.start()
+        pollSessionsWhileClosed()
         // A launch while a board is paired opens the Studio; one while none is, the
         // onboarding, whether or not it ran to its end before. Paired is a key in use, as the
         // Studio lists them, so the Studio never opens on "No board is paired".
@@ -233,6 +236,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         source.resume()
         terminationSignal = source
+    }
+
+    /// CC-67: the sessions' poll asks while the window is closed, every 5 seconds naming no claude,
+    /// while the Island shows or a paired board's Questions notifications are on, and otherwise
+    /// not at all. Decided now, and again at each change of the Island's setting, of the
+    /// notifications' settings and of the Studio's state, which holds the boards paired; the poll
+    /// is told of a change only.
+    private func pollSessionsWhileClosed() {
+        let decide: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            let wanted = QuestionsPoll.whileClosed(
+                paired: self.studio.model.state.paired, islandShown: self.island.isShown,
+                settings: self.notifications.notifier.settings.settings)
+            guard wanted != self.pollsWhileClosed else { return }
+            self.pollsWhileClosed = wanted
+            self.studio.pollSessionsWhileClosed(wanted)
+        }
+        island.onChange = decide
+        notifications.notifier.observe(decide)
+        studio.model.observe(decide)
+        decide()
     }
 
     /// Answers a signal on the main queue, as SIGTERM is answered: caught by a handler that

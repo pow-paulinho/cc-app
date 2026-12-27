@@ -4,8 +4,9 @@ import Foundation
 
 /// The Island in each state the catalog draws (CC-28), through the app's own presenter at the
 /// fixtures' clock: collapsed and opened with one board, three boards and nothing waiting, the
-/// first row chosen from the keyboard, a board that cannot be reached, and no board paired.
-/// Foundation only: the catalog draws them, and the tests walk them on Linux.
+/// first row chosen from the keyboard, the questions of the sessions the owner started (CC-67),
+/// a board that cannot be reached, and no board paired. Foundation only: the catalog draws
+/// them, and the tests walk them on Linux.
 public enum IslandFixtures {
     /// One state: its name, what the Studio holds, and the Island's own state.
     public struct State: Sendable {
@@ -26,6 +27,9 @@ public enum IslandFixtures {
         showing: StudioFixtures.commitcycle)
     /// pow/cc-app with tasks In Progress and nothing waiting: no request, and no task In Review.
     static let nothingWaiting = StudioFixtures.read([quietView()], showing: StudioFixtures.ccApp)
+    /// pow/commitcycle, and pow/cc-app with an access request, a hand-in and the questions of two
+    /// sessions the owner started, beside sessions that are not questions (CC-67).
+    static let withQuestions = QuestionFixtures.twoBoards()
     /// pow/commitcycle cannot be reached since its last good read, four minutes ago.
     static let boardOffline = StudioFixtures.read(
         [
@@ -43,6 +47,9 @@ public enum IslandFixtures {
         State(name: "opened-three-boards", studio: threeBoards, island: opened),
         State(name: "opened-nothing-waiting", studio: nothingWaiting, island: opened),
         State(name: "opened-from-the-keyboard", studio: threeBoards, island: keyboard(threeBoards)),
+        // CC-67
+        State(name: "collapsed-with-questions", studio: withQuestions, island: IslandState()),
+        State(name: "opened-with-questions", studio: withQuestions, island: opened),
         State(name: "opened-board-offline", studio: boardOffline, island: opened),
         State(name: "opened-no-board-paired", studio: StudioState(core: running), island: opened),
     ]

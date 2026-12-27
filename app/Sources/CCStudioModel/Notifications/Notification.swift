@@ -10,6 +10,10 @@ import Foundation
 // CC-32 adds what happened on the board, from the board's own events in the feed the reader
 // already follows: a request decided, and a task closed, sent back, paused or canceled; and
 // a grant that expired, from the grant's own end, as the board writes no event for it.
+//
+// CC-67 adds the questions of the sessions the person started on this Mac, from the sessions
+// the core reports: a session that waits for them, once per session and the time it began to
+// wait. A click opens the session's place.
 
 /// The kinds of notification, each turned on or off per board.
 public enum NotificationKind: String, CaseIterable, Codable, Sendable {
@@ -19,6 +23,8 @@ public enum NotificationKind: String, CaseIterable, Codable, Sendable {
     case handIns = "hand_ins"
     /// The grant of a task In Progress ends within 15 minutes.
     case grants
+    /// A session the person started on this Mac waits for them (CC-67).
+    case questions
     /// An access request was approved or denied (CC-32).
     case decided
     /// A task in review was closed (CC-32).
@@ -75,9 +81,10 @@ public struct CCNotification: Equatable, Sendable {
 }
 
 /// The place a notification opens, as the plain strings its userInfo carries: the board, the
-/// kind of page and, for a task, its id. Only the three places a notification opens are
-/// written or read: a task's page, the board's access requests and the board's room. Never
-/// the console, and never a URL.
+/// kind of page and, for a task or a task's session, the task's id. Only the places a
+/// notification opens are written or read: a task's page, the board's access requests and the
+/// board's room, and since CC-67 a task's session and the board's agent sessions. Never the
+/// console, and never a URL.
 public enum NotificationPayload {
     static let boardKey = "board"
     static let kindKey = "kind"
@@ -93,7 +100,9 @@ public enum NotificationPayload {
         case .owners, .settings: nil
         case .github, .githubLink: nil
         case .members, .machines: nil
-        case .sessions, .session: nil
+        // CC-67: a question opens its session's place, or the board's agent sessions.
+        case .sessions(let board): [boardKey: board.description, kindKey: "sessions"]
+        case .session(let board, let task): [boardKey: board.description, kindKey: "session", idKey: task]
         }
     }
 
@@ -106,6 +115,10 @@ public enum NotificationPayload {
         case "task":
             guard let id = strings[idKey], !id.isEmpty else { return nil }
             return .task(board, id)
+        case "sessions": return .sessions(board)
+        case "session":
+            guard let id = strings[idKey], !id.isEmpty else { return nil }
+            return .session(board, id)
         default: return nil
         }
     }

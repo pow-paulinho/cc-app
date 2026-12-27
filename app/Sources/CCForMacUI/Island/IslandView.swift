@@ -23,6 +23,8 @@ public enum CCIslandPage {
     static let statusRow = CCSpace.space6
     /// The height of a request's or a hand-in's row.
     static let latestRow = CCSpace.space8
+    /// The height of a question's row (CC-67): its words, and Answer in its terminal under them.
+    static let questionRow = CCSpace.space12
     /// The height of the line the opened Island shows while no board is paired.
     static let emptyRow = CCSpace.space10
     /// Room between boards, and above and below them.
@@ -38,8 +40,9 @@ public enum CCIslandPage {
     public static let screen = CCScreen(id: "island", title: IslandPresenter.title, minimumSize: pageSize, isResizable: false)
 
     /// Every state of the Island, with fixture data, for RenderScreens: collapsed and opened
-    /// with one board, three boards and nothing waiting, a row chosen from the keyboard, a board
-    /// that cannot be reached, and no board paired.
+    /// with one board, three boards and nothing waiting, a row chosen from the keyboard, the
+    /// questions of the sessions the owner started (CC-67), a board that cannot be reached, and
+    /// no board paired.
     public static let entry = CCCatalogEntry(screen: screen, states: states)
 
     static let states: [CCCatalogState] = IslandFixtures.all.map { fixture in
@@ -56,7 +59,7 @@ public enum CCIslandPage {
             if index > 0 { rows += gap }
             rows += boardRow
             if board.status != nil { rows += statusRow }
-            rows += CGFloat(board.latest.count) * latestRow
+            for row in board.latest { rows += row.kind == .question ? questionRow : latestRow }
         }
         return band + divider + gap + rows + gap
     }
@@ -204,7 +207,7 @@ struct IslandBoards: View {
     }
 }
 
-/// A board: its row, then its line and its newest request and hand-in.
+/// A board: its row, then its line, its newest request and hand-in, and its questions (CC-67).
 struct IslandBoardView: View {
     let model: any IslandViewModel
     let board: IslandBoard
@@ -225,7 +228,10 @@ struct IslandBoardView: View {
                     .frame(height: CCIslandPage.statusRow)
             }
             ForEach(board.latest) { row in
-                IslandRowButton(row: row, isSelected: row.key == selected, height: CCIslandPage.latestRow) {
+                IslandRowButton(
+                    row: row, isSelected: row.key == selected,
+                    height: row.kind == .question ? CCIslandPage.questionRow : CCIslandPage.latestRow
+                ) {
                     model.open(row.key)
                 }
             }
@@ -233,8 +239,9 @@ struct IslandBoardView: View {
     }
 }
 
-/// A row: a board's name and its counts, or a request's or a hand-in's icon, words and age.
-/// The row chosen from the keyboard sits on primary-soft; a click opens its page in the app.
+/// A row: a board's name and its counts, or a request's, a hand-in's or a question's icon, words
+/// and age, and under a question's words Answer in its terminal (CC-67). The row chosen from the
+/// keyboard sits on primary-soft; a click opens its page in the app.
 struct IslandRowButton: View {
     let row: IslandRow
     let isSelected: Bool
@@ -249,11 +256,18 @@ struct IslandRowButton: View {
                         .frame(width: CCSpace.space4, height: CCSpace.space4)
                         .foregroundStyle(isSelected ? CCColor.primaryText : CCColor.textSecondary)
                 }
-                Text(row.title)
-                    .ccTextStyle(.body, color: CCColor.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(row.kind == .board ? .middle : .tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(row.title)
+                        .ccTextStyle(.body, color: CCColor.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(row.kind == .board ? .middle : .tail)
+                    if let note = row.note {
+                        Text(note)
+                            .ccTextStyle(.small, color: CCColor.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let detail = row.detail {
                     Text(detail)
                         .ccTextStyle(.small, color: CCColor.textSecondary)
@@ -277,12 +291,14 @@ struct IslandRowButton: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// A request's key and a hand-in's task, as the find panel marks them; a board has none.
+    /// A request's key and a hand-in's task, as the find panel marks them, and a question's mark
+    /// (CC-67); a board has none.
     static func icon(_ kind: IslandRow.Kind) -> CCIcon? {
         switch kind {
         case .board: nil
         case .request: .key01
         case .handIn: .task01
+        case .question: .helpCircle
         }
     }
 }

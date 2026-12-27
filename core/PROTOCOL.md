@@ -1618,9 +1618,15 @@ board's budget.
 Nothing of it starts before the first `sessions.view`. Then the core opens the hooks' socket,
 starts the app's herdr-core, and, once a request names `claude`, reads `claude agents --json`.
 Each answer comes at once with what the core holds, after waiting 1.5 seconds at most for
-the reads it was due; a read still under way lands in a later answer. The app asks again,
-as for a board's view, while it shows sessions. A `claude` that is not an absolute path to a
-program named `claude` is `invalid_params`.
+the reads it was due; a read still under way lands in a later answer. The app asks every 2
+seconds while its window is open, naming the claude it found or the person chose. While the
+window is closed (CC-67), it asks every 5 seconds, naming no claude, while the Island shows or
+a paired board's Questions notifications are on, and not at all otherwise: the core then runs
+no `claude agents --json`, and the sessions' states come from the hooks alone, so without the
+hooks no question is learned while the window is closed. As the app then asks from its launch,
+the core opens the hooks' socket and starts the app's herdr-core at launch, not when the window
+first opens. A `claude` that is not an absolute path to a program named `claude` is
+`invalid_params`.
 
 Three sources, none of which writes anything of the person's:
 

@@ -231,7 +231,8 @@ import Testing
     /// Studio's states hold, each request, hand-in and grant new to it, at clocks that post
     /// some grants and schedule others, and over a burst that ends in a summary; every
     /// notification it posts or schedules is walked. Each opens a page inside the app: a
-    /// task, a board's access requests or its room, and never github.com. The
+    /// task, a board's access requests or its room, and since CC-67 a question its session's
+    /// place or the board's agent sessions; never github.com. The
     /// Notifications window is walked too, in every state the catalog draws: its Open System
     /// Settings button is an action, ``NotificationsAction/openSystemSettings``, not a place,
     /// and no presenter value holds its address, which only the macOS layer writes out.
@@ -298,6 +299,19 @@ import Testing
         notifications += expired.post
         found.walk(expired.post, from: "notifications, a grant expired")
 
+        // CC-67: the questions of the sessions the person started, one with a task and one without.
+        var noTask = QuestionFixtures.question
+        noTask.id = "pid:48800"
+        noTask.task = nil
+        noTask.branch = "main"
+        noTask.cwd = "\(SessionsFixtures.home)/code/cc-app"
+        let questions = NotificationPresenter.decide(
+            [:], ledger: NotificationLedger(), settings: NotificationSettings(), launching: [], registered: [], now: StudioFixtures.now,
+            sessions: NotificationPresenter.Sessions(rows: QuestionFixtures.view.sessions.rows + [noTask], boards: [board]))
+        #expect(questions.post.map(\.kind) == [.questions, .questions, .questions])
+        notifications += questions.post
+        found.walk(questions.post, from: "notifications, questions")
+
         // The window, in every state the catalog draws: no place, and no address.
         for state in NotificationFixtures.all {
             found.walk(state.screen, from: "notifications window, \(state.name)")
@@ -316,7 +330,12 @@ import Testing
             case .requests: kinds.insert("requests")
             case .zones, .plans, .plan, .board, .audit, .files, .file:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
-            case .owners, .settings, .members, .machines, .sessions, .session:
+            // CC-67: a question opens its session's place, or the board's agent sessions.
+            case .session(_, let task):
+                kinds.insert("session")
+                #expect(!task.isEmpty, "\(source): a session with no task")
+            case .sessions: kinds.insert("sessions")
+            case .owners, .settings, .members, .machines:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             case .github, .githubLink:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
@@ -324,8 +343,8 @@ import Testing
             #expect(place.isInApp, "\(source): \(place)")
         }
         // Every kind of notification is reached: requests, hand-ins, grants posted and
-        // scheduled, the summary, and what happened (CC-32).
-        #expect(kinds == ["room", "task", "requests"], "\(kinds.sorted())")
+        // scheduled, the summary, what happened (CC-32), and the questions (CC-67).
+        #expect(kinds == ["room", "task", "requests", "session", "sessions"], "\(kinds.sorted())")
         #expect(Set(notifications.compactMap(\.kind)) == Set(NotificationKind.allCases))
         #expect(notifications.contains { $0.kind == nil })
         #expect(notifications.contains { $0.kind == .grants && $0.title == "Grant ends in 15 minutes" })

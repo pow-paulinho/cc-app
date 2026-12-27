@@ -27,7 +27,8 @@ public enum WorldPresenter {
         let held = state.views[board]
         let notPaired = state.isNotPaired(board)
         let row = StudioPresenter.boardRow(
-            board, view: held?.view, isNotPaired: notPaired, isSelected: board == state.shown, context: context)
+            board, view: held?.view, isNotPaired: notPaired, isSelected: board == state.shown,
+            questions: state.questions(on: board).count, context: context)
         let room = StudioPresenter.room(
             board, held: held, core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
             rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
