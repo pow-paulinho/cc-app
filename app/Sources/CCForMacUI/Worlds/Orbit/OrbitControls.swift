@@ -83,7 +83,8 @@ struct OrbitSignature: View {
 }
 
 /// A body's words: the board's name, and its state, in the room's tone on its soft ground while
-/// its read did not work.
+/// its read did not work. On the panel's ground, so that a ring that runs under them stops at
+/// their edge.
 struct OrbitTag: View {
     let planet: OrbitPicture.Body
 
@@ -105,6 +106,8 @@ struct OrbitTag: View {
                     .lineLimit(1)
             }
         }
+        .padding(.horizontal, CCSpace.space1)
+        .background(CCColor.bgElev1, in: RoundedRectangle(cornerRadius: CCRadius.radiusXs))
     }
 }
 
