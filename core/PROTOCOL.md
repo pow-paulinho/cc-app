@@ -115,6 +115,8 @@ The message is plain English, fit to show a person.
 | `board.refresh.result` | core → app | no | What the core did, as `outcome`. |
 | `sessions.view.request` | app → core | no | This Mac's Claude Code sessions. `claude`, when given, is the absolute path of the claude the app names, which the core runs as `claude agents --json`; `revision`, when given, is the one the app holds. |
 | `sessions.view.result` | core → app | no | The sessions' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
+| `checkout.check.request` | app → core | no | Whether a folder the person chose, its absolute `path`, is the top folder of a checkout of `board` on this Mac (CC-57). |
+| `checkout.check.result` | core → app | no | `ok`, with the `checkout`, its top folder as git names it; `refused`, with the `reason`, the checkout's `top` folder when the folder is inside one, and the board its `.zones/board.json` `names` when it names another; or `failed`, with the `message`. |
 | `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; its `audit` trail, its recently changed `files`, or one `file`'s history; or its `github` page. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
 | `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
@@ -1641,7 +1643,9 @@ Three sources, none of which writes anything of the person's:
   labels and parent: it calls nothing else, attaches to no terminal and sends nothing into
   one. It never stops it either, so the terminals outlive the app. `herdr` is `{status}`:
   `starting`, `running`, `missing` when the bundle has no herdr-core beside the core, or
-  `failed`, with `message` saying why, tried again a minute later.
+  `failed`, with `message` saying why, tried again a minute later. With `running`, once
+  herdr-core has listed its terminals, `terminals` counts the live ones (CC-57): those that
+  run on when the app's window closes, and when the app quits.
 
 The view is `{sessions, herdr, hooks, agents}`. `sessions` is a list, `{rows, left_out}`: at
 most 50 sessions, the newest state first, and how many it left out. An ended session stays
@@ -1681,3 +1685,30 @@ any session ends once its process has gone, read with `ps` after it was last hea
 
 `core/protocol/fixtures/sessions.view/` holds the first answer, one that is unchanged, one
 with every source failing, and a request that names no claude.
+
+## A board's checkout on this Mac
+
+`checkout.check` (CC-57) answers whether a folder the person chose in the app, `path`, is
+the top folder of a git checkout whose `.zones/board.json` names `board`. The app keeps the
+answer's `checkout` as that board's checkout on this Mac; the core keeps nothing, and the
+board is asked nothing, so it needs no key.
+
+The core reads the folder as it reads a session's folder: a stat says it is a folder, then
+`/usr/bin/git -C <path>` `rev-parse --show-toplevel --show-prefix`, with the environment
+and limits of "This Mac's sessions", says where the checkout's top folder is and the
+folder's place under it; then the top folder's `.zones/board.json`, the one file of a
+checkout the core reads, names the board, under the same rules as a session's `board`.
+So a checkout it accepts is one whose sessions it binds to that board. It writes nothing.
+
+| Answer | When |
+| --- | --- |
+| `ok`, with `checkout` | The folder is a checkout's top folder, and its `.zones/board.json` names `board`. `checkout` is the top folder as git names it, every link on the way resolved. |
+| `refused`, `reason: "not_a_folder"` | Nothing is there, or it is not a folder. |
+| `refused`, `reason: "not_a_checkout"` | git finds no checkout there (it ends with 128): no repository, or the inside of a `.git`. |
+| `refused`, `reason: "not_top_level"`, with `top` | The folder is inside a checkout, not its top folder: `top` is. |
+| `refused`, `reason: "no_board"` | The checkout has no `.zones/board.json` the core reads: none, a link, larger than 16 KiB, or naming no board. |
+| `refused`, `reason: "other_board"`, with `names` | Its `.zones/board.json` names another board: `names`. |
+| `failed`, with `message` | git could not say: it did not answer within 5 seconds, or it ended another way, as `/usr/bin/git` does on a Mac without the command line tools. |
+
+A `path` that is not absolute, or holds a line break, is `invalid_params`.
+`core/protocol/fixtures/checkout.check/` holds a refusal of each kind and a failure.

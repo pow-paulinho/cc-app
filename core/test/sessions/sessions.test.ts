@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const rm = (path: string) => rmSync(path, { force: true });
-import { createConnection } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type HookMessage, hookMessage } from "../../src/hook/message.ts";
@@ -380,6 +380,68 @@ describe("who started a session, through the processes' parents", () => {
   });
 });
 
+// --- CC-57: how many terminals the app's herdr-core keeps running -------------------------------
+
+describe("the terminals the app's herdr-core keeps running", () => {
+  test("while it runs, the view counts its live terminals once it has listed them; while it does not, none", async () => {
+    const tmp = shortTmp();
+    // A stand-in herdr-core: a start that answers at once, and a socket the test answers on,
+    // in the core's own folder, made as the core makes it.
+    const bin = mkdtempSync(join(root, "hc-"));
+    const hc = join(bin, "herdr-core");
+    writeFileSync(hc, "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
+    mkdirSync(join(tmp, "cc-for-mac"), { mode: 0o700 });
+    let terminals: unknown[] = [
+      { address: "t1", state: "live", labels: { "cc-for-mac": "session" }, pid: 4242 },
+      { address: "t2", state: "live", labels: {}, parent: "t1" },
+      { address: "t3", state: "exited", labels: {} },
+    ];
+    const connections = new Set<import("node:net").Socket>();
+    const server = createServer((connection) => {
+      connections.add(connection);
+      let buffered = "";
+      connection.setEncoding("utf8");
+      connection.on("data", (chunk: string) => {
+        buffered += chunk;
+        for (let end = buffered.indexOf("\n"); end >= 0; end = buffered.indexOf("\n")) {
+          const call = JSON.parse(buffered.slice(0, end)) as { id: number; method: string };
+          buffered = buffered.slice(end + 1);
+          const result = call.method === "hello" ? { version: "0.1.23", generation: 1, methods: ["hello", "terminal.list"] } : { terminals };
+          connection.write(`${JSON.stringify({ jsonrpc: "2.0", id: call.id, result })}\n`);
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(join(tmp, "cc-for-mac", "hc.sock"), resolve));
+    try {
+      const { sessions, clock } = open({ HOME: home, TMPDIR: tmp }, { hc, configHome: bin });
+      let v = await view(sessions);
+      for (let i = 0; i < 40 && v.herdr.terminals === undefined; i++) {
+        await Bun.sleep(50);
+        clock.mono += 3000;
+        v = await view(sessions);
+      }
+      expect(v.herdr).toEqual({ status: "running", terminals: 2 });
+
+      terminals = [{ address: "t1", state: "live", labels: {} }];
+      clock.mono += 3000;
+      v = await view(sessions);
+      expect(v.herdr).toEqual({ status: "running", terminals: 1 });
+
+      // herdr-core goes away: the view says so, and counts none.
+      for (const connection of connections) connection.destroy();
+      for (let i = 0; i < 40 && v.herdr.status === "running"; i++) {
+        await Bun.sleep(50);
+        v = await view(sessions);
+      }
+      expect(v.herdr).toEqual({ status: "failed", message: "herdr-core's connection closed." });
+      sessions.stop();
+    } finally {
+      server.close();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 // --- The app's herdr-core, against a scratch core of Linux's hc 0.1.23 -------------------------
 
 const HC = process.env.CC_HC_BIN;
@@ -404,12 +466,13 @@ describe.skipIf(!HC)("the app's herdr-core, against a scratch core (CC_HC_BIN)",
     };
     try {
       let v = await view(sessions);
-      for (let i = 0; i < 60 && v.herdr.status !== "running"; i++) {
+      for (let i = 0; i < 60 && (v.herdr.status !== "running" || v.herdr.terminals === undefined); i++) {
         await Bun.sleep(250);
         clock.mono += 3000;
         v = await view(sessions);
       }
-      expect(v.herdr).toEqual({ status: "running" });
+      // CC-57: a scratch core has no terminal yet.
+      expect(v.herdr).toEqual({ status: "running", terminals: 0 });
 
       // The environment it started with: the one the core built, and HC_RUNTIME, which hc
       // sets on the cores it starts. Nothing else of the test's, or the core's.
@@ -474,6 +537,9 @@ describe.skipIf(!HC)("the app's herdr-core, against a scratch core (CC_HC_BIN)",
       expect(row(v, "worker-session")).toMatchObject({ started_by: "lead", lead: "lead-session", terminal: workerTerminal.address });
       expect(row(v, "cc-session")).toMatchObject({ started_by: "cc", terminal: ccTerminal.address });
       expect(row(v, "lead-session")).toMatchObject({ started_by: "you", terminal: leadTerminal.address });
+      // CC-57: the three live terminals, counted in a view made from the list read last.
+      v = await view(sessions);
+      expect(v.herdr).toEqual({ status: "running", terminals: 3 });
 
       // The only methods it called: hello, then the list, again and again.
       expect(sessions.herdrCalls[0]).toBe("hello");

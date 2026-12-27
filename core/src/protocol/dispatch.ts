@@ -109,6 +109,8 @@ export class Core {
       "board.refresh": (params) => this.refreshBoard(params),
       // CC-52
       "sessions.view": (params) => this.sessionsView(params),
+      // CC-57: a board's checkout on this Mac.
+      "checkout.check": (params) => this.localSessions.checkout(params.board as string, params.path as string),
       "page.open": (params) => this.openPage(params),
       "page.view": (params) => this.pageView(params),
       "page.close": (params) => this.closePage(params),
