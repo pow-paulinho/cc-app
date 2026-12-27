@@ -636,7 +636,7 @@ console and as macOS draws its own ring:
 - A text being edited, a field or an editor, keeps it however it got focus, as macOS keeps a
   field's ring: a field clicked into shows it, and typing in a field keeps it.
 - No window of CC's shows it as it opens: the Studio, the onboarding, the pairing window, Find,
-  the sheets, the Notifications and the Account windows. Their first focus stays where it
+  the sheets and Settings. Their first focus stays where it
   was, for the keyboard, and shows once a key moves it; a field a window gives focus to too,
   so Find opens ready to type in, with no outline round its field.
 - Every other key changes nothing: a shortcut with ⌘; Return, Space and Escape, which act on

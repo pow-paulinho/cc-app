@@ -272,7 +272,7 @@ public enum ProjectSheetPresenter {
                     tone: .success, text: "\(host) added \(name) to \(board.tenant): the board \(board).",
                     detail: "This Mac is not paired with it. Pairing asks for a code, which you confirm.")
             case nil:
-                return WriteSheetStatus(tone: .success, text: "\(host) did it.", detail: "The Account window shows it after its next read.")
+                return WriteSheetStatus(tone: .success, text: "\(host) did it.", detail: "Settings' Account tab shows it after its next read.")
             }
         case .refused(let http, let message):
             // A session the board no longer takes (CC-37): this Mac is signed out, as for a decision.
