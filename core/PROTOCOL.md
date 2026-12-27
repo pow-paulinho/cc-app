@@ -181,9 +181,11 @@ The message is plain English, fit to show a person.
 | `plan.body.request` | app → core | no | A plan's body whole, for a person to change: the `board` and the `plan`. |
 | `plan.body.result` | core → app | no | `content`, with the plan's `rev`, `state`, `title` and `body`, every text as the board holds it; or `not_found`, `unreachable`, `not_paired` or `refused`, with the `message`. |
 | `board.mint.request` | app → core | no | Make a credential for a board, with a person's session, once a person confirmed it: an invite ticket, `pair.invite`, or a connector, `pair.connector`, with its `label` (see "An owner's administration"). |
-| `board.mint.result` | core → app | **yes** | How it ended: `done`, with the `ticket` and when it `expires_at`, or the connector's `url`, which carries a machine key; `refused` or `failed`, as `board.write` answers. |
+| `board.mint.result` | core → app | **yes** | How it ended: `done`, with the `ticket` and when it `expires_at`, or the connector's `url`, which carries a machine key, and its `machine`, the id the machines list gives it, which is not secret (CC-82); `refused` or `failed`, as `board.write` answers. |
 | `admin.read.request` | app → core | no | Read one of a board's `list`s with a person's session: its organization's `members`, the `machines` paired with it, or its plan, `entitlement` (CC-42). |
 | `admin.read.result` | core → app | no | `read`, with the `members` and the `seats`, the `machines`, or the `entitlement`; `signed_out`, with the `message`, when no person is signed in; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
+| `setup.read.request` | app → core | no | What a setup wrote into a board's repository, as the board renders it: the `board`, read with this Mac's key (CC-82). See "The guided setup". |
+| `setup.read.result` | core → app | no | `read`, with the `zones` the board's map holds and the `files` a setup wrote, each its `path` and `content`, and `cut` when it was longer, none while the map holds no zone; or `not_found`, `unreachable`, `not_paired` or `refused`, with the `message`. |
 | `hosts.view.request` | app → core | no | The sessions on the SSH `hosts` the person named, each an alias or a host's name, ten at most (CC-64); `revision`, when given, is the one the app holds. See "Sessions on an SSH machine". |
 | `hosts.view.result` | core → app | no | The hosts' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
 | `account.read.request` | app → core | no | Who the person signed in at `base` is, with their session: `GET /v1/me`, at most once in 30 seconds (CC-75). See "Who you are, and a new project or repository". |
@@ -316,7 +318,8 @@ pages, 41234 bytes, 12 ms`).
   settings, and the GitHub page and the proof queue (see "Pages"), and the audit trail,
   the recently changed files, a file's history, a task's older events and its audit
   records (see "The audit trail and the files' history"); the export is read only when
-  the person asks for it (see "The board's export"); nothing else does.
+  the person asks for it (see "The board's export"), and what a setup wrote, `GET setup`, only
+  when the app asks for it with `setup.read` (see "The guided setup"); nothing else does.
 - **When a read fails**, the full read stops there, the board's status is what the
   client found, as for `board.check`, and the view keeps the lists of the last good
   read. A board `not_paired` is not read again until `boards.set` brings another key:
@@ -1551,7 +1554,7 @@ carries what they made.
 | Revoke a machine, `machine.revoke` | `machine`, its id in the list: 12 hex digits | `DELETE /v1/machines/<tenant>/<repo>/<machine>` | Revokes its key: one a person paired is theirs or an owner's to revoke (identity.ts:440-457). |
 | Confirm a pairing code, `pair.approve` | `code`, `XXXX-XXXX`; `base`, the board's service, while this Mac pairs with a board the core holds no key for | `POST /v1/pair/<code>/approve` with `{"tenant", "repo"}` | Confirms the code into the board, as Connect does in the console (identity.ts:420-427, pairing.ts:109-135): the machine waiting on it collects its key. |
 | Make an invite ticket, `pair.invite` | `label` (80) | `POST /v1/pair/invite` with `{"tenant", "repo", "label"}` | A pairing approved as it is made: `cycle connect <ticket>` collects its key, once, within 10 minutes (identity.ts:382-397). |
-| Make a connector, `pair.connector` | `label` (80) | `POST /v1/pair/connector` with `{"tenant", "repo", "label"}` | A machine of the board's, as one URL that carries its key: it is listed with the machines, and revoked there (identity.ts:399-417). |
+| Make a connector, `pair.connector` | `label` (80) | `POST /v1/pair/connector` with `{"tenant", "repo", "label"}` | A machine of the board's, as one URL that carries its key: it is listed with the machines, by the `machine` the answer names (CC-82), and revoked there (identity.ts:399-417). |
 
 - **Sent as every write is**: once, on a connection that is not kept, with no redirect
   followed, within 10 seconds, against the board's budget, and one write at a time. The two
@@ -1566,7 +1569,8 @@ carries what they made.
 - **What `board.mint` made goes back in its answer, and nowhere else**: not in a log line,
   not in the core's memory once answered. The ticket is a poll token, and the connector's
   URL carries a machine key: each opens the board. The app shows it once, with Copy, and
-  forgets it when the sheet closes.
+  forgets it when the sheet closes. Beside the URL, the answer names the connector's
+  `machine`, which is not secret (CC-82, "The guided setup" below).
 
 **`admin.read`** `{board, list}` reads one list with the person's session, once each time the
 app asks, never retried, within 10 seconds and against the board's budget: the key is never
@@ -1582,6 +1586,53 @@ key. A 401 to the session comes back `refused`, and the core forgets the session
   hex digits of the key's hash, as the board gives it, never the key; `paired_by` the user id
   of the member who paired it, which the app names from the members list. A revoked machine
   reads nothing, and is left out, as the console leaves it out.
+
+### The guided setup
+
+The console's Welcome walks a person from their AI client to a repository set up for CC: the
+client, a connector named after it, the way to add it to the client, the connector's first
+call, the setup prompt the client runs, and what the setup wrote (pow/commitcycle
+`apps/dashboard/src/views/Welcome.vue`). The Machines page does the same (CC-82), with the
+rows above and one read more. The app runs no client and writes no file: the person adds the
+connector and runs the prompt in their client, and the client writes the files.
+
+- **The connector** is `board.mint`'s `pair.connector`, labelled as the console labels it,
+  `<client> · <repo>` (`apps/dashboard/src/lib/clients.ts`, `connectorLabel`), cut to 80. Its
+  answer carries the `url`, as before, and its **`machine`**: the first 12 hex digits of the
+  SHA-256 of the URL's token, its last segment, which is the id the board's machines list gives
+  every machine (`routes/identity.ts:429-438`) and the one the console derives from the URL it
+  holds (`clients.ts`, `connectorMachineId`). The machine id is not secret: the machines list
+  shows it to every member, revoking names it, and nothing of the key can be had from it. The
+  URL stays where it was: in `board.mint`'s secret answer, then in the sheet that made it, once,
+  inside the client's command or file with Copy; never in a log line, the app's defaults, a file
+  or another message, and in neither side's memory once the sheet closes.
+- **The first call**: once the connector is made, the app reads `admin.read`
+  `{list: "machines"}` every 10 seconds while the Studio's window is open, until the
+  connector's row has a `last_seen_at`: the board saw it call, and the page says when. Each is
+  one request with the person's session, counted against the board's 60 a minute as every
+  `admin.read` is: 6 a minute, which with the reader's 19 at most is 25. The reader counts them
+  among its 19, as it counts a page's, so a read it would send past 19 waits for room. The app
+  stops waiting when the window closes, after 15 minutes without the call, when nobody is signed
+  in or the board refuses the read, and when the connector is no longer listed, revoked; the
+  page says which, and Retry or ⌘R waits again, for 15 minutes more. A read that fails leaves
+  the list as it was, and the next is tried.
+- **What the setup wrote**: **`setup.read`** `{board}` reads `GET /v1/<tenant>/<repo>/setup`
+  (`routes/board-reads.ts:215-231`): the three files `cc_setup` hands an agent, rendered by the
+  board from the zone map it holds now (`apps/api/src/setup-files.ts`), `.zones/zones.yml`,
+  `.zones/board.json` and the block in `AGENTS.md`, and the number of `zones`; none while the map
+  holds no zone. It goes with **this Mac's key**, the door `GET zones` has, once each time the
+  app asks, under the pages' budget and in line with them (see "Pages"), and nothing of it is
+  held once answered: its log line says how it ended and how long it took, never a path or a word
+  of the files (`setup read pow/cc-app: read, 41 ms`). Each file is cut to 24,000 code units,
+  and `cut` says so; five are kept, and the rest counted in `left_out`. A board that predates
+  the route answers it 404: `not_found`, "pow/cc-app does not show what a setup wrote: its
+  service predates it." The app reads it as the Machines page shows, with its lists; and, once
+  the connector called, every 15 seconds while the window is open, until the map holds a zone or
+  15 minutes pass: 4 a minute, within the pages' share of 5.
+
+`core/protocol/fixtures/setup.read.request.json` and `setup.read.result.json` show a read, and
+`protocol/fixtures/setup/` an empty map, a file cut, a board without the route and one that did
+not answer; `admin/board.mint.result.connector.json` carries a `machine`.
 
 ## Who you are, and a new project or repository
 

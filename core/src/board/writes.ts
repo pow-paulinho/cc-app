@@ -281,7 +281,7 @@ export type WriteOutcome =
       proposal?: number;
       failed?: { task_id: string; message: string }[];
       note?: string;
-      minted?: { ticket: string; expires_at: string } | { url: string };
+      minted?: { ticket: string; expires_at: string } | { url: string; machine: string };
     }
   /**
    * The board answered with a refusal (a 4xx; the interview's 5xx too), in its own words, whole.
