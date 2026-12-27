@@ -21,6 +21,13 @@ app="$(cd "$out" && pwd)/CC for Mac.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$package/Info.plist" "$app/Contents/Info.plist"
+
+# The version (CC-53), from one source: CFBundleShortVersionString is core/package.json's
+# version, which the core answers hello with, and CFBundleVersion the count of commits at HEAD,
+# which only grows as main does. In a shallow clone, or out of git, version.sh says so and
+# writes 0, which no release has; app/scripts/release.sh refuses to release either.
+"$package/scripts/version.sh" --write "$app/Contents/Info.plist"
+
 cp "$bin/CCForMac" "$app/Contents/MacOS/CCForMac"
 # Never strip or patch the core: bun keeps the program inside the executable, in a
 # section of its own (__BUN on macOS), and any rewrite of the binary voids its signature.

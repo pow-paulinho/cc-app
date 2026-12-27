@@ -18,6 +18,8 @@
 #                         core with the first one it starts under.
 #   --walk                the walk alone: a copy of the core signed with each set in turn, and
 #                         whether it starts. Nothing is notarized, and no profile is needed.
+#   --prerequisites       what only the owner can supply, and the tools, alone: nothing is signed,
+#                         and no app is needed. app/scripts/release.sh runs it before it builds.
 #   --dry-run             every command a run runs, in order. Nothing runs, and nothing is needed.
 #   --out <folder>        the run's folder; build/signing/<short sha>-<UTC time>/ by default.
 #
@@ -34,7 +36,8 @@
 #   CC-for-Mac-notary.zip, notary-submission.json, notary-log.json: what went to Apple, and back
 #   CC-for-Mac.zip         the stapled app, for the second Mac, written only when every step passed
 #
-# Exit codes: 0, every step passed (with --walk: the core started under a set); 1, a step failed
+# Exit codes: 0, every step passed (with --walk: the core started under a set; with
+# --prerequisites: what the owner supplies, and the tools, are all here); 1, a step failed
 # (with --walk: the core started under none), and the report names the fallback to measure next;
 # 3, blocked: something only the owner can supply is missing, and the line says what; 64, a usage
 # error; 130 or 143, Ctrl-C or SIGTERM. The check on a second Mac is by hand, after the run:
@@ -71,7 +74,7 @@ usage() {
   cat <<'EOF'
 usage: app/scripts/sign-and-notarize.sh [--identity <name>] [--profile <name>]
                                         [--entitlements <set> | --walk] [--out <folder>]
-                                        [--dry-run] [<path to CC for Mac.app>]
+                                        [--prerequisites] [--dry-run] [<path to CC for Mac.app>]
 EOF
 }
 warn() { printf 'sign-and-notarize: %s\n' "$*" >&2; }
@@ -80,7 +83,7 @@ warn() { printf 'sign-and-notarize: %s\n' "$*" >&2; }
 
 IDENTITY="${CC_SIGN_IDENTITY:-}"
 PROFILE="${CC_NOTARY_PROFILE:-$DEFAULT_PROFILE}"
-SET="" WALK_ONLY=0 DRY=0 OUT="" SRC=""
+SET="" WALK_ONLY=0 DRY=0 OUT="" SRC="" CHECK_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --identity | --profile | --entitlements | --out)
@@ -98,6 +101,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --walk) WALK_ONLY=1 ;;
+    --prerequisites) CHECK_ONLY=1 ;;
     --dry-run) DRY=1 ;;
     -h | --help)
       usage
@@ -145,7 +149,8 @@ fi
 
 SRC="${SRC:-$ROOT/app/build/CC for Mac.app}"
 SRC="${SRC%/}"
-if [ "$DRY" = 0 ]; then
+# --prerequisites signs nothing, and so needs no app.
+if [ "$DRY" = 0 ] && [ "$CHECK_ONLY" = 0 ]; then
   if [ ! -d "$SRC" ] || [ ! -x "$SRC/Contents/MacOS/cc-core" ] || [ ! -x "$SRC/Contents/MacOS/CCForMac" ]; then
     warn "no app at $SRC that holds Contents/MacOS/CCForMac and cc-core: build it first, with"
     warn "  (cd core && bun install --frozen-lockfile && bun run build:darwin-arm64)"
@@ -669,7 +674,9 @@ header() {
     emit "app/scripts/sign-and-notarize.sh --dry-run: what a run does, in order. Nothing runs."
     emit "" "  ROOT=$ROOT" "  the app: $SRC" "  the run's folder: build/signing/<short sha>-<UTC time>/, or --out"
     emit "  the identity: ${IDENTITY:-the one Developer ID Application identity, by its SHA-1}" "  the profile: $PROFILE"
-    if [ "$WALK_ONLY" = 1 ]; then
+    if [ "$CHECK_ONLY" = 1 ]; then
+      emit "  --prerequisites: what only the owner can supply, and the tools, alone; nothing is signed"
+    elif [ "$WALK_ONLY" = 1 ]; then
       emit "  --walk: the walk alone, and nothing is notarized"
     elif [ -n "$SET" ]; then
       emit "  the core's entitlements: $SET, and no walk"
@@ -689,7 +696,9 @@ header() {
   emit "- macOS $macos, $(uname -m 2>/dev/null)"
   emit "- Xcode: ${xcode:-not found}; notarytool ${notary:-not found}"
   emit "- The app: $SRC"
-  if [ "$WALK_ONLY" = 1 ]; then
+  if [ "$CHECK_ONLY" = 1 ]; then
+    emit "- The run: --prerequisites, what only the owner can supply and the tools, alone"
+  elif [ "$WALK_ONLY" = 1 ]; then
     emit "- The run: --walk, the walk alone"
   elif [ -n "$SET" ]; then
     emit "- The core's entitlements: $SET, as asked, and no walk"
@@ -866,7 +875,9 @@ next_steps() {
   local i
   case "$OUTCOME" in
     passed)
-      if [ "$WALK_ONLY" = 1 ]; then
+      if [ "$CHECK_ONLY" = 1 ]; then
+        echo "What only the owner can supply, and the tools, are all here. Nothing was signed."
+      elif [ "$WALK_ONLY" = 1 ]; then
         echo "The core starts under $CHOSEN. Run again without --walk to sign the app with it, notarize and staple."
       else
         echo "Take CC-for-Mac.zip to a Mac, or a macOS user, that never built the app, through a browser,"
@@ -912,7 +923,9 @@ finish() {
   esac
   case "$OUTCOME" in
     passed)
-      if [ "$WALK_ONLY" = 1 ]; then
+      if [ "$CHECK_ONLY" = 1 ]; then
+        what="the prerequisites are here, and nothing was signed"
+      elif [ "$WALK_ONLY" = 1 ]; then
         what="the core starts under $CHOSEN"
         case "$CHOSEN" in risk-*) what="$what, a risk" ;; esac
       else
@@ -924,7 +937,7 @@ finish() {
     interrupted) what="$FAILED_WHY at $FAILED_STEP" ;;
     *) what="failed at ${FAILED_STEP:-the run}: ${FAILED_WHY:-$code}" ;;
   esac
-  SUMMARY="sign-and-notarize$([ "$WALK_ONLY" = 0 ] || printf ' --walk') $SHORT · macOS ${MACOS:-unknown} · ${XCODE_SHORT:-no Xcode} · $what · exit $code"
+  SUMMARY="sign-and-notarize$([ "$CHECK_ONLY" = 0 ] || printf ' --prerequisites')$([ "$WALK_ONLY" = 0 ] || printf ' --walk') $SHORT · macOS ${MACOS:-unknown} · ${XCODE_SHORT:-no Xcode} · $what · exit $code"
   SUMMARY="$(printf '%s' "$SUMMARY" | tidy)"
   write_walk_if_any
   write_report
@@ -954,6 +967,7 @@ CORE_SET="$SET"
 
 header
 prerequisites
+if [ "$CHECK_ONLY" = 1 ]; then finish 0; fi
 the_app_as_built
 the_core_as_built
 if [ -z "$SET" ]; then
