@@ -187,9 +187,18 @@ export class LocalSessions {
     return this.listener?.path;
   }
 
-  /** The view, or that it is unchanged since `revision`. Starts the sources at the first call. */
+  /**
+   * The view, or that it is unchanged since `revision`. Starts the sources at the first call.
+   * A request that names no claude stops the list: the core runs no claude, and the sessions
+   * only the list knew leave the view.
+   */
   async view(params: { claude?: string; revision?: string }): Promise<SessionsAnswer> {
-    if (params.claude !== undefined && params.claude !== this.claude) {
+    if (params.claude === undefined) {
+      if (this.claude !== undefined) {
+        this.claude = undefined;
+        for (const [key, record] of this.records) if (!record.heardFromHooks) this.records.delete(key);
+      }
+    } else if (params.claude !== this.claude) {
       if (!isClaudePath(params.claude)) throw new Error("claude must be an absolute path to a program named claude");
       this.claude = params.claude;
       this.agentsAt = -Infinity;
@@ -506,12 +515,14 @@ export class LocalSessions {
     }
   }
 
-  /** Forgets sessions that ended long enough ago. */
+  /** Forgets sessions that ended long enough ago, and the folders no session it holds is in. */
   private forget(): void {
     const now = this.runtime.monotonic();
     for (const [key, record] of this.records) {
       if (record.endedAt !== undefined && now - record.endedAt >= ENDED_KEEP_MS) this.records.delete(key);
     }
+    const folders = new Set([...this.records.values()].map((record) => record.cwd));
+    for (const [cwd, entry] of this.bindings) if (!folders.has(cwd) && !entry.reading) this.bindings.delete(cwd);
   }
 
   /** Keeps at most SESSIONS_HELD, forgetting first the ones that ended first, then the oldest. */

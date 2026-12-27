@@ -1570,8 +1570,10 @@ Three sources, none of which writes anything of the person's:
   `NO_COLOR=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and nothing else: at the
   first request that names it, and every 30 seconds after while the app asks. It adds the
   sessions no hook reported, matched to the ones the core holds by their session id, else by
-  their process, so that none is listed twice. `agents` is `{status: "polling"}`, `{status:
-  "off", message}` while no request has named claude, or `{status: "failed", message}`.
+  their process, so that none is listed twice. A request that names no claude stops it: the
+  core runs no claude, and the sessions only the list knew leave the view. `agents` is
+  `{status: "polling"}`, `{status: "off", message}` while the last request named no claude,
+  or `{status: "failed", message}`.
 - **The app's herdr-core**, `herdr-core` beside the core in `Contents/MacOS`, hc 0.1.23
   (docs/proofs/herdr-core.md). The core starts it, or finds it running, with an environment
   it builds whole: `HC_SESSION=cc-for-mac`, a core of its own beside any of the person's;

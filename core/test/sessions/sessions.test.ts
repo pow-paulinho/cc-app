@@ -4,6 +4,8 @@
 // scratch core of Linux's hc 0.1.23, named by CC_HC_BIN, and is skipped without it.
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+
+const rm = (path: string) => rmSync(path, { force: true });
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -303,6 +305,29 @@ describe("claude agents --json adds the sessions no hook reported, without doubl
     v = await view(sessions, { claude });
     expect(v.sessions.rows.map((r) => r.id)).toEqual(["now-with-an-id"]);
     expect(row(v, "now-with-an-id")).toMatchObject({ state: "waiting", heard_from: "hooks" });
+  });
+
+  test("a request that names no claude stops the list: no run, and the sessions only the list knew leave the view", async () => {
+    rm(join(bin, "runs"));
+    const { shell } = await shellWithChild();
+    const { sessions, clock } = open({ HOME: home });
+    list([
+      { cwd: checkouts.main, kind: "interactive", startedAt: 1, sessionId: "listed-only", pid: process.pid, status: "busy" },
+      { cwd: checkouts.task, kind: "interactive", startedAt: 2, sessionId: "hooked", pid: shell, status: "idle" },
+    ]);
+    sessions.hear(message("PermissionRequest", "hooked", checkouts.task, shell));
+    let v = await view(sessions, { claude });
+    expect(v.sessions.rows.map((r) => r.id).sort()).toEqual(["hooked", "listed-only"]);
+    expect(runs()).toBe(1);
+    clock.mono += 31_000;
+    v = await view(sessions);
+    expect(runs()).toBe(1);
+    expect(v.agents).toEqual({ status: "off", message: "The app named no claude, so the core does not run claude agents --json." });
+    expect(v.sessions.rows.map((r) => r.id)).toEqual(["hooked"]);
+    // Named again, it lists again at once.
+    v = await view(sessions, { claude });
+    expect(runs()).toBe(2);
+    expect(v.sessions.rows.map((r) => r.id).sort()).toEqual(["hooked", "listed-only"]);
   });
 
   test("with no claude named it does not poll, and says so; a claude that is not absolute or not named claude is refused", async () => {
