@@ -31,8 +31,9 @@ public struct NotificationsBoard: Equatable, Sendable, Identifiable {
     public let board: BoardName
     /// `tenant/repo`.
     public let title: String
-    /// What needs the person: requests, hand-ins and grants about to end; then what happened:
-    /// decisions, tasks closed, sent back, paused and canceled, and grants expired.
+    /// What needs the person: requests, hand-ins, grants about to end and questions (CC-67);
+    /// then what happened: decisions, tasks closed, sent back, paused and canceled, and grants
+    /// expired.
     public let groups: [NotificationsGroup]
 
     public var id: BoardName { board }
@@ -103,10 +104,10 @@ public enum NotificationsPresenter {
             empty: boards.isEmpty ? "No board is paired yet. Pair a board, and choose here what CC tells you about it." : nil)
     }
 
-    /// The groups of switches, each kind in one (CC-32): what needs the person, CC-7's, and what
-    /// happened on the board.
+    /// The groups of switches, each kind in one (CC-32): what needs the person, CC-7's and the
+    /// questions of the sessions they started (CC-67), and what happened on the board.
     static let groups: [(title: String, kinds: [NotificationKind])] = [
-        ("What needs you", [.requests, .handIns, .grants]),
+        ("What needs you", [.requests, .handIns, .grants, .questions]),
         ("What happened", [.decided, .closed, .sentBack, .paused, .canceled, .expired]),
     ]
 
@@ -122,6 +123,7 @@ public enum NotificationsPresenter {
         case .requests: "Access requests"
         case .handIns: "Hand-ins"
         case .grants: "Grants about to end"
+        case .questions: "Questions"
         case .decided: "Access decisions"
         case .closed: "Tasks closed"
         case .sentBack: "Tasks sent back"
@@ -137,6 +139,7 @@ public enum NotificationsPresenter {
         case .requests: "A task asks for access to a zone"
         case .handIns: "A task moves to In Review"
         case .grants: "15 minutes before a task's grant ends"
+        case .questions: "A session you started waits for you in its terminal"
         case .decided: "An access request is approved or denied"
         case .closed: "A task in review is closed"
         case .sentBack: "A task in review is sent back"

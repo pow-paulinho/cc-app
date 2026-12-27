@@ -43,12 +43,13 @@ public enum StudioPresenter {
         let boards = state.boards.map { board in
             boardRow(
                 board, view: state.views[board]?.view, isNotPaired: state.isNotPaired(board), isSelected: board == shown,
-                context: context)
+                questions: state.questions(on: board).count, context: context)
         }
         var shownRoom = world != nil ? nil : shown.map { board in
             Self.room(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
-                rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
+                rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board],
+                questions: QuestionPresenter.rows(state, board: board, context: context))
         }
         // CC-57: this Mac's sessions in the board's checkouts.
         if let board = shownRoom?.board { shownRoom?.sessions = SessionsPresenter.roomRow(board, state: state, context: context) }
@@ -99,9 +100,11 @@ public enum StudioPresenter {
     /// A paired board: 'tenant/repo', with 'N waiting' unless nothing waits. VoiceOver reads
     /// '<tenant>/<repo>, N waiting, M working'. `isNotPaired`: the board's key stopped working
     /// (``StudioState/isNotPaired(_:)``), and the row says so in place of its counts, as the
-    /// menu does.
+    /// menu does. `questions`: how many questions of the sessions the person started wait on
+    /// the board (CC-67), which N counts as the menu does.
     public static func boardRow(
-        _ board: BoardName, view: BoardView.Snapshot?, isNotPaired: Bool = false, isSelected: Bool, context: StudioContext
+        _ board: BoardName, view: BoardView.Snapshot?, isNotPaired: Bool = false, isSelected: Bool, questions: Int = 0,
+        context: StudioContext
     ) -> BoardRow {
         let name = board.description
         if isNotPaired {
@@ -109,7 +112,7 @@ public enum StudioPresenter {
                 board: board, text: name, waiting: nil, notPaired: notPairedWords, voiceOver: "\(name), not paired any more",
                 isSelected: isSelected)
         }
-        guard let view, let waits = Self.waiting(in: view) else {
+        guard let view, let waits = Self.waiting(in: view).map({ $0 + questions }) else {
             return BoardRow(
                 board: board, text: name, waiting: nil, notPaired: nil, voiceOver: "\(name), not read yet", isSelected: isSelected)
         }
@@ -155,10 +158,12 @@ public enum StudioPresenter {
     /// answered with a read yet. A board whose key stopped working shows that line and none
     /// of its rows, whatever the core is doing, until a read with a key works, as the menu
     /// does: nothing read before counts. `rows`: how many rows of each list that grows the
-    /// room asked the core for.
+    /// room asked the core for. `questions`: the questions of the sessions the person started
+    /// on the board (CC-67), which its Waiting list counts and lists.
     public static func room(
         _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, asked: Bool = false,
-        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext, exporting: BoardExportStatus? = nil
+        rows: BoardView.ListRows = BoardView.ListRows(), context: StudioContext, exporting: BoardExportStatus? = nil,
+        questions: [QuestionRow] = []
     ) -> Room {
         let notPaired = held?.isNotPaired == true && !unheld
         let view = notPaired ? held.map(rowless) : held?.view
@@ -175,7 +180,9 @@ public enum StudioPresenter {
             notice: notice(board, held: held, core: core, unheld: unheld, asked: asked, context: context), loading: loading,
             counts: view.flatMap { counts($0, context: context) },
             inProgress: view.flatMap { inProgress($0, rows: rows.inProgress ?? StudioState.rowsAtFirst, context: context) },
-            waiting: view.flatMap { waiting($0, rows: rows.inReview ?? StudioState.rowsAtFirst, context: context) },
+            waiting: view.flatMap {
+                waiting($0, rows: rows.inReview ?? StudioState.rowsAtFirst, questions: notPaired ? [] : questions, context: context)
+            },
             zones: view.flatMap { zones($0, context: context) },
             plans: view.flatMap { plans($0, context: context) },
             audit: view.flatMap(auditLink), files: view.flatMap(filesLink),
@@ -244,19 +251,22 @@ public enum StudioPresenter {
         return "\(plan) #\(item)"
     }
 
-    /// What waits on the board: its pending access requests, as one row, and its tasks In
-    /// Review, with 'Show 30 more' when the view left some out.
-    public static func waiting(_ view: BoardView.Snapshot, rows: Int = StudioState.rowsAtFirst, context: StudioContext)
-        -> WaitingList?
-    {
-        guard let total = waiting(in: view), let board = BoardName(view.board) else { return nil }
+    /// What waits on the board: its pending access requests, as one row, the `questions` of the
+    /// sessions the person started (CC-67), and its tasks In Review, with 'Show 30 more' when
+    /// the view left some out.
+    public static func waiting(
+        _ view: BoardView.Snapshot, rows: Int = StudioState.rowsAtFirst, questions: [QuestionRow] = [], context: StudioContext
+    ) -> WaitingList? {
+        guard let total = waiting(in: view).map({ $0 + questions.count }), let board = BoardName(view.board) else { return nil }
         let review = view.inReview
         let requests = requestsRow(view, context: context)
         let shown = (review?.rows ?? []).map { reviewRow($0, board: board, context: context) }
         return WaitingList(
             title: "Waiting", count: number(total, context), requests: requests, review: shown,
             more: more(review?.leftOut ?? 0, of: .inReview, board: board, rows: rows, context: context),
-            empty: requests == nil && shown.isEmpty ? "Nothing waits on the board: no access requests, and no task In Review." : nil)
+            empty: requests == nil && shown.isEmpty && questions.isEmpty
+                ? "Nothing waits on the board: no access requests, and no task In Review." : nil,
+            questions: questions, questionsNote: questions.isEmpty ? nil : QuestionPresenter.note)
     }
 
     /// The pending access requests, as one row: '2 access requests', which opens the board's

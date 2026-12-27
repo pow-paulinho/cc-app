@@ -76,8 +76,8 @@ public struct BoardRow: Equatable, Sendable, Identifiable {
     public let board: BoardName
     /// `tenant/repo`.
     public let text: String
-    /// 'N waiting': pending access requests and tasks In Review. Nil at 0, and once the
-    /// board's key stopped working.
+    /// 'N waiting': pending access requests, tasks In Review and the questions of the sessions
+    /// the person started (CC-67). Nil at 0, and once the board's key stopped working.
     public let waiting: String?
     /// 'Not paired any more' once the board's key stopped working, where 'N waiting' was.
     public let notPaired: String?
@@ -202,10 +202,11 @@ public struct TaskList: Equatable, Sendable {
     public let empty: String?
 }
 
-/// What waits on the board: its pending access requests, and its tasks In Review.
+/// What waits on the board: its pending access requests, the questions of the sessions the
+/// person started (CC-67), and its tasks In Review.
 public struct WaitingList: Equatable, Sendable {
     public let title: String
-    /// How many: requests and tasks In Review together.
+    /// How many: requests, tasks In Review and questions (CC-67) together.
     public let count: String
     /// '2 access requests', when there are any: the requests page.
     public let requests: LinkRow?
@@ -214,6 +215,12 @@ public struct WaitingList: Equatable, Sendable {
     public let more: MoreRow?
     /// What the list says when nothing waits.
     public let empty: String?
+    /// The questions of the sessions the person started on the board (CC-67), the newest first:
+    /// after the requests, before the tasks In Review. Each opens its session's place.
+    public var questions: [QuestionRow] = []
+    /// Under the questions: 'In the session only. Not on the board's record.' Nil while there
+    /// are none.
+    public var questionsNote: String? = nil
 }
 
 /// The sidebar's card about this Mac.

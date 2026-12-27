@@ -5,9 +5,11 @@ import SwiftUI
 
 /// The Terminal (CC-63) in each state the task names, as the Studio's window draws it in the
 /// room's place: one board, three boards, a board whose read failed beside one read, no session
-/// on this Mac, many sessions, more than the table lists, and this Mac's core stopped. Through
-/// the app's own model and presenters; the data is ``TerminalFixtures``', which the tests on
-/// Linux lay out.
+/// on this Mac, many sessions, more than the table lists, this Mac's core stopped, and the
+/// questions of the sessions the person started, above the table, beside a Lead's session that
+/// waits, in the table alone (CC-67).
+/// Through the app's own model and presenters; the data is ``TerminalFixtures``', which the tests
+/// on Linux lay out.
 public enum CCStudioTerminal {
     /// The Studio's window, named for the Terminal.
     public static let screen = CCScreen(

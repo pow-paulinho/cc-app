@@ -21,10 +21,11 @@ import CCStudioModel
 /// (CC-39) open their form or the plan's editor over the window, and the confirmation sheet
 /// of the write it proposes over that.
 ///
-/// This Mac's agent sessions (CC-57) come from the core while the window is open, and the
-/// sessions page's Choose… opens an open panel over the window: a board's checkout, which the
-/// core checks, or the claude or the cycle the app names, which a stat checks. What is taken is
-/// kept in the app's defaults.
+/// This Mac's agent sessions (CC-57) come from the core while the window is open, and while it
+/// is closed every 5 seconds, naming no claude, while the app wants them (CC-67); the sessions
+/// page's Choose… opens an open panel over the window: a board's checkout, which the core checks,
+/// or the claude or the cycle the app names, which a stat checks. What is taken is kept in the
+/// app's defaults.
 ///
 /// The SSH hosts the person names in the sessions page's Machines (CC-64) are kept in the app's
 /// defaults, and while the window is open the core reads their sessions through /usr/bin/ssh, one
@@ -216,6 +217,12 @@ final class AppStudio {
     /// Opens the window, or brings it forward.
     func show() {
         window.show()
+    }
+
+    /// Whether the sessions' poll asks while the window is closed (CC-67): the app's choice, from
+    /// the Island and the Questions notifications.
+    func pollSessionsWhileClosed(_ wanted: Bool) {
+        Task { [sessions] in await sessions.pollWhileClosed(wanted) }
     }
 
     // MARK: - CC-41

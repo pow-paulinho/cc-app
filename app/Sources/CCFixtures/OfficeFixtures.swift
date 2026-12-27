@@ -5,8 +5,9 @@ import Foundation
 /// The Office in each state the catalog draws (CC-55), through the app's own model and
 /// presenters at the fixtures' clock: one board, three boards, a board whose read failed, a
 /// board with nothing In Progress, a board with more tasks than its room holds, more boards than
-/// the floor holds at the window's smallest, a board whose key stopped working, and a board not
-/// read yet. Foundation only: the catalog draws them, and the tests on Linux lay them out.
+/// the floor holds at the window's smallest, a board whose key stopped working, a board not read
+/// yet, and two boards with the questions of the sessions the person started (CC-67). Foundation
+/// only: the catalog draws them, and the tests on Linux lay them out.
 public enum OfficeFixtures {
     /// Every state, by name, in the order the catalog draws them.
     public static let named: [(name: String, state: StudioState)] = [
@@ -26,6 +27,8 @@ public enum OfficeFixtures {
         ("not-paired", office(notPaired)),
         // pow/cc-app, paired and not read yet.
         ("not-read-yet", office(StudioState(paired: [StudioFixtures.ccApp], core: .running(version: StudioFixtures.version)))),
+        // CC-67: pow/cc-app chosen, beside pow/commitcycle, with two questions among what waits.
+        ("questions", office(QuestionFixtures.twoBoards())),
     ]
 
     /// The state of a fixture, by name.

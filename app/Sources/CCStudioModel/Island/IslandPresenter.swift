@@ -1,11 +1,13 @@
 import CCBoardView
+import CCSessions
 import Foundation
 
 /// The Island at one moment (CC-28): the small panel at the top of the screen, around the
 /// notch where the Mac has one. Collapsed, it shows the CC mark and how many things wait for
 /// the owner across the paired boards; opened, each board with 'N waiting · M working' and its
-/// newest access request and hand-in. ``IslandPresenter`` makes it from the same
-/// ``StudioState`` the menu and the Studio draw; the panel lays it out and decides nothing.
+/// newest access request and hand-in, and since CC-67 each question of the sessions the owner
+/// started. ``IslandPresenter`` makes it from the same ``StudioState`` the menu and the Studio
+/// draw; the panel lays it out and decides nothing.
 public struct IslandScreen: Equatable, Sendable {
     /// The Island collapsed: the mark, and what waits.
     public let collapsed: IslandCollapsed
@@ -29,8 +31,8 @@ public struct IslandCollapsed: Equatable, Sendable {
     public let voiceOver: String
 }
 
-/// One board in the opened Island: its row, why its counts may not be current, and its newest
-/// access request and hand-in.
+/// One board in the opened Island: its row, why its counts may not be current, its newest
+/// access request and hand-in, and its questions (CC-67).
 public struct IslandBoard: Equatable, Sendable, Identifiable {
     public let board: BoardName
     /// The board's name, with 'N waiting · M working' once its counts are known, opening its
@@ -39,11 +41,11 @@ public struct IslandBoard: Equatable, Sendable, Identifiable {
     /// The menu's own line for why the counts may not be current: 'Cannot be reached · last
     /// good read at 14:02', 'Reading for the first time…'. Nil while the board reads as it should.
     public let status: String?
-    /// The newest pending access request and the newest task In Review, newest first: at most
-    /// two rows, none while nothing waits.
+    /// The newest pending access request, the newest task In Review and each question of the
+    /// sessions the owner started (CC-67), newest first: none while nothing waits.
     public let latest: [IslandRow]
-    /// What waits on the board, as the menu counts it, which the collapsed Island adds up: nil
-    /// while the menu shows no counts for it.
+    /// What waits on the board, as the menu counts it, its questions among it (CC-67), which the
+    /// collapsed Island adds up: nil while the menu shows no counts for it.
     public let waiting: Int?
 
     public var id: BoardName { board }
@@ -60,13 +62,15 @@ public struct IslandRow: Equatable, Sendable, Identifiable {
         case request
         /// A task handed in, In Review: its page.
         case handIn
+        /// A session the owner started waits for them (CC-67): the session's place.
+        case question
     }
 
     /// What a row is across screens: the keyboard's choice stays on it while it is shown.
     public struct Key: Hashable, Sendable {
         public let board: BoardName
         public let kind: Kind
-        /// The request's or the task's id; empty for a board.
+        /// The request's or the task's id, or the session's for a question; empty for a board.
         public let id: String
 
         public init(board: BoardName, kind: Kind, id: String) {
@@ -78,15 +82,17 @@ public struct IslandRow: Equatable, Sendable, Identifiable {
 
     public let key: Key
     /// The row's words: the board's name; a request's id and what it asks for; a task's id and
-    /// title.
+    /// title; who asks and what for (CC-67).
     public let title: String
     /// At the row's end: 'N waiting · M working' for a board, once its counts are known; how
-    /// long ago a request was made or a task was updated in review.
+    /// long ago a request was made, a task was updated in review, or a session began to wait.
     public let detail: String?
     /// What VoiceOver reads for the row.
     public let voiceOver: String
     /// Where a click or Return goes: a page inside the app, never the console.
     public let place: Place
+    /// Under a question's words, 'Answer in its terminal' (CC-67); nil for every other row.
+    public var note: String? = nil
 
     public var kind: Kind { key.kind }
     public var id: Key { key }
@@ -98,8 +104,8 @@ public enum IslandMove: Sendable {
 }
 
 /// The Island, from the Studio's state. Each board's counts and status line are the menu's
-/// own (``MenuPresenter/section(_:held:core:unheld:context:)`` and
-/// ``MenuPresenter/tally(_:)``), so the menu and the Island never disagree.
+/// own (``MenuPresenter/section(_:held:core:unheld:questions:context:)`` and
+/// ``MenuPresenter/tally(_:questions:)``), so the menu and the Island never disagree.
 public enum IslandPresenter {
     /// The panel's name, which VoiceOver reads.
     public static let title = "Island"
@@ -115,7 +121,9 @@ public enum IslandPresenter {
     /// The whole Island.
     public static func screen(_ state: StudioState, context: StudioContext) -> IslandScreen {
         let boards = state.boards.map { board in
-            self.board(board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), context: context)
+            self.board(
+                board, held: state.views[board], core: state.core, unheld: state.isUnheld(board),
+                questions: state.questions(on: board), context: context)
         }
         return IslandScreen(
             collapsed: collapsed(boards, context: context), boards: boards,
@@ -135,29 +143,35 @@ public enum IslandPresenter {
         return IslandCollapsed(count: count, voiceOver: "CC, \(count)")
     }
 
-    /// One board: its row, the menu's line for it, and its newest request and hand-in.
-    /// `unheld`: the core holds no key for it, so nothing reads it.
+    /// One board: its row, the menu's line for it, its newest request and hand-in, and its
+    /// `questions` (CC-67), ``StudioState/questions(on:)``. `unheld`: the core holds no key for
+    /// it, so nothing reads it.
     public static func board(
-        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false, context: StudioContext
+        _ board: BoardName, held: StudioState.Held?, core: StudioCore, unheld: Bool = false,
+        questions: [SessionsView.Session] = [], context: StudioContext
     ) -> IslandBoard {
-        let section = MenuPresenter.section(board, held: held, core: core, unheld: unheld, context: context)
+        let section = MenuPresenter.section(
+            board, held: held, core: core, unheld: unheld, questions: questions.count, context: context)
         // The menu shows a board's counts, and its rows, exactly while it shows its parts:
         // never for a board whose key stopped working, nor one not read yet.
         let view = section.parts == nil ? nil : held?.view
-        let tally = view.flatMap(MenuPresenter.tally)
+        let tally = view.flatMap { MenuPresenter.tally($0, questions: questions.count) }
         let counts = tally.map { "\(number($0.waiting, context)) waiting · \(number($0.working, context)) working" }
         let header = IslandRow(
             key: IslandRow.Key(board: board, kind: .board, id: ""), title: board.description, detail: counts,
             voiceOver: section.header.voiceOver, place: .room(board))
         return IslandBoard(
             board: board, header: header, status: section.status,
-            latest: view.map { latest($0, board: board, context: context) } ?? [], waiting: tally?.waiting)
+            latest: view.map { latest($0, board: board, questions: questions, context: context) } ?? [], waiting: tally?.waiting)
     }
 
-    /// The board's newest pending access request and its newest task In Review, newest first.
-    /// A row with no time goes after one with a time; with the same time, or none, the request
-    /// comes first.
-    static func latest(_ view: BoardView.Snapshot, board: BoardName, context: StudioContext) -> [IslandRow] {
+    /// The board's newest pending access request, its newest task In Review and each of its
+    /// questions (CC-67), newest first. A row with no time goes after one with a time; with the
+    /// same time, or none, the request comes first, then the hand-in, then the questions in the
+    /// core's order.
+    static func latest(
+        _ view: BoardView.Snapshot, board: BoardName, questions: [SessionsView.Session] = [], context: StudioContext
+    ) -> [IslandRow] {
         var rows: [(row: IslandRow, at: Date?)] = []
         if let newest = newest(view.requests?.rows ?? [], at: { $0.createdAt }) {
             rows.append((request(newest.row, board: board, at: newest.at, context: context), newest.at))
@@ -165,10 +179,18 @@ public enum IslandPresenter {
         if let newest = newest(view.inReview?.rows ?? [], at: { $0.updatedAt }) {
             rows.append((handIn(newest.row, board: board, at: newest.at, context: context), newest.at))
         }
-        if rows.count == 2, let at = rows[1].at, rows[0].at.map({ at > $0 }) ?? true {
-            rows.swapAt(0, 1)
+        for question in questions {
+            rows.append((QuestionPresenter.islandRow(question, board: board, context: context), QuestionPresenter.since(question)))
         }
-        return rows.map(\.row)
+        let order = rows.indices.sorted { first, second in
+            switch (rows[first].at, rows[second].at) {
+            case (let one?, let other?) where one != other: one > other
+            case (.some, nil): true
+            case (nil, .some): false
+            default: first < second
+            }
+        }
+        return order.map { rows[$0].row }
     }
 
     /// The newest of a list's rows by the time `at` reads: the core lists them newest first,

@@ -889,16 +889,16 @@ import Testing
         #expect(screen.empty == nil)
         #expect(screen.boards.map(\.title) == ["pow/cc-app", "pow/commitcycle"])
         #expect(screen.boards[0].switches.map(\.label) == [
-            "Access requests", "Hand-ins", "Grants about to end", "Access decisions", "Tasks closed", "Tasks sent back",
+            "Access requests", "Hand-ins", "Grants about to end", "Questions", "Access decisions", "Tasks closed", "Tasks sent back",
             "Tasks paused", "Tasks canceled", "Grants expired",
         ])
         #expect(screen.boards[0].switches.map(\.kind) == NotificationKind.allCases)
-        #expect(screen.boards[0].switches.map(\.isOn) == [true, false] + Array(repeating: true, count: 7))
-        #expect(screen.boards[1].switches.map(\.isOn) == Array(repeating: true, count: 9))
-        // In two groups, under their headings (CC-32).
+        #expect(screen.boards[0].switches.map(\.isOn) == [true, false] + Array(repeating: true, count: 8))
+        #expect(screen.boards[1].switches.map(\.isOn) == Array(repeating: true, count: 10))
+        // In two groups, under their headings (CC-32), the questions among what needs you (CC-67).
         #expect(screen.boards[0].groups.map(\.title) == ["What needs you", "What happened"])
         #expect(screen.boards[0].groups.map { $0.switches.map(\.kind) } == [
-            [.requests, .handIns, .grants], [.decided, .closed, .sentBack, .paused, .canceled, .expired],
+            [.requests, .handIns, .grants, .questions], [.decided, .closed, .sentBack, .paused, .canceled, .expired],
         ])
         #expect(screen.boards[0].switches[1].voiceOver == "Hand-ins on pow/cc-app")
         #expect(screen.boards[0].switches[1].action == .set(.handIns, on: true, ccApp))
@@ -917,11 +917,11 @@ import Testing
         var changes = 0
         window.onChange = { changes += 1 }
         // Every kind on but grants expired, as CC-7's tests run.
-        #expect(window.screen.boards.first?.switches.map(\.isOn) == Array(repeating: true, count: 8) + [false])
+        #expect(window.screen.boards.first?.switches.map(\.isOn) == Array(repeating: true, count: 9) + [false])
         let hand = window.screen.boards[0].switches[1]
         window.perform(hand.action)
         #expect(changes == 1)
-        #expect(window.screen.boards.first?.switches.map(\.isOn) == [true, false] + Array(repeating: true, count: 6) + [false])
+        #expect(window.screen.boards.first?.switches.map(\.isOn) == [true, false] + Array(repeating: true, count: 7) + [false])
         #expect(rig.settings.settings.isOn(.handIns, for: ccApp) == false)
         // System Settings has them off: the window says so, and its button goes to the app.
         await rig.notifier.refreshAuthorization()

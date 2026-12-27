@@ -57,8 +57,12 @@ Mac… opens it again (CC-15, CC-18, CC-68, [The onboarding](#the-onboarding)). 
 access request, a hand-in, a
 grant about to end, and what happened on the board (a request decided, a task closed,
 sent back, paused or canceled, a grant expired) post a macOS notification, whose click
-opens its page in the Studio (CC-7, CC-32, [Notifications](#notifications)). Everything else is on the board `pow/cc-app`, in the
-plan P-1 "CC for Mac".
+opens its page in the Studio (CC-7, CC-32, [Notifications](#notifications)). A session you started, in a
+paired board's checkout, that waits for you in its terminal is a question: the menu, the Island,
+the board's room and every world count it with what waits; the Island, the room, the Office's
+own office and the Terminal list it, Orbit only counts it, and it posts a notification of its
+own, each opening the session's page; the app answers none (CC-67).
+Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
 
@@ -75,7 +79,14 @@ plan P-1 "CC for Mac".
 - The core also learns this Mac's Claude Code sessions (CC-52), for the app to ask for
   in `sessions.view`: each one's folder, its branch, the board its checkout's
   `.zones/board.json` names and the task the branch binds, who started it, and its
-  state since when (`core/PROTOCOL.md`, "This Mac's sessions"). `cc-hook`, compiled from
+  state since when (`core/PROTOCOL.md`, "This Mac's sessions"). The app asks for them every 2
+  seconds while the Studio's window is open, and while it is closed every 5 seconds, naming no
+  claude, while the Island shows or a paired board's Questions notifications are on (CC-67),
+  and not at all otherwise: the core then runs no `claude agents --json`, and learns a Claude
+  Code session's state from the hooks alone, so without the hooks no question of Claude Code's
+  is learned while the window is closed, and a Codex session's the app started from its terminal
+  in herdr-core, as with the window open (CC-65); and, asked from the app's launch, it opens the
+  hooks' socket and starts herdr-core at launch. `cc-hook`, compiled from
   `core/src/hook/` into an executable of its own, is the hook Claude Code runs: it tells
   the core's socket each event and prints nothing. The core listens for it in a 0700
   folder of this Mac user's own under `TMPDIR`, and removes the socket as it exits:
@@ -682,14 +693,24 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
 
 - The sidebar holds the CC logo, the boards this Mac holds a key in use for (a board
   left with only an older key stays in the menu, to unpair), each its repo over its
-  tenant, with **N waiting** when it has access requests pending or tasks In Review,
-  and the This Mac card: whether the core runs and which, that this Mac's keys read and
-  send a decision only once the person confirms it with Touch ID, **Pair a board…** and **Notifications…** ([Notifications](#notifications)). The appearance control at its foot, System, Light or
+  tenant, with **N waiting** when it has access requests pending, tasks In Review or
+  questions of the sessions the person started (CC-67), and the This Mac card: whether
+  the core runs and which, that this Mac's keys read and send a decision only once the person confirms it with Touch ID, **Pair a board…** and **Notifications…** ([Notifications](#notifications)). The appearance control at its foot, System, Light or
   Dark, is kept under the one defaults key the Studio writes, `appearance`, and applies
   to every window at once.
 - A board's room shows its last read, its counts (Triage, Todo, In Progress, In Review
   and Done), its tasks In Progress with their plan chip and grant, what waits (its
-  access requests and its tasks In Review), its zones and its plans. A list the reader
+  access requests, the questions of the sessions the person started, and its tasks In
+  Review), its zones and its plans. A question (CC-67) is a session the core reports
+  waiting, for a permission, an answer, a plan, a form or a sign-in (Codex's, CC-65), or for
+  what it does not say, Claude Code's or Codex's, started by the person or from the app, in a
+  checkout of the board: never a Lead's, an SSH host's, nor one in no paired board's checkout.
+  Its row says who asks (the session's name, else its task's session, else its folder's name,
+  a Codex session's naming Codex), what it waits for and since when, with
+  **Answer in its terminal** under them, and the list says once that they are in the session
+  only, not on the board's record. A row opens the session's page, or the board's Agent
+  sessions for a session with no task; nothing answers it, and the app types into no
+  session. The questions count while the core runs and the board's key works. A list the reader
   capped ends with **Show 30 more**, which lists 30 more of that list in place, the
   other list as it was, up to 150 rows, and from there says how many it leaves out. When the board cannot be read, the room keeps the last
   good rows under one line that says why and what to do, with **Retry** or **Pair
@@ -833,14 +854,17 @@ an item of it, and the menus the menu bar opens draw over it; it moves with the 
 when displays change.
 
 - Collapsed, it shows the CC mark and, while something waits, 'N waiting' across the
-  paired boards, counted as the menu counts: pending access requests and tasks In Review.
+  paired boards, counted as the menu counts: pending access requests, tasks In Review and
+  the questions of the sessions the owner started (CC-67, [The Studio](#the-studio)).
   VoiceOver reads 'CC, 7 waiting', 'CC, nothing waiting', 'CC, not read yet' or 'CC, no
   board is paired'.
 - Opened, each board the Studio lists: its name and 'N waiting · M working', the menu's
-  line when its counts may not be current, and its newest pending access request and its
-  newest task In Review, newest first, each with how long ago. A board's row opens its
-  room, a request the board's access requests, a hand-in its task's page, inside the app
-  through `StudioActions.open`, and the Island closes. It decides nothing.
+  line when its counts may not be current, and its newest pending access request, its
+  newest task In Review and each of its questions, newest first, each with how long ago, a
+  question with **Answer in its terminal** under its words. A board's row opens its
+  room, a request the board's access requests, a hand-in its task's page, a question the
+  session's page, inside the app through `StudioActions.open`, and the Island closes. It
+  decides nothing, and answers nothing.
 - The pointer resting on it opens it, and leaving it closes it; a click opens it with the
   keyboard, and so do Control-Option-Command-I anywhere and **Open the Island** in CC's
   menu, the first row chosen. Up and Down, Tab and Shift-Tab choose, Return opens, and
@@ -862,10 +886,12 @@ The menu bar item's menu shows the same state as the Studio, from the same reade
 shows (see [The Island](#the-island)), then a section for each board the Studio lists.
 
 - The board's row, '<tenant>/<repo> · N waiting · M working', opens the board at
-  `<base>/board?board=<t>/<r>`: N is its pending access requests and its tasks In Review,
-  M its tasks In Progress, whoever they are for. Until the counts are known, the row is
-  the board's name alone. VoiceOver reads it as '<tenant>/<repo>, N waiting, M working'.
-- Under it, its parts: '2 requests · 5 in review · 3 working', each left out at zero.
+  `<base>/board?board=<t>/<r>`: N is its pending access requests, its tasks In Review and
+  the questions of the sessions the owner started (CC-67), M its tasks In Progress, whoever
+  they are for. Until the counts are known, the row is the board's name alone. VoiceOver
+  reads it as '<tenant>/<repo>, N waiting, M working'.
+- Under it, its parts: '2 requests · 5 in review · 1 question · 3 working', each left out at
+  zero. The menu lists no question: the Island and the Studio do.
   When the board is not current, one line says why, in a few words: 'Reading for the
   first time…', 'Cannot be reached · last good read at 14:02' (the counts stay the last
   good read's), 'Not paired any more · pair it again to read it' (with no counts, until
@@ -899,8 +925,8 @@ the `screens` artifact under `menu/`.
 
 ## Notifications
 
-CC posts a macOS notification for nine things on each paired board, in two groups: what
-needs you (CC-7) and what happened (CC-32):
+CC posts a macOS notification for ten things on each paired board, in two groups: what
+needs you (CC-7, CC-67) and what happened (CC-32):
 
 - **Access requests**: a new pending access request, 'Access request on pow/cc-app ·
   REQ-12: write to schema'. A click opens the board's access requests in the Studio.
@@ -914,6 +940,19 @@ needs you (CC-7) and what happened (CC-32):
   moves it; once a zone's end has passed, the grant's own end has a notification of its
   own; a task that leaves In Progress or holds no grant any more takes it back. A click
   opens the task's page.
+- **Questions** (CC-67): a session you started on this Mac, or the app did, in a checkout of
+  the board, that waits for you, '<who> asks a question' (or asks for a permission, has a
+  plan for you to approve, asks you to fill in a form, asks you to sign in, waits for you;
+  a Codex session's who names it, 'CC-66's Codex session'), under '<board> ·
+  <task>', with 'Answer in its terminal'. Once per session and the time it began to wait, the
+  `since` the core gives, across restarts: a wait the app sees first notifies, at a launch
+  too; the same wait learned again by a core that started again, with a new time, does not;
+  a session seen doing anything else and waiting again does. Never for a session a Lead
+  started, nor an SSH host's. A click opens the session's page, or the board's Agent sessions
+  for a session with no task. With the window closed, Claude Code's questions come from the
+  hooks alone, and a Codex session's from its terminal in herdr-core: the app asks for this
+  Mac's sessions every 5 seconds while the Island shows or a paired board's Questions are on
+  ([How it is built](#how-it-is-built)).
 - **Access decisions**: 'Access approved on pow/cc-app · CC-12: write on The core', or
   denied. A click opens the board's access requests.
 - **Tasks closed, sent back, paused, canceled**: 'CC-12 was closed · <its title>', under the
@@ -941,7 +980,8 @@ opens a page inside the app, through the Studio's own action, never the console;
 notification has no buttons, and decides nothing.
 
 The notifications read nothing of their own: the notifier watches the Studio's model,
-which the board reader feeds, with no second cursor. The view's lists are capped, so the
+which the board reader feeds, with no second cursor, and the sessions' poll for the
+questions (CC-67). The view's lists are capped, so the
 lists of tasks In Progress, tasks In Review and pending requests each carry the ids of up
 to 100 rows they left out (`left_out_ids`, [A board's view](core/PROTOCOL.md#a-boards-view)): an item
 beyond those, with more than 120 requests pending or 130 tasks In Review at once,
@@ -950,7 +990,7 @@ events feed and reads a task's grant only when an event names it, as the gate is
 or an approval renews it: a grant issued before CC started is read once the Studio has
 been opened.
 
-- **Where it is kept**: what CC notified, by id and time only (for events: the kind, task and time the board wrote), never a title or a note, in
+- **Where it is kept**: what CC notified, by id and time only (for events: the kind, task and time the board wrote; for questions: the session's id and the `since` of its wait), never a title or a note, in
   one file, `~/Library/Application Support/com.commitcycle.mac/notifications.json`; the
   kinds turned off, per board, in the app's defaults under `notifications`, written only
   once one is off. The core writes nothing.

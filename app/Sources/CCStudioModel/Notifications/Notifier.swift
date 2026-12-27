@@ -1,11 +1,14 @@
 import CCBoardView
+import CCSessions
 import Foundation
 
 /// The app's notifications: it watches the Studio's model, which the board reader feeds, and
 /// after each change hands ``NotificationPresenter`` every paired board's view, the ledger and
 /// the settings, keeps the ledger the decision leaves before anything is posted, and hands
 /// the notification center what to take back, post and schedule, in that order. It reads
-/// nothing of its own and links no core: the views are the reader's, the only reader.
+/// nothing of its own and links no core: the views are the reader's, the only reader. Since
+/// CC-67 it hands it this Mac's sessions too, as the sessions' poll last brought them, for the
+/// questions of the sessions the person started.
 ///
 /// It asks the person once whether CC may notify them, at the first notification, or when
 /// they turn a kind on, and never while `mayAsk` says no: the app's says no while the
@@ -49,6 +52,12 @@ public final class Notifier {
     private var observers: [@MainActor () -> Void] = []
     /// What System Settings allows, once read.
     private var read: NotificationAuthorization?
+    /// The sessions seen since the core last started, by id (CC-67): the core learns a session
+    /// again after it starts, with a new `since`, and this tells that wait from a new one.
+    private var heard: Set<String> = []
+    /// The sessions' view the model held when the core last stopped (CC-67): what the core
+    /// reported before it started again, which its next view replaces. Not read meanwhile.
+    private var before: SessionsView.Snapshot?
 
     /// A notifier that posts through `center` and keeps its ledger in `store`. The clock is
     /// the Mac's unless given, as the tests give it.
@@ -165,9 +174,11 @@ public final class Notifier {
         }
         // The decisions this Mac sent that the ledger has not had yet (CC-37): their events are its own.
         let sent = state.sent.filter { !handedOver.contains($0) }
+        let sessions = sessionsRead(state)
         let decision = NotificationPresenter.decide(
             views, ledger: ledger, settings: settings.settings, launching: pairedNow.subtracting(decided),
-            registered: registered, now: now, sent: sent)
+            registered: registered, now: now, sent: sent, sessions: sessions)
+        if let sessions { heard.formUnion(sessions.rows.map(\.id)) }
         handedOver.formUnion(sent)
         decided.formUnion(decision.decided)
         // Kept before anything is posted: a notification posted is never posted again.
@@ -175,6 +186,21 @@ public final class Notifier {
         registered.subtract(decision.cancel)
         registered.formUnion(decision.schedule.map(\.notification.id))
         deliver(decision)
+    }
+
+    /// This Mac's sessions for a decision (CC-67): the view the model holds while the core runs,
+    /// on the boards paired whose key works; none while the core does not run, nor, once it
+    /// started again, until the core reports a view of its own.
+    private func sessionsRead(_ state: StudioState) -> NotificationPresenter.Sessions? {
+        guard state.core.isRunning else {
+            heard = []
+            before = state.sessions
+            return nil
+        }
+        guard let view = state.sessions, view != before else { return nil }
+        before = nil
+        let boards = Set(state.paired.filter { !state.isNotPaired($0) })
+        return NotificationPresenter.Sessions(rows: view.sessions.rows, boards: boards, heard: heard)
     }
 
     /// Forgets a board: its ledger, its grants still to show, and every notification of it in

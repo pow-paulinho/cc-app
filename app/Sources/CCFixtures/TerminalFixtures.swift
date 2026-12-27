@@ -4,9 +4,11 @@ import Foundation
 
 /// The Terminal (CC-63) in each state the catalog draws, every one in the Terminal world: one
 /// board, three boards, a board whose last read failed beside one whose key stopped working, no
-/// session on this Mac, many sessions and many events, and the core stopped. The sessions are
-/// CC-57's, and each board's events what its view holds of what happened (CC-32). Foundation
-/// only: the catalog draws them, and the tests lay them out on Linux.
+/// session on this Mac, many sessions and many events, the core stopped, and the questions of the
+/// sessions the person started, which wait on them above the table, beside a Lead's session that
+/// waits, which only the table lists (CC-67). The sessions are CC-57's, and each board's events
+/// what its view holds of what happened (CC-32). Foundation only: the catalog draws them, and the
+/// tests lay them out on Linux.
 public enum TerminalFixtures {
     public static let commitcycle = StudioFixtures.commitcycle
     public static let ccApp = StudioFixtures.ccApp
@@ -23,6 +25,7 @@ public enum TerminalFixtures {
         ("no-session", terminal([commitcycleView(), ccAppView()], sessions: SessionsFixtures.none, showing: ccApp)),
         ("many-sessions", terminal([commitcycleView(), ccAppView(), StudioFixtures.longView()], sessions: many, showing: commitcycle)),
         ("core-stopped", coreStopped()),
+        ("questions", questions()),
     ]
 
     /// The state of a fixture, by name.
@@ -132,6 +135,16 @@ public enum TerminalFixtures {
         view.sessions = SessionsView.Sessions(rows: rows, leftOut: 2)
         return view
     }()
+
+    /// pow/commitcycle and pow/cc-app, with their events, pow/cc-app chosen with an access request
+    /// pending, and the sessions of CC-67's fixtures: two questions, which wait on the person with
+    /// the requests and the tasks In Review, and a Lead's session that waits, which is none: the
+    /// table lists it, and what waits on the person does not.
+    static func questions() -> StudioState {
+        var view = ccAppView()
+        view.requests = QuestionFixtures.ccAppView().requests
+        return terminal([commitcycleView(), view], sessions: QuestionFixtures.view, showing: ccApp)
+    }
 
     /// The core stopped after the boards and the sessions were read: neither is read until it
     /// runs again.

@@ -21,11 +21,13 @@ private let nb = "\u{00A0}"
         try #require(StudioFixtures.state(named: name))
     }
 
-    /// The room of a board in a state, as the window would show it were the board shown.
+    /// The room of a board in a state, as the window would show it were the board shown, its
+    /// questions among what waits (CC-67).
     func room(_ board: BoardName, in state: StudioState) -> Room {
         StudioPresenter.room(
             board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
-            rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
+            rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board],
+            questions: QuestionPresenter.rows(state, board: board, context: context))
     }
 
     /// The window with its world drawn from the world's screen, whatever world the state is in:
@@ -281,7 +283,7 @@ private let nb = "\u{00A0}"
     /// row of requests'. The sidebar's row, the last read, the counts, the Board page and the
     /// line are the room's too.
     @Test func eachItemsWordsAndPlaceAreItsRowsInTheRoom() throws {
-        var compared = (working: 0, review: 0, requests: 0)
+        var compared = (working: 0, review: 0, requests: 0, questions: 0)
         for (name, state) in StudioFixtures.named {
             let world = WorldPresenter.screen(state, context: context)
             #expect(world.boards.map(\.row) == StudioPresenter.screen(state, appearance: .system, context: context).boards, "\(name)")
@@ -341,11 +343,180 @@ private let nb = "\u{00A0}"
                     #expect(item.task == request.taskId, "\(at), \(request.id)")
                     compared.requests += 1
                 }
+
+                // CC-67: each question is the room's row for it, apart from the items.
+                let questions = shown.waiting?.questions ?? []
+                let asked = room.waiting?.questions ?? []
+                #expect(questions.count == asked.count, "\(at)")
+                #expect((shown.waiting?.items ?? []).allSatisfy { $0.kind != .question }, "\(at)")
+                for (item, row) in zip(questions, asked) {
+                    #expect(item.key == WorldItem.Key(board: board, kind: .question, id: row.id), "\(at), \(row.id)")
+                    #expect(item.title == row.text && item.detail == row.detail && item.voiceOver == row.voiceOver, "\(at), \(row.id)")
+                    #expect(item.place == row.place && item.task == row.task ?? SessionsPresenter.noTask, "\(at), \(row.id)")
+                    #expect(item.requests == nil && item.flags.isEmpty && item.plan == nil && item.waitsOnPerson, "\(at), \(row.id)")
+                    compared.questions += 1
+                }
             }
         }
         #expect(compared.working > 50, "\(compared)")
         #expect(compared.review > 50, "\(compared)")
         #expect(compared.requests > 20, "\(compared)")
+        #expect(compared.questions == 2, "\(compared)")
+    }
+
+    // MARK: - The questions of the sessions the person started (CC-67)
+
+    /// Every state a world is drawn in: the Studio's, the Office's, Orbit's and the Terminal's,
+    /// the sessions pages', Codex's sessions among them (CC-65), and CC-67's, with the core stopped
+    /// and with one board's key stopped working. One list at a time: a compiler takes the lists
+    /// added in one expression too long to check.
+    func everyState() -> [(name: String, state: StudioState)] {
+        var stopped = QuestionFixtures.twoBoards()
+        stopped.coreChanged(.stopped)
+        var refused = QuestionFixtures.twoBoards()
+        var notPaired = QuestionFixtures.ccAppView()
+        notPaired.status = .notPaired
+        refused.receive(notPaired)
+        var states: [(name: String, state: StudioState)] = StudioFixtures.named.map { ("studio, \($0.name)", $0.state) }
+        states += OfficeFixtures.named.map { ("office, \($0.name)", $0.state) }
+        states += OrbitFixtures.all.map { ("orbit, \($0.name)", $0.state) }
+        states += TerminalFixtures.all.map { ("terminal, \($0.name)", $0.state) }
+        states += SessionsFixtures.named.map { ("sessions, \($0.name)", $0.state) }
+        states += [
+            ("questions, one board", QuestionFixtures.oneBoard()), ("questions, two boards", QuestionFixtures.twoBoards()),
+            ("questions, the core stopped", stopped), ("questions, pow/cc-app not paired any more", refused),
+        ]
+        return states
+    }
+
+    /// Criterion 1 of CC-67, in every world: each world's own summary of what waits counts it as
+    /// the Island does, the questions among it. The Office's wall, Orbit's top bar and its person,
+    /// and the Terminal's top bar, its Waiting on you and its running line, at the window's
+    /// smallest and at the catalog's wide size.
+    @Test func eachWorldCountsWhatWaitsAsTheIslandDoesItsQuestionsAmongIt() throws {
+        var questions = 0
+        for (name, state) in everyState() {
+            let island = IslandPresenter.screen(state, context: context)
+            let world = WorldPresenter.screen(state, context: context)
+            #expect(world.waiting.count == island.collapsed.count, "\(name)")
+            #expect(world.waiting.total == island.boards.compactMap(\.waiting).reduce(0, +), "\(name)")
+            // Each question the Island lists is one the world lists, with the room's words.
+            let listed = island.boards.flatMap(\.latest).filter { $0.kind == .question }
+            #expect(world.waiting.questions.map(\.key.id) == listed.map(\.key.id), "\(name)")
+            #expect(world.waiting.questions.map(\.place) == listed.map(\.place), "\(name)")
+            for size in [OfficeLayout.Size(width: 174, height: 154), OfficeLayout.Size(width: 294, height: 234)] {
+                let own = OfficeLayout(world, size: size).own
+                #expect(own.count == island.collapsed.count && own.parts == world.waiting.parts, "\(name) at \(size)")
+                // What the wall counts, the papers and what the inbox says it leaves out.
+                #expect(own.papers.count + (own.leftOut?.count ?? 0) == world.waiting.total, "\(name) at \(size)")
+            }
+            for size in [OrbitSize(width: 698, height: 559), OrbitSize(width: 1178, height: 879)] {
+                let picture = OrbitLayout.picture(world, size: size, metrics: Self.orbit)
+                #expect(picture.person.voiceOver == "\(OrbitPicture.you), \(world.waiting.voiceOver)", "\(name) at \(size)")
+                #expect(picture.items.allSatisfy { $0.item.kind != .question }, "\(name) at \(size)")
+            }
+            for cells in [83, 144] {
+                let grid = TerminalLayout(world, cells: cells)
+                #expect(grid.summary == island.collapsed.count ?? world.waiting.voiceOver, "\(name) at \(cells)")
+                #expect(grid.parts == world.waiting.parts && grid.summaryVoiceOver == world.waiting.voiceOver, "\(name) at \(cells)")
+                // Waiting on you holds what the top bar counts, those the boards' views left out
+                // among them, and nothing else: a Lead's session that waits is in the table alone.
+                #expect(grid.waiting.count.map { "\($0) waiting" } == world.waiting.count, "\(name) at \(cells)")
+                #expect(grid.waiting.lines.count + leftOut(grid.waiting.more) == world.waiting.total, "\(name) at \(cells)")
+                let sessions = grid.waiting.lines.compactMap { line -> WorldSession.Key? in
+                    guard case .waitingSession(let key) = line.stop else { return nil }
+                    return key
+                }
+                let asking = world.waiting.questions.map { WorldSession.Key(board: $0.board, id: $0.key.id) }
+                #expect(sessions == Array(asking.prefix(sessions.count)), "\(name) at \(cells)")
+                // The running line says how many sessions need the person: the questions alone.
+                let needs = world.waiting.questions.count
+                #expect(grid.running != nil || needs == 0, "\(name) at \(cells)")
+                if let running = grid.running {
+                    let end = needs == 0 ? " running" : " running · \(needs) \(needs == 1 ? "needs" : "need") you"
+                    #expect(running.hasSuffix(end), "\(name) at \(cells): \(running)")
+                }
+            }
+            questions += world.waiting.questions.count
+        }
+        #expect(questions > 10, "\(questions)")
+    }
+
+    /// How many a note under a list says it leaves out: 8 for '8 more not listed here', 0 for none.
+    func leftOut(_ note: TerminalLayout.Note?) -> Int {
+        guard let note else { return 0 }
+        return Int(String(note.text.prefix { !$0.isWhitespace }.filter { $0.isNumber })) ?? -1
+    }
+
+    /// The sizes Orbit's picture is made of, as the catalog's tests check them on the Mac.
+    static let orbit = OrbitLayout.Metrics(
+        margin: 16, gap: 8, bodyDisc: 40, bodyTag: OrbitSize(width: 128, height: 44), personDisc: 48,
+        personTag: OrbitSize(width: 48, height: 24), item: OrbitSize(width: 80, height: 24), labelHeight: 20, letter: 8,
+        labelInset: 8)
+
+    @Test func whatWaitsAcrossEveryBoardCountsTheQuestionsAndListsEachInTheRoomsWords() throws {
+        let state = QuestionFixtures.twoBoards()
+        let world = WorldPresenter.screen(state, context: context)
+        // pow/cc-app: a request, a task In Review and two questions; pow/commitcycle: two requests
+        // and two tasks In Review. A Lead's session, one on a board not paired and one in no
+        // board's checkout are none.
+        #expect(world.waiting.count == "8 waiting")
+        #expect(world.waiting.count == IslandPresenter.screen(state, context: context).collapsed.count)
+        #expect(world.waiting.parts == "3 requests · 3 in review · 2 questions")
+        #expect(world.waiting.voiceOver == "8 waiting, 3 requests, 3 in review, 2 questions")
+        #expect(world.waiting.total == 8)
+        #expect(world.waiting.requests.map(\.key.id) == ["REQ-12", "REQ-88", "REQ-91"])
+        #expect(world.waiting.review.map(\.key.id) == ["CC-5", "CC-1419", "CC-1425"])
+        // Each question, the room's words for it, newest first, read with its board before what
+        // to do; each opens its session's place.
+        let ids = [QuestionFixtures.permission.id, QuestionFixtures.question.id]
+        #expect(world.waiting.questions.map(\.key) == ids.map { WorldItem.Key(board: ccApp, kind: .question, id: $0) })
+        #expect(world.waiting.questions.map(\.task) == ["CC-65", "CC-61"])
+        #expect(world.waiting.questions.map(\.title) == ["Codex sessions asks for a permission", "CC-61's session asks a question"])
+        #expect(world.waiting.questions.map(\.detail) == ["40\(nb)s ago", "3\(nb)min ago"])
+        #expect(
+            world.waiting.questions.map(\.voiceOver) == [
+                "Codex sessions asks for a permission, 40\(nb)s ago, on pow/cc-app. Answer in its terminal",
+                "CC-61's session asks a question, 3\(nb)min ago, on pow/cc-app. Answer in its terminal",
+            ])
+        #expect(world.waiting.questions.map(\.place) == [.session(ccApp, "CC-65"), .session(ccApp, "CC-61")])
+        #expect(world.waiting.questions.allSatisfy { $0.waitsOnPerson })
+        // The board's own: the room's count and rows, read without the board.
+        let shown = try board(ccApp, in: world)
+        let room = room(ccApp, in: state)
+        #expect(shown.row.waiting == "4 waiting")
+        #expect(shown.waiting?.count == "4" && shown.waiting?.count == room.waiting?.count)
+        #expect(shown.waiting?.items.map(\.key.id) == ["REQ-12", "CC-5"])
+        #expect(shown.waiting?.questions.map(\.voiceOver) == room.waiting?.questions.map(\.voiceOver))
+        #expect(
+            shown.waiting?.questions.first?.voiceOver == "Codex sessions asks for a permission, 40\(nb)s ago. Answer in its terminal")
+        #expect(try board(commitcycle, in: world).waiting?.questions == [])
+        // One board: the questions across every board read as the board's own.
+        let one = WorldPresenter.screen(QuestionFixtures.oneBoard(), context: context)
+        #expect(one.waiting.count == "4 waiting" && one.waiting.parts == "1 request · 1 in review · 2 questions")
+        #expect(one.waiting.questions == (try board(ccApp, in: one)).waiting?.questions)
+    }
+
+    @Test func aQuestionWithNoTaskOpensTheBoardsAgentSessionsAndNoneCountsWhileTheCoreIsStopped() throws {
+        // The person's own session in pow/cc-app's checkout, on main: it waits, and binds no task.
+        var view = QuestionFixtures.view
+        let mine = SessionsFixtures.session(
+            "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d", cwd: "\(SessionsFixtures.home)/code/cc-app", branch: "main", board: ccApp,
+            state: .waiting, waitingFor: nil, ago: 20, pid: 49500)
+        view.sessions.rows.insert(mine, at: 0)
+        var state = QuestionFixtures.oneBoard()
+        state.receiveSessions(view)
+        let world = WorldPresenter.screen(state, context: context)
+        let first = try #require(world.waiting.questions.first)
+        #expect(first.key == WorldItem.Key(board: ccApp, kind: .question, id: mine.id))
+        #expect(first.task == "No task" && first.title == "cc-app waits for you")
+        #expect(first.place == .sessions(ccApp))
+        #expect(world.waiting.count == "5 waiting" && world.waiting.parts == "1 request · 1 in review · 3 questions")
+        // The core stopped: what it reported may be over, so no question counts, as in the Island.
+        state.coreChanged(.stopped)
+        let stopped = WorldPresenter.screen(state, context: context)
+        #expect(stopped.waiting.questions.isEmpty && stopped.waiting.count == "2 waiting")
+        #expect(stopped.waiting.count == IslandPresenter.screen(state, context: context).collapsed.count)
     }
 
     // MARK: - What a world emits

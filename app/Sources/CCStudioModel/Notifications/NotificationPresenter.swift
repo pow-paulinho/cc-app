@@ -42,6 +42,9 @@ import Foundation
 ///   Not counted in the five: each shows.
 /// - A kind turned off records what it sees as seen, and takes back what it scheduled, so that
 ///   turning it on again announces nothing that happened while it was off.
+///
+/// The questions of the sessions the person started (CC-67), from this Mac's sessions as the core
+/// reports them, are in QuestionNotifications.swift.
 public enum NotificationPresenter {
     /// The most requests and hand-ins of one board that notify from one read; the rest are one
     /// summary.
@@ -94,9 +97,12 @@ public enum NotificationPresenter {
     ///
     /// `sent`: the decisions this Mac sent (CC-37), which the ledger keeps as its own: the
     /// board's event for one is recorded as seen and not announced.
+    ///
+    /// `sessions`: this Mac's sessions as the core reported them last, while it runs, whose
+    /// questions notify (CC-67); nil reads none of them, and keeps what the ledger holds of them.
     public static func decide(
         _ views: [BoardName: BoardView.Snapshot], ledger: NotificationLedger, settings: NotificationSettings,
-        launching: Set<BoardName>, registered: Set<String>, now: Date, sent: [SentWrite] = []
+        launching: Set<BoardName>, registered: Set<String>, now: Date, sent: [SentWrite] = [], sessions: Sessions? = nil
     ) -> Decision {
         // Whole seconds: what the ledger keeps reads back the same.
         let now = wholeSeconds(now)
@@ -124,6 +130,7 @@ public enum NotificationPresenter {
             // A read under way can bring one list before the other: the launch lasts until both.
             if view.requests != nil, view.inReview != nil { decision.decided.insert(board) }
         }
+        if let sessions { readQuestions(sessions, into: &decision, settings: settings, now: now) }
         return decision
     }
 

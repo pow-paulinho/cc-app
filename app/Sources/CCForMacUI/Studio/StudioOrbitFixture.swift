@@ -5,9 +5,10 @@ import SwiftUI
 
 /// Orbit (CC-56) in each state the task names, as the Studio's window draws it in the room's
 /// place: one board, three boards, a board whose read failed beside one whose key stopped
-/// working, empty rings, crowded rings, and twelve boards, more than the smallest window has
-/// room for. Through the app's own model and presenters; the data is ``OrbitFixtures``', which
-/// the tests on Linux place.
+/// working, empty rings, crowded rings, twelve boards, more than the smallest window has room
+/// for, and the questions of the sessions the person started, which the top bar counts (CC-67).
+/// Through the app's own model and presenters; the data is ``OrbitFixtures``', which the tests on
+/// Linux place.
 public enum CCStudioOrbit {
     /// The Studio's window, named for Orbit.
     public static let screen = CCScreen(
