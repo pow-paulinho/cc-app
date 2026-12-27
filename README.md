@@ -448,8 +448,12 @@ Every screen opens in a window one way, and becomes a picture to review one way 
   in the Studio's window, whose sidebar's foot rises past halfway down there, in the canvas
   right of its panel; the find panel's margin holds its card's shadow,
   so the band alone shows its ground there), or without those buttons inside the band, or, for a screen that shows focus
-  such as the canary, taken while it was not the active app with the window key. It never
-  starts the core, and it is never part of the app.
+  such as the canary, taken while it was not the active app with the window key. A
+  picture taken so is set aside and taken again once every other picture is drawn, after
+  RenderScreens brings itself forward, and the second one is kept, with its line of
+  `index.json`: only a second picture taken while another app is in front fails the run,
+  and its problem says it was the second try (CC-84). It never starts the core, and it is
+  never part of the app.
 
 To draw them on a Mac, into `screens/`:
 
