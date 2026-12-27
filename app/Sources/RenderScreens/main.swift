@@ -496,7 +496,7 @@ enum RenderScreens {
         // Orbit (CC-56), seventeen stops: the sidebar's nine, the board, This Mac's two buttons, the
         // three worlds and the three appearances, then the body and each item on its ring, round to
         // the first board again.
-        FocusWalk(screen: CCStudioOrbitPage.screen.id, state: "one-board"),
+        FocusWalk(screen: CCStudioOrbit.screen.id, state: "one-board"),
     ]
 
     /// The most Tabs a round may take before it fails for not coming back to its first stop.

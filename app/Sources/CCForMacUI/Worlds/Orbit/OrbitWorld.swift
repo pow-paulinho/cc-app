@@ -28,18 +28,21 @@ struct OrbitWorld: View {
     @State private var returnAnchor = StudioFocusAnchor("the control Back returns to in Orbit")
 
     /// The picture's sizes, from the design system's tokens.
-    static let metrics = OrbitLayout.Metrics(
+    nonisolated static let metrics = OrbitLayout.Metrics(
         margin: CCSpace.space4, gap: CCSpace.space2, bodyDisc: CCSpace.space10,
         bodyTag: OrbitSize(width: CCSpace.space16 + CCSpace.space16, height: CCSpace.space10 + CCSpace.space1),
         personDisc: CCSpace.space12, personTag: OrbitSize(width: CCSpace.space12, height: CCSpace.space6),
         item: OrbitSize(width: CCSpace.space16 + CCSpace.space4, height: CCSpace.space6), labelHeight: CCSpace.space5,
         letter: CCSpace.space2, labelInset: CCSpace.space2)
 
+    /// The picture's size in a panel of `panel` points: what the top bar and its rule leave.
+    nonisolated static func field(in panel: CGSize) -> OrbitSize {
+        OrbitSize(width: max(panel.width, 0), height: max(panel.height - CCStudioPage.topBarHeight - 1, 0))
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            // The picture takes what the top bar and its rule leave.
-            let size = OrbitSize(width: proxy.size.width, height: max(proxy.size.height - CCStudioPage.topBarHeight - 1, 0))
-            let picture = OrbitLayout.picture(screen, size: size, metrics: Self.metrics)
+            let picture = OrbitLayout.picture(screen, size: Self.field(in: proxy.size), metrics: Self.metrics)
             let returnStop = returnTo.flatMap { picture.stop(opening: $0) }
             VStack(spacing: 0) {
                 OrbitTopBar(waiting: screen.waiting, note: picture.note)

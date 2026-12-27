@@ -167,11 +167,21 @@ import Testing
     // MARK: Orbit (CC-56)
 
     @Test func orbitIsDrawnForOneBoardThreeBoardsAFailedReadEmptyRingsAndCrowdedRings() throws {
-        let entry = try #require(CCCatalog.entry(CCStudioOrbitPage.screen.id))
+        let entry = try #require(CCCatalog.entry(CCStudioOrbit.screen.id))
         #expect(entry.states.map(\.name) == OrbitFixtures.all.map(\.name))
         #expect(["one-board", "three-boards", "read-failed", "empty-rings", "crowded-rings"].allSatisfy { entry.state(named: $0) != nil })
         #expect(entry.showsFocus && entry.screen.isResizable)
         #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.title == CCStudioPage.screen.title)
+        // The field Orbit has at the window's two sizes, and the sizes it is made of, which the
+        // tests on Linux place it with.
+        #expect(CCStudioOrbit.field(in: entry.screen.minimumSize) == OrbitSize(width: 698, height: 559))
+        #expect(CCStudioOrbit.field(in: CCCatalog.wideSize) == OrbitSize(width: 1178, height: 879))
+        #expect(
+            CCStudioOrbit.metrics
+                == OrbitLayout.Metrics(
+                    margin: 16, gap: 8, bodyDisc: 40, bodyTag: OrbitSize(width: 128, height: 44), personDisc: 48,
+                    personTag: OrbitSize(width: 48, height: 24), item: OrbitSize(width: 80, height: 24), labelHeight: 20, letter: 8,
+                    labelInset: 8))
     }
 
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {

@@ -19,10 +19,12 @@ import Testing
 
     /// Where the Studio draws Orbit: its panel, under the world's top bar and its rule, in a
     /// window at its smallest, 960 by 640, and at the catalog's wide size, 1440 by 960. The
-    /// sidebar takes 250 points and the panel's inset 12 on each side it has one.
+    /// sidebar takes 250 points and the panel's inset 12 on each side it has one. The catalog's
+    /// tests check the same sizes on the Mac (CCStudioOrbit.field).
     static let sizes = [OrbitSize(width: 698, height: 559), OrbitSize(width: 1178, height: 879)]
 
-    /// The view's sizes, as it takes them from the design system's tokens (OrbitWorld).
+    /// The view's sizes, as it takes them from the design system's tokens (OrbitWorld), which
+    /// the catalog's tests check on the Mac (CCStudioOrbit.metrics).
     static let metrics = OrbitLayout.Metrics(
         margin: 16, gap: 8, bodyDisc: 40, bodyTag: OrbitSize(width: 128, height: 44), personDisc: 48,
         personTag: OrbitSize(width: 48, height: 24), item: OrbitSize(width: 80, height: 24), labelHeight: 20, letter: 8,

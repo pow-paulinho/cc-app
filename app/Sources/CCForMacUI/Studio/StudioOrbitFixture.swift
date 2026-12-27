@@ -1,3 +1,4 @@
+import CCDesign
 import CCFixtures
 import CCStudioModel
 import SwiftUI
@@ -7,7 +8,7 @@ import SwiftUI
 /// working, empty rings, crowded rings, and twelve boards, more than the smallest window has
 /// room for. Through the app's own model and presenters; the data is ``OrbitFixtures``', which
 /// the tests on Linux place.
-public enum CCStudioOrbitPage {
+public enum CCStudioOrbit {
     /// The Studio's window, named for Orbit.
     public static let screen = CCScreen(
         id: "studio-orbit", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
@@ -19,4 +20,16 @@ public enum CCStudioOrbitPage {
             CCCatalogState(fixture.name) { CCStudioView(model: CCStudioStates.model(fixture.state)) }
         },
         showsFocus: true)
+
+    /// The sizes Orbit's picture is made of, from the design system's tokens: those the tests on
+    /// Linux place it with.
+    public static let metrics = OrbitWorld.metrics
+
+    /// The field Orbit's picture has in a Studio window whose screen is `size` points: the panel,
+    /// beside the sidebar and inside the panel's space-3 inset, under the world's top bar and its
+    /// rule.
+    public static func field(in size: CGSize) -> OrbitSize {
+        OrbitWorld.field(
+            in: CGSize(width: size.width - CCStudioPage.sidebarWidth - CCSpace.space3, height: size.height - 2 * CCSpace.space3))
+    }
 }

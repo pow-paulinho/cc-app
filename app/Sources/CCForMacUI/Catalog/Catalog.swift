@@ -29,7 +29,7 @@ public enum CCCatalog {
         // CC-55: the Office, every paired board as a room on one floor.
         + [CCStudioOffice.entry]
         // CC-56: Orbit, the person at the centre and every board round them.
-        + [CCStudioOrbitPage.entry]
+        + [CCStudioOrbit.entry]
         // Signing in (CC-37): the Account window.
         + [CCAccountPage.entry]
         // CC-41: an owner's administration, its pages and the sheet of each change.
