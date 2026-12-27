@@ -1,14 +1,16 @@
 import CCBoardView
 import Foundation
 
-// Close and send back in the task's own worktree (CC-62). A close or a send-back proposed from a
-// task's review page goes as cycle when this Mac can: the board has a checkout chosen on this
-// Mac, CC names a cycle, and the core finds the worktree of that checkout that has the task's
-// branch checked out. Then, once the person confirmed it behind Touch ID or the Mac's password,
-// the core runs `cycle verify --close` or `cycle start <task> --reason` there, once, on cycle's
-// own login, and the sheet shows what cycle printed. Otherwise the move goes to the board as it
-// has since CC-40, and the sheet says why. Nothing here runs anything or asks the core: the
-// desk asks for the worktree through ``WorktreeFinding``, and the writer runs what the person
+// Hand in, close and send back in the task's own worktree (CC-62, CC-83). A close or a send-back
+// proposed from a task's review page, and a hand-in from its page In Progress, goes as cycle
+// when this Mac can: the board has a checkout chosen on this Mac, CC names a cycle, and the core
+// finds the worktree of that checkout that has the task's branch checked out. Then, once the
+// person confirmed it behind Touch ID or the Mac's password, the core runs `cycle verify
+// --close`, `cycle start <task> --reason` or `cycle submit --note` there, once, on cycle's own
+// login, and the sheet shows what cycle printed: a hand-in so takes the files the branch changed
+// to the board with the note, as from the person's terminal. Otherwise the move goes to the board
+// as it has since CC-40, and the sheet says why. Nothing here runs anything or asks the core:
+// the desk asks for the worktree through ``WorktreeFinding``, and the writer runs what the person
 // confirmed (CCPairing).
 
 /// Where cycle would run a move: the cycle CC names, the board's checkout on this Mac, and the
@@ -51,7 +53,7 @@ public struct CyclePlace: Hashable, Sendable {
     }
 }
 
-/// Why a close or a send-back goes to the board, as since CC-40, and is not run as cycle.
+/// Why a close, a send-back or a hand-in goes to the board, as since CC-40, and is not run as cycle.
 public enum BoardWhy: Hashable, Sendable {
     /// No checkout of the board is chosen on this Mac.
     case noCheckout
@@ -67,7 +69,7 @@ public enum BoardWhy: Hashable, Sendable {
 }
 
 extension TaskMove {
-    /// Which way a close or a send-back goes from this Mac (CC-62).
+    /// Which way a close, a send-back (CC-62) or a hand-in (CC-83) goes from this Mac.
     public enum Way: Hashable, Sendable {
         /// The core is looking for the task's worktree in the board's checkout: nothing can be
         /// confirmed until it answers.
@@ -94,12 +96,12 @@ extension TaskMove {
         }
     }
 
-    /// The way a close or a send-back starts on, before the core looked (CC-62): to the board,
-    /// saying why, when no checkout of `board` is chosen on this Mac, CC names no cycle, or the
-    /// task's page names no branch that binds it; otherwise, looking for its worktree. nil for any
-    /// other move, which goes to the board as every move does.
+    /// The way a close, a send-back or a hand-in starts on, before the core looked (CC-62,
+    /// CC-83): to the board, saying why, when no checkout of `board` is chosen on this Mac, CC
+    /// names no cycle, or the task's page names no branch that binds it; otherwise, looking for
+    /// its worktree. nil for any other move, which goes to the board as every move does.
     public static func way(for move: TaskMove, board: BoardName, mac: MacSetup) -> Way? {
-        guard move.step == .close || move.step == .sendBack else { return nil }
+        guard move.step == .close || move.step == .sendBack || move.step == .handIn else { return nil }
         guard let checkout = mac.checkouts[board] else { return .board(.noCheckout) }
         guard let cycle = mac.programs[.cycle]?.path else { return .board(.noCycle) }
         guard let branch = move.context.branch, CyclePlace.binds(branch, task: move.task) else { return .board(.noBranch) }
@@ -128,16 +130,27 @@ extension TaskMove {
     /// trying to": the move, the command, and where it runs. nil on any other way.
     public func cycleAuthenticationReason(board: BoardName) -> String? {
         guard let worktree else { return nil }
-        return "\(step == .close ? "close" : "send back") \(task) of \(board) by running \(cycleCommand) in \(worktree)"
+        let doing =
+            switch step {
+            case .close: "close"
+            case .handIn: "hand in"
+            default: "send back"
+            }
+        return "\(doing) \(task) of \(board) by running \(cycleCommand) in \(worktree)"
     }
 
-    /// cycle's command, as it is named in words: `cycle verify --close`, `cycle start CC-14 --reason`.
+    /// cycle's command, as it is named in words: `cycle verify --close`, `cycle start CC-14
+    /// --reason`, `cycle submit --note`.
     public var cycleCommand: String {
-        step == .close ? "cycle verify --close" : "cycle start \(task) --reason"
+        switch step {
+        case .close: "cycle verify --close"
+        case .handIn: "cycle submit --note"
+        default: "cycle start \(task) --reason"
+        }
     }
 
     /// The move's action and typed fields as cycle takes them, trimmed, as a move of the board
-    /// carries them; nil for any move but a close and a send-back.
+    /// carries them; nil for any move but a close, a send-back and a hand-in.
     var cycleMove: (action: CycleRun.Action, fields: CycleRun.Fields)? {
         func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
         switch step {
@@ -146,6 +159,8 @@ extension TaskMove {
             return (.close, .close(task: task, evidence: Self.links(evidence), override: override.isEmpty ? nil : override))
         case .sendBack:
             return (.sendBack, .sendBack(task: task, reason: trimmed(reason)))
+        case .handIn:
+            return (.handIn, .handIn(task: task, note: trimmed(note)))
         default:
             return nil
         }
@@ -171,13 +186,16 @@ extension TaskMove {
             return arguments
         case .sendBack:
             return ["start", task, "--reason", move.fields.reason ?? ""]
+        case .handIn:
+            // The note whole, its lines and all: one argument (CC-83).
+            return ["submit", "--note", move.fields.note ?? ""]
         }
     }
 }
 
 extension ProposedWrite {
-    /// What the core is asked to run as cycle, when the write is a close or a send-back that goes
-    /// in the task's own worktree (CC-62); nil for any other write.
+    /// What the core is asked to run as cycle, when the write is a close, a send-back or a
+    /// hand-in that goes in the task's own worktree (CC-62, CC-83); nil for any other write.
     public var cycleRun: CycleRun.Params? {
         guard case .move(let move) = kind else { return nil }
         return move.cycleRun(board: board)
@@ -192,7 +210,7 @@ public protocol WorktreeFinding: Sendable {
     func find(board: BoardName, place: CyclePlace) async -> WorktreeFind.Result
 }
 
-/// How a close or a send-back run as cycle ended (CC-62), as the sheet says it.
+/// How a close, a send-back or a hand-in run as cycle ended (CC-62, CC-83), as the sheet says it.
 public struct CycleRan: Hashable, Sendable {
     public enum End: Hashable, Sendable {
         /// cycle ended with 0.

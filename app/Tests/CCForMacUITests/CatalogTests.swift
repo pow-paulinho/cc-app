@@ -119,12 +119,16 @@ import Testing
     }
 
     /// CC-40: each move's sheet, the decisions' sheet with the fields the move asks for, and a
-    /// reviewer's as the person signed in, the closing gate's override among them.
+    /// reviewer's as the person signed in, the closing gate's override among them. CC-83: the
+    /// hand-in's as cycle in the task's worktree, and to the board with no worktree.
     @Test func eachMovesSheetIsDrawnReadyDoneRefusedAndWaitingForAPerson() throws {
         let entry = try #require(CCCatalog.entry(CCMoveSheetPage.screen.id))
         #expect(entry.states.map(\.name) == MoveFixtures.all.map(\.name))
         #expect(
             ["start", "start-done", "send-back-illegal", "check", "close", "check-signed-in", "close-override", "close-done"]
+                .allSatisfy { entry.state(named: $0) != nil })
+        #expect(
+            ["hand-in-cycle", "hand-in-cycle-running", "hand-in-cycle-done", "hand-in-cycle-refused", "hand-in-board-no-worktree"]
                 .allSatisfy { entry.state(named: $0) != nil })
         #expect(entry.showsFocus && !entry.screen.isResizable)
         #expect(entry.screen.minimumSize == CCWriteSheetPage.size)

@@ -352,9 +352,9 @@ export class LocalSessions {
   }
 
   /**
-   * CC-62: a close or a send-back a person confirmed, set going as cycle in the task's
-   * worktree, on the login cycle keeps under the core's HOME. Ended with the rest when the core
-   * stops.
+   * CC-62: a close or a send-back a person confirmed, and since CC-83 a hand-in, set going as
+   * cycle in the task's worktree, on the login cycle keeps under the core's HOME. Ended with the
+   * rest when the core stops.
    */
   cycle(request: CycleRequest): Promise<CycleStart | CycleAnswer> {
     return startCycle(this.programs, request, this.options.env.HOME);
