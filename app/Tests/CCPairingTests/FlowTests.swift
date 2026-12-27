@@ -335,9 +335,9 @@ import Testing
                     decider: .person(email: "owner@example.com", ownsOrganization: true))
             ])
         #expect(proposed.first?.authenticationReason.hasSuffix(" as owner@example.com") == true)
-        #expect(proposed.first?.params.action == .pairApprove)
-        #expect(proposed.first?.params.admin?.code == code)
-        #expect(proposed.first?.params.admin?.base == "https://dash.commitcycle.com")
+        #expect(proposed.first?.params?.action == .pairApprove)
+        #expect(proposed.first?.params?.admin?.code == code)
+        #expect(proposed.first?.params?.admin?.base == "https://dash.commitcycle.com")
         // The code stays shown: the key comes as the board hands it over.
         #expect(flow.screen.code?.code == code)
     }

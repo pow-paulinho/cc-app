@@ -77,7 +77,8 @@ extension WriteSheetPresenter {
                 detail: message)
         // CC-41: a change of an owner's administration, and a credential made, are its own
         // sheet's (AdminSheet.swift): never a plan's.
-        case .cancelled, .changed, .made:
+        // CC-62: cycle's end is a move's, never a plan's.
+        case .cancelled, .changed, .made, .ran:
             return nil
         }
     }

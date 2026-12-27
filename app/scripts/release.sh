@@ -5,6 +5,7 @@
 # inside out, notarized and stapled by sign-and-notarize.sh, then zipped and checksummed into
 # build/release/<version>/. It publishes nothing: no upload, no tag, no announcement. The only
 # thing that leaves the Mac is the app sign-and-notarize.sh sends to Apple's notary service.
+# Publishing a release is a run of its own, which only --publish starts (CC-59, below).
 #
 #   app/scripts/release.sh (--mac-check <report.md> | --no-mac-check) [options]
 #
@@ -57,8 +58,37 @@
 #   signing/                         sign-and-notarize.sh's run: the signed and stapled copy, signing.log,
 #                                    report.md, and what went to Apple and came back
 #
-# docs/releasing.md says what the owner needs first, and how to check the zip on a second Mac. It
-# is written for macOS's own bash 3.2, as sign-and-notarize.sh is.
+# --publish puts the release build/release/<version>/ already holds where the owner names, and
+# builds nothing (CC-59):
+#
+#   app/scripts/release.sh --publish --releases-repo <owner/name> --tap <owner/name> [--dry-run]
+#
+#   --releases-repo <owner/name>  the public GitHub repository whose release v<version> gets the
+#                                 zip and its SHA-256, by gh release create
+#   --tap <owner/name>            the Homebrew tap: the public GitHub repository
+#                                 <owner>/homebrew-<name>, which brew tap <owner>/<name> clones. The
+#                                 cask goes into a checkout of it, build/tap/<owner>/homebrew-<name>/,
+#                                 as Casks/cc-for-mac.rb, committed and pushed
+#
+# The owner chooses both, and neither has a default. The release published is the one of the version
+# HEAD's core/package.json names. Before it publishes anything it refuses, with exit code 64,
+# nothing published and nothing written beside the release: a checkout with changes not committed; a
+# release folder that holds no zip, or whose zip, SHA-256 and report.md disagree
+# (tools/release/cask.ts --check); gh not signed in to github.com; a releases repository or a tap
+# that gh's account cannot see, that is not public, is archived or has no commit, or that the
+# account may not write to; a release v<version> that exists already, a draft included; a tap
+# checkout that is of another repository, has changes not committed, is on another branch or holds
+# commits origin does not have; no name and email for git to commit with; and a tap git may not push
+# to (git push --dry-run). gh, git or bun missing is blocked, exit 3. Then it writes the cask
+# (tools/release/cask.ts), makes the GitHub release, and commits the cask to the tap and pushes it.
+# A failure once the release exists says how to finish by hand, as publishing again refuses a
+# release that exists. Once nothing refused it writes publish.md, publish.log and
+# Casks/cc-for-mac.rb beside the release's own files. With --dry-run it lists every command a
+# publish runs, runs none of them, and writes nothing.
+#
+# docs/releasing.md says what the owner needs first, how to check the zip on a second Mac, and
+# what to choose before the first publish. It is written for macOS's own bash 3.2, as
+# sign-and-notarize.sh is.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
@@ -82,31 +112,39 @@ usage() {
   cat <<'EOF'
 usage: app/scripts/release.sh (--mac-check <report.md> | --no-mac-check)
                               [--identity <name>] [--profile <name>] [--dry-run]
+       app/scripts/release.sh --publish --releases-repo <owner/name> --tap <owner/name> [--dry-run]
 EOF
 }
 warn() { printf 'release: %s\n' "$*" >&2; }
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # --- Arguments ---
 
 IDENTITY="${CC_SIGN_IDENTITY:-}"
 PROFILE="${CC_NOTARY_PROFILE:-$DEFAULT_PROFILE}"
 MAC_CHECK="" NO_MAC_CHECK=0 DRY=0
+# --publish, and where it puts the release (CC-59); BUILD_FLAGS, the first flag of a release's own
+# that was given, which a publish refuses.
+PUBLISH=0 RELEASES_REPO="" TAP="" BUILD_FLAGS=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --identity | --profile | --mac-check)
+    --identity | --profile | --mac-check | --releases-repo | --tap)
       if [ $# -lt 2 ] || [ -z "$2" ]; then
         warn "$1 needs a value"
         usage >&2
         exit "$EXIT_REFUSED"
       fi
       case "$1" in
-        --identity) IDENTITY="$2" ;;
-        --profile) PROFILE="$2" ;;
-        --mac-check) MAC_CHECK="$2" ;;
+        --identity) IDENTITY="$2" BUILD_FLAGS="${BUILD_FLAGS:-$1}" ;;
+        --profile) PROFILE="$2" BUILD_FLAGS="${BUILD_FLAGS:-$1}" ;;
+        --mac-check) MAC_CHECK="$2" BUILD_FLAGS="${BUILD_FLAGS:-$1}" ;;
+        --releases-repo) RELEASES_REPO="$2" ;;
+        --tap) TAP="$2" ;;
       esac
       shift
       ;;
-    --no-mac-check) NO_MAC_CHECK=1 ;;
+    --no-mac-check) NO_MAC_CHECK=1 BUILD_FLAGS="${BUILD_FLAGS:-$1}" ;;
+    --publish) PUBLISH=1 ;;
     --dry-run) DRY=1 ;;
     -h | --help)
       usage
@@ -125,6 +163,27 @@ if [ -n "$MAC_CHECK" ] && [ "$NO_MAC_CHECK" = 1 ]; then
   exit "$EXIT_REFUSED"
 fi
 case "$MAC_CHECK" in "" | /*) ;; *) MAC_CHECK="$PWD/$MAC_CHECK" ;; esac
+# Nothing is published without --publish, which builds nothing, and goes nowhere the owner did not
+# name: both repositories are the owner's to choose.
+if [ "$PUBLISH" = 1 ]; then
+  if [ -n "$BUILD_FLAGS" ]; then
+    warn "--publish publishes the release build/release/<version>/ already holds, and builds nothing: it takes no $BUILD_FLAGS (make the release first, then publish it)"
+    exit "$EXIT_REFUSED"
+  fi
+  if [ -z "$RELEASES_REPO" ]; then
+    warn "--publish needs --releases-repo <owner/name>: the GitHub repository whose release gets the zip, which the owner chooses; none is assumed"
+    usage >&2
+    exit "$EXIT_REFUSED"
+  fi
+  if [ -z "$TAP" ]; then
+    warn "--publish needs --tap <owner/name>: the Homebrew tap, the GitHub repository <owner>/homebrew-<name>, which the owner chooses; none is assumed"
+    usage >&2
+    exit "$EXIT_REFUSED"
+  fi
+elif [ -n "$RELEASES_REPO" ] || [ -n "$TAP" ]; then
+  warn "--releases-repo and --tap name where --publish puts a release, and nothing is published without --publish"
+  exit "$EXIT_REFUSED"
+fi
 
 # The shapes a log leaves out, and no name may have: an app-specific password (four groups of four
 # lowercase letters, and no more, which a path such as core-risk-dyld-environment.plist also holds
@@ -143,6 +202,43 @@ for value in "$IDENTITY" "$PROFILE"; do
     exit "$EXIT_REFUSED"
   fi
 done
+
+# A repository, as GitHub names one: an owner of letters, digits and single hyphens, up to 39
+# characters, then a name of letters, digits, dots, hyphens and underscores, up to 100.
+REPO_RE='^[A-Za-z0-9]+(-[A-Za-z0-9]+)*/[A-Za-z0-9._-]+$'
+repo_shape_ok() {
+  local owner="${1%%/*}" name="${1#*/}"
+  [[ $1 =~ $REPO_RE ]] && [ "${#owner}" -le 39 ] && [ "${#name}" -le 100 ] && [ "$name" != . ] && [ "$name" != .. ]
+}
+# The tap: --tap <owner>/<name>, or <owner>/homebrew-<name>, is the tap <owner>/<name>, as Homebrew
+# names it in lower case, and the GitHub repository <owner>/homebrew-<name>.
+TAP_NAME="" TAP_REPO="" TAP_DIR=""
+if [ "$PUBLISH" = 1 ]; then
+  for value in "$RELEASES_REPO" "$TAP"; do
+    case "$value" in *$'\n'*)
+      warn "a repository's name holds a line break: give names, never a secret (the value is not shown)"
+      exit "$EXIT_REFUSED"
+      ;;
+    esac
+    if printf '%s' "$value" | grep -Eq -- "$SECRET_SHAPES"; then
+      warn "a repository's name has the shape of a secret: give names, never a secret (the value is not shown)"
+      exit "$EXIT_REFUSED"
+    fi
+  done
+  if ! repo_shape_ok "$RELEASES_REPO"; then
+    warn "--releases-repo \"$RELEASES_REPO\" is not <owner>/<name>, as GitHub names a repository"
+    exit "$EXIT_REFUSED"
+  fi
+  tap_short="$(lower "${TAP#*/}")"
+  tap_short="${tap_short#homebrew-}"
+  if ! repo_shape_ok "$TAP" || [ -z "$tap_short" ]; then
+    warn "--tap \"$TAP\" is not <owner>/<name>: brew tap <owner>/<name> clones the GitHub repository <owner>/homebrew-<name>"
+    exit "$EXIT_REFUSED"
+  fi
+  TAP_NAME="$(lower "${TAP%%/*}")/$tap_short"
+  TAP_REPO="$(lower "${TAP%%/*}")/homebrew-$tap_short"
+  TAP_DIR="build/tap/$TAP_REPO"
+fi
 
 # --- What it writes ---
 
@@ -931,6 +1027,498 @@ the_release() {
   passed "$ZIP, SHA-256 $SHA"
 }
 
+# --- Publishing (CC-59) ---
+
+# What a publish found and did, for its report and the line to send back. TAP_BRANCH stands for the
+# tap's default branch until gh names it.
+PUB_MADE="" RELEASING="" PUBLISHED_RELEASE="" TAP_COMMITTED="" PUBLISHED_CASK=""
+GH_LINE="" GH_ACCOUNT="" RELEASE_COMMIT="" RELEASE_URL="" TAP_HEAD="" CASK_FILE="" TAG="" MAC_NOTE="" RELEASE_TARGET=""
+TAP_BRANCH="<branch>"
+# The names a release's version gives a publish.
+publish_names() {
+  REL="build/release/$VERSION" ZIP="CC-for-Mac-$VERSION.zip" TAG="v$VERSION" CASK_FILE="build/release/$VERSION/Casks/cc-for-mac.rb"
+}
+# dry_note <text>: in a dry run, what the command above answers when a publish goes on.
+dry_note() { [ "$DRY" = 0 ] || emit "  ($*)"; }
+# on_github <url> <owner/name>: whether a remote's address, as git config holds it, is that
+# repository on github.com, by HTTPS or SSH, in any case.
+on_github() {
+  local url want
+  url="$(lower "$1")" want="$(lower "$2")"
+  case "$url" in
+    "https://github.com/$want" | "https://github.com/$want.git" | "git@github.com:$want" | "git@github.com:$want.git" | \
+      "ssh://git@github.com/$want" | "ssh://git@github.com/$want.git") return 0 ;;
+  esac
+  return 1
+}
+
+# repo_facts <owner/name> <what it is>: what gh says of a repository on github.com, which a publish
+# needs public, not archived, with a first commit, and open to gh's account to write. Sets
+# FACT_NAME, the name as GitHub spells it, and FACT_BRANCH, its default branch.
+REPO_FIELDS=nameWithOwner,visibility,isArchived,isEmpty,viewerPermission,defaultBranchRef
+REPO_QUERY='[.nameWithOwner, .visibility, (.isArchived | tostring), (.isEmpty | tostring), (.viewerPermission // "NONE"), (.defaultBranchRef.name // "")] | @tsv'
+FACT_NAME="" FACT_BRANCH=""
+repo_facts() {
+  local repo="$1" what="$2" status visibility archived empty permission
+  ask gh repo view "$repo" --json "$REPO_FIELDS" --jq "$REPO_QUERY"
+  status=$?
+  dry_note "public, not archived, with a first commit, and gh's account may write to it: ADMIN, MAINTAIN or WRITE"
+  [ "$DRY" = 0 ] || return 0
+  if [ "$status" != 0 ]; then
+    if said 'Could not resolve to a Repository'; then
+      refused "there is no repository $repo on github.com that gh's account can see: create $what there first, public, with a first commit (docs/releasing.md, \"Publish it\")"
+    fi
+    failed "gh repo view $repo failed (exit $status): $(head -n 1 "$WORK/err" 2>/dev/null)"
+  fi
+  FACT_NAME="$(head -n 1 "$WORK/out" | cut -f1)"
+  visibility="$(head -n 1 "$WORK/out" | cut -f2)"
+  archived="$(head -n 1 "$WORK/out" | cut -f3)"
+  empty="$(head -n 1 "$WORK/out" | cut -f4)"
+  permission="$(head -n 1 "$WORK/out" | cut -f5)"
+  FACT_BRANCH="$(head -n 1 "$WORK/out" | cut -f6)"
+  [ -n "$FACT_NAME" ] || failed "gh repo view $repo gave no answer a publish can read"
+  if [ "$visibility" != PUBLIC ]; then
+    refused "$what, $FACT_NAME, is $(lower "$visibility"): Homebrew downloads the zip and reads the cask without signing in, so it must be public"
+  fi
+  [ "$archived" != true ] || refused "$what, $FACT_NAME, is archived, and takes no release and no push"
+  if [ "$empty" = true ]; then
+    refused "$what, $FACT_NAME, has no commit yet, and a publish needs one: add a README to it on github.com first"
+  fi
+  case "$permission" in
+    ADMIN | MAINTAIN | WRITE) ;;
+    NONE) refused "gh's account${GH_ACCOUNT:+, $GH_ACCOUNT,} has no access to $FACT_NAME, and a publish writes to it" ;;
+    *) refused "gh's account${GH_ACCOUNT:+, $GH_ACCOUNT,} may only $(lower "$permission") $FACT_NAME, and a publish writes to it" ;;
+  esac
+}
+
+publish_checkout() {
+  step "The checkout: the release's own, with nothing that is not committed"
+  if [ "$DRY" = 0 ] && ! command -v git >/dev/null 2>&1; then
+    blocked "git is missing: Xcode's command-line tools include it (xcode-select --install)"
+  fi
+  ask git rev-parse --show-toplevel
+  if [ "$DRY" = 0 ] && [ "$(cd "$(first_line)" 2>/dev/null && pwd -P)" != "$ROOT" ]; then
+    refused "$ROOT is not a git checkout of its own: a publish runs in the clone the release was made in"
+  fi
+  ask git status --porcelain
+  dry_note "nothing: this script and tools/release/cask.ts run as they are committed"
+  if [ "$DRY" = 0 ] && [ -s "$WORK/out" ]; then
+    refused "the tree has changes that are not committed, or files git does not track ($(grep -c . "$WORK/out") above): a publish runs this script and tools/release/cask.ts as they are committed; commit, stash or remove them"
+  fi
+  ask git rev-parse HEAD
+  if [ "$DRY" = 0 ]; then
+    HEAD_SHA="$(first_line)"
+    SHORT="$(printf '%s' "$HEAD_SHA" | cut -c1-7)"
+  fi
+  passed "$HEAD_SHA"
+}
+
+publish_tools() {
+  step "What a publish runs: gh, git and bun"
+  emit "\$ command -v gh git bun"
+  if [ "$DRY" = 0 ]; then
+    command -v gh >/dev/null 2>&1 || blocked "gh, GitHub's command-line tool, is missing: brew install gh, then gh auth login"
+    if ! command -v bun >/dev/null 2>&1; then
+      blocked "bun $(bun_pin) is not installed, or not on PATH: curl -fsSL https://bun.sh/install | bash -s bun-v$(bun_pin), then open a new terminal"
+    fi
+  fi
+  ask gh --version
+  [ "$DRY" = 1 ] || GH_LINE="$(first_line)"
+  ask bun --version
+  [ "$DRY" = 1 ] || BUN_LINE="bun $(first_line)"
+  passed "$GH_LINE; $BUN_LINE"
+}
+
+# The release: the folder of the version HEAD's core/package.json names, holding the zip, its
+# SHA-256 and report.md, which tools/release/cask.ts --check finds in agreement.
+publish_release_folder() {
+  local line re status
+  step "The release: build/release/<version>/, as release.sh left it"
+  ask app/scripts/version.sh
+  status=$?
+  dry_note "<version> <build>: the release published is the version's, $REL/"
+  if [ "$DRY" = 0 ]; then
+    line="$(first_line)"
+    re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*) [1-9][0-9]*$'
+    if [ "$status" != 0 ] || ! [[ $line =~ $re ]]; then
+      refused "app/scripts/version.sh gives no version a release carries: $(tail -n 1 "$WORK/err" 2>/dev/null | sed 's/^version.sh: //')"
+    fi
+    VERSION="${line%% *}"
+    publish_names
+    if [ ! -s "$REL/$ZIP" ]; then
+      refused "$REL/ holds no $ZIP: a publish puts a release already made where the owner names, so make it first (app/scripts/release.sh --mac-check <report.md>)"
+    fi
+  fi
+  ask bun tools/release/cask.ts "$REL" --releases-repo "$RELEASES_REPO" --check
+  status=$?
+  dry_note "the zip, its SHA-256 and report.md agree, and report.md is of a release that ended with every step passed"
+  [ "$DRY" = 0 ] || return 0
+  case "$status" in
+    0) ;;
+    "$EXIT_REFUSED") refused "tools/release/cask.ts refused the release: $(sed -n 's/^cask\.ts: refused: //p' "$WORK/err" | head -n 1)" ;;
+    *) failed "tools/release/cask.ts --check failed (exit $status): $(head -n 1 "$WORK/err" 2>/dev/null)" ;;
+  esac
+  SHA="$(sed -n 's/^[^,]*, SHA-256 \([0-9a-f]\{64\}\): .*/\1/p' "$WORK/out" | head -n 1)"
+  BUILD="$(sed -n 's/.*: version [^,]*, build \([0-9]*\), .*/\1/p' "$WORK/out" | head -n 1)"
+  RELEASE_COMMIT="$(sed -n 's/.* released from \([0-9a-f]\{40\}\);.*/\1/p' "$WORK/out" | head -n 1)"
+  [ -n "$SHA" ] || failed "tools/release/cask.ts --check named no SHA-256"
+  # A release made with --no-mac-check can be published, and its report says so.
+  case "$(sed -n 3p "$REL/report.md")" in
+    *" · no Mac check · "*)
+      MAC_NOTE="with no Mac check, as release.sh --no-mac-check made it"
+      emit "The release was made with --no-mac-check: no run of tools/mac-check.sh vouches for its commit."
+      ;;
+    *) MAC_NOTE="with its Mac check" ;;
+  esac
+  passed "$ZIP, SHA-256 $SHA, build $BUILD, released from $(printf '%s' "$RELEASE_COMMIT" | cut -c1-7) $MAC_NOTE"
+}
+
+publish_signed_in() {
+  local status
+  step "gh, signed in to github.com"
+  ask gh auth status --hostname github.com
+  status=$?
+  dry_note "exit 0: gh is signed in to github.com"
+  [ "$DRY" = 0 ] || return 0
+  [ "$status" = 0 ] || refused "gh is not signed in to github.com: gh auth login, then run it again"
+  GH_ACCOUNT="$(cat "$WORK/out" "$WORK/err" 2>/dev/null | sed -n -e 's/.*Logged in to github\.com account \([^ ]*\).*/\1/p' \
+    -e 's/.*Logged in to github\.com as \([^ ]*\).*/\1/p' | head -n 1)"
+  passed "as ${GH_ACCOUNT:-the account gh names}"
+}
+
+publish_releases_repo() {
+  local status
+  step "The releases repository, $RELEASES_REPO: public, open to write, and no release $TAG yet"
+  repo_facts "$RELEASES_REPO" "the releases repository"
+  [ "$DRY" = 1 ] || RELEASES_REPO="$FACT_NAME"
+  # The releases repository may be this clone's own origin: the tag then marks the commit the
+  # release was made from, which origin holds, and not what its default branch holds by now.
+  ask git config --get remote.origin.url
+  dry_note "when it is github.com/$RELEASES_REPO, the release's tag marks the commit the release was made from"
+  if [ "$DRY" = 0 ] && on_github "$(first_line)" "$RELEASES_REPO"; then RELEASE_TARGET="$RELEASE_COMMIT"; fi
+  ask gh release view "$TAG" --repo "$RELEASES_REPO" --json tagName,isDraft --jq .isDraft
+  status=$?
+  dry_note "release not found: a version is published once"
+  [ "$DRY" = 0 ] || return 0
+  if [ "$status" = 0 ]; then
+    if [ "$(first_line)" = true ]; then
+      refused "$RELEASES_REPO already has a release $TAG, a draft, which an earlier publish may have left: look at it (gh release view $TAG --repo $RELEASES_REPO --web), and delete it if it is not wanted (gh release delete $TAG --repo $RELEASES_REPO --cleanup-tag)"
+    fi
+    refused "$RELEASES_REPO already has a release $TAG: a version is published once; for the next release, raise core/package.json's version in a task"
+  fi
+  said 'release not found' ||
+    failed "gh could not say whether $RELEASES_REPO has a release $TAG (exit $status): $(head -n 1 "$WORK/err" 2>/dev/null)"
+  passed "$RELEASES_REPO: public, gh's account may write to it, and it has no release $TAG yet"
+}
+
+publish_tap_repo() {
+  step "The tap, $TAP_REPO: public and open to write, which brew tap $TAP_NAME clones"
+  repo_facts "$TAP_REPO" "the tap"
+  [ "$DRY" = 0 ] || return 0
+  TAP_REPO="$FACT_NAME" TAP_BRANCH="$FACT_BRANCH"
+  [ -n "$TAP_BRANCH" ] || failed "gh names no default branch of $TAP_REPO"
+  passed "$TAP_REPO, whose default branch is $TAP_BRANCH"
+}
+
+# The tap's checkout, cloned once into build/tap/: of the tap, with nothing that is not committed,
+# on its default branch with nothing origin does not have, brought to origin's, and one git may
+# push from, as git push --dry-run finds without sending anything.
+publish_tap_checkout() {
+  local status ahead branch said_why
+  step "The tap's checkout, $TAP_DIR: clean, at $TAP_BRANCH as origin holds it, and git may push from it"
+  if [ "$DRY" = 1 ] || [ ! -e "$TAP_DIR" ]; then
+    run env GIT_TERMINAL_PROMPT=0 gh repo clone "$TAP_REPO" "$TAP_DIR"
+    status=$?
+    dry_note "only when there is no checkout there yet"
+    [ "$status" = 0 ] || failed "gh repo clone $TAP_REPO failed (exit $status): $(tail -n 1 "$WORK/out")"
+  fi
+  ask git -C "$TAP_DIR" rev-parse --show-toplevel
+  if [ "$DRY" = 0 ] && [ "$(cd "$(first_line)" 2>/dev/null && pwd -P)" != "$(cd "$TAP_DIR" 2>/dev/null && pwd -P)" ]; then
+    refused "$TAP_DIR is not a checkout of its own: move it away, and a publish clones the tap there"
+  fi
+  ask git -C "$TAP_DIR" config --get remote.origin.url
+  dry_note "github.com/$TAP_REPO"
+  if [ "$DRY" = 0 ]; then
+    if ! on_github "$(first_line)" "$TAP_REPO"; then
+      refused "the tap's checkout, $TAP_DIR, is a clone of $(first_line), and the tap is $TAP_REPO: move it away, and a publish clones the tap there"
+    fi
+  fi
+  ask git -C "$TAP_DIR" status --porcelain
+  dry_note "nothing: a publish commits the cask alone"
+  if [ "$DRY" = 0 ] && [ -s "$WORK/out" ]; then
+    refused "the tap's checkout, $TAP_DIR, has changes that are not committed, or files git does not track ($(grep -c . "$WORK/out") above): a publish commits the cask alone; commit, stash or remove them"
+  fi
+  if ask git -C "$TAP_DIR" symbolic-ref --short HEAD; then branch="on $(first_line)"; else branch="on no branch"; fi
+  dry_note "the tap's default branch, as gh names it"
+  if [ "$DRY" = 0 ] && [ "$branch" != "on $TAP_BRANCH" ]; then
+    refused "the tap's checkout, $TAP_DIR, is $branch, and the tap's default branch is $TAP_BRANCH: git -C $TAP_DIR switch $TAP_BRANCH"
+  fi
+  run env GIT_TERMINAL_PROMPT=0 git -C "$TAP_DIR" fetch origin
+  status=$?
+  [ "$status" = 0 ] || failed "git fetch failed in the tap's checkout (exit $status): a publish brings it to the tap as origin holds it first"
+  ask git -C "$TAP_DIR" rev-list --count "refs/remotes/origin/$TAP_BRANCH..HEAD"
+  dry_note "0: no commit origin does not have"
+  if [ "$DRY" = 0 ]; then
+    ahead="$(first_line)"
+    if [ "$ahead" != 0 ]; then
+      refused "the tap's checkout, $TAP_DIR, holds commits origin does not have ($ahead): push or drop them first, so a publish pushes the cask alone"
+    fi
+  fi
+  run git -C "$TAP_DIR" merge --ff-only -q "refs/remotes/origin/$TAP_BRANCH" ||
+    failed "git could not bring the tap's checkout to origin's $TAP_BRANCH"
+  if ! ask git -C "$TAP_DIR" var GIT_AUTHOR_IDENT; then
+    refused "git has no name and email to commit the cask with: git config --global user.name \"<your name>\", and git config --global user.email <your address>"
+  fi
+  dry_note "the name and email git commits the cask with"
+  run env GIT_TERMINAL_PROMPT=0 git -C "$TAP_DIR" push --dry-run origin "HEAD:$TAP_BRANCH"
+  status=$?
+  dry_note "git may push to the tap: a dry run sends nothing"
+  [ "$DRY" = 0 ] || return 0
+  if [ "$status" != 0 ]; then
+    said_why="$(grep -m1 -iE 'denied|error|fatal' "$WORK/out" | cut -c1-160)"
+    refused "git may not push to $TAP_REPO from this Mac, so the cask could not reach the tap: gh auth setup-git lets git push as gh's account; then run it again${said_why:+ (git said: $said_why)}"
+  fi
+  ask git -C "$TAP_DIR" rev-parse HEAD && TAP_HEAD="$(first_line)"
+  passed "$TAP_DIR at origin/$TAP_BRANCH, $(printf '%s' "$TAP_HEAD" | cut -c1-7), and git may push from it"
+}
+
+# Once nothing refused: the publish's log, beside the release's own files. Files an earlier publish
+# left go: the GitHub release it was for does not exist, or this run would have refused.
+publish_folder() {
+  [ "$DRY" = 0 ] || return 0
+  if [ -e "$REL/publish.md" ] || [ -e "$REL/publish.log" ] || [ -e "$REL/Casks" ]; then
+    emit "" "$REL/ holds the files of an earlier publish, and there is no release $TAG: they go, and this run writes its own."
+    rm -rf "./$REL/Casks" "./$REL/publish.md" "./$REL/publish.log" "./$REL/publish.md.new"
+  fi
+  cat "$LOG" >"$REL/publish.log" && rm -f "$LOG"
+  LOG="$REL/publish.log"
+  PUB_MADE=1
+}
+
+publish_cask() {
+  local status
+  step "The cask: $CASK_FILE, from the release's folder, by tools/release/cask.ts"
+  run bun tools/release/cask.ts "$REL" --releases-repo "$RELEASES_REPO" --out "$CASK_FILE"
+  status=$?
+  [ "$DRY" = 0 ] || return 0
+  [ "$status" = 0 ] || failed "tools/release/cask.ts did not write the cask (exit $status): $(tail -n 1 "$WORK/out")"
+  passed "$CASK_FILE"
+}
+
+publish_github_release() {
+  local status notes target=()
+  step "The GitHub release $TAG of $RELEASES_REPO: the zip and its SHA-256"
+  notes="CC for Mac $VERSION, for Apple silicon and macOS 13 or later. Install it with Homebrew 6 or later: \`brew install --cask $TAP_NAME/cc-for-mac\`. The zip's SHA-256 is in $ZIP.sha256."
+  [ -z "$RELEASE_TARGET" ] || target=(--target "$RELEASE_TARGET")
+  RELEASING=1
+  run gh release create "$TAG" "$REL/$ZIP" "$REL/$ZIP.sha256" --repo "$RELEASES_REPO" ${target[@]+"${target[@]}"} \
+    --title "CC for Mac $VERSION" --notes "$notes"
+  status=$?
+  dry_note "the tag $TAG on the default branch of $RELEASES_REPO, or with --target <the release's commit> when it is this clone's origin, the release, and its two files"
+  [ "$DRY" = 0 ] || return 0
+  if [ "$status" != 0 ]; then
+    failed "gh release create failed (exit $status), and nothing is in the tap: if gh left a draft release $TAG, look at it (gh release view $TAG --repo $RELEASES_REPO --web), and delete it (gh release delete $TAG --repo $RELEASES_REPO --cleanup-tag) before publishing again"
+  fi
+  PUBLISHED_RELEASE=1
+  RELEASE_URL="$(grep -m1 -oE 'https://github\.com/[^[:space:]]+' "$WORK/out")"
+  passed "${RELEASE_URL:-$TAG of github.com/$RELEASES_REPO}"
+}
+
+publish_tap() {
+  local status
+  step "Into the tap: Casks/cc-for-mac.rb, committed, and pushed to $TAP_BRANCH"
+  run mkdir -p "$TAP_DIR/Casks" || failed "the tap's checkout has no folder Casks/ for the cask"
+  run cp "$CASK_FILE" "$TAP_DIR/Casks/cc-for-mac.rb" || failed "the cask could not be copied into the tap's checkout"
+  run git -C "$TAP_DIR" add Casks/cc-for-mac.rb || failed "git could not add the cask in the tap's checkout"
+  ask git -C "$TAP_DIR" diff --cached --quiet
+  status=$?
+  dry_note "exit 1: the cask is new to the tap"
+  if [ "$DRY" = 0 ] && [ "$status" = 0 ]; then
+    PUBLISHED_CASK=1
+    emit "$TAP_REPO already holds this cask, as an earlier publish of $VERSION left it: there is nothing to commit."
+    passed "$TAP_REPO already holds this cask"
+    return 0
+  fi
+  run git -C "$TAP_DIR" commit -q -m "cc-for-mac $VERSION" || failed "git could not commit the cask in the tap's checkout"
+  [ "$DRY" = 1 ] || TAP_COMMITTED=1
+  run env GIT_TERMINAL_PROMPT=0 git -C "$TAP_DIR" push origin "HEAD:$TAP_BRANCH"
+  status=$?
+  [ "$DRY" = 0 ] || return 0
+  [ "$status" = 0 ] || failed "the GitHub release $TAG is published, and git could not push the cask to the tap (exit $status)"
+  PUBLISHED_CASK=1
+  ask git -C "$TAP_DIR" rev-parse HEAD && TAP_HEAD="$(first_line)"
+  passed "$TAP_REPO, $TAP_BRANCH at $(printf '%s' "$TAP_HEAD" | cut -c1-7)"
+}
+
+publish() {
+  # gh asks nothing, and offers no update, in a publish.
+  export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
+  if [ "$DRY" = 1 ]; then
+    VERSION="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' core/package.json | head -n 1)"
+    VERSION="${VERSION:-<version>}"
+    publish_names
+    emit "app/scripts/release.sh --dry-run --publish: what a publish does, in order. None of it runs, nothing is written, and nothing is published." "" \
+      "  ROOT=$ROOT" \
+      "  the release: $REL/, of the version core/package.json names, made by app/scripts/release.sh first" \
+      "  the releases repository: github.com/$RELEASES_REPO, whose GitHub release $TAG gets $ZIP and its SHA-256" \
+      "  the tap: github.com/$TAP_REPO, which brew tap $TAP_NAME clones; its checkout: $TAP_DIR/" \
+      "  <branch>: the tap's default branch, as gh names it" \
+      "  gh and git ask nothing: GH_PROMPT_DISABLED=1, and GIT_TERMINAL_PROMPT=0"
+    [ -s "$REL/$ZIP" ] || emit "  $REL/ holds no $ZIP yet: a publish refuses until a release is made"
+  else
+    emit "app/scripts/release.sh --publish: the release in build/release/<version>/, to the GitHub release of $RELEASES_REPO and the tap $TAP_NAME." \
+      "Every check comes before anything is published."
+  fi
+  publish_checkout
+  publish_tools
+  publish_release_folder
+  publish_signed_in
+  publish_releases_repo
+  publish_tap_repo
+  publish_tap_checkout
+  publish_folder
+  publish_cask
+  publish_github_release
+  publish_tap
+  finish 0
+}
+
+publish_next_steps() {
+  case "$OUTCOME" in
+    published)
+      echo "Install it as a person would, in a Mac user that never built the app, with Homebrew 6 or later:"
+      echo "  brew install --cask $TAP_NAME/cc-for-mac"
+      echo "Homebrew asks once whether to trust the cask from the tap. Then open CC for Mac from"
+      echo "Applications: docs/releasing.md says what to check. brew upgrade --cask cc-for-mac brings each"
+      echo "release published after this one."
+      ;;
+    refused) echo "Refused: $WHY. Nothing was published: no release, and nothing pushed to the tap." ;;
+    blocked)
+      echo "Blocked, not failed: $WHY. Nothing was published."
+      echo "docs/releasing.md lists what the owner sets up before a publish."
+      ;;
+    *)
+      if [ -n "$PUBLISHED_RELEASE" ] && [ -z "$PUBLISHED_CASK" ]; then
+        echo "Half published: the GitHub release $TAG is on github.com/$RELEASES_REPO, and the tap does not hold its cask yet."
+        if [ -n "$TAP_COMMITTED" ]; then
+          echo "The cask is committed in $TAP_DIR. Once git may push to the tap (gh auth setup-git), push it:"
+          echo "  git -C $TAP_DIR push origin HEAD:$TAP_BRANCH"
+          echo "and if the tap moved on since, git -C $TAP_DIR pull --rebase origin $TAP_BRANCH before it."
+        else
+          echo "Copy $CASK_FILE to $TAP_DIR/Casks/cc-for-mac.rb, then commit and push it to $TAP_BRANCH."
+        fi
+        echo "Publishing again refuses, as the release exists."
+      elif [ -n "$RELEASING" ] && [ -z "$PUBLISHED_RELEASE" ] && [ "$OUTCOME" = interrupted ]; then
+        echo "$WHY at $CURRENT, while gh made the release: gh release view $TAG --repo $RELEASES_REPO shows what"
+        echo "it left, and nothing is in the tap."
+      elif [ "$OUTCOME" = interrupted ]; then
+        echo "$WHY at $CURRENT, before anything was published: run it again."
+      else
+        echo "It failed at $CURRENT: $WHY."
+        echo "No release was published, and nothing is in the tap."
+      fi
+      ;;
+  esac
+}
+
+write_publish_report() {
+  local i took
+  took=$((SECONDS - RUN_START))
+  {
+    echo "# A publish of CC for Mac (CC-59)"
+    echo
+    echo "\`$SUMMARY\`"
+    echo
+    echo "- Version: ${VERSION:-not read}, build ${BUILD:-not read}, released from ${RELEASE_COMMIT:-a commit not read}${MAC_NOTE:+ $MAC_NOTE}, as its report.md says"
+    echo "- Published from: ${HEAD_SHA:-not read}, this checkout's HEAD"
+    echo "- The zip: $ZIP, SHA-256 ${SHA:-not read}"
+    echo "- gh: ${GH_LINE:-not read}, signed in to github.com as ${GH_ACCOUNT:-the account gh names}"
+    if [ -n "$PUBLISHED_RELEASE" ]; then
+      echo "- The GitHub release: $TAG of github.com/$RELEASES_REPO, with $ZIP and $ZIP.sha256: ${RELEASE_URL:-its address not read}"
+    else
+      echo "- The GitHub release: none was made on github.com/$RELEASES_REPO"
+    fi
+    if [ -n "$PUBLISHED_CASK" ]; then
+      echo "- The tap: Casks/cc-for-mac.rb on $TAP_BRANCH of github.com/$TAP_REPO, at ${TAP_HEAD:-a commit not read}"
+    elif [ -n "$TAP_COMMITTED" ]; then
+      echo "- The tap: Casks/cc-for-mac.rb is committed in $TAP_DIR, and not pushed"
+    else
+      echo "- The tap: github.com/$TAP_REPO, unchanged"
+    fi
+    echo "- To install it: brew install --cask $TAP_NAME/cc-for-mac"
+    echo "- Started: $STARTED, and took $((took / 60)):$(printf '%02d' $((took % 60)))"
+    echo
+    echo "| Step | Result |"
+    echo "|---|---|"
+    for ((i = 0; i < ${#STEP_TITLES[@]}; i++)); do
+      echo "| $(cell "${STEP_TITLES[$i]}") | $(cell "${STEP_RESULTS[$i]}") |"
+    done
+    echo
+    echo "## Next"
+    echo
+    publish_next_steps
+    if [ -s "$CASK_FILE" ]; then
+      echo
+      echo "## The cask"
+      echo
+      echo '```ruby'
+      cat "$CASK_FILE"
+      echo '```'
+    fi
+    echo
+    echo "## Every command, and its exit status"
+    echo
+    echo "| # | Command | Exit |"
+    echo "|---:|---|---:|"
+    for ((i = 0; i < ${#COMMANDS[@]}; i++)); do
+      echo "| $((i + 1)) | \`$(cell "${COMMANDS[$i]}")\` | ${STATUSES[$i]} |"
+    done
+    echo
+    echo "## The log"
+    echo
+    echo '````text'
+    cat "$LOG"
+    echo '````'
+  } | tidy >"$REL/publish.md.new" && mv "$REL/publish.md.new" "$REL/publish.md"
+}
+
+# finish_publish <exit code>: as finish, for a publish.
+finish_publish() {
+  local code="$1" what
+  if [ "$DRY" = 1 ]; then
+    emit "" "A publish ends by writing publish.md in $REL/, and printing the line to send back." \
+      "A dry run publishes nothing: no release, no tag, and nothing pushed to the tap."
+    remove_work
+    exit "$code"
+  fi
+  case "$code" in
+    0) OUTCOME=published ;;
+    "$EXIT_BLOCKED") OUTCOME=blocked ;;
+    "$EXIT_REFUSED") OUTCOME=refused ;;
+    129 | 130 | 143) OUTCOME=interrupted ;;
+    *) OUTCOME=failed ;;
+  esac
+  case "$OUTCOME" in
+    published) what="published: the GitHub release $TAG, and the cask in the tap · sha256 $SHA" ;;
+    interrupted) what="$WHY at $CURRENT" ;;
+    *) what="$OUTCOME at $CURRENT: $WHY" ;;
+  esac
+  SUMMARY="publish ${VERSION:-<version>} (build ${BUILD:-?}) · ${SHORT:-nogit} · github.com/$RELEASES_REPO · tap $TAP_NAME · $what · exit $code"
+  SUMMARY="$(printf '%s\n' "$SUMMARY" | tidy)"
+  if [ -n "$PUB_MADE" ]; then write_publish_report; fi
+  emit "" "## Next"
+  publish_next_steps | emit_stream
+  if [ -n "$PUB_MADE" ]; then
+    emit "" "The release's folder: $ROOT/$REL" "Send back $ROOT/$REL/publish.md, and this line:"
+  else
+    emit "" "Nothing was written. The line to send back:"
+  fi
+  printf '%s\n' "$SUMMARY"
+  [ -z "$PUB_MADE" ] || printf '%s\n' "$SUMMARY" >>"$LOG"
+  remove_work
+  exit "$code"
+}
+
 # --- The end ---
 
 cell() {
@@ -1036,6 +1624,7 @@ finish() {
   local code="$1" what mac
   [ -z "$FINISHED" ] || exit "$code"
   FINISHED=1
+  [ "$PUBLISH" = 0 ] || finish_publish "$code"
   if [ "$DRY" = 1 ]; then
     emit "" "A release ends by writing report.md in build/release/<version>/, and printing the line to send back." \
       "Nothing is published, uploaded or announced."
@@ -1108,6 +1697,12 @@ printf '%s\n' '{"id":1,"method":"hello"}' >"$WORK/hello.in"
 [ "$DRY" = 1 ] || LOG="$WORK/release.log"
 STARTED="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 RUN_START=$SECONDS
+
+# A publish is a run of its own, and ends there.
+if [ "$PUBLISH" = 1 ]; then
+  [ "$DRY" = 1 ] || LOG="$WORK/publish.log"
+  publish
+fi
 
 if [ "$DRY" = 1 ]; then
   VERSION="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' core/package.json | head -n 1)"

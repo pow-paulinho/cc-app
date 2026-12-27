@@ -1,4 +1,5 @@
 import CCBoardView
+import CCSessions
 import Foundation
 
 // A task's writes before the gate, and asking for access (CC-38), as a person proposes them
@@ -89,6 +90,8 @@ public struct WriteMade: Hashable, Sendable {
     public var proposal: Int?
     /// Each task whose consequence of a change could not land, in the board's words.
     public var failed: [PlanFailure]
+    /// CC-60: how a session's start ended, as the core answered it.
+    public var session: SessionStart.Result? = nil
 
     public init(
         task: String? = nil, item: String? = nil, request: String? = nil, draft: BoardWrite.Draft? = nil, branch: String? = nil,
@@ -110,7 +113,7 @@ public struct WriteMade: Hashable, Sendable {
 
     public var isEmpty: Bool {
         task == nil && item == nil && request == nil && draft == nil && branch == nil && expires == nil && noteKept == nil && plan == nil
-            && rev == nil && proposal == nil && failed.isEmpty
+            && rev == nil && proposal == nil && failed.isEmpty && session == nil
     }
 }
 

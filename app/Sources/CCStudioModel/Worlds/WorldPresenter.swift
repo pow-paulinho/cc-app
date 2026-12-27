@@ -10,9 +10,13 @@ public enum WorldPresenter {
     /// and what waits on the person across every board.
     public static func screen(_ state: StudioState, context: StudioContext) -> WorldScreen {
         let boards = state.boards.map { board($0, state: state, context: context) }
-        return WorldScreen(
+        var screen = WorldScreen(
             world: state.world, boards: boards, focus: state.shown, waiting: waiting(boards, state: state, context: context),
             locale: context.locale)
+        // CC-63: the sessions and the events the Terminal tables, in WorldSessions.swift.
+        screen.sessions = sessions(state, context: context)
+        screen.events = events(state, context: context)
+        return screen
     }
 
     // MARK: - A board

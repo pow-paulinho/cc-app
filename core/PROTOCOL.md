@@ -42,10 +42,14 @@ Protocol version: **1**. It changes when any message changes shape.
   carry a key: `pair.revoke`, which hands the core a key to revoke, and the `pair.wait`
   answer that ends a pairing, which hands the app the key the board made (see
   "Pairing"). The core holds keys and poll tokens in memory only. It reads no keychain, no
-  environment variable but `HOME`, `TMPDIR` and the locale, and no file but a checkout's
+  environment variable but `HOME`, `TMPDIR`, the locale and `SSH_AUTH_SOCK`, which only a
+  session's start hands git fetch (CC-60), and no file but a checkout's
   `.zones/board.json`, and it writes nothing to disk but the hooks' socket, in a 0700 folder
   of this Mac user's own (see "This Mac's sessions"): not even the board's export, which the
-  app writes where the person chooses (see "The board's export").
+  app writes where the person chooses (see "The board's export"). Of the programs it starts,
+  only those of a session's start the person confirmed write anything: git, what its fetch
+  brings into the checkout and the worktree it cuts beside it, and cycle, what `cycle start`
+  writes there (see "Starting a session", CC-60).
 - **Secret messages are never logged by either side.** The table marks them. The core
   never echoes a key it was handed: no answer, error or stderr line carries one. The one
   answer that carries a key is the `pair.wait` answer that hands over a new one. No
@@ -117,6 +121,14 @@ The message is plain English, fit to show a person.
 | `sessions.view.result` | core → app | no | The sessions' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
 | `checkout.check.request` | app → core | no | Whether a folder the person chose, its absolute `path`, is the top folder of a checkout of `board` on this Mac (CC-57). |
 | `checkout.check.result` | core → app | no | `ok`, with the `checkout`, its top folder as git names it; `refused`, with the `reason`, the checkout's `top` folder when the folder is inside one, and the board its `.zones/board.json` `names` when it names another; or `failed`, with the `message`. |
+| `session.start.request` | app → core | no | Start a scoped task's session through the gate (CC-60), a write the person confirmed behind Touch ID or the Mac's password: the `board`, the `task`, the board's `checkout` on this Mac, and the absolute paths of the `claude` and the `cycle` the app names; `skip_fetch: true` starts from the origin/main the checkout already has, confirmed again after a fetch failed; `again: true` starts claude again in the worktree the core cut, and runs nothing else. |
+| `session.start.result` | core → app | no | `started`, with the `worktree`, herdr-core's `terminal`, and the `branch` and cycle's `printed` words when there are some; `refused`, with the `step` it stopped at, the `reason` when the core refused it before anything ran, the core's `message`, the `worktree` and the program's `printed` words; or `failed`, the same without `reason`, and after a failed fetch the checkout's `origin_main`. |
+| `worktree.find.request` | app → core | no | The worktree of a board's `checkout` on this Mac that has a task's `branch` checked out (CC-62). |
+| `worktree.find.result` | core → app | no | `found`, with the `worktree`, its top folder as git names it; `not_found`, with the `reason`, the `worktree` git lists when it has one, and the board it `names` when it names another; or `failed`, with the `message`. |
+| `cycle.run.request` | app → core | no | Set a close or a send-back a person confirmed going as cycle, by the `cycle` the app names, in the task's `worktree`, found again in the board's `checkout` for its `branch`: the `action` and its `fields`, as a move of `board.write` carries them (CC-62). |
+| `cycle.run.result` | core → app | no | `running`, with the `run` it is; or `failed`, `ran: false`, with the `message`: cycle was not set going. |
+| `cycle.wait.request` | app → core | no | How a `run` of cycle ended, within `timeout_ms` (CC-62). |
+| `cycle.wait.result` | core → app | no | How cycle ended: `done` or `refused`, with its `exit`, each with the `stdout` and `stderr` it printed, whole, and `cut` when it printed more than an answer carries; `failed`, with the `message`, whether it `ran`, and what it printed when it did; or `unknown`, for a run this core does not hold. |
 | `terminal.attach.request` | app → core | no | The attach the app's terminal view runs to show a session's herdr-core `terminal` in the session place (CC-61). |
 | `terminal.attach.result` | core → app | no | `ok`, with the `program`, its whole `argv`, the `cwd` and the `env` the core builds whole, and the terminal's `cols` and `rows`; or `refused`, with the `reason`. The core runs none of it. |
 | `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; its `audit` trail, its recently changed `files`, or one `file`'s history; or its `github` page. |
@@ -1642,8 +1654,9 @@ Three sources, none of which writes anything of the person's:
   `hc.sock` in the core's folder under `TMPDIR`, which keeps the socket's path under the 103
   bytes macOS allows. hc makes what it needs in those folders. The core says `hello` at
   generation 1, refuses a herdr-core that is not 0.1.23, and lists the terminals with their
-  labels and parent: it calls nothing else, attaches to no terminal and sends nothing into
-  one. It never stops it either, so the terminals outlive the app. `herdr` is `{status}`:
+  labels and parent, and since CC-60 starts a terminal for a session the person confirmed
+  starting ("Starting a session"): it calls nothing else, attaches to no terminal and sends
+  nothing into one. It never stops it either, so the terminals outlive the app. `herdr` is `{status}`:
   `starting`, `running`, `missing` when the bundle has no herdr-core beside the core, or
   `failed`, with `message` saying why, tried again a minute later. With `running`, once
   herdr-core has listed its terminals, `terminals` counts the live ones (CC-57): those that
@@ -1714,6 +1727,188 @@ So a checkout it accepts is one whose sessions it binds to that board. It writes
 
 A `path` that is not absolute, or holds a line break, is `invalid_params`.
 `core/protocol/fixtures/checkout.check/` holds a refusal of each kind and a failure.
+
+## Starting a session
+
+`session.start` (CC-60) starts a scoped task's session through the gate, in a sibling
+worktree of the board's checkout on this Mac, cut from origin's main. It is a write the person
+confirmed, as `board.write` is: the app sends it only from its confirmation sheet, behind
+Touch ID or the Mac's password, one at a time, and the core runs one start at a time. A start
+that comes while one is under way is refused, `reason: "busy"`, and nothing of it runs. It
+asks the board nothing itself: `cycle start` does, on the person's own cycle login.
+
+The request names the `board`, the `task` (`CC-60`), the board's `checkout` on this Mac as
+`checkout.check` accepted it, and the `claude` and the `cycle` the app names: absolute paths to
+programs of those names. The worktree is `<the checkout's parent>/<the checkout's name>-<task>`,
+so `/Users/someone/code/cc-app-CC-60` for the checkout `/Users/someone/code/cc-app`. Two
+requests that are not a plain start, never both:
+
+- `skip_fetch: true` starts from the origin/main the checkout already has, without fetching. The
+  app offers it only after a fetch failed, and sends it only once the person confirmed it again,
+  behind Touch ID or the Mac's password: never on its own.
+- `again: true` starts claude again in the worktree the core cut, for a task In Progress whose
+  worktree holds no session, and runs nothing else.
+
+The app asks with `timeout_ms: 60000`; the core's own steps end within 55 seconds, each within
+what is left, so that its answer comes first.
+
+**Before anything runs**, the core checks, in order, and refuses in words (`status:
+"refused"`, `step: "check"`, with the `reason`):
+
+| What it checks | The refusal |
+| --- | --- |
+| The claude's path has no `=`, which `/usr/bin/env` would read as a variable | `claude_path` |
+| The checkout is still the board's top folder: `checkout.check`, read as CC-57 reads it | `checkout`, with the check's words; `failed` when git could not say |
+| No session that is not over works in the worktree or under it, as `sessions.view` sees it after the reads it was due: one session per checkout | `holds_session` |
+| A start: nothing at all is at the worktree's path, which the core looks at with a stat | `worktree_exists` |
+| A start again: the worktree is a folder | `no_worktree` |
+| A start again: it is a checkout's top folder, its `.zones/board.json` names the board, and its branch binds the task, read as a session's folder is | `not_the_task` |
+| The app carries `cc-hook` beside the core | `no_hook` |
+| The core listens on the hooks' socket ("This Mac's sessions") | `hooks` |
+| The app's herdr-core runs, started or started again if it must be | `herdr` |
+
+**Then each step**, each by its absolute path, in an environment the core builds whole, with
+stdin empty and a time limit; a step that fails or refuses ends the start there:
+
+| Step | What runs | Its environment |
+| --- | --- | --- |
+| Fetch, `fetch` | `/usr/bin/git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c maintenance.auto=false fetch origin main`, in the checkout, 30 seconds at most | The one git the core runs with the person's own git settings, for their credentials: their `HOME`, so that `~/.gitconfig` and the system's settings are read (Apple's git keeps its `osxkeychain` credential helper in the system's), `PATH=/usr/bin:/bin`, `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, and `SSH_AUTH_SOCK` when the app handed the core one. |
+| Worktree, `worktree` | `/usr/bin/git -c core.fsmonitor=false -c core.hooksPath=/dev/null worktree add --detach <worktree> origin/main`, in the checkout, 20 seconds at most | None of the person's settings, as every git of "This Mac's sessions": `PATH=/usr/bin:/bin`, `LC_ALL=C`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, `GIT_PAGER=cat`, `HOME=/var/empty`. |
+| The gate, `gate` | `<cycle> start <task>`, in the worktree, 40 seconds at most | `HOME`, whose `~/.commitcycle` holds the person's own cycle login; `PATH`, cycle's own folder then the system's, since npm's cycle starts through `#!/usr/bin/env node` with node beside it (the core does not read cycle's file to tell); `TMPDIR`, the locale, and the account's `USER` and `LOGNAME`. |
+| claude, `claude` | herdr-core's terminal, in the worktree: `/usr/bin/env -i <the variables> <claude> --settings <the hooks>` | Exactly these, and nothing of herdr-core's own: `HOME`, `PATH` (claude's folder, cycle's, then the system's), `SHELL` (`/bin/zsh` on the Mac, `/bin/sh` elsewhere, as herdr-core's own), `TERM=xterm-256color` and `COLORTERM=truecolor`, as herdr-core gives every terminal, `TMPDIR`, the locale, `USER` and `LOGNAME`. `/usr/bin/env -i` clears the environment herdr-core hands every terminal (its `XDG_*` and `HC_*` variables), which `terminal.run`'s own `env` can only add to. |
+
+A start with `skip_fetch` runs the last three; a start again runs the last alone: no fetch, no
+worktree, no cycle.
+
+No git the core runs runs a hook or an fsmonitor of the repository's: each is given `-c
+core.fsmonitor=false -c core.hooksPath=/dev/null` first, the read-only ones of "This Mac's
+sessions" and `checkout.check` among them. `core.hooksPath=/dev/null` keeps the fetch's
+reference-transaction hook and the worktree's post-checkout one from running, and
+`maintenance.auto=false` keeps the fetch from leaving maintenance running in the background,
+past its limit. Only the fetch reads the person's git settings; when it reads where the
+checkout's origin/main is after a failed fetch, the core runs `/usr/bin/git -c
+core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --verify -q
+refs/remotes/origin/main^{commit}` with none of them. The core has no controlling terminal, so
+neither git nor ssh can ask the person anything: a fetch that needs a password, a passphrase or a
+new host's key fails, in git's words. A repository whose files are in Git LFS gets LFS's pointer
+files in the new worktree, since the worktree's git reads none of the person's settings, LFS's
+filter among them.
+
+`SSH_AUTH_SOCK` reaches the core from the app as an absolute path on one line, or not at all,
+and the core hands it to git's fetch and to no other program: not to cycle, herdr-core or claude.
+
+The terminal carries the labels `cc-for-mac=session`, `cc-for-mac.board=<board>` and
+`cc-for-mac.task=<task>`, has no parent and sends no notes. `--settings` is one JSON string of
+hooks and nothing else: for each event the core relies on (`src/hook/message.ts`), and for
+`PreToolUse` on `AskUserQuestion` and on `ExitPlanMode` and `Notification` on its three types,
+a `command` hook in exec form, `cc-hook` with the hooks' socket as its one argument, a timeout
+of 2 seconds and `async: true` on every event but `Interrupt`. They merge with the person's own
+settings, and replace none. No prompt goes in the argv and no file is written: the session finds
+its task in `CLAUDE.local.md`, which `cycle start` writes. Claude Code holds back every hook in a
+folder the person has not trusted, so a new worktree's session tells the core nothing until the
+person answers Claude Code's question about it in the terminal; until then only `claude agents
+--json` lists it. A hook on `ExitPlanMode` changes what `/plan` does in the sessions it reaches
+(docs/proofs/claude-code-hooks.md), which are only those the app starts.
+
+**The answer:**
+
+| Answer | When |
+| --- | --- |
+| `started`, with `worktree` and `terminal` | herdr-core runs claude in its terminal `terminal`, as `t3`. `branch` is the worktree's branch, read with git after the gate, and `printed` is what `cycle start` printed. The session shows in `sessions.view` once its hooks or `claude agents --json` tell of it, `started_by: "cc"`. |
+| `refused`, `step: "check"`, with `reason` | The core's own check refused it, above: nothing ran. |
+| `refused`, `step: "gate"` | `cycle start` ended other than 0: the gate refused, or cycle could not ask it. `printed` is what it wrote on stdout, then on stderr, as it printed them, 4,000 characters at most. The worktree is kept. |
+| `failed`, `step: "fetch"` | git's fetch ended other than 0, or did not finish in time: nothing was made. `printed` is git's first 20 lines, as it printed them; `origin_main` is the commit the checkout's origin/main is at, when it has one, which a start with `skip_fetch` would begin from. |
+| `failed`, with another `step` | A step could not do its part: git's worktree add ended other than 0 or did not finish in time (`printed`, git's first lines), cycle did not finish in time, there was no time left to start the next step, or herdr-core refused to start the terminal (`printed`, its words). `step: "check"` when git could not read the checkout. |
+
+`message` is the core's own sentence, 500 characters at most. Every answer after the checkout's
+check names the `worktree`. Whatever happened, the core removes nothing: a worktree a start cut,
+or that git left after a failure, stays where it is, and the person decides what becomes of it.
+The core never stops a session either, and never types into one.
+
+A `cycle` that is not an absolute path to a program named `cycle`, a `claude` not one to a
+program named `claude`, or a request with both `again` and `skip_fetch`, is `invalid_params`.
+`core/protocol/fixtures/session.start/` holds a start again and a start with `skip_fetch`, and an
+answer of each kind: started again, refused by each of four checks and by the gate, and failed at
+the fetch and at claude.
+
+## Close and send back in the task's own worktree
+
+CC-62 runs a close or a send-back of a task In Review as cycle, in the task's own worktree on
+this Mac, the way the person would in their terminal: once, after Touch ID or the Mac's
+password, one at a time with the board's writes. The core finds the worktree with git, runs
+the one cycle command the move is there, and answers with what cycle printed. None of the
+three methods asks the board anything, so none needs a key: cycle answers on the person's own
+login.
+
+`worktree.find` answers which worktree of `checkout`, the board's checkout as `checkout.check`
+accepted it, has `branch`, the task's, checked out. `branch` is a task's branch as the board
+binds it (see "This Mac's sessions"), and a worktree has it when git's `branch` line for it
+names exactly `refs/heads/<branch>`: a worktree on a detached HEAD has it never, whatever
+commit it is at. The core reads it with one command, `/usr/bin/git -c core.fsmonitor=false -c
+core.hooksPath=/dev/null -C <checkout> worktree list --porcelain -z`, in the environment of
+"This Mac's sessions", the person's settings ignored, within 5 seconds and 256 KiB. It writes
+nothing, and runs no hook:
+
+| Answer | When |
+| --- | --- |
+| Found, `found`, with `worktree` | One worktree has the branch checked out, its folder is there, and its `.zones/board.json` names `board`. `worktree` is its top folder, as git names it. |
+| Not found, `reason: "no_worktree"` | No worktree of the checkout has the branch checked out. |
+| Not found, `reason: "several"` | More than one has: git allows it only when told to, and which is the task's own is not git's to say. |
+| Not found, `reason: "gone"`, with `worktree` | git lists the worktree, but its folder is not there. |
+| Not found, `reason: "no_board"` or `"other_board"`, with `worktree` | Its `.zones/board.json` names no board the core reads, or another, `names`: cycle there would not answer to `board`. |
+| Not found, `reason: "not_a_checkout"` | The checkout is not there, or git finds no repository in it (it ends with 128). |
+| Failed, `failed`, with `message` | git did not answer within 5 seconds, ended another way, or listed more than 256 KiB. |
+
+`cycle.run` sets one cycle command going in `worktree`, and `cycle.wait` answers how it
+ended. Its `action` is `task.close` or `task.send_back`, and its `fields` are those of the
+same move in `board.write`:
+
+| Action | The command |
+| --- | --- |
+| Close, `task.close`, with `evidence` and, when given, `override` | `<cycle> verify --close`, then `--evidence <link>` for each link, in order, then `--override <reason>` once when given. |
+| Send back, `task.send_back`, with `reason` | `<cycle> start <task> --reason <reason>`. |
+
+- **Which cycle, and where.** `cycle` is the absolute path of the cycle the app names, a
+  program named `cycle`. The core finds the worktree again first, in `checkout`, for
+  `branch`, and runs cycle only when it is still `worktree`; `branch` binds `fields.task`, or
+  the request is `invalid_params`. cycle starts in `worktree`, and its stdin is `/dev/null`:
+  it reads nothing.
+- **Its environment, built whole.** `HOME`, the core's, where cycle keeps the person's login;
+  `PATH`, cycle's own folder and then `/usr/bin:/bin:/usr/sbin:/sbin`, as an install of cycle
+  starts with `#!/usr/bin/env node` and keeps that node beside it; and `LC_ALL=C`. Nothing
+  else: no `CC_*` variable, no key and no session of the app's, nothing of the app's or the
+  core's own environment. cycle runs git itself, as it does in the person's terminal.
+- **Each value is an argument of its own**, never a shell's text, trimmed. cycle takes the
+  argument after a flag as that flag's value, whatever it looks like.
+- **Set going, then waited for.** A close can take minutes: it checks the diff, can run the
+  task's checks, mirrors the task's events and asks the board. `cycle.run` answers once cycle
+  is set going, `running`, with the `run` it is, an id of the core's; or `failed`, `ran:
+  false`, when it was not: the worktree changed, the core knows no `HOME`, or another decision
+  is on its way to a board. `cycle.wait` `{run}` answers how it ended once it has; until then
+  it waits, and when its `timeout_ms` runs out it is answered `timeout`, and cycle runs on: the
+  app asks again. The answer that carries the end takes it, and the core forgets the run. A
+  run the core does not hold, as after it started again, is `unknown`: cycle may have done it.
+  The core holds one run at a time, and no decision goes to a board while it runs.
+- **How it ends.** `done` when cycle ended with 0; `refused`, with its `exit`, when it ended
+  with another, whether it refused before asking the board or the board refused it: the core
+  does not tell them apart, and the app shows cycle's words, which do. Each carries `stdout`
+  and `stderr` as cycle printed them, but for anything shaped like a machine key or a poll
+  token, which is cut out as everywhere; at most 32,000 characters of each, with `cut: true`
+  when cycle printed more, past which it runs on and the core drops the rest. `failed`, `ran:
+  false`, when the program could not be started; `ran: true` when it did not end on its own,
+  as it may then have done the move: the core ends it after **10 minutes**, and as the core
+  stops.
+- **What the core writes: nothing.** cycle writes what it writes when the person runs it: a
+  close's audit record and the task's record in the worktree, which the person commits.
+- Done, or ended without saying, the board's next read comes soon and the task's page reads
+  again, when the core holds a key for the board.
+
+`core/protocol/fixtures/worktree.find/` holds an answer for each reason and a failure;
+`core/protocol/fixtures/cycle.run/` a close without evidence, a send-back, cycle not set going
+as the worktree changed, and as another decision was on its way; and
+`core/protocol/fixtures/cycle.wait/` a refusal before the board was asked, one of the board's,
+a send-back done, cycle not started, cycle stopped at its limit, and a run the core does not
+hold.
 
 ## A session's terminal in the app
 

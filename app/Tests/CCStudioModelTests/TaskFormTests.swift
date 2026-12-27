@@ -43,7 +43,7 @@ import Testing
     }
 
     func fields(of write: ProposedWrite?) throws -> BoardWrite.Fields {
-        try #require(write?.params.fields)
+        try #require(write?.params?.fields)
     }
 
     // MARK: - A new task

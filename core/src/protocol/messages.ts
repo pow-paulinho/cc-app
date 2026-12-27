@@ -2000,6 +2000,67 @@ export const CHECKOUT_REFUSALS = ["not_a_folder", "not_a_checkout", "not_top_lev
 /** The folder the person chose: an absolute path, on one line. */
 const checkoutPath = str({ max: SESSION_TEXT.path, pattern: /^\/[^\0\n\r]*$/ });
 
+// --- Starting a session through the gate (CC-60) ----------------------------------------
+//
+// A write the person confirmed behind Touch ID or the Mac's password, as board.write is: the
+// app sends session.start only from the confirmation sheet. The core fetches origin's main in
+// the board's checkout, cuts a worktree beside it, runs cycle start there, and once the gate
+// passes asks the app's herdr-core to run claude in it; or, to start again, only runs claude
+// in the worktree it made. See PROTOCOL.md, "Starting a session".
+
+/** Where a start stopped: at the core's own checks, before anything ran, or at the step that ended it. */
+export const START_STEPS = ["check", "fetch", "worktree", "gate", "claude"] as const;
+/** Why the core refused a start before anything ran: each the app words for the person. */
+export const START_REFUSALS = [
+  "busy",
+  "claude_path",
+  "checkout",
+  "holds_session",
+  "worktree_exists",
+  "no_worktree",
+  "not_the_task",
+  "no_hook",
+  "hooks",
+  "herdr",
+] as const;
+export const START_STATUSES = ["started", "refused", "failed"] as const;
+/** The most UTF-16 code units of a program's words, as it printed them, that an answer carries. */
+export const START_PRINTED_MAX = 4_000;
+/** The cycle the app names: an absolute path to a program named cycle. */
+const cyclePath = str({ max: SESSION_TEXT.path, pattern: /^\/(?:[^\0\n\r]*\/)?cycle$/ });
+/** A task's id, as a branch binds it: CC-60. */
+const startTask = str({ max: VIEW_TEXT.id, pattern: /^[A-Z]+-\d+$/ });
+const startPrinted = str({ max: START_PRINTED_MAX });
+/** A commit's id, in full: SHA-1's 40 hex digits, or SHA-256's 64. */
+const commitId = str({ pattern: /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/ });
+/** What every start names: the board and the task, the board's checkout here, and the two programs the app names. */
+const startFields = { board: boardId, task: startTask, checkout: checkoutPath, claude: claudePath, cycle: cyclePath };
+
+// --- Close and send back in the task's own worktree (CC-62) --------------------------------
+//
+// The worktree of a board's checkout that has a task's branch checked out, read with
+// /usr/bin/git; and the one cycle command a close or a send-back runs there, by the cycle the
+// app names, once a person confirmed it. See PROTOCOL.md, "Close and send back in the task's
+// own worktree".
+
+/** The moves cycle makes in a task's worktree, and no other. */
+export const CYCLE_ACTIONS = ["task.close", "task.send_back"] as const;
+/** Why the core found no worktree to run cycle in: each the app words for the person. */
+export const WORKTREE_MISSES = ["no_worktree", "several", "gone", "no_board", "other_board", "not_a_checkout"] as const;
+/** The most UTF-16 code units an answer carries of each of cycle's two streams. */
+export const CYCLE_TEXT = { printed: 32_000 } as const;
+// The cycle the app names is cyclePath, above (CC-60).
+/** A task's branch, as the board binds it (taskIdFromBranch): its id after the prefix, and no space. */
+const taskBranch = str({ max: SESSION_TEXT.branch, pattern: /^(?:task|spike|fix|feat)\/[A-Z]+-\d+(?:[-/][^\s\x00-\x1f\x7f]*)?$/ });
+const printed = str({ max: CYCLE_TEXT.printed });
+const cycleSaid = (max: number) => str({ max, pattern: /\S/ });
+/** Where cycle runs: the board, the cycle, the board's checkout, the task's branch and the worktree that has it. */
+const cyclePlace = { board: boardId, cycle: cyclePath, checkout: checkoutPath, branch: taskBranch, worktree: checkoutPath };
+/** A run of cycle the core set going, by the id it gave it. */
+const cycleRunId = str({ max: 64, pattern: /^[a-z0-9-]{1,64}$/ });
+/** What a run is of: the board, the move, the task and the worktree. */
+const cycleMove = { board: boardId, action: str({ values: CYCLE_ACTIONS }), task: plainId, worktree: checkoutPath };
+
 // --- A session's terminal in the app (CC-61) ----------------------------------------------
 //
 // What the app's terminal view runs to show, in the session place, the herdr-core terminal a
@@ -2055,6 +2116,29 @@ export const params = {
   "sessions.view": object({ claude: claudePath, revision }, ["claude", "revision"]),
   // CC-57: a board's checkout on this Mac.
   "checkout.check": object({ board: boardId, path: checkoutPath }),
+  // CC-60: a session's start through the gate, which only a confirmed write sends: a start, from
+  // origin's main fetched, or, confirmed again once a fetch failed, from the origin/main the
+  // checkout already has (skip_fetch); or a start again, claude alone, in the worktree the core
+  // cut (again). Never both.
+  "session.start": anyOf(object({ ...startFields, skip_fetch: literal(true) }, ["skip_fetch"]), object({ ...startFields, again: literal(true) })),
+  // CC-62: the task's own worktree, and the one cycle command a close or a send-back runs there.
+  "worktree.find": object({ board: boardId, checkout: checkoutPath, branch: taskBranch }),
+  "cycle.run": anyOf(
+    object({
+      ...cyclePlace,
+      action: literal("task.close"),
+      fields: object(
+        {
+          task: plainId,
+          evidence: array(str({ max: MOVE_TEXT.evidence, pattern: /^https?:\/\/\S+$/ }), CLOSE_EVIDENCE_MAX),
+          override: cycleSaid(MOVE_TEXT.override),
+        },
+        ["override"],
+      ),
+    }),
+    object({ ...cyclePlace, action: literal("task.send_back"), fields: object({ task: plainId, reason: cycleSaid(MOVE_TEXT.reason) }) }),
+  ),
+  "cycle.wait": object({ run: cycleRunId }),
   // CC-61: a session's terminal in the app.
   "terminal.attach": object({ terminal: terminalAddress }),
   "page.open": object({ board: boardId, place }),
@@ -2223,6 +2307,88 @@ export const results = {
       ["top", "names"],
     ),
     object({ board: boardId, path: checkoutPath, status: literal("failed"), message }),
+  ),
+  // CC-60: how a session's start went, and where it stopped.
+  "session.start": anyOf(
+    object(
+      {
+        board: boardId,
+        task: startTask,
+        status: literal("started"),
+        worktree: localPath,
+        terminal: str({ max: SESSION_TEXT.terminal }),
+        branch: str({ max: SESSION_TEXT.branch }),
+        printed: startPrinted,
+      },
+      ["branch", "printed"],
+    ),
+    object(
+      {
+        board: boardId,
+        task: startTask,
+        status: literal("refused"),
+        step: str({ values: START_STEPS }),
+        reason: str({ values: START_REFUSALS }),
+        message,
+        worktree: localPath,
+        printed: startPrinted,
+      },
+      ["reason", "worktree", "printed"],
+    ),
+    object(
+      {
+        board: boardId,
+        task: startTask,
+        status: literal("failed"),
+        step: str({ values: START_STEPS }),
+        message,
+        worktree: localPath,
+        printed: startPrinted,
+        origin_main: commitId,
+      },
+      ["worktree", "printed", "origin_main"],
+    ),
+  ),
+  // CC-62: the task's own worktree, and how cycle ended there, in its own words.
+  "worktree.find": anyOf(
+    object({ board: boardId, checkout: checkoutPath, branch: taskBranch, status: literal("found"), worktree: checkoutPath }),
+    object(
+      {
+        board: boardId,
+        checkout: checkoutPath,
+        branch: taskBranch,
+        status: literal("not_found"),
+        reason: str({ values: WORKTREE_MISSES }),
+        worktree: checkoutPath,
+        names: boardId,
+      },
+      ["worktree", "names"],
+    ),
+    object({ board: boardId, checkout: checkoutPath, branch: taskBranch, status: literal("failed"), message }),
+  ),
+  "cycle.run": anyOf(
+    object({ ...cycleMove, status: literal("running"), run: cycleRunId }),
+    object({ ...cycleMove, status: literal("failed"), ran: literal(false), message }),
+  ),
+  "cycle.wait": anyOf(
+    object({ run: cycleRunId, ...cycleMove, status: literal("done"), stdout: printed, stderr: printed, cut: literal(true) }, ["cut"]),
+    object(
+      {
+        run: cycleRunId,
+        ...cycleMove,
+        status: literal("refused"),
+        exit: int({ min: 1, max: 255 }),
+        stdout: printed,
+        stderr: printed,
+        cut: literal(true),
+      },
+      ["cut"],
+    ),
+    object(
+      { run: cycleRunId, ...cycleMove, status: literal("failed"), ran: bool(), message, stdout: printed, stderr: printed, cut: literal(true) },
+      ["stdout", "stderr", "cut"],
+    ),
+    object({ run: cycleRunId, status: literal("unknown") }),
   ),
   // CC-61: a session's terminal in the app.
   "terminal.attach": anyOf(

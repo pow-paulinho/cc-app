@@ -1,0 +1,1 @@
+{"id":52,"method":"cycle.run","params":{"board":"pow/cc-app","cycle":"/opt/homebrew/bin/cycle","checkout":"/Users/someone/code/cc-app","branch":"task/CC-14-the-studio-window","worktree":"/Users/someone/code/cc-14-wt","action":"task.close","fields":{"task":"CC-14","evidence":[]}},"timeout_ms":60000}

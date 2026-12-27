@@ -5,22 +5,150 @@ import Foundation
 
 /// The confirmation's link to the core (CC-29): the one place in the app that calls the
 /// core's `board.write`, and only with a ``ConfirmedWrite``, which only the confirmation
-/// makes, once the person's Touch ID or the Mac's password passed. A test reads every
-/// source file of the app to hold it so.
+/// makes, once the person's Touch ID or the Mac's password passed. Since CC-60 it is also the
+/// one place that calls the core's `session.start`, the same way, and since CC-62 the one place
+/// that asks the core to run cycle, for a close or a send-back confirmed to go that way. A test
+/// reads every source file of the app to hold it so.
 public struct CoreWriter: WriteSending {
     private let core: (any CoreCalling)?
+    /// How long a close or a send-back run as cycle is waited for (CC-62): the core ends cycle
+    /// after 10 minutes, and says so within a minute more.
+    private let cyclePatience: Duration
 
     /// A writer through `core`, the supervisor, or nothing when the build has no core.
-    public init(core: (any CoreCalling)?) {
+    public init(core: (any CoreCalling)?, cyclePatience: Duration = .seconds(11 * 60)) {
         self.core = core
+        self.cyclePatience = cyclePatience
     }
 
     public func send(_ write: ConfirmedWrite) async -> WriteOutcome {
+        // CC-62: a close or a send-back confirmed to run as cycle in the task's own worktree.
+        if write.cycle != nil { return await runAsCycle(write) }
         guard let core else { return .failed(message: "CC's core is not running, so nothing was sent.", sent: false) }
+        switch write.call {
+        case .boardWrite(let params):
+            do {
+                return Self.outcome(try await core.sendWrite(params))
+            } catch {
+                return Self.outcome(of: error)
+            }
+        case .sessionStart(let start):
+            // CC-60: the core starts it on this Mac, and answers how it ended.
+            do {
+                return Self.started(try await core.startSession(start))
+            } catch {
+                return Self.startOutcome(of: error)
+            }
+        }
+    }
+
+    // MARK: - A session's start (CC-60)
+
+    /// What the core's answer to a start means: whatever it says, the core answered, and the
+    /// sheet words it from the answer.
+    static func started(_ answer: SessionStart.Result) -> WriteOutcome {
+        var made = WriteMade()
+        made.session = answer
+        return .done(recordedBy: nil, made: made)
+    }
+
+    /// What an error a start's call met means: whether the core may have started it.
+    static func startOutcome(of error: any Error) -> WriteOutcome {
+        let mayHave = "The session may have started: Agent sessions shows it if it did."
+        switch error {
+        case CoreProcess.Failure.refused(let refusal):
+            switch refusal.code {
+            case .timeout, .internal:
+                return .failed(message: "\(refusal.message) \(mayHave)", sent: true)
+            default:
+                // The core refused the request before it ran anything: params it does not take.
+                return .failed(message: refusal.message, sent: false)
+            }
+        case CoreProcess.Failure.notStarted, CoreSupervisor.Failure.notStarted, CoreSupervisor.Failure.notReady:
+            return .failed(message: "\(CoreTrouble.describe(error)) Nothing ran.", sent: false)
+        default:
+            // The core went away, or did not answer, while it held the start.
+            return .failed(message: "\(CoreTrouble.describe(error)) \(mayHave)", sent: true)
+        }
+    }
+
+    // MARK: Run as cycle (CC-62)
+
+    /// Sets a confirmed close or send-back going as cycle, once, and waits for its end, asking
+    /// the core again each time its wait runs out, as a pairing's end is waited for. Nothing is
+    /// asked to run again: a run that did not say how it ended may have done the move. The one
+    /// place in the app that asks the core to run cycle, and only with a ``ConfirmedWrite``.
+    private func runAsCycle(_ write: ConfirmedWrite) async -> WriteOutcome {
+        guard let core, let run = write.cycle else {
+            return .ran(CycleRan(end: .failed(message: "CC's core is not running, so cycle was not run.", ran: false)))
+        }
+        let started: CycleRun.Result
         do {
-            return Self.outcome(try await core.sendWrite(write.params))
+            started = try await core.runCycle(run)
         } catch {
-            return Self.outcome(of: error)
+            return .ran(CycleRan(end: .failed(message: Self.startTrouble(error), ran: Self.mayHaveStarted(error))))
+        }
+        guard started.status == .running, let id = started.run else {
+            return .ran(CycleRan(end: .failed(message: started.message ?? "The core did not set cycle going.", ran: false)))
+        }
+        let deadline = ContinuousClock.now + cyclePatience
+        while true {
+            do {
+                return .ran(Self.ran(try await core.waitCycle(id)))
+            } catch where CoreTrouble.isTimeout(error) || Self.isBusy(error) {
+                // cycle runs on: ask again, after a moment when the core itself did not answer.
+                if ContinuousClock.now >= deadline {
+                    return .ran(
+                        CycleRan(end: .failed(message: "CC stopped waiting for cycle, which the core did not say ended. It may have done it.", ran: true)))
+                }
+                if Self.isBusy(error) { try? await Task.sleep(for: .milliseconds(500)) }
+            } catch {
+                return .ran(CycleRan(end: .failed(message: "\(CoreTrouble.describe(error)) cycle was running, so it may have done it.", ran: true)))
+            }
+        }
+    }
+
+    /// No answer from a core that is busy or starting.
+    static func isBusy(_ error: any Error) -> Bool {
+        switch error {
+        case CoreProcess.Failure.timedOut, CoreSupervisor.Failure.notReady: true
+        default: false
+        }
+    }
+
+    /// Whether cycle may have been set going when its request met `error`: not when the core
+    /// refused the request, or was not there to take it.
+    static func mayHaveStarted(_ error: any Error) -> Bool {
+        switch error {
+        case CoreProcess.Failure.refused(let refusal): refusal.code == .timeout || refusal.code == .internal
+        case CoreProcess.Failure.notStarted, CoreSupervisor.Failure.notStarted, CoreSupervisor.Failure.notReady: false
+        default: true
+        }
+    }
+
+    static func startTrouble(_ error: any Error) -> String {
+        mayHaveStarted(error)
+            ? "\(CoreTrouble.describe(error)) cycle may have started: the page shows it after the board's next read."
+            : "\(CoreTrouble.describe(error)) cycle was not run."
+    }
+
+    /// cycle's end as the sheet says it, with what it printed.
+    static func ran(_ end: CycleWait.Result) -> CycleRan {
+        let stdout = end.stdout ?? ""
+        let stderr = end.stderr ?? ""
+        let cut = end.cut ?? false
+        switch end.status {
+        case .done:
+            return CycleRan(end: .done, stdout: stdout, stderr: stderr, cut: cut)
+        case .refused:
+            return CycleRan(end: .refused(exit: end.exit ?? 1), stdout: stdout, stderr: stderr, cut: cut)
+        case .failed:
+            return CycleRan(
+                end: .failed(message: end.message ?? "cycle did not say how it ended.", ran: end.ran ?? true), stdout: stdout, stderr: stderr,
+                cut: cut)
+        case .unknown:
+            return CycleRan(
+                end: .failed(message: "CC's core started again while cycle ran, and no longer knows how it ended. It may have done it.", ran: true))
         }
     }
 
@@ -86,6 +214,7 @@ public enum WriteLink {
     public static func desk(
         core: (any CoreCalling)?, studio: StudioModel, authenticator: any WriteAuthenticating
     ) -> WriteDesk {
-        WriteDesk(authenticator: authenticator, sender: CoreWriter(core: core), studio: studio)
+        // CC-62: and a close or a send-back looks for the task's worktree, to run as cycle there.
+        WriteDesk(authenticator: authenticator, sender: CoreWriter(core: core), studio: studio, finder: CoreWorktreeFinder(core: core))
     }
 }

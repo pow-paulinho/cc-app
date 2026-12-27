@@ -52,7 +52,7 @@ public struct CCWriteSheetView: View {
         CCWriteSheetContent(
             screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() }, choose: { model.choose($0) },
             edit: { model.edit($0, $1) },
-            copyMade: { model.copyMade() })
+            copyMade: { model.copyMade() }, openPlace: { model.openPlace() })
     }
 }
 
@@ -67,6 +67,8 @@ struct CCWriteSheetContent: View {
     var edit: @MainActor (TaskMove.Field, String) -> Void = { _, _ in }
     /// Copy, beside a credential the board made (CC-41).
     var copyMade: @MainActor () -> Void = {}
+    /// Open the session, once a start started it (CC-60): the sheet closes onto its place.
+    var openPlace: @MainActor () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: CCSpace.space4) {
@@ -79,6 +81,11 @@ struct CCWriteSheetContent: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ScrollView {
+                // CC-62: what cycle printed, first, once a close or a send-back ran as cycle.
+                if let printed = screen.printed {
+                    WriteSheetPrintedView(printed: printed)
+                    Rectangle().fill(CCColor.border).frame(height: 1)
+                }
                 WriteSheetFacts(facts: screen.facts)
                 // CC-40: what a move asks for, under its facts.
                 if !screen.fields.isEmpty {
@@ -145,6 +152,17 @@ struct CCWriteSheetContent: View {
                 // CC-40: and until a move's fields say what it needs.
                 .disabled(screen.isBusy || !screen.canConfirm)
                 .fixedSize()
+            }
+            // CC-60: the session a start started, beside Close.
+            if let opens = screen.opens {
+                Button {
+                    openPlace()
+                } label: {
+                    Text(opens.text)
+                }
+                .buttonStyle(.cc(.primary))
+                .fixedSize()
+                .accessibilityLabel(opens.voiceOver)
             }
         }
     }

@@ -400,6 +400,10 @@ public enum CoreMessages {
         SessionsView.self,
         // CC-57
         CheckoutCheck.self,
+        // CC-60: a session's start, which only a confirmed write sends.
+        SessionStart.self,
+        // CC-62
+        WorktreeFind.self, CycleRun.self, CycleWait.self,
         // CC-61
         TerminalAttach.self,
     ]
