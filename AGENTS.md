@@ -77,7 +77,9 @@ These hold in every task, whatever it touches.
   opens no console page: it makes its decisions itself (CC-41). The one file the app
   writes from a board is its export, where the person chooses in a save panel; the core
   writes nothing to disk but its hooks' socket, in a 0700 folder of this Mac user's own,
-  and reads no file but a checkout's `.zones/board.json` (CC-52).
+  and reads no file but a checkout's `.zones/board.json` (CC-52). The herdr-core it starts
+  keeps its own state in `~/Library/Application Support/CC for Mac/herdr/` and its socket
+  beside the core's, and never reads or touches the person's own hc.
 - **Never type into the owner's terminals, and never send to their Claude Code
   sessions.** The app watches and shows; it does not drive.
 - **Keys and the person's session live in the Keychain**: never in a file, a log, the

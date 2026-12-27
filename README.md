@@ -59,7 +59,10 @@ plan P-1 "CC for Mac".
   programs it runs are the claude the app names, as `claude agents --json`,
   `/usr/bin/git`, `/bin/ps` and the app's own herdr-core, hc 0.1.23, whose terminals it
   lists and never types into: each by its absolute path, in an environment the core
-  builds whole.
+  builds whole. That herdr-core keeps its own state and data in
+  `~/Library/Application Support/CC for Mac/herdr/` and its socket in the core's folder,
+  and starts itself through launchd, so its terminals outlive the app; the person's own
+  hc is never read or touched.
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
