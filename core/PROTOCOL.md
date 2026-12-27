@@ -1603,7 +1603,7 @@ nothing is sent.
   asks for a code and confirms it does this Mac hold a key for the new board.
 - **The log** says which service, which request and how it ended, with the milliseconds:
   `account: dash.commitcycle.com read, 2 projects, 120 ms`, `account: dash.commitcycle.com
-  project.create, done, 140 ms`. Never a name, an address or the session.
+  project.create, done, 140 ms`. Never a project's name, the person's address or the session.
 
 ## A task's mentions and the organization's plan (CC-42)
 

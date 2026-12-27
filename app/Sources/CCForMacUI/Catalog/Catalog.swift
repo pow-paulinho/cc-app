@@ -35,6 +35,8 @@ public enum CCCatalog {
         + [CCStudioTerminal.entry]
         // Signing in (CC-37): the Account window.
         + [CCAccountPage.entry]
+        // CC-75: the sheet of a new project and of a repository added, from the Account window.
+        + [CCProjectSheetPage.entry]
         // CC-41: an owner's administration, its pages and the sheet of each change.
         + [CCAdminPages.entry, CCAdminSheetPage.entry]
         // CC-57: this Mac's agent sessions, the room's row and each board's page.
