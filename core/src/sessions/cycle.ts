@@ -14,8 +14,8 @@
 //
 // The core runs no other cycle command and no git command that writes. What cycle itself
 // writes in the worktree is cycle's, as when the person runs it: a close's audit record and
-// the task's record; a hand-in's record and the commit that carries it, the task's grant file
-// it removes and the CLAUDE.local.md it clears.
+// the task's record; a hand-in's record and AGENTS.md's CC block when cycle settles it, the
+// commit that carries them, the task's grant file it removes and the CLAUDE.local.md it clears.
 
 import { statSync } from "node:fs";
 import { basename, dirname } from "node:path";

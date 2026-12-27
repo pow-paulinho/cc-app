@@ -95,7 +95,7 @@ extension WriteSheetPresenter {
                 value: "To \(board): the note, the files the branch changed since main, and the task's events, as cycle submit sends them from your terminal."),
             PageFact(
                 label: "Writes",
-                value: "In the worktree, what cycle submit writes from your terminal: the task's record moved to In Review and committed on its branch, unless the board keeps the records; the grant's file removed; CLAUDE.local.md cleared. It pushes nothing and opens no pull request."),
+                value: "In the worktree, what cycle submit writes from your terminal: the task's record moved to In Review, unless the board keeps the records, and committed on its branch, with AGENTS.md's CC block when cycle settles it; the grant's file removed; CLAUDE.local.md cleared. It pushes nothing and opens no pull request."),
         ]
     }
 

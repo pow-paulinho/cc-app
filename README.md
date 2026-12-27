@@ -58,8 +58,9 @@ to the board as before, and the sheet says why (CC-62).
 From a task In Progress, Hand in for review runs as cycle the same way: `cycle submit --note`,
 the note whole as its one argument, so that the board gets the files the branch changed with the
 note, as from the person's terminal. cycle writes what `cycle submit` writes there: it commits
-the task's record on the task's branch, unless the board keeps the records, removes the task's
-grant file and clears `CLAUDE.local.md`, and it pushes nothing and opens no pull request.
+on the task's branch the task's record, unless the board keeps the records, and AGENTS.md's CC
+block when it settles it; it removes the task's grant file and clears `CLAUDE.local.md`, and it
+pushes nothing and opens no pull request.
 Without a worktree on this Mac, the hand-in goes to the board as before, with the note alone,
 and the sheet says why (CC-83).
 While no board is paired, a launch opens the onboarding, six steps from opening the app

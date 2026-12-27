@@ -85,9 +85,9 @@ These hold in every task, whatever it touches.
   that worktree and in the person's own cycle login; the core removes no worktree. The cycle
   it runs for a close or a send-back writes what cycle writes when the person runs it, in
   the task's worktree (CC-62), and so does the cycle it runs for a hand-in (CC-83): there
-  `cycle submit` commits the task's record on the task's branch, unless the board keeps the
-  records, removes the task's grant file and clears `CLAUDE.local.md`, and it pushes nothing
-  and opens no pull request.
+  `cycle submit` commits on the task's branch the task's record, unless the board keeps the
+  records, and AGENTS.md's CC block when it settles it; it removes the task's grant file and
+  clears `CLAUDE.local.md`, and it pushes nothing and opens no pull request.
   The ssh it runs for the hosts the person names (CC-64) reads the person's own ssh files, as
   it does in Terminal: their config, `known_hosts` and keys; the core and the app read none
   of them.
