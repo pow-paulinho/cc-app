@@ -148,7 +148,8 @@ public struct ProposedWrite: Hashable, Sendable {
     public init(board: BoardName, move: TaskMove, decider: Decider = .pairedMac) {
         self.board = board
         self.kind = .move(move)
-        self.decider = move.step.isReviewers ? decider : .pairedMac
+        // CC-74: and a cancel the board takes only from a person.
+        self.decider = move.step.isReviewers || move.context.asPerson ? decider : .pairedMac
         self.timeBox = ProposedWrite.defaultTimeBox
     }
 
@@ -193,10 +194,17 @@ public struct ProposedWrite: Hashable, Sendable {
 
     /// Whether the write is a person's (CC-39): sent with the session of the person signed in
     /// at the board's service, never with the machine key. Its ``decider`` names them; while it
-    /// names the paired Mac, nobody is signed in for the board, and nothing is sent.
+    /// names the paired Mac, nobody is signed in for the board, and nothing is sent. Since CC-74,
+    /// the amendment of a started task's ask, and a cancel the board refused the machine key as a
+    /// person's to make, are too.
     public var isPerson: Bool {
-        guard case .plan(let plan) = kind else { return false }
-        return plan.fields.isPerson
+        switch kind {
+        case .plan(let plan): plan.fields.isPerson
+        case .task(let task): task.isPersons
+        case .move(let move): move.context.asPerson
+        // CC-75: a project write carries the person signed in from where it is proposed.
+        case .decide, .admin, .session, .project: false
+        }
     }
 
     /// What the core is asked to do: send the board a write, its action and its fields, or
@@ -249,7 +257,10 @@ public struct ProposedWrite: Hashable, Sendable {
             guard let email = decider.email else { return "\(verb) access request \(request.id) on \(board)" }
             return "\(verb) access request \(request.id) on \(board) as \(email)"
         case .task(let task):
-            return task.authenticationReason(board: board)
+            // CC-74: the amendment, as the person signed in, whose session it goes with.
+            let reason = task.authenticationReason(board: board)
+            guard task.isPersons, let email = decider.email else { return reason }
+            return "\(reason) as \(email)"
         case .move(let move):
             // CC-62: run as cycle, the command and where, on cycle's own login, not as the person signed in to CC.
             if let reason = move.cycleAuthenticationReason(board: board) { return reason }
@@ -279,10 +290,14 @@ public struct ProposedWrite: Hashable, Sendable {
     public var canConfirm: Bool {
         switch kind {
         case .decide: failedCheck == nil
-        case .task: true
+        // CC-74: the amendment goes only as the person signed in for the board.
+        case .task: !isPerson || decider != .pairedMac
         // CC-62: not while the core looks for the task's worktree; and run as cycle, a reviewer's
-        // close goes on cycle's own login, so it waits for nobody to sign in to CC.
-        case .move(let move): move.isComplete && move.isSettled && (!move.step.isReviewers || decider != .pairedMac || move.runsCycle)
+        // close goes on cycle's own login, so it waits for nobody to sign in to CC. CC-74: a cancel
+        // the board takes only from a person goes only as one.
+        case .move(let move):
+            move.isComplete && move.isSettled && (!move.step.isReviewers || decider != .pairedMac || move.runsCycle)
+                && (!move.context.asPerson || decider != .pairedMac)
         // CC-39: a person's step goes only as the person signed in for the board.
         case .plan(let plan): !plan.fields.isPerson || decider != .pairedMac
         // CC-41: a change goes only as the person signed in, whose session it goes with.
@@ -568,6 +583,9 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
     public let recorder: String?
     /// Where Copy puts a credential the board made (CC-41): the Mac's pasteboard in the app.
     public var pasteboard: (any Pasteboard)?
+    /// CC-74: the person signed in for the write's board, as it stands when the board says a write
+    /// is a person's to make: the Studio's, through the desk. Nobody, the paired Mac, by default.
+    public var person: @MainActor () -> ProposedWrite.Decider = { .pairedMac }
     private let authenticator: any WriteAuthenticating
     private let sender: any WriteSending
     private var outcome: WriteOutcome?
@@ -655,6 +673,19 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
                     move.context.refusal = message
                     write.kind = .move(move)
                     state = .ready(note: nil)
+                } else if case .move(var move) = write.kind, move.step == .cancel, !move.context.asPerson, http == 403,
+                    failures.contains(where: { $0.field == "plan" })
+                {
+                    // CC-74: the board takes this cancel only from a person, and changed nothing: it
+                    // checks before the move. The sheet waits again with its words, as the person
+                    // signed in for the board, or saying to sign in. The cancel goes again only if
+                    // the person confirms it, behind Touch ID again, as the person's own write: the
+                    // board sees one cancel for each confirmation, and nothing is sent twice.
+                    move.context.asPerson = true
+                    move.context.refusal = message
+                    write.kind = .move(move)
+                    write.decider = person()
+                    state = write.decider == .pairedMac ? .signIn : .ready(note: nil)
                 } else {
                     state = .refused(http: http, message: message)
                 }
@@ -752,7 +783,8 @@ public final class WriteDesk {
     public var onPair: (@MainActor (BoardName) -> Void)?
 
     /// Whether the person signed in on this Mac (CC-37) belongs to `board`'s organization, so
-    /// that a plan's person step goes with their session (CC-39).
+    /// that a plan's person step goes with their session (CC-39), as an amendment of the ask and a
+    /// cancel the board takes only from a person do (CC-74).
     public func signedIn(_ board: BoardName) -> Bool {
         PagePresenter.decider(board, signedIn: studio?.state.signedIn) != .pairedMac
     }
@@ -800,6 +832,9 @@ public final class WriteDesk {
         let recorder = proposed.decider.email ?? studio?.state.decisions[write.board]?.recordedBy
         let confirmation = WriteConfirmation(proposed, recorder: recorder, authenticator: authenticator, sender: sender)
         confirmation.pasteboard = pasteboard  // CC-41: a credential the board made, copied once
+        // CC-74: who a write goes as once the board says it is a person's: whoever is signed in then.
+        let board = write.board
+        confirmation.person = { [weak self] in PagePresenter.decider(board, signedIn: self?.studio?.state.signedIn) }
         confirmation.onOpenPlace = { [weak self] place in self?.studio?.open(place) }  // CC-60: the session started
         confirmation.onOffer = { [weak self] action in self?.take(action) }  // CC-75: the next step, chosen
         confirmation.onOutcome = { [weak self, weak confirmation, proposed] outcome in

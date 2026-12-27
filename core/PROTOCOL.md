@@ -190,6 +190,8 @@ The message is plain English, fit to show a person.
 | `account.read.result` | core → app | no | `read`, with the person's `email`, their `projects`, each with its `id`, `name`, their `role` and its `repos`, and when it was `read_at`; `signed_out`, with the `message`; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
 | `account.write.request` | app → core | no | One write a person confirmed, as the person signed in at `base`, with their session: `project.create`, with the project's `name`, or `project.repo`, with the `project` and the repository's name, `repo` (CC-75). |
 | `account.write.result` | core → app | no | `done`, with the `project` made or the `repo` added; `refused`, with the board's `http` status, its words and its `failures`, field by field; or `failed`, with `sent` and the `message`. |
+| `task.spec.request` | app → core | no | A task's spec whole, for a person to change (CC-74): the `board` and the `task`. See "The ask after the gate, a person's cancel, and a task's spec whole". |
+| `task.spec.result` | core → app | no | `content`, with the task's `state`, `mode` and `priority`, each field of its spec the core could answer whole, as the board holds it, and the `cut`, the fields it left out; or `not_found`, `unreachable`, `not_paired` or `refused`, with the `message`. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -1243,6 +1245,8 @@ it with the table:
 | Decide as the signed-in person, `access.decide.person` | The session of the person signed in at the board's service, from `session.set` (CC-37). |
 | A plan's writes with the machine key, `plan.create`, `plan.change`, `plan.propose`, `plan.link`, `plan.unlink` | The board's machine key (CC-39, "Plans" below). |
 | A person's plan steps, `plan.change.person`, `plan.activate`, `plan.close`, `plan.exit`, `plan.decide`, `plan.confirm`, `plan.link.person`, `plan.unlink.person` | The session of the person signed in at the board's service (CC-39). |
+| Amend the ask after the gate, `task.amend` | The session of the person signed in at the board's service (CC-74): the board refuses a machine key a change to what a started task was started to do. |
+| Cancel as the person, `task.cancel.person` | The session of the person signed in at the board's service (CC-74): sent only after the board refused `task.cancel`, with the machine key, as a person's to make. |
 | An owner's administration: `settings.mode`, `settings.failure_policy`, `settings.pr_policy`, `settings.proof`, `zones.edit`, `member.add`, `member.role`, `member.remove`, `machine.revoke`, `pair.approve`, and `board.mint`'s `pair.invite` and `pair.connector` | The person's session, as above (CC-41): see "An owner's administration". |
 
 A write that names the person's session is not sent when the core holds none for the
@@ -1295,7 +1299,7 @@ confirmation sheet, behind Touch ID or the Mac's password, sends each.
 | --- | --- | --- | --- |
 | A new task, `task.create` | `title` (300); `requested_by?`, an address (100) | `POST tasks` with `{"title", "requested_by"?}` | Files a task in Triage, unscoped, and drafts its four answers later by itself when the deployment has a model (auto-triage). It records `requested_by` as sent, or "unknown": the app sends the address of whoever paired the Mac only when it knows it (routes/tasks.ts:255-299). |
 | File a task on a plan's item, `task.file` | `plan`, `item`, ids; `title?` (300) | `POST plans/<plan>/items/<item>/tasks` with `{"title"?}` | Files a task in Triage on an active plan's item, named after the item without a title, asked by whoever paired the key; refuses a draft plan (409) and an item it has not (404) (routes/plans.ts:458-463, plans.ts:190-222). |
-| Scope a task, `task.scope` | `task`; and only the fields a person changed, at least one: `goal` (3,000), `non_goals` (3,000, empty to clear), `acceptance_criteria` (40 × 500), `affected_zones` (30 `{id, mode}`), `quality_gate` (100), `mode` (`standard` or `spike`), `topics` (12 × 100), `priority` | `PUT tasks/<task>` with those fields | Writes the four answers and their properties. It refuses a zone it does not hold, criteria that are not sentences, and, after the gate, a change to what the gate checked or to what the task was started to do (routes/tasks.ts:318-373). |
+| Scope a task, `task.scope` | `task`; and only the fields a person changed, at least one: `title` (300, CC-74), `goal` (20,000), `non_goals` (20,000, empty to clear), `acceptance_criteria` (100 × 2,000), `affected_zones` (30 `{id, mode}`), `quality_gate` (100), `mode` (`standard` or `spike`), `topics` (12 × 100), `priority`, `expected_files` (200 × 300, CC-74), the files the task expects to touch, from the repository's root, a folder ending in `/`, each as the board keeps it: trimmed, without a leading `./` or `/`, not starting with `..`, without a control character, each once | `PUT tasks/<task>` with those fields | Writes the four answers and their properties, and the task's title and the files it expects to touch, which the board keeps as sent (overlap.ts, `normalizeExpectedFiles`). It refuses a zone it does not hold, criteria that are not sentences, and, after the gate, a change to what the gate checked or to what the task was started to do: the ask is a person's to amend, with `task.amend` (routes/tasks.ts:318-373). |
 | Triage to Todo, `task.todo` | `task` | `POST tasks/<task>/transition` with `{"to": "Todo"}` | Moves the task, or refuses with the moves it allows (gate.ts:526-542). |
 | Draft the four answers, `task.interview` | `request`, one line (2,000) | `POST interview` with `{"request"}` | Drafts the four answers from the line, and writes nothing on the board. Without a model it answers 501 with its sentence; with one that does not answer, 503 (routes/drafting.ts:23-48). |
 | Ask for access, `access.request` | `task`, `zone`, ids; `mode`, `read` or `write`; `reason`, `alternative` (500 each) | `POST access-requests` with `{"task_id", "zone_id", "mode", "reason", "alternative"}` | Makes a pending access request in the name of whoever paired the key, or answers the one already pending for that task, zone and mode; refuses a task or zone it has not, and a reason or an alternative under four words (routes/access.ts:21-51, escalation.ts:53-149). |
@@ -1345,7 +1349,7 @@ Mac's password; the core sends no move on its own, and none of them starts a ses
 | --- | --- | --- | --- |
 | Start, `task.start` | `task`; `branch`, when given, the branch the session will use, without a space or a control character; `checkout`, when given, the folder it works in, a path from the root | `POST /v1/<tenant>/<repo>/tasks/<task>/transition` with `{"to": "In Progress"}`, and `"branch"` and `"holder_path"` when given | Runs the gate: the spec, the owner's approvals, the plan. It binds the branch named, or the task's own, or the one it derives (`task/<id>-<slug of the title>`, `spike/` for a spike), and issues the grant, which names the checkout as its holder when one was given (`apps/api/src/gate.ts:585-748`). |
 | Pause, `task.pause` | `task`; `reason`, what it waits for | `… /transition` with `{"to": "Todo", "reason"}` | Moves work In Progress back to Todo and takes its grant back. |
-| Cancel, `task.cancel` | `task`; `reason`, why it is dropped | `… /transition` with `{"to": "Canceled", "reason"}` | Drops a task in Triage, Todo or In Progress; a running one's grant goes back. A task on a plan's item that the rest of the item would stand for without it is a person's to cancel: the board refuses a machine key with 403. |
+| Cancel, `task.cancel` | `task`; `reason`, why it is dropped | `… /transition` with `{"to": "Canceled", "reason"}` | Drops a task in Triage, Todo or In Progress; a running one's grant goes back. A task on a plan's item that the rest of the item would stand for without it is a person's to cancel: the board refuses a machine key with 403, about the field `plan`, and the person cancels it with `task.cancel.person` (CC-74). |
 | Hand in, `task.hand_in` | `task`; `note`, the final report, up to 20,000 characters | `… /transition` with `{"to": "In Review", "note"}` | Moves work In Progress to In Review, takes the grant back, and keeps the note on the ticket. |
 | Renew the grant, `task.renew` | `task` | `POST /v1/<tenant>/<repo>/tasks/<task>/grant/renew` with `{}` | Gives the grant of work In Progress the gate's time again, re-asking the owner's approvals. Only on a board with one member: on any other it refuses (`apps/api/src/routes/tasks.ts:506-546`). |
 | Send back, `task.send_back` | `task`; `reason`, what has to change | `… /transition` with `{"to": "In Progress", "reason"}` | Moves work In Review back to In Progress through the gate again, on the task's branch, with a new grant. |
@@ -1460,6 +1464,60 @@ refuses fields past them with `invalid_params`, never cutting one.
 - **Fixtures.** `board.write/plan.requests.json` holds a request for each plan action,
   `board.write/plan.results.json` the answers a plan write has, and
   `board.preview/impact.result.json` a person's preview that touches two tasks.
+
+### The ask after the gate, a person's cancel, and a task's spec whole (CC-74)
+
+CC-74 adds two rows to the table, after CC-39's plans and before an owner's administration
+(`core/src/board/ask-writes.ts`, `ASK_WRITES`), each with the session of the person signed in
+at the board's service, never the machine key, and sent as every write is: once, within the
+board's routes and budget, one at a time, never again. While the core holds no session for the
+board's service, neither is sent: `failed`, `sent: false`, `This Mac is not signed in at <host>,
+so nothing was sent.` The board's 401 to the session is `refused`, and the core forgets it.
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| Amend the ask, `task.amend`: a person's | `task`; and only the fields of the ask a person changed, at least one: `goal` (20,000), `non_goals` (20,000, empty to clear), `acceptance_criteria` (100 × 2,000) | `PUT /v1/<tenant>/<repo>/tasks/<task>` with those fields, and the person's session | Changes what the task was started to do, from its first start on, and writes the event `ask_amended` in the person's name, with the text each changed field replaced (routes/tasks.ts:318-373, store.ts:157-222). From a machine key it refuses the same change with 422, in its words about the first field: `The goal is what CC-2 was started to do, … Only a person amends the ask, through their own signed-in session, not a machine's token.` The console offers it on a task In Progress or In Review ("Amend the ask"). |
+| Cancel as the person, `task.cancel.person`: a person's | `task`; `reason`, why it is dropped (500) | `POST /v1/<tenant>/<repo>/tasks/<task>/transition` with `{"to": "Canceled", "reason"}`, and the person's session | Cancels a task on a plan's item that the rest of the item would stand for without it, which the board takes only from a person: from the machine key, `task.cancel` is refused with 403 about the field `plan`, `P-1#2 ("The menu") is not proved, and without CC-5 it would stand on CC-8 alone. …`, before anything changes (gate.ts:543-548, plans.ts:803-812). |
+
+- **Which credential a cancel needs is the board's to say, from its refusal.** A cancel goes
+  with the machine key, as `task.cancel`. Whether the board needs a person for it depends on
+  the plan as the board holds it at that moment: the item's state, every task on it, their
+  states, and whether each still answers the item's text. A task's page does not carry those
+  (its plan context names the item, not the tasks on it), and a read of the plan before the
+  cancel would be one more request whose answer could be stale by the time the cancel lands,
+  and a copy of the board's rule that could drift from it. So the core sends `task.cancel`, and
+  the board's 403 about `plan` comes back `refused`, with its `failures`; the board changed
+  nothing. The app then shows the board's words and waits for the person signed in for the
+  board to confirm the cancel again, behind Touch ID or the Mac's password, as
+  `task.cancel.person`; with nobody signed in, it says to sign in from CC's menu, and sends
+  nothing. The board never sees two cancels for one confirmation: the core sends nothing on its
+  own after a refusal, and never sends a write again.
+- **`done`** carries the `task` the write concerns, from the board's answer: an amendment's
+  `{task, overlaps, …}`, as `task.scope`'s; a cancel's `{ok: true, task, …}`, as a move's. The
+  board's next full read comes soon, and the task's page reads again. **`refused`** carries
+  `failures`, as CC-38's writes do.
+
+**`task.spec`** `{board, task}` answers a task's spec whole, as the board holds it, for a
+person to change in the app's scope form before the gate, and in its amendment of the ask
+after it: one `GET tasks/<task>` within the pages' budget, never stored once answered. A task's
+page cuts what it shows (3,000 characters of a goal, 40 criteria, 12 expected files), and a form
+that sent back what a page showed would cut what the board holds. `content` carries the task's
+`state`, its `mode` and `priority` (`standard` and `none` for one the core does not know), and
+each of `title` (300), `goal` and `non_goals` (20,000 each), `acceptance_criteria` (100 ×
+2,000), `affected_zones` (30), `quality_gate` (100), `topics` (12 × 100) and `expected_files`
+(200 × 300), whole, a text the board holds as null empty; or leaves the field out and names it
+in `cut`, when it is past those, holds a text shaped like a key, which the core never shows, or
+is one the app's fields could not give back as it is: a title, a criterion, a topic or an
+expected file over a line, a blank criterion, a zone whose id a path cannot hold. The app
+leaves a field in `cut` as the board holds it. The whole answer stays within 512 KiB: past it,
+its largest fields go into `cut`, one at a time. Otherwise `not_found`, `unreachable`,
+`not_paired` or `refused`, with the core's `message`, as `plan.body` answers.
+
+`core/protocol/fixtures/ask/` holds a request and its answer for each step of CC-74's writes,
+in the order the stub board answers them in, with a person's session held: a title and expected
+files scoped before the gate, a machine key's change to a started task's goal refused, the same
+change amended as the person, a machine key's cancel the plan refuses, and the cancel as the
+person. `task.spec`'s fixtures are the method's own.
 
 ## Signing in
 

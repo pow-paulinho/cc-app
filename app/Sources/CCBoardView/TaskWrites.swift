@@ -61,6 +61,8 @@ extension BoardWrite {
     /// The fields of ``Action/taskScope``: the task, and only the fields a person changed.
     public struct TaskScope: Codable, Sendable, Hashable {
         public var task: String
+        /// CC-74: the task's title, one line.
+        public var title: String?
         public var goal: String?
         /// Empty clears them.
         public var nonGoals: String?
@@ -70,13 +72,17 @@ extension BoardWrite {
         public var mode: TaskMode?
         public var topics: [String]?
         public var priority: BoardView.Priority?
+        /// CC-74: the files the task expects to touch, from the repository's root, a folder ending
+        /// in `/`, as the board keeps them. Empty clears them.
+        public var expectedFiles: [String]?
 
         public init(
-            task: String, goal: String? = nil, nonGoals: String? = nil, acceptanceCriteria: [String]? = nil,
+            task: String, title: String? = nil, goal: String? = nil, nonGoals: String? = nil, acceptanceCriteria: [String]? = nil,
             affectedZones: [Zone]? = nil, qualityGate: String? = nil, mode: TaskMode? = nil, topics: [String]? = nil,
-            priority: BoardView.Priority? = nil
+            priority: BoardView.Priority? = nil, expectedFiles: [String]? = nil
         ) {
             self.task = task
+            self.title = title
             self.goal = goal
             self.nonGoals = nonGoals
             self.acceptanceCriteria = acceptanceCriteria
@@ -85,14 +91,16 @@ extension BoardWrite {
             self.mode = mode
             self.topics = topics
             self.priority = priority
+            self.expectedFiles = expectedFiles
         }
 
         enum CodingKeys: String, CodingKey {
-            case task, goal, mode, topics, priority
+            case task, title, goal, mode, topics, priority
             case nonGoals = "non_goals"
             case acceptanceCriteria = "acceptance_criteria"
             case affectedZones = "affected_zones"
             case qualityGate = "quality_gate"
+            case expectedFiles = "expected_files"
         }
     }
 

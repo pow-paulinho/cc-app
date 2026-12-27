@@ -7,6 +7,11 @@ import Foundation
 // stays open under the sheet and learns how it ended as the sheet closes: done, it closes
 // (or, for a draft, offers it); refused, it shows the board's words, under the fields they
 // are about; cancelled, it is as it was.
+//
+// CC-74: the scope form and the amendment of a started task's ask read the task's spec whole
+// (`task.spec`) before they show a field, so that each field is edited in full, never from what
+// the task's page shows of it; the scope form sets the title and the files the task expects to
+// touch too; and the amendment goes as the person signed in, which it says to do while nobody is.
 
 /// What a form's view draws, and what its controls do: the app's ``TaskForm``, or a
 /// catalog fixture held in one state.
@@ -23,7 +28,8 @@ public protocol TaskFormViewModel: AnyObject {
     func use(_ field: TaskFormFieldID)
     /// The form's write, to the confirmation sheet.
     func submit()
-    /// The form's second write: the board's draft.
+    /// The form's second button: the board's draft, or, when the task's spec could not be read,
+    /// reading it again (CC-74).
     func extra()
     /// Cancel, or Escape: closes the form, and nothing is sent.
     func cancel()
@@ -50,12 +56,23 @@ public final class TaskForm: TaskFormViewModel {
         /// The board's map left zones out of the view: the form says it shows what was read.
         public var zonesLeftOut: Int
         public var pairer: String?
+        /// CC-74: the task's spec whole, when the caller holds it already, as a catalog's or a
+        /// test's form does. Without it, the scope form and the amendment read it as they open.
+        public var spec: TaskSpecRead.Answer?
+        /// CC-74: who an amendment of the ask goes as: the person signed in for the board, or
+        /// nobody yet (the paired Mac, which cannot send it).
+        public var person: ProposedWrite.Decider
 
-        public init(task: PageView.TaskPage? = nil, zones: [BoardView.Zone] = [], zonesLeftOut: Int = 0, pairer: String? = nil) {
+        public init(
+            task: PageView.TaskPage? = nil, zones: [BoardView.Zone] = [], zonesLeftOut: Int = 0, pairer: String? = nil,
+            spec: TaskSpecRead.Answer? = nil, person: ProposedWrite.Decider = .pairedMac
+        ) {
             self.task = task
             self.zones = zones
             self.zonesLeftOut = zonesLeftOut
             self.pairer = pairer
+            self.spec = spec
+            self.person = person
         }
 
         /// What the Studio's state holds for a form of `kind`.
@@ -63,12 +80,26 @@ public final class TaskForm: TaskFormViewModel {
             let board = kind.board
             var task: PageView.TaskPage?
             switch kind {
-            case .scope(_, let id), .askForAccess(_, let id): task = state.read(.task(board, id))?.task
+            case .scope(_, let id), .askForAccess(_, let id), .amend(_, let id): task = state.read(.task(board, id))?.task
             case .newTask, .fileTask: task = nil
             }
             let zones = state.views[board]?.view.zones
-            self.init(task: task, zones: zones?.rows ?? [], zonesLeftOut: zones?.leftOut ?? 0, pairer: state.pairer(of: board))
+            self.init(
+                task: task, zones: zones?.rows ?? [], zonesLeftOut: zones?.leftOut ?? 0, pairer: state.pairer(of: board),
+                person: PagePresenter.decider(board, signedIn: state.signedIn))
         }
+    }
+
+    /// Where the scope form and the amendment are with the task's spec whole (CC-74).
+    enum SpecStage: Equatable {
+        /// Not a form of a task's spec.
+        case none
+        /// The core reads it: the form shows none of its fields until it came.
+        case reading
+        /// Read: the fields hold it whole, but those it could not answer whole, which they show.
+        case read
+        /// Not read, in the core's words: the form offers to read it again.
+        case unreadable(String)
     }
 
     /// What a person entered.
@@ -82,6 +113,8 @@ public final class TaskForm: TaskFormViewModel {
         var topics: [String] = []
         var priority: BoardView.Priority = .noPriority
         var qualityGate = "none"
+        /// CC-74: the files the task expects to touch, one a line.
+        var expectedFiles = ""
         var zone: String?
         var accessMode: BoardView.Mode = .write
         var reason = ""
@@ -90,8 +123,9 @@ public final class TaskForm: TaskFormViewModel {
 
     private let context: Context
     private let propose: Propose
-    /// What the form opened with: a scope sends only what changed from it.
-    private let initial: Values
+    /// What the form opened with, or, for a form of a task's spec, what the spec read whole holds
+    /// (CC-74): a scope and an amendment send only what changed from it.
+    private var initial: Values
     private var values: Values {
         didSet { if values != oldValue { onChange?() } }
     }
@@ -102,11 +136,18 @@ public final class TaskForm: TaskFormViewModel {
     private var draftNotice: TaskFormNotice?
     private var busy = false
     private var closed = false
+    /// CC-74: the task's spec whole, once read, and where its read is.
+    private var spec: TaskSpecRead.Answer?
+    private var stage = SpecStage.none
+    private let reader: (any TaskSpecReading)?
 
-    public init(_ kind: TaskFormKind, context: Context, propose: @escaping Propose) {
+    /// A form of `kind`. `reader`: the core's read of a task's spec whole, which the scope form
+    /// and the amendment make as they open unless `context` holds the spec (CC-74).
+    public init(_ kind: TaskFormKind, context: Context, propose: @escaping Propose, reader: (any TaskSpecReading)? = nil) {
         self.kind = kind
         self.context = context
         self.propose = propose
+        self.reader = reader
         var values = Values()
         if case .askForAccess = kind, let task = context.task {
             // The first zone the task declared, as it declared it; the reason from its spec,
@@ -117,20 +158,106 @@ public final class TaskForm: TaskFormViewModel {
             }
             values.reason = Self.reasonFromSpec(task, zone: values.zone, zones: context.zones)
         }
+        // CC-74: the answers themselves come from the spec read whole; the board's auto-triage
+        // draft rides on the task's page.
         if case .scope = kind, let task = context.task {
-            values.goal = task.goal ?? ""
-            values.nonGoals = task.nonGoals ?? ""
-            values.criteria = task.criteria.rows.map(\.text).joined(separator: "\n")
-            values.zones = Dictionary(task.zones.rows.map { ($0.id, $0.mode) }, uniquingKeysWith: { first, _ in first })
-            values.mode = task.scope?.mode ?? .standard
-            values.topics = task.topics.rows
-            values.priority = task.priority
-            values.qualityGate = task.qualityGate ?? "none"
             draft = task.scope?.draft
             if draft != nil { draftNotice = TaskFormNotice(tone: .neutral, text: TaskFormText.autoTriage) }
         }
         self.values = values
         initial = values
+        if kind.specTask != nil {
+            if let spec = context.spec { take(spec) } else { readSpec() }
+        }
+    }
+
+    // MARK: - The spec whole (CC-74)
+
+    /// The form held as the core answered the read of its task's spec: for the catalog and the tests.
+    public func hold(_ answer: TaskSpecRead.Answer) {
+        take(answer)
+    }
+
+    /// Reads the task's spec whole: while the core reads it, the form shows none of its fields.
+    private func readSpec() {
+        guard let task = kind.specTask else { return }
+        let board = kind.board
+        guard let reader else {
+            take(TaskSpecRead.Answer(board: board.description, task: task, status: .unreachable, message: "CC's core is not running, so nothing was read."))
+            return
+        }
+        stage = .reading
+        notice = nil
+        onChange?()
+        Task { [weak self] in
+            let answer = await reader.spec(board: board, task: task)
+            self?.take(answer)
+        }
+    }
+
+    /// The spec as the core answered it: the fields hold it whole, and send only what changes
+    /// from it; or why it could not be read.
+    private func take(_ answer: TaskSpecRead.Answer) {
+        guard !closed, answer.task == kind.specTask else { return }
+        guard answer.status == .content, answer.state != nil else {
+            stage = .unreadable(answer.message ?? "\(kind.board) answered nothing CC can read.")
+            onChange?()
+            return
+        }
+        spec = answer
+        var read = values
+        read.title = answer.title ?? ""
+        read.goal = answer.goal ?? ""
+        read.nonGoals = answer.nonGoals ?? ""
+        read.criteria = (answer.acceptanceCriteria ?? []).joined(separator: "\n")
+        read.zones = Dictionary((answer.affectedZones ?? []).map { ($0.id, $0.mode) }, uniquingKeysWith: { first, _ in first })
+        read.mode = answer.mode ?? .standard
+        read.topics = answer.topics ?? []
+        read.priority = answer.priority ?? .noPriority
+        let gate = answer.qualityGate ?? ""
+        read.qualityGate = gate.isEmpty ? "none" : gate
+        read.expectedFiles = (answer.expectedFiles ?? []).joined(separator: "\n")
+        initial = read
+        errors = [:]
+        stage = .read
+        values = read
+        onChange?()
+    }
+
+    /// What a form of a task's spec says over its fields while the spec is not read, and an
+    /// amendment while nobody who can send it is signed in, or once its task left review.
+    private var specNotice: TaskFormNotice? {
+        guard let id = kind.specTask else { return nil }
+        let board = kind.board
+        switch stage {
+        case .none: return nil
+        case .reading: return TaskFormNotice(tone: .neutral, text: "Reading the spec of \(id) from \(board)…")
+        case .unreadable(let message):
+            return TaskFormNotice(tone: .warning, text: "CC could not read the spec of \(id), so there is nothing to change yet.", detail: [message])
+        case .read:
+            guard case .amend = kind else { return nil }
+            if context.person == .pairedMac {
+                return TaskFormNotice(
+                    tone: .warning, text: "Sign in to amend the ask of \(id). Nothing is sent from this form until then.",
+                    detail: [
+                        "\(board) takes a change to what a started task was started to do only from a person, through their own session, never from this Mac's key. To sign in: \(AccountPresenter.menuSignIn) in CC's menu."
+                    ])
+            }
+            if let state = spec?.state, !TaskFormText.amendStates.contains(state) {
+                return TaskFormNotice(
+                    tone: .warning, text: "\(id) is \(state) now: the ask of a task is amended only In Progress or In Review.")
+            }
+            return nil
+        }
+    }
+
+    /// Whether the form can propose its write: a form of a task's spec once the spec is read,
+    /// and an amendment as the person signed in, of a task In Progress or In Review.
+    private var canSubmit: Bool {
+        guard kind.specTask != nil else { return true }
+        guard stage == .read else { return false }
+        guard case .amend = kind else { return true }
+        return context.person != .pairedMac && spec?.state.map(TaskFormText.amendStates.contains) == true
     }
 
     /// The reason an access request gives from the task's spec, said as where it came from.
@@ -178,14 +305,26 @@ public final class TaskForm: TaskFormViewModel {
             footer = "The board records whoever paired this Mac as asking" + (context.pairer.map { ": \($0)." } ?? ".")
             submit = "File it"
         case .scope(_, let id):
-            title = context.task?.state == "Todo" ? "Edit the spec of \(id)" : "Scope \(id)"
+            title = (spec?.state ?? context.task?.state) == "Todo" ? "Edit the spec of \(id)" : "Scope \(id)"
             eyebrow = "\(board) · \(id)"
-            lede = "The four answers before the gate. Only what you change is sent, and \(board) says whether the gate takes it."
-            fields = scopeFields()
+            lede =
+                "The four answers before the gate, the title and the files it expects to touch. Only what you change is sent, and \(board) says whether the gate takes it."
+            fields = stage == .read ? Self.scopeFields.compactMap(specField) : []
             submit = "Save"
-            extra = TaskFormButton(
-                text: "Draft from the title…", voiceOver: "Ask \(board) to draft the four answers from the title",
-                isEnabled: !busy && !(context.task?.title ?? "").isEmpty)
+            if stage == .read {
+                extra = TaskFormButton(
+                    text: "Draft from the title…", voiceOver: "Ask \(board) to draft the four answers from the title",
+                    isEnabled: !busy && !draftTitle.isEmpty)
+            }
+        case .amend(_, let id):
+            title = "Amend the ask of \(id)"
+            eyebrow = "\(board) · \(id)"
+            lede = TaskFormText.amendLede(id)
+            fields = stage == .read ? Self.amendFields.compactMap(specField) : []
+            if stage == .read, let email = context.person.email {
+                footer = "Sent as \(email), with your own session: \(board) records the change on \(id) in your name, with the text it replaces."
+            }
+            submit = "Save"
         case .askForAccess(_, let id):
             title = "Ask for access"
             eyebrow = "\(board) · \(id)"
@@ -194,11 +333,20 @@ public final class TaskForm: TaskFormViewModel {
             footer = "The board records whoever paired this Mac as asking" + (context.pairer.map { ": \($0)." } ?? ".")
             submit = "Ask"
         }
-        let shown = notice ?? draftNotice
+        // CC-74: the spec could not be read: the form offers to read it again.
+        if case .unreadable = stage, let id = kind.specTask {
+            extra = TaskFormButton(text: "Read again", voiceOver: "Read the spec of \(id) from \(board) again", isEnabled: !busy)
+        }
+        let shown = notice ?? specNotice ?? draftNotice
         return TaskFormScreen(
             title: title, eyebrow: eyebrow, lede: lede, notice: shown, fields: fields, footer: footer,
-            submit: TaskFormButton(text: submit, isEnabled: !busy), extra: extra, cancel: "Cancel", isBusy: busy,
+            submit: TaskFormButton(text: submit, isEnabled: !busy && canSubmit), extra: extra, cancel: "Cancel", isBusy: busy,
             voiceOver: shown.map { ([$0.text] + $0.detail).joined(separator: " ") } ?? "")
+    }
+
+    /// The title the board's draft is asked from: the task's, as the board holds it.
+    private var draftTitle: String {
+        spec?.title ?? context.task?.title ?? ""
     }
 
     private func field(
@@ -207,69 +355,93 @@ public final class TaskForm: TaskFormViewModel {
         TaskFormField(id: id, label: label, hint: hint, error: errors[id], input: input, suggestion: suggestion)
     }
 
-    private func scopeFields() -> [TaskFormField] {
-        let cut = Set(context.task?.scope?.cut ?? [])
-        func shownOr(_ id: TaskFormFieldID, _ part: PageView.TaskScope.Field, _ input: TaskFormField.Input) -> TaskFormField.Input {
+    /// The scope form's fields, in the order it shows them: the one place they are listed
+    /// (CC-74), so that a field added later goes here, and nowhere else.
+    static let scopeFields: [TaskFormFieldID] = [
+        .title, .goal, .nonGoals, .criteria, .zones, .expectedFiles, .mode, .topics, .priority, .qualityGate,
+    ]
+    /// The amendment's (CC-74): the ask, as the console's Amend the ask walks it.
+    static let amendFields: [TaskFormFieldID] = [.goal, .nonGoals, .criteria]
+
+    /// One field of a form of a task's spec, from the spec read whole: a field the core could not
+    /// answer whole is shown and not offered to change (CC-74); the scope form offers the board's
+    /// draft beside the fields it answers, the amendment none.
+    private func specField(_ id: TaskFormFieldID) -> TaskFormField? {
+        let cut = Set(spec?.cut ?? [])
+        let draft = kind.isScope ? self.draft : nil
+        func whole(_ part: TaskSpecRead.Field, _ input: TaskFormField.Input) -> TaskFormField.Input {
             cut.contains(part) ? .readOnly(Self.readOnly(part, task: context.task)) : input
         }
-        func suggest(_ text: String?, _ differs: Bool) -> TaskFormSuggestion? {
-            guard let text, !text.isEmpty, differs else { return nil }
+        func suggest(_ part: TaskSpecRead.Field?, _ text: String?, _ differs: Bool) -> TaskFormSuggestion? {
+            guard let text, !text.isEmpty, differs, part.map({ !cut.contains($0) }) ?? true else { return nil }
             return TaskFormSuggestion(text: "Suggested: \(text)", use: "Use", voiceOver: "Suggested: \(text). Use it")
         }
-        let zoneHint = context.zones.isEmpty && values.zones.isEmpty ? TaskFormText.noZoneMap : TaskFormText.zonesHint
-        let more = context.zonesLeftOut > 0 ? " \(context.zonesLeftOut) more zones of the map are not listed here." : ""
-        let draftZones = draft.map { $0.affectedZones.map { "\($0.id) (\($0.mode.rawValue))\($0.why.map { ": \($0)" } ?? "")" } }
-        let draftCriteria = draft?.acceptanceCriteria ?? []
-        return [
-            field(
-                .goal, label: TaskFormText.goal,
-                input: shownOr(.goal, .goal, .paragraph(values.goal, placeholder: TaskFormText.goalPlaceholder)),
-                suggestion: cut.contains(.goal) ? nil : suggest(draft?.goal, draft?.goal != values.goal.trimmed)),
-            field(
+        switch id {
+        case .title:
+            return field(
+                .title, label: TaskFormText.taskTitle, hint: TaskFormText.taskTitleHint,
+                input: whole(.title, .text(values.title, placeholder: TaskFormText.needPlaceholder)))
+        case .goal:
+            return field(
+                .goal, label: TaskFormText.goal, input: whole(.goal, .paragraph(values.goal, placeholder: TaskFormText.goalPlaceholder)),
+                suggestion: suggest(.goal, draft?.goal, draft?.goal != values.goal.trimmed))
+        case .nonGoals:
+            return field(
                 .nonGoals, label: TaskFormText.nonGoals, hint: TaskFormText.nonGoalsHint,
-                input: shownOr(.nonGoals, .nonGoals, .paragraph(values.nonGoals, placeholder: TaskFormText.nonGoalsPlaceholder)),
-                suggestion: cut.contains(.nonGoals) ? nil : suggest(draft?.nonGoals, draft?.nonGoals != values.nonGoals.trimmed)),
-            field(
+                input: whole(.nonGoals, .paragraph(values.nonGoals, placeholder: TaskFormText.nonGoalsPlaceholder)),
+                suggestion: suggest(.nonGoals, draft?.nonGoals, draft?.nonGoals != values.nonGoals.trimmed))
+        case .criteria:
+            let draftCriteria = draft?.acceptanceCriteria ?? []
+            return field(
                 .criteria, label: TaskFormText.criteria, hint: "One a line: Option-Return starts the next.",
-                input: shownOr(.criteria, .acceptanceCriteria, .lines(values.criteria, placeholder: TaskFormText.criteriaPlaceholder)),
-                suggestion: cut.contains(.acceptanceCriteria)
-                    ? nil : suggest(draftCriteria.joined(separator: "; "), draftCriteria != Self.lines(values.criteria))),
-            field(
-                .zones, label: TaskFormText.zones, hint: zoneHint + more,
-                input: shownOr(.zones, .affectedZones, .zones(zoneRows())),
-                suggestion: cut.contains(.affectedZones)
-                    ? nil
-                    : suggest(
-                        draftZones.map { $0.isEmpty ? "None" : $0.joined(separator: "; ") },
-                        draft.map { draftZoneMap($0) != values.zones } ?? false)),
-            field(
+                input: whole(.acceptanceCriteria, .lines(values.criteria, placeholder: TaskFormText.criteriaPlaceholder)),
+                suggestion: suggest(.acceptanceCriteria, draftCriteria.joined(separator: "; "), draftCriteria != Self.lines(values.criteria)))
+        case .zones:
+            let zoneHint = context.zones.isEmpty && values.zones.isEmpty ? TaskFormText.noZoneMap : TaskFormText.zonesHint
+            let more = context.zonesLeftOut > 0 ? " \(context.zonesLeftOut) more zones of the map are not listed here." : ""
+            let draftZones = draft.map { $0.affectedZones.map { "\($0.id) (\($0.mode.rawValue))\($0.why.map { ": \($0)" } ?? "")" } }
+            return field(
+                .zones, label: TaskFormText.zones, hint: zoneHint + more, input: whole(.affectedZones, .zones(zoneRows())),
+                suggestion: suggest(
+                    .affectedZones, draftZones.map { $0.isEmpty ? "None" : $0.joined(separator: "; ") },
+                    draft.map { draftZoneMap($0) != values.zones } ?? false))
+        case .expectedFiles:
+            return field(
+                .expectedFiles, label: TaskFormText.expectedFiles, hint: TaskFormText.expectedFilesHint,
+                input: whole(.expectedFiles, .lines(values.expectedFiles, placeholder: TaskFormText.expectedFilesPlaceholder)))
+        case .mode:
+            return field(
                 .mode, label: TaskFormText.mode, hint: values.mode == .spike ? TaskFormText.spikeHint : TaskFormText.ordinaryHint,
                 input: .choice([
                     TaskFormOption(id: BoardWrite.TaskMode.standard.rawValue, text: TaskFormText.ordinary, isChosen: values.mode == .standard),
                     TaskFormOption(id: BoardWrite.TaskMode.spike.rawValue, text: TaskFormText.spike, isChosen: values.mode == .spike),
-                ])),
-            field(
-                .topics, label: TaskFormText.topics, hint: TaskFormText.topicsHint,
-                input: shownOr(.topics, .topics, .several(topicOptions())),
-                suggestion: cut.contains(.topics)
-                    ? nil : suggest(draft.map { $0.topics.joined(separator: ", ") }, draft.map { !$0.topics.isEmpty && $0.topics != values.topics } ?? false)),
-            field(
+                ]))
+        case .topics:
+            return field(
+                .topics, label: TaskFormText.topics, hint: TaskFormText.topicsHint, input: whole(.topics, .several(topicOptions())),
+                suggestion: suggest(
+                    .topics, draft.map { $0.topics.joined(separator: ", ") }, draft.map { !$0.topics.isEmpty && $0.topics != values.topics } ?? false))
+        case .priority:
+            return field(
                 .priority, label: TaskFormText.priority,
                 input: .choice(
                     BoardView.Priority.allCases.map {
                         TaskFormOption(id: $0.rawValue, text: TaskFormText.label($0), isChosen: values.priority == $0)
                     }),
-                suggestion: suggest(draft?.priority.map(TaskFormText.label), draft?.priority.map { $0 != values.priority } ?? false)),
-            field(
+                suggestion: suggest(nil, draft?.priority.map(TaskFormText.label), draft?.priority.map { $0 != values.priority } ?? false))
+        case .qualityGate:
+            return field(
                 .qualityGate, label: TaskFormText.qualityGate, hint: TaskFormText.qualityGateHint,
-                input: shownOr(
-                    .qualityGate, .qualityGate,
+                input: whole(
+                    .qualityGate,
                     .choice(
                         Self.withCurrent(TaskFormText.gateChoices, values.qualityGate).map {
                             TaskFormOption(id: $0, text: $0, isChosen: values.qualityGate == $0)
                         })),
-                suggestion: cut.contains(.qualityGate) ? nil : suggest(draft?.qualityGate, draft?.qualityGate != values.qualityGate)),
-        ]
+                suggestion: suggest(.qualityGate, draft?.qualityGate, draft?.qualityGate != values.qualityGate))
+        case .zone, .accessMode, .reason, .alternative:
+            return nil
+        }
     }
 
     private func accessFields() -> [TaskFormField] {
@@ -333,18 +505,21 @@ public final class TaskForm: TaskFormViewModel {
         text.split(separator: "\n", omittingEmptySubsequences: true).map { String($0).trimmed }.filter { !$0.isEmpty }
     }
 
-    /// What a field the page could not show whole says in its place.
-    static func readOnly(_ part: PageView.TaskScope.Field, task: PageView.TaskPage?) -> String {
+    /// What a field the core could not answer whole says in its place (CC-74): what the task's
+    /// page shows of it, and why the form leaves it as the board holds it.
+    static func readOnly(_ part: TaskSpecRead.Field, task: PageView.TaskPage?) -> String {
         let shown: String? =
             switch part {
+            case .title: task?.title
             case .goal: task?.goal
             case .nonGoals: task?.nonGoals
             case .acceptanceCriteria: task.map { $0.criteria.rows.map(\.text).joined(separator: "\n") }
             case .affectedZones: task.map { $0.zones.rows.map { "\($0.id) (\($0.mode.rawValue))" }.joined(separator: ", ") }
             case .topics: task.map { $0.topics.rows.joined(separator: ", ") }
             case .qualityGate: task?.qualityGate
+            case .expectedFiles: task.map { $0.expectedFiles.rows.joined(separator: "\n") }
             }
-        let why = "The board holds more of this than CC can show, so the form leaves it as it is: change it in the console."
+        let why = TaskFormText.leftAsItIs(part)
         guard let shown, !shown.isEmpty else { return why }
         return "\(shown)\n\(why)"
     }
@@ -361,6 +536,7 @@ public final class TaskForm: TaskFormViewModel {
         case .criteria: values.criteria = text
         case .reason: values.reason = text
         case .alternative: values.alternative = text
+        case .expectedFiles: values.expectedFiles = text
         case .zones, .mode, .topics, .priority, .qualityGate, .zone, .accessMode: return
         }
     }
@@ -387,7 +563,7 @@ public final class TaskForm: TaskFormViewModel {
                 values.reason = Self.reasonFromSpec(task, zone: option, zones: context.zones)
             }
         case .accessMode: values.accessMode = BoardView.Mode(rawValue: option) ?? values.accessMode
-        case .title, .goal, .nonGoals, .criteria, .zones, .reason, .alternative: return
+        case .title, .goal, .nonGoals, .criteria, .zones, .reason, .alternative, .expectedFiles: return
         }
         onChange?()
     }
@@ -399,7 +575,7 @@ public final class TaskForm: TaskFormViewModel {
     }
 
     public func use(_ field: TaskFormFieldID) {
-        guard !busy, let draft else { return }
+        guard !busy, kind.isScope, let draft else { return }
         errors[field] = nil
         switch field {
         case .goal: if let goal = draft.goal { values.goal = goal }
@@ -409,7 +585,7 @@ public final class TaskForm: TaskFormViewModel {
         case .topics: values.topics = draft.topics
         case .priority: if let priority = draft.priority { values.priority = priority }
         case .qualityGate: if let gate = draft.qualityGate { values.qualityGate = gate }
-        case .title, .mode, .zone, .accessMode, .reason, .alternative: return
+        case .title, .mode, .zone, .accessMode, .reason, .alternative, .expectedFiles: return
         }
     }
 
@@ -425,7 +601,14 @@ public final class TaskForm: TaskFormViewModel {
     }
 
     public func extra() {
-        guard !busy, !closed, case .scope(let board, let id) = kind, let title = context.task?.title, !title.isEmpty else { return }
+        guard !busy, !closed else { return }
+        // CC-74: the spec could not be read: read it again.
+        if case .unreadable = stage {
+            readSpec()
+            return
+        }
+        let title = draftTitle
+        guard case .scope(let board, let id) = kind, stage == .read, !title.isEmpty else { return }
         notice = nil
         send(ProposedWrite(board: board, task: .interview(task: id, request: String(title.prefix(2_000)))))
     }
@@ -504,8 +687,9 @@ public final class TaskForm: TaskFormViewModel {
     static func fields(of kind: TaskFormKind) -> Set<TaskFormFieldID> {
         switch kind {
         case .newTask, .fileTask: [.title]
-        case .scope: [.goal, .nonGoals, .criteria, .zones, .mode, .topics, .priority, .qualityGate]
+        case .scope: Set(scopeFields)
         case .askForAccess: [.zone, .accessMode, .reason, .alternative]
+        case .amend: Set(amendFields)
         }
     }
 
@@ -525,6 +709,7 @@ public final class TaskForm: TaskFormViewModel {
         case ("zone_id", _): .zone
         case ("reason", _): .reason
         case ("alternative", _): .alternative
+        case ("expected_files", _): .expectedFiles
         default: nil
         }
     }
@@ -554,8 +739,12 @@ public final class TaskForm: TaskFormViewModel {
             }
             return ProposedWrite(board: board, task: .file(plan: plan, item: item, itemText: text, title: title.isEmpty ? nil : title))
         case .scope(_, let id):
-            guard let fields = scopeChange(task: id) else { return nil }
-            return ProposedWrite(board: board, task: .scope(title: context.task?.title ?? id, fields: fields))
+            guard stage == .read, let fields = scopeChange(task: id) else { return nil }
+            return ProposedWrite(board: board, task: .scope(title: spec?.title ?? context.task?.title ?? id, fields: fields))
+        case .amend(_, let id):
+            // CC-74: as the person signed in, once the spec is read; the board says the rest.
+            guard canSubmit, let fields = amendChange(task: id) else { return nil }
+            return ProposedWrite(board: board, task: .amend(title: spec?.title ?? context.task?.title ?? id, fields: fields))
         case .askForAccess(_, let id):
             guard let zone = values.zone else {
                 errors[.zone] = "Choose the zone the work needs."
@@ -580,35 +769,35 @@ public final class TaskForm: TaskFormViewModel {
 
     /// The fields a person changed, or nil, with why, when none changed or one cannot be sent.
     private func scopeChange(task id: String) -> BoardWrite.TaskScope? {
-        let cut = Set(context.task?.scope?.cut ?? [])
+        let cut = Set(spec?.cut ?? [])
         var change = BoardWrite.TaskScope(task: id)
-        let goal = values.goal.trimmed
-        if !cut.contains(.goal), goal != initial.goal.trimmed {
-            if goal.isEmpty {
-                errors[.goal] = "CC sends a goal only with words in it: write one, or leave it as it was."
-            } else if goal.count > 3_000 {
-                errors[.goal] = "At most 3,000 characters: the task's page shows no more."
+        // CC-74: the title, one line, as the board keeps it. Each length here is counted as the core
+        // and the board count it, in UTF-16 code units, as a move's note is (CC-83).
+        let title = values.title.trimmed
+        if !cut.contains(.title), title != initial.title.trimmed {
+            if title.isEmpty {
+                errors[.title] = "A task has a title: write one, or leave it as it was."
+            } else if title.utf16.count > BoardWrite.specTitleLength {
+                errors[.title] = "At most \(BoardWrite.specTitleLength) characters: the board keeps no more of a title."
+            } else if title.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) || CharacterSet.controlCharacters.contains($0) }) {
+                errors[.title] = "One line: a title holds no line break."
             } else {
-                change.goal = goal
+                change.title = title
             }
         }
-        let nonGoals = values.nonGoals.trimmed
-        if !cut.contains(.nonGoals), nonGoals != initial.nonGoals.trimmed {
-            if nonGoals.count > 3_000 { errors[.nonGoals] = "At most 3,000 characters: the task's page shows no more." } else { change.nonGoals = nonGoals }
-        }
-        let criteria = Self.lines(values.criteria)
-        if !cut.contains(.acceptanceCriteria), criteria != Self.lines(initial.criteria) {
-            if criteria.count > 40 || criteria.contains(where: { $0.count > 500 }) {
-                errors[.criteria] = "At most 40 criteria, each at most 500 characters: the task's page shows no more."
-            } else {
-                change.acceptanceCriteria = criteria
-            }
-        }
+        let ask = askChange(cut: cut)
+        change.goal = ask.goal
+        change.nonGoals = ask.nonGoals
+        change.acceptanceCriteria = ask.acceptanceCriteria
         if !cut.contains(.affectedZones), values.zones != initial.zones {
             // In the map's order, then the others by id: the order the form lists them.
             let order = zoneRows().map(\.id)
             change.affectedZones = order.compactMap { id in values.zones[id].map { BoardWrite.Zone(id: id, mode: $0) } }
             if (change.affectedZones?.count ?? 0) > 30 { errors[.zones] = "At most 30 zones: the task's page shows no more." }
+        }
+        // CC-74: the files it expects to touch, as the board keeps them.
+        if !cut.contains(.expectedFiles), let files = expectedFiles(), files != Self.keptFiles(initial.expectedFiles) {
+            change.expectedFiles = files
         }
         if values.mode != initial.mode { change.mode = values.mode }
         if !cut.contains(.topics), values.topics != initial.topics {
@@ -622,6 +811,88 @@ public final class TaskForm: TaskFormViewModel {
             return nil
         }
         return change
+    }
+
+    /// The ask a person changed (CC-74): an amendment's fields, or nil, with why, when none
+    /// changed or one cannot be sent.
+    private func amendChange(task id: String) -> BoardWrite.TaskAmend? {
+        let ask = askChange(cut: Set(spec?.cut ?? []))
+        guard errors.isEmpty else { return nil }
+        let change = BoardWrite.TaskAmend(task: id, goal: ask.goal, nonGoals: ask.nonGoals, acceptanceCriteria: ask.acceptanceCriteria)
+        guard !change.isEmpty else {
+            notice = TaskFormNotice(tone: .warning, text: "Nothing has changed, so there is nothing to send.")
+            return nil
+        }
+        return change
+    }
+
+    /// The goal, the non-goals and the criteria, each only when a person changed it and the
+    /// core sends it whole: the scope form's and the amendment's alike. What cannot be sent says
+    /// why under its field.
+    private func askChange(cut: Set<TaskSpecRead.Field>) -> BoardWrite.TaskAmend {
+        var ask = BoardWrite.TaskAmend(task: "")
+        let long = BoardWrite.specTextLength
+        let goal = values.goal.trimmed
+        if !cut.contains(.goal), goal != initial.goal.trimmed {
+            if goal.isEmpty {
+                errors[.goal] = "CC sends a goal only with words in it: write one, or leave it as it was."
+            } else if goal.utf16.count > long {
+                errors[.goal] = "At most 20,000 characters: the most CC sends of a goal."
+            } else {
+                ask.goal = goal
+            }
+        }
+        let nonGoals = values.nonGoals.trimmed
+        if !cut.contains(.nonGoals), nonGoals != initial.nonGoals.trimmed {
+            if nonGoals.utf16.count > long {
+                errors[.nonGoals] = "At most 20,000 characters: the most CC sends of the non-goals."
+            } else {
+                ask.nonGoals = nonGoals
+            }
+        }
+        let criteria = Self.lines(values.criteria)
+        if !cut.contains(.acceptanceCriteria), criteria != Self.lines(initial.criteria) {
+            if criteria.count > BoardWrite.specCriteriaCount || criteria.contains(where: { $0.utf16.count > BoardWrite.specCriterionLength }) {
+                errors[.criteria] = "At most 100 criteria, each at most 2,000 characters: the most CC sends."
+            } else {
+                ask.acceptanceCriteria = criteria
+            }
+        }
+        return ask
+    }
+
+    /// The files the person typed, as the board keeps them, each once (CC-74); nil, with why under
+    /// the field, when one is not a path the board keeps.
+    private func expectedFiles() -> [String]? {
+        var files: [String] = []
+        for line in values.expectedFiles.split(separator: "\n", omittingEmptySubsequences: true).map(String.init) {
+            guard let path = BoardWrite.keptExpectedFile(line) else { continue }
+            guard BoardWrite.isExpectedFile(path) else {
+                let shown = line.trimmed.prefix(60)
+                errors[.expectedFiles] =
+                    path.hasPrefix("..")
+                    ? "\"\(shown)\" leads out of the repository: each path is from its root."
+                    : path.utf16.count > BoardWrite.expectedFileLength
+                        ? "At most \(BoardWrite.expectedFileLength) characters a path: \"\(shown)…\" is longer."
+                        : "\"\(shown)\" is not a path the board keeps: one a line, from the repository's root, with no space at either end."
+                return nil
+            }
+            if !files.contains(path) { files.append(path) }
+        }
+        guard files.count <= BoardWrite.expectedFilesCount else {
+            errors[.expectedFiles] = "At most \(BoardWrite.expectedFilesCount) files: the board keeps no more."
+            return nil
+        }
+        return files
+    }
+
+    /// The files of the spec read whole, one a line, as a list: what the board keeps already.
+    static func keptFiles(_ text: String) -> [String] {
+        var files: [String] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            if let path = BoardWrite.keptExpectedFile(String(line)), !files.contains(path) { files.append(path) }
+        }
+        return files
     }
 }
 
@@ -638,10 +909,13 @@ public final class TaskFormDesk {
 
     private weak var studio: StudioModel?
     private let propose: TaskForm.Propose
+    /// CC-74: the core's read of a task's spec whole, for the scope form and the amendment.
+    private let reader: (any TaskSpecReading)?
 
-    public init(studio: StudioModel?, propose: @escaping TaskForm.Propose) {
+    public init(studio: StudioModel?, propose: @escaping TaskForm.Propose, reader: (any TaskSpecReading)? = nil) {
         self.studio = studio
         self.propose = propose
+        self.reader = reader
     }
 
     /// Opens a form of `kind`, with what the Studio's state holds; while one is up, shows it.
@@ -652,7 +926,7 @@ public final class TaskFormDesk {
             return current
         }
         let context = studio.map { TaskForm.Context(kind, state: $0.state) } ?? TaskForm.Context()
-        let form = TaskForm(kind, context: context, propose: propose)
+        let form = TaskForm(kind, context: context, propose: propose, reader: reader)
         form.onClose = { [weak self, weak form] outcome in
             guard let self, let form, self.current === form else { return }
             self.current = nil
@@ -661,7 +935,7 @@ public final class TaskFormDesk {
             if case .done(_, let made)? = outcome, let task = made?.task {
                 switch kind {
                 case .newTask(let board), .fileTask(let board, _, _, _, _): self.studio?.open(.task(board, task))
-                case .scope, .askForAccess: break
+                case .scope, .askForAccess, .amend: break
                 }
             }
         }
