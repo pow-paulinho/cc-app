@@ -12,6 +12,8 @@ export type HostCheckouts = Checkouts & {
   website: string;
   /** A checkout whose .zones/board.json is a link: it names no board the core reads. */
   linked: string;
+  /** The branch of `task`, CC-52's worktree, as git names it. */
+  taskBranch: string;
 };
 
 export function makeHostCheckouts(root: string): HostCheckouts {
@@ -27,7 +29,8 @@ export function makeHostCheckouts(root: string): HostCheckouts {
   mkdirSync(join(linked, ".zones"), { recursive: true });
   git(linked, "init", "-q", "-b", "task/CC-8-a-linked-board");
   symlinkSync(join(checkouts.main, ".zones", "board.json"), join(linked, ".zones", "board.json"));
-  return { ...checkouts, website, linked };
+  const taskBranch = git(checkouts.task, "symbolic-ref", "--short", "HEAD").trim();
+  return { ...checkouts, website, linked, taskBranch };
 }
 
 export type Agents = {

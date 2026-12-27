@@ -8,7 +8,9 @@
 // its sight. No seam of the core's is used. In the same namespace a stand-in is bound over
 // /usr/bin/ssh, which notes the arguments and the environment the core gave it, then runs the
 // real ssh. sshd runs in a namespace of its own, with a scratch home over the same folder and
-// a /run of its own, where it keeps its privilege separation folder.
+// a /run of its own, where it keeps its privilege separation folder. It logs at DEBUG1, which
+// names each request a session makes: the tests read there that the core's ssh asks for no
+// agent, as ssh alone would for a host whose config says ForwardAgent yes.
 //
 // The namespaces need root; without it, or without sshd, the tests are skipped, and say so.
 import { afterAll, describe, expect, test } from "bun:test";
@@ -71,6 +73,8 @@ type Scratch = {
   ports: { sshd: number; closed: number; silent: number; slow: number };
   agents: Agents;
   checkouts: ReturnType<typeof makeHostCheckouts>;
+  /** What sshd has logged so far. */
+  sshdLog: () => string;
 };
 
 /** Everything the tests need, or why it cannot be had here. */
@@ -133,6 +137,8 @@ async function scratch(): Promise<Scratch | string> {
       "PrintMotd no",
       "PrintLastLog no",
       "PidFile none",
+      // Each request a session makes, by its name: exec, auth-agent-req@openssh.com, x11-req.
+      "LogLevel DEBUG1",
       "",
     ].join("\n"),
   );
@@ -153,12 +159,18 @@ async function scratch(): Promise<Scratch | string> {
     { env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, stdin: "ignore", stdout: "ignore", stderr: "pipe" },
   );
   cleanups.push(() => sshd.kill(9));
+  // Read as it comes: at DEBUG1, a pipe left unread would fill and hold sshd.
+  let sshdLog = "";
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of sshd.stderr as ReadableStream<Uint8Array>) sshdLog += decoder.decode(chunk, { stream: true });
+  })();
   // 15 s for each wait: a machine busy with builds stretches a start (CC-58).
   const deadline = performance.now() + 15_000;
   while (!(await listening(ports.sshd))) {
     if (sshd.exitCode !== null || performance.now() > deadline) {
       sshd.kill(9);
-      return `sshd did not start: ${(await new Response(sshd.stderr).text()).trim() || "it never listened"}`;
+      return `sshd did not start: ${sshdLog.trim() || "it never listened"}`;
     }
     await Bun.sleep(50);
   }
@@ -196,6 +208,9 @@ async function scratch(): Promise<Scratch | string> {
       ...alias("scratch-closed", ports.closed),
       ...alias("scratch-silent", ports.silent),
       ...alias("scratch-slow", ports.slow),
+      // What the core's options set aside: the agent's and X11's forwardings, and a command of
+      // the config's own, which ssh would run in the place of the one command, or refuse both.
+      ...alias("scratch-config", ports.sshd, ["ForwardAgent yes", "ForwardX11 yes", "RemoteCommand /bin/echo not the one command"]),
       "Host *",
       "  GlobalKnownHostsFile /dev/null",
       "",
@@ -228,7 +243,20 @@ async function scratch(): Promise<Scratch | string> {
   const checkouts = makeHostCheckouts(code);
   const agents = await startAgents(folder, checkouts);
   cleanups.push(() => agents.stop());
-  return { folder, remoteHome, clientHome, code, agentSocket, otherAgentSocket, runs, recorder, ports, agents, checkouts };
+  return {
+    folder,
+    remoteHome,
+    clientHome,
+    code,
+    agentSocket,
+    otherAgentSocket,
+    runs,
+    recorder,
+    ports,
+    agents,
+    checkouts,
+    sshdLog: () => sshdLog,
+  };
 }
 
 const ready = await scratch();
@@ -390,7 +418,7 @@ describe.skipIf(typeof ready === "string")(COMPILED ? `a host's sessions through
           pid: agents.task,
           engine: "claude",
           cwd: join(checkouts.task, "core"),
-          branch: "task/CC-52-the-app-keeps-its-own-herdr-core",
+          branch: checkouts.taskBranch,
           board: "pow/cc-app",
           task: "CC-52",
           started_by: "lead",
@@ -459,6 +487,66 @@ describe.skipIf(typeof ready === "string")(COMPILED ? `a host's sessions through
     ]);
     expect(await core.close()).toBe(0);
     expect(sshRuns(s).at(-1)?.env).toEqual([`HOME=${PASSWD_HOME}`, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", `SSH_AUTH_SOCK=${s.otherAgentSocket}`]);
+    expect(hashes()).toEqual(before);
+  }, 60_000);
+
+  test("the agent's forwarding, X11's and a RemoteCommand the person's config names are set aside, which ssh alone would not", async () => {
+    const before = hashes();
+    // The requests the sessions made since `from` in sshd's log, once the last is there: the
+    // command's, which a session asks for after the agent and X11, 15 s at most (CC-58).
+    const requests = async (from: number) => {
+      const asked = () => [...s.sshdLog().slice(from).matchAll(/session_input_channel_req: session \d+ req (\S+)/g)].map((found) => found[1]!);
+      const deadline = performance.now() + 15_000;
+      while (!asked().includes("exec") && performance.now() < deadline) await Bun.sleep(50);
+      return asked();
+    };
+    const from = s.sshdLog().length;
+    const core = new NamespacedCore(s, s.agentSocket);
+    const { view } = await core.settle(["scratch-config"]);
+    // Read, so ssh ran the one command: not the config's, and without refusing both.
+    expect(view.hosts.map((host) => host.status)).toEqual(["read"]);
+    expect(view.hosts[0]!.sessions!.rows.filter((row) => row.cwd.startsWith(`${s.folder}/`)).length).toBe(5);
+    expect(await core.close()).toBe(0);
+    expect(sshRuns(s).at(-1)?.argv).toEqual(["/bin/sh", ...sshArgv("scratch-config")]);
+    // The session asked for the command, and for no agent and no X11.
+    const asked = await requests(from);
+    expect(asked).toContain("exec");
+    expect(asked).not.toContain("auth-agent-req@openssh.com");
+    expect(asked).not.toContain("x11-req");
+    expect(hashes()).toEqual(before);
+
+    // The control: ssh alone, with the same config and agent, asks the host for the agent.
+    const alone = s.sshdLog().length;
+    const ssh = Bun.spawn(
+      [
+        "/usr/bin/unshare",
+        "-m",
+        "--propagation",
+        "private",
+        "/bin/sh",
+        "-c",
+        'h=$1 p=$2; shift 2; mount --bind "$h" "$p" && exec /usr/bin/ssh "$@"',
+        "sh",
+        s.clientHome,
+        PASSWD_HOME,
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "UpdateHostKeys=no",
+        "-o",
+        "RemoteCommand=none",
+        "-T",
+        "--",
+        "scratch-config",
+        "/bin/true",
+      ],
+      { env: { PATH: "/usr/bin:/bin", SSH_AUTH_SOCK: s.agentSocket }, stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+    );
+    const stderr = await new Response(ssh.stderr).text();
+    expect(await ssh.exited, stderr).toBe(0);
+    const control = await requests(alone);
+    expect(control).toContain("exec");
+    expect(control).toContain("auth-agent-req@openssh.com");
     expect(hashes()).toEqual(before);
   }, 60_000);
 });

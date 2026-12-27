@@ -70,7 +70,7 @@ function expected() {
       pid: agents.task,
       engine: "claude",
       cwd: join(checkouts.task, "core"),
-      branch: "task/CC-52-the-app-keeps-its-own-herdr-core",
+      branch: checkouts.taskBranch,
       board: "pow/cc-app",
       task: "CC-52",
       started_by: "lead",

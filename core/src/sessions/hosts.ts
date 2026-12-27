@@ -41,7 +41,9 @@ export const SSH = "/usr/bin/ssh";
 /**
  * ssh's options, the same for every host: nothing asks (BatchMode), only a host key the person
  * already keeps is taken and none is added or changed, no connection is shared or kept, no
- * forwarding the person's config names is set up, and no command runs on this Mac.
+ * forwarding the person's config names is set up, and no command runs on this Mac. The last
+ * three are ClearAllForwardings' gaps: it clears the ports' forwardings, not the agent's or
+ * X11's; and a RemoteCommand the config names would make ssh refuse the one command.
  */
 export const SSH_OPTIONS = [
   "-o",
@@ -60,6 +62,12 @@ export const SSH_OPTIONS = [
   "ClearAllForwardings=yes",
   "-o",
   "PermitLocalCommand=no",
+  "-o",
+  "ForwardAgent=no",
+  "-o",
+  "ForwardX11=no",
+  "-o",
+  "RemoteCommand=none",
   "-T",
 ] as const;
 

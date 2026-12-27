@@ -1748,13 +1748,16 @@ line. Its arguments are fixed but for the host, which is one argument of its own
 ```
 /usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no
   -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=5 -o ClearAllForwardings=yes
-  -o PermitLocalCommand=no -T -- <host> <command>
+  -o PermitLocalCommand=no -o ForwardAgent=no -o ForwardX11=no -o RemoteCommand=none
+  -T -- <host> <command>
 ```
 
 So nothing asks: no password, no passphrase, no host key to take. ssh offers the keys the
 agent holds and those the person's config names, and goes on only with a host key the
 person keeps already, adding and changing none. No connection is shared or kept, the
-forwardings the config names are cleared, and no command runs on the Mac. ssh reads the
+forwardings the config names are cleared, the agent's and X11's too, which
+`ClearAllForwardings` leaves, and no command runs on the Mac. A `RemoteCommand` the config
+names is set aside: ssh would otherwise refuse to run the one command. ssh reads the
 person's own `~/.ssh/config` and `known_hosts`, from the home the password database names:
 OpenSSH looks for them there, not in `HOME`. The core and the app read neither, and nothing
 is written to `~/.ssh`. A command the person's config names, a `ProxyCommand` say, runs with
