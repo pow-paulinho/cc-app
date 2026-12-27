@@ -526,13 +526,25 @@ describe.skipIf(!HC)("the app's herdr-core, against a scratch core (CC_HC_BIN)",
       }
 
       const listed = Object.fromEntries(sessions.terminals.map((t) => [t.address, t]));
-      expect(listed[leadTerminal.address]).toEqual({ address: leadTerminal.address, labels: { role: "lead" }, pid: leadTerminal.pid, live: true });
+      // CC-61: with each one's size in cells, as hc gives it.
+      const size = (name: string) => {
+        const { cols, rows } = JSON.parse(cli(["get", name, "--json"])) as { cols: number; rows: number };
+        return { cols, rows };
+      };
+      expect(listed[leadTerminal.address]).toEqual({
+        address: leadTerminal.address,
+        labels: { role: "lead" },
+        pid: leadTerminal.pid,
+        live: true,
+        ...size("lead"),
+      });
       expect(listed[workerTerminal.address]).toEqual({
         address: workerTerminal.address,
         labels: { role: "worker" },
         parent: leadTerminal.address,
         pid: workerTerminal.pid,
         live: true,
+        ...size("worker"),
       });
       expect(row(v, "worker-session")).toMatchObject({ started_by: "lead", lead: "lead-session", terminal: workerTerminal.address });
       expect(row(v, "cc-session")).toMatchObject({ started_by: "cc", terminal: ccTerminal.address });

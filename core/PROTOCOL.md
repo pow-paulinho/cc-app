@@ -117,6 +117,8 @@ The message is plain English, fit to show a person.
 | `sessions.view.result` | core → app | no | The sessions' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
 | `checkout.check.request` | app → core | no | Whether a folder the person chose, its absolute `path`, is the top folder of a checkout of `board` on this Mac (CC-57). |
 | `checkout.check.result` | core → app | no | `ok`, with the `checkout`, its top folder as git names it; `refused`, with the `reason`, the checkout's `top` folder when the folder is inside one, and the board its `.zones/board.json` `names` when it names another; or `failed`, with the `message`. |
+| `terminal.attach.request` | app → core | no | The attach the app's terminal view runs to show a session's herdr-core `terminal` in the session place (CC-61). |
+| `terminal.attach.result` | core → app | no | `ok`, with the `program`, its whole `argv`, the `cwd` and the `env` the core builds whole, and the terminal's `cols` and `rows`; or `refused`, with the `reason`. The core runs none of it. |
 | `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; its `audit` trail, its recently changed `files`, or one `file`'s history; or its `github` page. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
 | `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
@@ -1712,3 +1714,39 @@ So a checkout it accepts is one whose sessions it binds to that board. It writes
 
 A `path` that is not absolute, or holds a line break, is `invalid_params`.
 `core/protocol/fixtures/checkout.check/` holds a refusal of each kind and a failure.
+
+## A session's terminal in the app
+
+`terminal.attach` (CC-61) answers what the app's terminal view runs to show, in the session
+place, the herdr-core terminal a session runs in: the app's own herdr-core, attached to that
+terminal as a viewer that types. The core names it and runs none of it, and the board is
+asked nothing. The view, `app/Sources/CCTerminal/`, runs exactly what the answer says, in a
+pseudo-terminal with SwiftTerm's local process: never through a shell, with the answer's
+environment and nothing of the app's. Only the person's own keys and paste reach it
+(`tools/guards/no-typing`).
+
+The core answers `ok` only for a terminal a session of its sessions view runs in now: it
+reads herdr-core's list again, and makes the view again from it, before it answers. Before
+the app's first `sessions.view` it starts nothing, and refuses.
+
+| Answer | When |
+| --- | --- |
+| `ok` | A session of the view runs in the terminal, and herdr-core lists it live. |
+| `refused`, `reason: "herdr_not_running"` | The app's herdr-core is not running, or has not listed its terminals since it started. |
+| `refused`, `reason: "terminal_ended"` | herdr-core lists no live terminal of that address: it ended, or never was. |
+| `refused`, `reason: "not_listed"` | No session of the view runs in it: the session ended and its terminal runs on, or no sessions view has listed it. |
+
+With `ok` the answer carries:
+
+| Field | What it is |
+| --- | --- |
+| `program` | The app's herdr-core, by its absolute path: `herdr-core` beside the core in `Contents/MacOS`. |
+| `argv` | The whole argv, `[program, "attach", "--", terminal]`: hc 0.1.23's attach, which types, and gives the session the viewer's size while it is attached; `--` ends the options. |
+| `cwd` | `/`: the attach reads and writes nothing where it starts. |
+| `env` | The whole environment, as `NAME=value`, by name: the one the core starts herdr-core with ("This Mac's sessions"), and `TERM=xterm-256color`, which SwiftTerm emulates. An attach that finds no core on `HC_SOCKET` starts one with its own environment, and with any less that core would keep its state with the person's own hc. |
+| `cols?`, `rows?` | The terminal's size in cells, as herdr-core lists it: the view opens at that size, so the attach does not resize the session, and follows the window once the person resizes it. |
+
+Closing the view ends the attach with `SIGTERM`, and quitting the app closes its
+pseudo-terminal, which ends it too: the session runs on in herdr-core, and the next
+`terminal.attach` attaches again. A `terminal` that is not one line of 40 at most is
+`invalid_params`. `core/protocol/fixtures/terminal.attach/` holds a refusal of each kind.

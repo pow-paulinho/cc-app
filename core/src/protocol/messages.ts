@@ -2000,6 +2000,22 @@ export const CHECKOUT_REFUSALS = ["not_a_folder", "not_a_checkout", "not_top_lev
 /** The folder the person chose: an absolute path, on one line. */
 const checkoutPath = str({ max: SESSION_TEXT.path, pattern: /^\/[^\0\n\r]*$/ });
 
+// --- A session's terminal in the app (CC-61) ----------------------------------------------
+//
+// What the app's terminal view runs to show, in the session place, the herdr-core terminal a
+// session of the view runs in: the app's herdr-core by its absolute path, its argv, the folder
+// and the environment the core builds whole. The core runs none of it. See PROTOCOL.md, "A
+// session's terminal in the app".
+
+/** Why the core names no attach for a terminal: each the app words for the person. */
+export const TERMINAL_REFUSALS = ["not_listed", "herdr_not_running", "terminal_ended"] as const;
+/** The most words of the attach's argv, and variables of its environment. */
+export const ATTACH_LIMITS = { argv: 8, env: 40, variable: 2048 } as const;
+/** A terminal as a sessions view names it: one line, 40 at most. */
+const terminalAddress = str({ max: SESSION_TEXT.terminal, pattern: /^[^\0\n\r]+$/ });
+/** A terminal's size, in cells. */
+const terminalCells = int({ min: 1, max: 10_000 });
+
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
     { id: requestId, method: literal(method), params, timeout_ms: int({ min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS }) },
@@ -2039,6 +2055,8 @@ export const params = {
   "sessions.view": object({ claude: claudePath, revision }, ["claude", "revision"]),
   // CC-57: a board's checkout on this Mac.
   "checkout.check": object({ board: boardId, path: checkoutPath }),
+  // CC-61: a session's terminal in the app.
+  "terminal.attach": object({ terminal: terminalAddress }),
   "page.open": object({ board: boardId, place }),
   "page.view": object({ page: pageId, revision }, ["revision"]),
   "page.close": object({ page: pageId }),
@@ -2205,6 +2223,23 @@ export const results = {
       ["top", "names"],
     ),
     object({ board: boardId, path: checkoutPath, status: literal("failed"), message }),
+  ),
+  // CC-61: a session's terminal in the app.
+  "terminal.attach": anyOf(
+    object(
+      {
+        terminal: terminalAddress,
+        status: literal("ok"),
+        program: localPath,
+        argv: array(str({ max: SESSION_TEXT.path, pattern: /^[^\0]*$/ }), ATTACH_LIMITS.argv),
+        cwd: localPath,
+        env: array(str({ max: ATTACH_LIMITS.variable, pattern: /^[A-Za-z_][A-Za-z0-9_]*=[^\0]*$/ }), ATTACH_LIMITS.env),
+        cols: terminalCells,
+        rows: terminalCells,
+      },
+      ["cols", "rows"],
+    ),
+    object({ terminal: terminalAddress, status: literal("refused"), reason: str({ values: TERMINAL_REFUSALS }) }),
   ),
   "page.open": object({ page: pageId }),
   "page.view": anyOf(

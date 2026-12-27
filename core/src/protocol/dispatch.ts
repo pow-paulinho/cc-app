@@ -111,6 +111,8 @@ export class Core {
       "sessions.view": (params) => this.sessionsView(params),
       // CC-57: a board's checkout on this Mac.
       "checkout.check": (params) => this.localSessions.checkout(params.board as string, params.path as string),
+      // CC-61: the attach the app's terminal view runs for a session's terminal. The core runs none.
+      "terminal.attach": (params) => this.localSessions.attach(params.terminal as string),
       "page.open": (params) => this.openPage(params),
       "page.view": (params) => this.pageView(params),
       "page.close": (params) => this.closePage(params),

@@ -1,0 +1,387 @@
+// A session's terminal in the app (CC-61): the attach the core names for the terminal view,
+// word for word, only for a terminal a session of the view runs in, and why it names none for
+// any other. The core runs none of it. The last part asks a scratch core of Linux's hc 0.1.23,
+// named by CC_HC_BIN, runs the answer as the view would, in a pseudo-terminal of the
+// session's size, writing nothing to it, and sees the session's screen painted; it is skipped
+// without it.
+import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
+import { BoardClient } from "../../src/board/client.ts";
+import { Registry } from "../../src/board/registry.ts";
+import type { HookMessage } from "../../src/hook/message.ts";
+import { Core } from "../../src/protocol/dispatch.ts";
+import { MESSAGE_TYPES } from "../../src/protocol/messages.ts";
+import { problems } from "../../src/protocol/schema.ts";
+import type { Runtime } from "../../src/runtime/index.ts";
+import { ATTACH_CWD, ATTACH_TERM, attachCommand } from "../../src/sessions/attach.ts";
+import { herdrHome, readTerminals } from "../../src/sessions/herdr.ts";
+import { type AttachAnswer, LocalSessions } from "../../src/sessions/sessions.ts";
+
+const REPO = join(import.meta.dir, "..", "..", "..");
+const root = mkdtempSync(join(tmpdir(), "cc-attach-"));
+const home = join(root, "home");
+mkdirSync(home);
+const opened: LocalSessions[] = [];
+const resultSchema = MESSAGE_TYPES["terminal.attach.result"]!;
+const ACCOUNT = userInfo().username;
+
+afterAll(() => {
+  for (const sessions of opened) sessions.stop();
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** A runtime whose monotonic clock the test moves, with real, short sleeps. */
+function testRuntime() {
+  const clock = { mono: 1_000_000 };
+  const runtime: Runtime = {
+    fetch: () => Promise.reject(new Error("the sessions reach no network")),
+    now: () => Date.parse("2026-12-27T10:00:00.000Z"),
+    monotonic: () => clock.mono,
+    sleep: (ms) => Bun.sleep(ms),
+    log: () => {},
+  };
+  return { runtime, clock };
+}
+
+function shortTmp(): string {
+  // Short, as a socket's path must be: the system allows 107 bytes on Linux and 103 on macOS.
+  const folder = mkdtempSync("/tmp/cca-");
+  chmodSync(folder, 0o700);
+  return folder;
+}
+
+const hook = (session: string, pid: number): HookMessage => ({ v: 1, event: "SessionStart", session_id: session, cwd: root, pid });
+
+describe("the attach the core names", () => {
+  const places = { hc: "/Applications/CC for Mac.app/Contents/MacOS/herdr-core", configHome: "/Applications/CC for Mac.app/Contents/Resources", home: "/Users/someone/Library/Application Support/CC for Mac/herdr", runtime: "/var/folders/xy/T/cc-for-mac" };
+  const core = { HOME: "/Users/someone", TMPDIR: "/var/folders/xy/T/", LANG: "en_US.UTF-8" };
+
+  test("the app's herdr-core by its path, attach -- the terminal, from /, with herdr-core's whole environment and TERM", () => {
+    expect(attachCommand(places, core, "t4", "darwin")).toEqual({
+      program: places.hc,
+      argv: [places.hc, "attach", "--", "t4"],
+      cwd: "/",
+      env: [
+        "HC_SESSION=cc-for-mac",
+        "HC_SOCKET=/var/folders/xy/T/cc-for-mac/hc.sock",
+        "HOME=/Users/someone",
+        "LANG=en_US.UTF-8",
+        `LOGNAME=${ACCOUNT}`,
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+        "SHELL=/bin/zsh",
+        "TERM=xterm-256color",
+        "TMPDIR=/var/folders/xy/T/",
+        `USER=${ACCOUNT}`,
+        "XDG_CONFIG_HOME=/Applications/CC for Mac.app/Contents/Resources",
+        "XDG_DATA_HOME=/Users/someone/Library/Application Support/CC for Mac/herdr/data",
+        "XDG_STATE_HOME=/Users/someone/Library/Application Support/CC for Mac/herdr/state",
+      ],
+    });
+  });
+
+  test("an address that looks like an option is still the terminal: -- ends the options", () => {
+    expect(attachCommand(places, core, "--observe", "darwin").argv).toEqual([places.hc, "attach", "--", "--observe"]);
+  });
+
+  test("attach.ts names the attach and runs nothing: it imports only herdr.ts's environment", () => {
+    const text = readFileSync(join(REPO, "core", "src", "sessions", "attach.ts"), "utf8");
+    expect([...text.matchAll(/^import .* from "([^"]+)";$/gm)].map((match) => match[1])).toEqual(["./herdr.ts"]);
+    expect(text).not.toMatch(/\b(?:spawn|spawnSync|exec|execFile|createConnection|connect|Programs|Bun\.)\b/);
+  });
+});
+
+describe("the size a terminal view opens at", () => {
+  test("herdr-core's cols and rows, kept only when both are whole numbers of cells it could have", () => {
+    const listed = readTerminals({
+      terminals: [
+        { address: "t1", state: "live", cols: 120, rows: 40 },
+        { address: "t2", state: "live", cols: 120 },
+        { address: "t3", state: "live", cols: 0, rows: 40 },
+        { address: "t4", state: "live", cols: 80.5, rows: 24 },
+        { address: "t5", state: "live", cols: 10_001, rows: 24 },
+        { address: "t6", state: "live", cols: "80", rows: "24" },
+      ],
+    });
+    expect(listed.map((terminal) => [terminal.address, terminal.cols, terminal.rows])).toEqual([
+      ["t1", 120, 40],
+      ["t2", undefined, undefined],
+      ["t3", undefined, undefined],
+      ["t4", undefined, undefined],
+      ["t5", undefined, undefined],
+      ["t6", undefined, undefined],
+    ]);
+  });
+});
+
+describe("only for a terminal a session of the view runs in", () => {
+  test("before the first sessions.view it refuses, and starts nothing", async () => {
+    const tmp = shortTmp();
+    const { runtime } = testRuntime();
+    const sessions = new LocalSessions(runtime, { env: { HOME: home, TMPDIR: tmp } });
+    opened.push(sessions);
+    expect(await sessions.attach("t1")).toEqual({ terminal: "t1", status: "refused", reason: "not_listed" });
+    expect(sessions.socket).toBeUndefined();
+    expect(sessions.herdrProcess).toBeUndefined();
+    expect(readdirSync(tmp)).toEqual([]);
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test("ok for the terminal a session runs in; refused for a live one no session runs in, for an ended one, and once herdr-core has gone", async () => {
+    const tmp = shortTmp();
+    // A stand-in herdr-core: a start that answers at once, and a socket the test answers on,
+    // in the core's own folder, made as the core makes it.
+    const bin = mkdtempSync(join(root, "hc-"));
+    const hc = join(bin, "herdr-core");
+    writeFileSync(hc, "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
+    mkdirSync(join(tmp, "cc-for-mac"), { mode: 0o700 });
+    const terminals: unknown[] = [
+      // The test's own process runs in t1: a session's, once a hook says so.
+      { address: "t1", state: "live", labels: {}, pid: process.pid, cols: 132, rows: 43 },
+      { address: "t2", state: "live", labels: {}, pid: 999_999 },
+      { address: "t3", state: "exited", labels: {} },
+    ];
+    const connections = new Set<Socket>();
+    const server = createServer((connection) => {
+      connections.add(connection);
+      let buffered = "";
+      connection.setEncoding("utf8");
+      connection.on("data", (chunk: string) => {
+        buffered += chunk;
+        for (let end = buffered.indexOf("\n"); end >= 0; end = buffered.indexOf("\n")) {
+          const call = JSON.parse(buffered.slice(0, end)) as { id: number; method: string };
+          buffered = buffered.slice(end + 1);
+          const result = call.method === "hello" ? { version: "0.1.23", generation: 1, methods: ["hello", "terminal.list"] } : { terminals };
+          connection.write(`${JSON.stringify({ jsonrpc: "2.0", id: call.id, result })}\n`);
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(join(tmp, "cc-for-mac", "hc.sock"), resolve));
+    const { runtime, clock } = testRuntime();
+    const env = { HOME: home, TMPDIR: tmp, LANG: "C.UTF-8" };
+    const sessions = new LocalSessions(runtime, { env, hc, configHome: bin, platform: "linux" });
+    opened.push(sessions);
+    try {
+      let answer = await sessions.view({});
+      for (let i = 0; i < 40 && !("view" in answer && answer.view.herdr.terminals !== undefined); i++) {
+        await Bun.sleep(50);
+        clock.mono += 3000;
+        answer = await sessions.view({});
+      }
+      // Asked before any session runs in it: no view lists t1.
+      expect(await sessions.attach("t1")).toEqual({ terminal: "t1", status: "refused", reason: "not_listed" });
+
+      sessions.hear(hook("in-t1", process.pid));
+      const ok = await sessions.attach("t1");
+      const places = { hc, configHome: bin, home: herdrHome(home), runtime: join(tmp, "cc-for-mac") };
+      expect(ok).toEqual({ terminal: "t1", status: "ok", ...attachCommand(places, env, "t1", "linux"), cols: 132, rows: 43 });
+      expect(problems(resultSchema, { id: 1, result: ok })).toEqual([]);
+
+      expect(await sessions.attach("t2")).toEqual({ terminal: "t2", status: "refused", reason: "not_listed" });
+      expect(await sessions.attach("t3")).toEqual({ terminal: "t3", status: "refused", reason: "terminal_ended" });
+      expect(await sessions.attach("t9")).toEqual({ terminal: "t9", status: "refused", reason: "terminal_ended" });
+
+      // A terminal herdr-core lists with no size: the answer gives none.
+      terminals[0] = { address: "t1", state: "live", labels: {}, pid: process.pid };
+      const sizeless = (await sessions.attach("t1")) as AttachAnswer & { cols?: number };
+      expect(sizeless.status).toBe("ok");
+      expect(sizeless.cols).toBeUndefined();
+
+      // herdr-core goes away: refused, whatever the terminal.
+      for (const connection of connections) connection.destroy();
+      let gone = await sessions.attach("t1");
+      for (let i = 0; i < 40 && gone.status === "ok"; i++) {
+        await Bun.sleep(50);
+        gone = await sessions.attach("t1");
+      }
+      expect(gone).toEqual({ terminal: "t1", status: "refused", reason: "herdr_not_running" });
+    } finally {
+      sessions.stop();
+      server.close();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("terminal.attach through the core's dispatch", () => {
+  const runtime: Runtime = {
+    fetch: () => Promise.reject(new Error("no network here")),
+    now: () => Date.now(),
+    monotonic: () => performance.now(),
+    sleep: (ms) => Bun.sleep(ms),
+    log: () => {},
+  };
+  const client = new BoardClient(runtime);
+  const tmp = mkdtempSync("/tmp/cca-");
+  const sessions = new LocalSessions(runtime, { env: { HOME: home, TMPDIR: tmp } });
+  const core = new Core(runtime, client, new Registry(client, runtime), undefined, undefined, undefined, undefined, undefined, undefined, undefined, sessions);
+  afterAll(() => {
+    core.abortAll();
+    sessions.stop();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test("answers in the protocol's form", async () => {
+    const answer = await core.handle(JSON.stringify({ id: 1, method: "terminal.attach", params: { terminal: "t4" } }));
+    expect(answer).toEqual({ id: 1, result: { terminal: "t4", status: "refused", reason: "not_listed" } });
+    expect(problems(resultSchema, answer)).toEqual([]);
+  });
+
+  test("refuses a terminal that is not one line of 40 at most, and a field it does not know", async () => {
+    for (const params of [{ terminal: "" }, { terminal: "t1\nt2" }, { terminal: "t".repeat(41) }, { terminal: "t1", cols: 80 }, {}]) {
+      expect(await core.handle(JSON.stringify({ id: 2, method: "terminal.attach", params }))).toMatchObject({ id: 2, error: { code: "invalid_params" } });
+    }
+  });
+});
+
+// --- Against a scratch core of Linux's hc 0.1.23 -------------------------------------------------
+
+const HC = process.env.CC_HC_BIN;
+if (!HC) console.log("CC_HC_BIN is not set: the attach against a scratch herdr-core is skipped (bun tools/herdr-core/fetch.ts fetches one).");
+
+/** What a pseudo-terminal of `cols` by `rows` shows of a program run with exactly `argv`, `env` and `cwd`, written nothing. */
+function runInTerminal(argv: string[], env: string[], cwd: string, cols: number, rows: number) {
+  let shown = "";
+  const proc = Bun.spawn(argv, {
+    env: Object.fromEntries(env.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)])),
+    cwd,
+    terminal: { cols, rows, data: (_terminal, data) => (shown += new TextDecoder().decode(data)) },
+  });
+  return { proc, shown: () => shown };
+}
+
+async function until(condition: () => boolean, ms: number): Promise<boolean> {
+  for (const end = performance.now() + ms; performance.now() < end; await Bun.sleep(25)) if (condition()) return true;
+  return condition();
+}
+
+describe.skipIf(!HC)("the attach, against a scratch core (CC_HC_BIN)", () => {
+  test("argv and environment exact, refused for a terminal no session runs in, and run as named it paints the session's screen, ends, and attaches again", async () => {
+    const tmp = shortTmp();
+    const scratchHome = join(root, "hc-home");
+    mkdirSync(scratchHome);
+    const configHome = join(root, "hc-config");
+    mkdirSync(join(configHome, "herdr-core"), { recursive: true });
+    copyFileSync(join(REPO, "app", "Resources", "herdr-core", "config.toml"), join(configHome, "herdr-core", "config.toml"));
+    const coreEnv = { HOME: scratchHome, TMPDIR: tmp, LANG: "C.UTF-8" };
+    const { runtime, clock } = testRuntime();
+    const sessions = new LocalSessions(runtime, { env: coreEnv, hc: HC!, configHome });
+    opened.push(sessions);
+    const state = join(scratchHome, "Library", "Application Support", "CC for Mac", "herdr");
+    const herdrEnv = {
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      SHELL: "/bin/sh",
+      HC_SESSION: "cc-for-mac",
+      HC_SOCKET: join(tmp, "cc-for-mac", "hc.sock"),
+      XDG_CONFIG_HOME: configHome,
+      XDG_STATE_HOME: join(state, "state"),
+      XDG_DATA_HOME: join(state, "data"),
+      HOME: scratchHome,
+      TMPDIR: tmp,
+      LANG: "C.UTF-8",
+      USER: ACCOUNT,
+      LOGNAME: ACCOUNT,
+    };
+    const cli = (args: string[]) => {
+      const out = Bun.spawnSync([HC!, ...args], { env: herdrEnv, cwd: scratchHome, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+      if (out.exitCode !== 0) throw new Error(`${args.join(" ")}: ${out.stderr.toString()}`);
+      return out.stdout.toString();
+    };
+    const get = (name: string) => JSON.parse(cli(["get", name, "--json"])) as { address: string; pid?: number | null; state: string; cols: number; rows: number };
+    try {
+      let answer = await sessions.view({});
+      for (let i = 0; i < 60 && !("view" in answer && answer.view.herdr.terminals !== undefined); i++) {
+        await Bun.sleep(250);
+        clock.mono += 3000;
+        answer = await sessions.view({});
+      }
+      // A session's terminal, which prints a line and waits; and a terminal no session runs in.
+      // run --bg answers before the program has a pid; get gives it.
+      const started = async (name: string) => {
+        for (let i = 0; i < 50; i++) {
+          const got = get(name);
+          if (typeof got.pid === "number") return { address: got.address, pid: got.pid };
+          await Bun.sleep(50);
+        }
+        throw new Error(`${name} has no pid`);
+      };
+      cli(["run", "--name", "shown", "--bg", "--no-notify", "--json", "--", "/bin/sh", "-c", "printf 'CC-61 paints this screen\\n'; exec /bin/sleep 300"]);
+      cli(["run", "--name", "other", "--bg", "--no-notify", "--json", "--", "/bin/sleep", "301"]);
+      const shown = await started("shown");
+      const other = await started("other");
+      sessions.hear(hook("shown-session", shown.pid));
+      for (let i = 0; i < 20 && sessions.terminals.length < 2; i++) {
+        await Bun.sleep(100);
+        clock.mono += 3000;
+        await sessions.view({});
+      }
+
+      const ok = await sessions.attach(shown.address);
+      if (ok.status !== "ok") throw new Error(`refused: ${JSON.stringify(ok)}`);
+      const size = get("shown");
+      expect(ok).toEqual({
+        terminal: shown.address,
+        status: "ok",
+        program: HC!,
+        argv: [HC!, "attach", "--", shown.address],
+        cwd: ATTACH_CWD,
+        env: Object.entries({ ...herdrEnv, TERM: ATTACH_TERM })
+          .map(([name, value]) => `${name}=${value}`)
+          .sort(),
+        cols: size.cols,
+        rows: size.rows,
+      });
+      expect(problems(resultSchema, { id: 1, result: ok })).toEqual([]);
+      expect(await sessions.attach(other.address)).toEqual({ terminal: other.address, status: "refused", reason: "not_listed" });
+
+      // Run as the view runs it: exactly the program, argv, environment and folder, in a
+      // pseudo-terminal of the session's size, written nothing.
+      const first = runInTerminal(ok.argv, ok.env, ok.cwd, ok.cols!, ok.rows!);
+      expect(await until(() => first.shown().includes("CC-61 paints this screen"), 10_000)).toBe(true);
+      const cmdline = readFileSync(`/proc/${first.proc.pid}/cmdline`, "utf8").split("\0").slice(0, -1);
+      const environ = readFileSync(`/proc/${first.proc.pid}/environ`, "utf8").split("\0").filter((pair) => pair !== "");
+      expect(cmdline).toEqual(ok.argv);
+      expect(environ.sort()).toEqual(ok.env);
+      // At the session's own size the attach resizes nothing.
+      expect([get("shown").cols, get("shown").rows]).toEqual([size.cols, size.rows]);
+
+      // Closing the view ends the attach; the session runs on in herdr-core.
+      first.proc.kill("SIGTERM");
+      expect(await first.proc.exited).toBe(0);
+      expect(get("shown").state).toBe("live");
+
+      // Opened again: asked again, attached again, the screen painted again.
+      const again = await sessions.attach(shown.address);
+      if (again.status !== "ok") throw new Error(`refused: ${JSON.stringify(again)}`);
+      const startedAt = performance.now();
+      const second = runInTerminal(again.argv, again.env, again.cwd, again.cols!, again.rows!);
+      expect(await until(() => second.shown().includes("CC-61 paints this screen"), 10_000)).toBe(true);
+      console.log(`attached again and painted in ${Math.round(performance.now() - startedAt)} ms`);
+      second.proc.kill("SIGTERM");
+      expect(await second.proc.exited).toBe(0);
+      expect(get("shown").state).toBe("live");
+
+      // The terminal ended: refused, saying so.
+      cli(["kill", "shown"]);
+      let ended = await sessions.attach(shown.address);
+      for (let i = 0; i < 40 && ended.status === "ok"; i++) {
+        await Bun.sleep(100);
+        ended = await sessions.attach(shown.address);
+      }
+      expect(ended).toEqual({ terminal: shown.address, status: "refused", reason: "terminal_ended" });
+    } finally {
+      sessions.stop();
+      for (const name of ["shown", "other"]) {
+        try {
+          cli(["kill", name]);
+        } catch {}
+      }
+      try {
+        cli(["server", "stop", "--json"]);
+      } catch {}
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 90_000);
+});

@@ -11,7 +11,8 @@
 //
 // Then it says hello at generation 1, and lists the terminals with their labels and parent.
 // Those two methods are all it calls (HERDR_CALLS): it attaches to no terminal, and sends
-// nothing into one.
+// nothing into one. CC-61: the attach the app's terminal view runs is named in attach.ts, and
+// run by the view alone.
 
 import { createConnection, type Socket } from "node:net";
 import { userInfo } from "node:os";
@@ -98,7 +99,13 @@ export type Terminal = {
   parent?: string;
   pid?: number;
   live: boolean;
+  /** CC-61: its size in cells, which a terminal view opens at. */
+  cols?: number;
+  rows?: number;
 };
+
+/** CC-61: the largest size in cells the core passes on: hc's own terminals are far smaller. */
+export const TERMINAL_CELLS_MAX = 10_000;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -117,6 +124,12 @@ export function readTerminals(result: unknown): Terminal[] {
     const terminal: Terminal = { address: item.address, labels, live: item.state === "live" };
     if (typeof item.parent === "string") terminal.parent = item.parent;
     if (typeof item.pid === "number" && Number.isInteger(item.pid) && item.pid > 1) terminal.pid = item.pid;
+    // CC-61: its size, only when both are whole numbers of cells it could have.
+    const cells = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= TERMINAL_CELLS_MAX;
+    if (cells(item.cols) && cells(item.rows)) {
+      terminal.cols = item.cols as number;
+      terminal.rows = item.rows as number;
+    }
     terminals.push(terminal);
   }
   return terminals;
