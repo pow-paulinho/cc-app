@@ -31,16 +31,6 @@ import Testing
     /// The Mac as the sessions page found it: pow/cc-app's checkout chosen, and cycle chosen.
     let mac = SessionsFixtures.mac
 
-    /// Lets the confirmation's work run until `condition` holds.
-    func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     /// The core's stand-in for the look: it answers `answer`, and records each place it was asked.
     final class Finder: WorktreeFinding, @unchecked Sendable {
         private let lock = NSLock()

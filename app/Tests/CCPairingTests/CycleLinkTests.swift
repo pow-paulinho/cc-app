@@ -73,11 +73,7 @@ import Testing
         let write = try #require(MoveFixtures.state(named: fixture)).write
         let confirmation = WriteConfirmation(write, recorder: nil, authenticator: Passes(), sender: writer)
         confirmation.confirm()
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !confirmation.state.isOver {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { confirmation.state.isOver }
         return confirmation.state
     }
 
@@ -220,17 +216,10 @@ import Testing
         let desk = WriteLink.desk(core: core, studio: studio, authenticator: Passes())
         let write = MoveFixtures.move(.close, state: "In Review", typed: [.evidence: "https://github.com/pow/cc-app/pull/41"])
         let confirmation = try #require(desk.propose(write))
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !confirmation.screen.lede.hasPrefix("This runs") {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { confirmation.screen.lede.hasPrefix("This runs") }
         #expect(core.called == ["worktree.find"])
         confirmation.confirm()
-        while !confirmation.state.isOver {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { confirmation.state.isOver }
         #expect(core.called == ["worktree.find", "cycle.run", "cycle.wait"])
         #expect(confirmation.state == .ran(CycleRan(end: .done, stdout: MoveFixtures.closePassed)))
         #expect(confirmation.screen.printed?.text.hasSuffix("CC-14 is Done. The record is at .zones/audit/CC-14.md — commit it with the work.") == true)

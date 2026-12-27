@@ -228,7 +228,7 @@ describe("the task's worktree is the one that has its branch checked out", () =>
     git(here, "add", ".");
     git(here, "commit", "-q", "-m", "first");
     expect(await findWorktree(programs, "pow/cc-app", here, "task/CC-64-worked-in-place")).toMatchObject({ status: "found", worktree: here });
-  });
+  }, 40_000);
 
   test("no worktree has the branch: not found, so the board is used", async () => {
     expect(await findWorktree(programs, "pow/cc-app", checkouts.main, "task/CC-9-nowhere")).toEqual({
@@ -252,7 +252,7 @@ describe("the task's worktree is the one that has its branch checked out", () =>
       reason: "no_worktree",
     });
     git(checkouts.main, "worktree", "remove", "--force", detached);
-  });
+  }, 40_000);
 
   test("git is /usr/bin/git, from the root, in git's environment, with no fsmonitor and no hook, listing in NUL-separated form", async () => {
     const asked: Array<{ argv: string[]; options: RunOptions }> = [];
@@ -304,7 +304,7 @@ describe("the task's worktree is the one that has its branch checked out", () =>
     expect(await findWorktree(programs, "pow/cc-app", checkouts.main, BRANCH)).toMatchObject({ status: "not_found", reason: "several" });
     git(checkouts.main, "worktree", "remove", "--force", twice);
     expect(await findWorktree(programs, "pow/cc-app", checkouts.main, BRANCH)).toMatchObject({ status: "found", worktree: checkouts.task });
-  });
+  }, 40_000);
 
   test("a checkout that is not there, or is not one: not found as no checkout; git that cannot run: failed", async () => {
     for (const path of [join(root, "nothing-here"), checkouts.notRepo]) {
@@ -553,15 +553,13 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
     expect(missed).toMatchObject({ result: { status: "not_found", reason: "no_worktree" } });
   });
 
-  /** cycle.wait until it answers anything but a timeout. */
-  async function waitFor(run: string, id: number, timeoutMs = 10_000) {
-    for (;;) {
-      const answer = (await core.handle(JSON.stringify({ id, method: "cycle.wait", params: { run }, timeout_ms: timeoutMs }))) as Record<
-        string,
-        unknown
-      > | null;
-      if ((answer?.error as { code?: string } | undefined)?.code !== "timeout") return answer;
-    }
+  /**
+   * cycle.wait's answer: the end, once cycle ended. 15 s for it, as a machine busy with builds
+   * stretches the stand-in's start, and the tests that wait get 40 s (CC-58).
+   */
+  async function waitFor(run: string, id: number) {
+    const line = JSON.stringify({ id, method: "cycle.wait", params: { run }, timeout_ms: 15_000 });
+    return (await core.handle(line)) as Record<string, unknown> | null;
   }
 
   test("cycle.run sets the move going, and cycle.wait answers how it ended, in the protocol's form", async () => {
@@ -583,7 +581,7 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
     expect(stand.last()?.argv).toEqual(["verify", "--close", "--evidence", "https://github.com/pow/cc-app/pull/41"]);
     // The answer that carried the end took it.
     expect(await waitFor(run, 5)).toEqual({ id: 5, result: { run, status: "unknown" } });
-  });
+  }, 40_000);
 
   test("a wait whose time runs out takes nothing: cycle runs on, and the next wait gets its end", async () => {
     stand.acts("slow");
@@ -594,7 +592,7 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
       error: { code: "timeout", message: "cycle.wait did not finish within 200 ms." },
     });
     expect(await waitFor(run, 8)).toMatchObject({ id: 8, result: { run, status: "done", stdout: "slow, and done\n" } });
-  });
+  }, 40_000);
 
   test("a run the core does not hold is unknown", async () => {
     const run = "0f6c7a52-2b2b-4c52-9a52-0000000000aa";
@@ -649,7 +647,7 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
       result: { status: "failed", ran: true, message: "The core stopped as cycle ran, and ended it. It may have done it first." },
     });
     registry.set([]);
-  });
+  }, 40_000);
 
   test("starts none of the sessions' sources, and asks the board nothing", () => {
     expect(sessions.socket).toBeUndefined();
@@ -693,15 +691,22 @@ describe(COMPILED ? `cycle.run from the compiled core (${COMPILED})` : "cycle.ru
         stdout += decoder.decode(value, { stream: true });
       }
     };
-    const found = await asked({ id: 1, method: "worktree.find", params: { board: "pow/cc-app", checkout: checkouts.main, branch: BRANCH } });
+    // 15 s for each answer, as a machine busy with builds stretches the core's start and the
+    // stand-in's, and 40 s for the test (CC-58).
+    const found = await asked({
+      id: 1,
+      method: "worktree.find",
+      params: { board: "pow/cc-app", checkout: checkouts.main, branch: BRANCH },
+      timeout_ms: 15_000,
+    });
     expect(found.result).toMatchObject({ status: "found", worktree: checkouts.task });
-    const started = await asked({ id: 2, method: "cycle.run", params: close({ evidence: ["https://github.com/pow/cc-app/pull/41"] }), timeout_ms: 20_000 });
+    const started = await asked({ id: 2, method: "cycle.run", params: close({ evidence: ["https://github.com/pow/cc-app/pull/41"] }), timeout_ms: 15_000 });
     expect(started.result).toMatchObject({ status: "running" });
-    const ended = await asked({ id: 3, method: "cycle.wait", params: { run: started.result.run }, timeout_ms: 20_000 });
+    const ended = await asked({ id: 3, method: "cycle.wait", params: { run: started.result.run }, timeout_ms: 15_000 });
     expect(ended.result).toMatchObject({ status: "done", stdout: pass.stdout });
     await proc.stdin.end();
     await proc.exited;
     expect(stand.last()?.env).toEqual({ HOME: home, PATH: `${dirname(stand.cycle)}:/usr/bin:/bin:/usr/sbin:/sbin`, LC_ALL: "C" });
     rmSync(tmp, { recursive: true, force: true });
-  }, 30_000);
+  }, 40_000);
 });

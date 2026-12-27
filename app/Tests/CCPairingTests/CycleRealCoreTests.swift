@@ -89,17 +89,6 @@ import Testing
         var environment: [String] { read("env")?.split(separator: "\n").map(String.init) ?? [] }
     }
 
-    /// Waits until `condition` holds, letting the main actor run meanwhile.
-    func until(
-        within limit: Duration = .seconds(30), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
-    ) async throws {
-        let deadline = ContinuousClock.now + limit
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            try await Task.sleep(for: .milliseconds(20))
-        }
-    }
-
     /// A close or a send-back of CC-14, In Review, on `branch`, with what was typed.
     func move(_ step: TaskMove.Step, typed: [TaskMove.Field: String], task: String = "CC-14", branch: String? = nil) -> ProposedWrite {
         var move = TaskMove(step: step, task: task, state: "In Review", context: TaskMove.Context(branch: branch ?? self.branch))
