@@ -167,8 +167,11 @@ final class AppStudio {
         self.sheet = sheet
 
         // The forms (CC-38): one at a time, its sheet over the window. Each proposes its write
-        // to the desk above, and learns how it ended as the confirmation closes.
-        let forms = TaskFormDesk(studio: model, propose: { [weak desk] write, closed in desk?.propose(write, closed: closed) != nil })
+        // to the desk above, and learns how it ended as the confirmation closes. CC-74: the scope
+        // form and the amendment read the task's spec whole through the core first.
+        let forms = TaskFormDesk(
+            studio: model, propose: { [weak desk] write, closed in desk?.propose(write, closed: closed) != nil },
+            reader: CoreTaskSpecReader(core: core.supervisor))
         forms.onOpen = { [weak formSheet] in formSheet?.present($0) }
         forms.onClose = { [weak formSheet] _ in formSheet?.dismiss() }
         composer.open = { [weak forms, weak window] kind in

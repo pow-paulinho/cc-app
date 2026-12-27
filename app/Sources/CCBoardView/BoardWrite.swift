@@ -81,6 +81,12 @@ public enum BoardWrite: Sendable {
         /// A hold settled by taking the task out of the plan.
         case planUnlinkPerson = "plan.unlink.person"
 
+        // CC-74: a task's writes as the person signed in at the board's service (AskWrites.swift).
+        /// The ask of a task after the gate, its goal, non-goals and criteria, amended.
+        case taskAmend = "task.amend"
+        /// A cancel the board takes only from a person: sent once it refused ``taskCancel`` so.
+        case taskCancelPerson = "task.cancel.person"
+
         // CC-41: an owner's administration, each with a person's session.
         case settingsMode = "settings.mode"
         case settingsFailurePolicy = "settings.failure_policy"
@@ -108,6 +114,8 @@ public enum BoardWrite: Sendable {
             case .planCreate, .planChange, .planPropose, .planLink, .planUnlink, .planChangePerson, .planActivate, .planClose, .planExit,
                 .planDecide, .planConfirm, .planLinkPerson, .planUnlinkPerson:
                 false
+            // CC-74
+            case .taskAmend, .taskCancelPerson: false
             case .settingsMode, .settingsFailurePolicy, .settingsPrPolicy, .settingsProof, .zonesEdit, .memberAdd, .memberRole,
                 .memberRemove, .machineRevoke, .pairApprove, .pairInvite, .pairConnector:
                 true
@@ -117,7 +125,8 @@ public enum BoardWrite: Sendable {
         /// The credential the core sends the action's request with, as its action table names it
         /// (CC-37): CC-38's writes carry the machine key, as CC-29's decision does; of CC-40's moves,
         /// a reviewer's check and close carry the person's session, the other six the machine key;
-        /// CC-39's plan writes carry the machine key, and a plan's person steps the person's session.
+        /// CC-39's plan writes carry the machine key, and a plan's person steps the person's session;
+        /// CC-74's amendment of the ask and a cancel the board takes only from a person, the person's.
         public var credential: Credential {
             switch self {
             case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest: .machine
@@ -129,6 +138,8 @@ public enum BoardWrite: Sendable {
             case .planCreate, .planChange, .planPropose, .planLink, .planUnlink: .machine
             case .planChangePerson, .planActivate, .planClose, .planExit, .planDecide, .planConfirm, .planLinkPerson, .planUnlinkPerson:
                 .person
+            // CC-74: the ask after the gate, and a cancel the board takes only from a person.
+            case .taskAmend, .taskCancelPerson: .person
             // CC-41: an owner's administration goes with the person's session, never the key.
             case .settingsMode, .settingsFailurePolicy, .settingsPrPolicy, .settingsProof, .zonesEdit, .memberAdd, .memberRole,
                 .memberRemove, .machineRevoke, .pairApprove, .pairInvite, .pairConnector:
@@ -286,6 +297,8 @@ public enum BoardWrite: Sendable {
         case plan(PlanFields)
         // CC-41: one of an owner's administration, which its action names.
         case admin(Action, AdminFields)
+        // CC-74: the ask after the gate. The person's cancel is a move (MoveWrites.swift).
+        case taskAmend(TaskAmend)
 
         /// The action these fields are of.
         public var action: Action {
@@ -302,6 +315,7 @@ public enum BoardWrite: Sendable {
             case .move(let move): move.action
             case .plan(let fields): fields.action
             case .admin(let action, _): action
+            case .taskAmend: .taskAmend
             }
         }
     }
@@ -364,6 +378,9 @@ public enum BoardWrite: Sendable {
             case .planCreate, .planChange, .planPropose, .planLink, .planUnlink, .planChangePerson, .planActivate, .planClose, .planExit,
                 .planDecide, .planConfirm, .planLinkPerson, .planUnlinkPerson:
                 fields = .plan(try PlanFields.decode(action, from: container.superDecoder(forKey: .fields)))
+            // CC-74
+            case .taskAmend: fields = .taskAmend(try container.decode(TaskAmend.self, forKey: .fields))
+            case .taskCancelPerson: fields = .move(try Move(action, from: container.superDecoder(forKey: .fields)))
             // CC-41
             case let action:
                 fields = .admin(action, try container.decode(AdminFields.self, forKey: .fields))
@@ -388,6 +405,7 @@ public enum BoardWrite: Sendable {
             // CC-39.
             case .plan(let fields): try fields.encode(to: container.superEncoder(forKey: .fields))
             case .admin(_, let fields): try container.encode(fields, forKey: .fields)
+            case .taskAmend(let fields): try container.encode(fields, forKey: .fields)
             }
         }
     }

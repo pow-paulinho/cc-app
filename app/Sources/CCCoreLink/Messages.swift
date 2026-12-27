@@ -412,6 +412,8 @@ public enum CoreMessages {
         AccountRead.self, AccountWrite.self,
         // CC-82: what a setup wrote.
         SetupRead.self,
+        // CC-74
+        TaskSpecRead.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

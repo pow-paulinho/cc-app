@@ -14,6 +14,12 @@
 // two moves. A move to Done by transition is refused with 405: the core closes by the close.
 // Whoever paired the key is who moves it, or `machine:stub` when nobody the board knows did.
 //
+// CC-74: a move with a person's session is theirs, in their name, as the board takes it from
+// the console. And a cancel of a task on a plan's item that the rest of the item would stand
+// for without it is a person's: from a machine key the gate refuses it with 403 about `plan`,
+// before anything changes (gate.ts:543-548, plans.ts:803-812, `provedWithout`), on the plan's
+// view the stub holds, each task on the item in the state the stub holds it in now.
+//
 // And a reviewer's two, which the board takes only from a person's session (CC-37), and which
 // stubReview answers in the person's name:
 //
@@ -130,7 +136,7 @@ function illegal(state: string, to: string): Queued {
  * The answer to a move of a task: `rest` is the path under the board, split. Null for a path
  * that is not one of the two, which the stub refuses as it refuses every other write.
  */
-export function stubMove(facts: BoardFacts, rest: string[], text: string | undefined, now: number): Queued | null {
+export function stubMove(facts: BoardFacts, rest: string[], text: string | undefined, now: number, person: string | null = null): Queued | null {
   const id = rest[1] ?? "";
   const isTransition = rest.length === 3 && rest[0] === "tasks" && rest[2] === "transition";
   const isRenewal = rest.length === 4 && rest[0] === "tasks" && rest[2] === "grant" && rest[3] === "renew";
@@ -139,18 +145,31 @@ export function stubMove(facts: BoardFacts, rest: string[], text: string | undef
   if (body === null) return { status: 400, body: { error: "body must be JSON" } };
   // CC-38's task.todo is stub-board.ts's to answer: a move to Todo is this file's only as a pause.
   if (isTransition && body.to === "Todo" && facts.tasks.find((task) => task.id === id)?.state !== "In Progress") return null;
-  const actor = facts.pairer ?? "machine:stub";
+  const actor = person ?? facts.pairer ?? "machine:stub";
   const at = new Date(now).toISOString();
-  return isRenewal ? renew(facts, id, actor, now) : transition(facts, id, body, actor, at, now);
+  return isRenewal ? renew(facts, id, actor, now) : transition(facts, id, body, actor, at, now, person !== null);
 }
 
-function transition(facts: BoardFacts, id: string, body: Record<string, unknown>, actor: string, at: string, now: number): Queued {
+function transition(
+  facts: BoardFacts,
+  id: string,
+  body: Record<string, unknown>,
+  actor: string,
+  at: string,
+  now: number,
+  byPerson = false,
+): Queued {
   const to = typeof body.to === "string" ? body.to : "";
   if (!to) return { status: 400, body: { error: '"to" is required' } };
   const task = facts.tasks.find((candidate) => candidate.id === id);
   if (!task) return fail(422, "task", `No task ${id}.`);
   if (!(TRANSITIONS[task.state] ?? []).includes(to)) return illegal(task.state, to);
   if (to === "Done") return { status: 405, body: { error: "method not allowed" } };
+  // CC-74: an agent cannot make the rest of an item's work stand for it by canceling a task on it.
+  if (to === "Canceled" && !byPerson && task.plan_id && task.plan_item) {
+    const refused = provedWithout(facts, task);
+    if (refused) return fail(403, "plan", refused);
+  }
   const reason = typeof body.reason === "string" ? body.reason.trim() : "";
   if (REASON_REQUIRED.some(([from, dest]) => from === task.state && dest === to) && !reason) {
     return fail(
@@ -243,6 +262,40 @@ function transition(facts: BoardFacts, id: string, body: Record<string, unknown>
   const answer: Record<string, unknown> = { ok: true, task: { ...task } };
   if (typeof body.note === "string" && body.note.trim()) answer.note_kept = to === "In Review";
   return { body: { ...answer, solo: facts.members === 1, members: facts.members } };
+}
+
+/** search-text.ts:51, `clip`. */
+function clip(text: string, max: number): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  return t.length <= max ? t : `${t.slice(0, max - 1)}…`;
+}
+
+/**
+ * plans.ts:803-812, `provedWithout`: the sentence a machine's cancel of `task` meets when the
+ * rest of its item would stand for the item without it, or null. On the plan's view the stub
+ * holds (facts.planViews), each task on the item in the state the stub holds it in now.
+ */
+export function provedWithout(facts: BoardFacts, task: StubTask): string | null {
+  const view = facts.planViews.get(task.plan_id ?? "");
+  const list = (value: unknown) => (Array.isArray(value) ? (value as Record<string, unknown>[]) : []);
+  const item = list(view?.phases)
+    .flatMap((phase) => list(phase.items))
+    .find((candidate) => candidate.key === task.plan_item);
+  if (!item) return null;
+  const on = list(item.tasks).map((entry) => ({
+    id: String(entry.task_id),
+    state: facts.tasks.find((held) => held.id === entry.task_id)?.state ?? String(entry.state),
+    current: entry.current === true,
+  }));
+  const mine = on.find((entry) => entry.id === task.id);
+  if (!mine || mine.state === "Canceled" || item.state === "proved") return null;
+  const others = on.filter((entry) => entry !== mine && entry.state !== "Canceled");
+  const stands = (entry: (typeof on)[number]) => entry.current && (entry.state === "In Review" || entry.state === "Done");
+  if (!others.length || !others.every(stands)) return null;
+  return (
+    `${String(item.ref)} ("${clip(String(item.text ?? ""), 80)}") is not proved, and without ${task.id} it would stand on ${others.map((entry) => entry.id).join(", ")} alone. ` +
+    `Taking ${task.id} off the item or canceling it says that work satisfies the item as it reads now: a person decides that, not an agent.`
+  );
 }
 
 function renew(facts: BoardFacts, id: string, actor: string, now: number): Queued {
