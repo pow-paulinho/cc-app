@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The app reaches CC only through its core (CC-2). This fails when any source file under
 # app/Sources, in any target there now or added later, imports Network or uses
-# URLSession, NSURLConnection or CFNetwork. The app opens console pages with
-# NSWorkspace, which hands the address to the browser.
+# URLSession, NSURLConnection or CFNetwork. The one kind of address the app opens, a pull
+# request or a commit on github.com (CC-41), goes to the browser through NSWorkspace.
 #
 #   tools/guards/no-network-in-app/check.sh [repository root]
 #
