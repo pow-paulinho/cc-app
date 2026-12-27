@@ -124,6 +124,12 @@ public struct StudioState: Equatable, Sendable {
     /// memory only, never written anywhere, and never a credential the board made.
     public internal(set) var admin: [BoardName: BoardAdmin] = [:]
 
+    // Worlds (CC-50).
+
+    /// The world the Studio draws its boards in: Rooms, one room for the board shown, until a
+    /// person chooses another, which the app keeps in its defaults (``WorldStore``).
+    public private(set) var world: World = .rooms
+
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
 
@@ -268,6 +274,17 @@ public struct StudioState: Equatable, Sendable {
     /// Shows a board's room, over no page.
     public mutating func select(_ board: BoardName) {
         selected = board
+        stack = []
+        pages = [:]
+        lists = [:]
+        closedToRoom = nil
+    }
+
+    /// Shows a world, with no page over it: the pages close, as they do when a board is pressed
+    /// in the sidebar (CC-50). A page opened from the world opens over it, and Back shows the
+    /// world again, as over a room.
+    public mutating func show(_ world: World) {
+        self.world = world
         stack = []
         pages = [:]
         lists = [:]
