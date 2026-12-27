@@ -26,6 +26,8 @@ public enum CCCatalog {
         + [CCMoveSheetPage.entry]
         // A plan's forms and editor, and the confirmation of each of its writes (CC-39).
         + [CCPlanSheetPage.entry, CCPlanSheetPage.writes]
+        // CC-55: the Office, every paired board as a room on one floor.
+        + [CCStudioOffice.entry]
         // Signing in (CC-37): the Account window.
         + [CCAccountPage.entry]
         // CC-41: an owner's administration, its pages and the sheet of each change.

@@ -3,20 +3,24 @@ import Foundation
 /// The ways the Studio draws the boards paired with this Mac (CC-50). Rooms is the Studio as
 /// it has been: one room, for the board shown. Every other world draws every paired board at
 /// once, from the ``WorldScreen`` that ``WorldPresenter`` makes of the Studio's state, and
-/// emits only a ``WorldIntent``. The Office and Orbit worlds, tasks of their own, each add a
-/// case, with its name and what VoiceOver reads for it.
+/// emits only a ``WorldIntent``. Each world is a task of its own, which adds a case, with its
+/// name and what VoiceOver reads for it: the Office is CC-55's.
 ///
 /// The person's world is kept in the app's defaults, as the appearance is: a value this build
 /// does not know, or none, reads as Rooms. The switcher lists the worlds only while there are
-/// two or more, so that with Rooms alone the Studio looks as it did.
+/// two or more: with Rooms alone, the Studio looked as it did.
 public enum World: String, CaseIterable, Sendable {
     /// One room at a time, for the board shown: the Studio as it is.
     case rooms
+    /// Every paired board as a room on one floor, the board chosen first, and the person's own
+    /// office for what waits on them across every board (CC-55): ``OfficeLayout``.
+    case office
 
     /// Its name in the switcher: 'Rooms'.
     public var name: String {
         switch self {
         case .rooms: "Rooms"
+        case .office: "Office"
         }
     }
 
@@ -24,6 +28,7 @@ public enum World: String, CaseIterable, Sendable {
     public var voiceOver: String {
         switch self {
         case .rooms: "Rooms, one board at a time"
+        case .office: "Office, every board as a room"
         }
     }
 }

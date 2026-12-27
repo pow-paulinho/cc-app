@@ -28,8 +28,9 @@ private let nb = "\u{00A0}"
             rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
     }
 
-    /// The window of a build whose world is drawn from its screen. This build has Rooms alone,
-    /// so the test asks for no world drawn one room at a time.
+    /// The window with its world drawn from the world's screen, whatever world the state is in:
+    /// the test asks for no world drawn one room at a time, so that what any world does holds
+    /// in Rooms too. The Office's own window is OfficeLayoutTests'.
     func everyBoard(_ state: StudioState) -> StudioScreen {
         StudioPresenter.screen(state, appearance: .system, context: context, worlds: World.allCases, rooms: [])
     }
@@ -453,10 +454,11 @@ private let nb = "\u{00A0}"
             #expect((screen.room != nil) == (state.shown != nil), "\(name)")
             #expect((screen.empty != nil) == (state.shown == nil), "\(name)")
         }
-        // This build lists Rooms alone: the app's window is that one, with no switcher.
-        #expect(World.allCases == [.rooms])
+        // This build lists Rooms and the Office (CC-55): in Rooms, the app's window shows the
+        // room, and the switcher in its sidebar.
+        #expect(Array(World.allCases.prefix(2)) == [.rooms, .office])
         let screen = StudioPresenter.screen(try state("counts"), appearance: .system, context: context)
-        #expect(screen.worlds == nil && screen.world == nil && screen.room != nil)
+        #expect(screen.worlds != nil && screen.world == nil && screen.room != nil)
     }
 
     @Test func theSwitcherListsTheWorldsAndShowsOnlyWhileThereAreTwoOrMore() throws {
@@ -464,13 +466,14 @@ private let nb = "\u{00A0}"
         #expect(WorldPresenter.switcher([.rooms], chosen: .rooms) == nil)
         #expect(WorldPresenter.switcher([], chosen: .rooms) == nil)
         #expect(StudioPresenter.screen(state, appearance: .system, context: context, worlds: [.rooms]).worlds == nil)
-        // Two worlds: this build has one, so Rooms stands for both.
-        let two = StudioPresenter.screen(state, appearance: .system, context: context, worlds: [.rooms, .rooms])
+        // Two worlds or more: this build's, Rooms and the Office (CC-55), as the app's window has them.
+        let two = StudioPresenter.screen(state, appearance: .system, context: context)
         let switcher = try #require(two.worlds)
-        #expect(switcher.options.map(\.name) == ["Rooms", "Rooms"])
-        #expect(switcher.options.map(\.voiceOver) == ["Rooms, one board at a time", "Rooms, one board at a time"])
-        #expect(switcher.options.map(\.intent) == [.show(.rooms), .show(.rooms)])
-        #expect(switcher.options.allSatisfy { $0.isSelected })
+        #expect(switcher.options.map(\.world) == World.allCases)
+        #expect(Array(switcher.options.map(\.name).prefix(2)) == ["Rooms", "Office"])
+        #expect(Array(switcher.options.map(\.voiceOver).prefix(2)) == ["Rooms, one board at a time", "Office, every board as a room"])
+        #expect(switcher.options.map(\.intent) == World.allCases.map { WorldIntent.show($0) })
+        #expect(switcher.options.map(\.isSelected) == World.allCases.map { $0 == .rooms })
         #expect(WorldSwitcher.title == "World")
         // The switcher shows; the world shown is still Rooms, its room in its place.
         #expect(two.world == nil && two.room != nil)
