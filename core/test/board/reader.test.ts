@@ -880,7 +880,7 @@ describe("the clock", () => {
 });
 
 describe("the view's size", () => {
-  test("1,500 tasks with 2,000-character titles and non-goals, and 200 pending requests, stay under 256 KiB", async () => {
+  test("1,500 tasks with 2,000-character titles and non-goals, and 200 pending requests, stay under 272 KiB", async () => {
     const t = setup();
     const facts = t.stub.facts();
     const long = (seed: string) => `${seed} `.padEnd(2_000, "word ");
@@ -964,7 +964,7 @@ describe("the view's size", () => {
     }
   }, 30_000);
 
-  test("the largest view this core can build, every text at its length in three-byte characters, stays under 256 KiB", () => {
+  test("the largest view this core can build, every text at its length in three-byte characters, stays under 272 KiB", () => {
     const wide = (max: number) => "€".repeat(max);
     const counts = Object.fromEntries(
       ["unfiled", "open", "in_progress", "in_review", "stale", "declared", "proved", "items", "unplanned", "holds", "proposals"].map(
@@ -1034,8 +1034,15 @@ describe("the view's size", () => {
       zones,
       plans,
       grants: new Map(tasks.map((task) => [task.id, grant])),
-      // Every task with the most review signals the core gives one: merged, and attention (CC-35).
-      reviews: new Map(tasks.map((task) => [task.id, { prs: 1, merged: true, attention: true, stale: true }])),
+      // Every task with the flags that take the most bytes (CC-35, CC-72): in review, attention
+      // and a record that says another state, beside the most pull requests open a count says;
+      // In Progress, the same record and count. Merged would leave none open, and say less.
+      reviews: new Map(
+        tasks.map((task) => [
+          task.id,
+          { prs: Number.MAX_SAFE_INTEGER, merged: false, attention: true, stale: true, open: Number.MAX_SAFE_INTEGER, record: wide(40) },
+        ]),
+      ),
       // What happened (CC-32): every row of the list, each naming a task with the longest title.
       events: Array.from({ length: VIEW_ROWS.events }, () => ({
         t: new Date(time).toISOString(),
@@ -1112,7 +1119,7 @@ describe("the ids a list left out (CC-7)", () => {
 });
 
 /** The largest board.view answer, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_BYTES = 260_233;
+const LARGEST_VIEW_BYTES = 262_663;
 
 describe("text", () => {
   test("one line: whitespace and control characters one space, keys redacted, lone surrogates replaced, cut with an ellipsis", () => {

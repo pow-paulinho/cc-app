@@ -16,11 +16,14 @@ extension BoardList: CoreMethod {
         public var revision: String?
         /// What the lists narrow to: nil for none.
         public var filters: Filters?
+        /// CC-72: the page of each column to list: nil for every first page.
+        public var pages: Pages?
 
-        public init(board: String, revision: String? = nil, filters: Filters? = nil) {
+        public init(board: String, revision: String? = nil, filters: Filters? = nil, pages: Pages? = nil) {
             self.board = board
             self.revision = revision
             self.filters = filters
+            self.pages = pages
         }
     }
 
@@ -28,12 +31,15 @@ extension BoardList: CoreMethod {
 }
 
 extension CoreCalling {
-    /// A board's lists, narrowed to `filters`, and their revision; or only the revision, with
-    /// `unchanged`, when `revision` is the one the app holds.
+    /// A board's lists, narrowed to `filters`, at the page of each column `pages` names (CC-72),
+    /// and their revision; or only the revision, with `unchanged`, when `revision` is the one the
+    /// app holds.
     public func boardList(
-        _ board: String, filters: BoardList.Filters = .unfiltered, holding revision: String? = nil, timeout: Duration = .seconds(5)
+        _ board: String, filters: BoardList.Filters = .unfiltered, pages: BoardList.Pages = .first, holding revision: String? = nil,
+        timeout: Duration = .seconds(5)
     ) async throws -> BoardList.Answer {
-        let params = BoardList.Params(board: board, revision: revision, filters: filters == .unfiltered ? nil : filters)
+        let params = BoardList.Params(
+            board: board, revision: revision, filters: filters == .unfiltered ? nil : filters, pages: pages == .first ? nil : pages)
         return try await call(BoardList.self, params, timeout: timeout)
     }
 }

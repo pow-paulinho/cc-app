@@ -5,7 +5,7 @@
 // more of a board than the view can show: each text cleaned and cut to its length with
 // an ellipsis, each time in ISO 8601. The view is built from those facts, its lists
 // sorted, capped and saying how many rows they left out, so that one board's view
-// encodes to well under 256 KiB whatever the board holds. Its revision is a hash of
+// encodes to under 272 KiB whatever the board holds. Its revision is a hash of
 // its JSON: the same view always has the same revision, and another view another one.
 
 import { createHash } from "node:crypto";
@@ -59,8 +59,17 @@ export type GrantView =
   | { state: "unread" }
   | { state: "none" }
   | { state: "granted"; expires?: string; zones: Rows<GrantZone> };
-export type InProgressRow = { id: string; title: string; plan_id?: string; plan_item?: string; grant: GrantView };
-export type InReviewRow = { id: string; title: string; updated_at?: string; signals?: Signal[] };
+export type InProgressRow = {
+  id: string;
+  title: string;
+  plan_id?: string;
+  plan_item?: string;
+  grant: GrantView;
+  // CC-72: the card flags GET task-facts gives a task In Progress.
+  signals?: Signal[];
+  open_prs?: number;
+};
+export type InReviewRow = { id: string; title: string; updated_at?: string; signals?: Signal[]; open_prs?: number };
 export type TodoRow = { id: string; title: string; priority: Priority; created_at?: string };
 export type RequestRow = {
   id: string;
@@ -527,6 +536,8 @@ export function buildView(input: ViewInput): BoardView {
       plan_id: task.planId,
       plan_item: task.planItem,
       grant: grantView(input.grants.get(task.id)),
+      signals: someSignals(signalsOf(input.reviews?.get(task.id), task.state)),
+      open_prs: openOf(input.reviews?.get(task.id)),
     }));
     const inReview = input.tasks
       .filter((task) => task.state === "In Review")
@@ -535,7 +546,8 @@ export function buildView(input: ViewInput): BoardView {
       id: task.id,
       title: task.title,
       updated_at: iso(task.updated),
-      signals: someSignals(signalsOf(input.reviews?.get(task.id))),
+      signals: someSignals(signalsOf(input.reviews?.get(task.id), task.state)),
+      open_prs: openOf(input.reviews?.get(task.id)),
     }));
     const todo = input.tasks
       .filter((task) => task.state === "Todo")
@@ -636,9 +648,10 @@ export type Signal = (typeof SIGNALS)[number];
  * What GET task-facts says of one task, as the reader keeps it: how many pull requests it
  * has, whether GitHub said every one merged, whether the closing gate refused a merge the
  * board saw (meta.attention), and whether it has been in review with no pull request for
- * 14 days (meta.stale_since). Nothing else of the answer is kept.
+ * 14 days (meta.stale_since); and (CC-72) how many of its pull requests are open or a draft,
+ * and the state its .md record says (meta.record_state). Nothing else of the answer is kept.
  */
-export type ReviewFacts = { prs: number; merged: boolean; attention: boolean; stale: boolean };
+export type ReviewFacts = { prs: number; merged: boolean; attention: boolean; stale: boolean; open: number; record?: string };
 
 /**
  * GET task-facts: `{prs, meta}`, every pull request and every record of the board
@@ -666,27 +679,48 @@ export function reviewsFrom(body: unknown): Map<string, ReviewFacts> | null {
 export function reviewOf(prs: readonly unknown[], meta: readonly unknown[]): ReviewFacts {
   const rows = prs.filter(isObject);
   const records = meta.filter(isObject);
+  // The board keeps one record a task; were there more, the last would say, as the console reads them (use-board.ts, metaOf).
+  const record = records.findLast((row) => hasText(row.record_state))?.record_state;
   return {
     prs: rows.length,
     // Only GitHub's word counts as a merge (pow/commitcycle lib/task-panel.ts, prSummaryOf).
     merged: rows.every((pr) => pr.state === "MERGED" && pr.verified === true),
     attention: records.some((record) => hasText(record.attention)),
     stale: records.some((record) => hasText(record.stale_since)),
+    open: rows.filter((pr) => pr.state === "OPEN" || pr.state === "DRAFT").length,
+    record: line(record, RECORD_STATE_MAX),
   };
 }
 
+/** The longest record state kept: a state's name is far shorter, so one cut never matches a state. */
+const RECORD_STATE_MAX = 40;
+
 /**
- * A task In Review's signals, in the console's order and on its terms (pow/commitcycle
- * apps/dashboard/src/lib/use-board.ts, flagsFor): every pull request merged, a merge the
- * closing gate refused, and no pull request 14 days into review.
+ * A task's signals, in the console's order and on its terms (pow/commitcycle
+ * apps/dashboard/src/lib/use-board.ts, flagsFor): in review, every pull request merged, a
+ * merge the closing gate refused, and no pull request 14 days into review; in any state, its
+ * .md record saying another state than `state`, the board's (CC-72). How many pull requests
+ * are open is a number of its own: openOf.
  */
-export function signalsOf(facts: ReviewFacts | undefined): Signal[] {
+export function signalsOf(facts: ReviewFacts | undefined, state: string): Signal[] {
   if (!facts) return [];
   const signals: Signal[] = [];
-  if (facts.prs > 0 && facts.merged) signals.push("merged");
-  if (facts.attention) signals.push("attention");
-  if (facts.stale && facts.prs === 0) signals.push("no_pr");
+  const review = state === "In Review";
+  if (review && facts.prs > 0 && facts.merged) signals.push("merged");
+  if (review && facts.attention) signals.push("attention");
+  if (review && facts.stale && facts.prs === 0) signals.push("no_pr");
+  if (facts.record !== undefined && facts.record !== state) signals.push("diverges");
   return signals;
+}
+
+/** How many of a task's pull requests are open or a draft, or undefined for none: a row without any leaves the field out (CC-72). */
+export function openOf(facts: ReviewFacts | undefined): number | undefined {
+  return facts && facts.open > 0 ? facts.open : undefined;
+}
+
+/** Whether every pull request of a task in review merged, as GitHub said it: the console's merged chip counts these (CC-72). */
+export function mergedInReview(facts: ReviewFacts | undefined, state: string): boolean {
+  return state === "In Review" && facts !== undefined && facts.prs > 0 && facts.merged;
 }
 
 /** The signals, or undefined when there are none: a row without any leaves the field out. */
@@ -717,3 +751,19 @@ function grantDetailsFrom(grant: Record<string, unknown>): GrantDetails {
 }
 
 const hasText = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
+
+// --- A list a page at a time (CC-72) ------------------------------------------------------
+
+/** A page of a list: its rows, how many of the list are not on it, and the place of its first row in the list, from 0, left out at 0. */
+export type Page<Row> = Rows<Row> & { from?: number };
+
+/**
+ * The page `page` of a list, from 0, `size` rows a page, in the list's order. A page past the
+ * list's last is its last, so a list that shrank under the page shown shows its end.
+ */
+export function pageOf<T>(list: readonly T[], size: number, page = 0): Page<T> {
+  const last = Math.max(Math.ceil(list.length / size) - 1, 0);
+  const from = Math.min(Math.max(page, 0), last) * size;
+  const rows = list.slice(from, from + size);
+  return { rows, left_out: list.length - rows.length, from: from > 0 ? from : undefined };
+}

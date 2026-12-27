@@ -186,7 +186,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let detailTone: StudioTone?
     public let voiceOver: String
     public let place: Place
-    /// A task In Review's review signals, as the console's board flags its card (CC-35).
+    /// The console's card flags of the task, as its board flags its card: a task In Review's
+    /// review signals (CC-35), and every flag that applies, in any state (CC-72).
     public var flags: [Chip] = []
 }
 
