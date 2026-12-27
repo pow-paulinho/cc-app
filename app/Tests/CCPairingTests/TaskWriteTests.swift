@@ -36,16 +36,6 @@ import Testing
         let writes: [Write]
     }
 
-    func until(
-        within limit: Duration = .seconds(30), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
-    ) async throws {
-        let deadline = ContinuousClock.now + limit
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            try await Task.sleep(for: .milliseconds(20))
-        }
-    }
-
     /// Confirms the desk's write and waits until it ended, then closes its sheet.
     func confirm(_ desks: Desks) async throws -> WriteConfirmationState {
         let confirmation = try #require(desks.writes?.current)
@@ -141,11 +131,7 @@ import Testing
         var learned: WriteOutcome??
         let confirmation = try #require(desk.propose(write) { learned = .some($0) })
         confirmation.confirm()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !confirmation.state.isOver {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { confirmation.state.isOver }
         #expect(learned == nil)
         confirmation.cancel()
         #expect(core.called == ["board.write"])

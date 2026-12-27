@@ -49,7 +49,7 @@ enum Fixtures {
 
 extension CoreProcess {
     /// Waits until the core has written `text` to stderr: how a stand-in says how far it has got.
-    func waitForStandardError(containing text: String, within limit: Duration = .seconds(5)) async throws {
+    func waitForStandardError(containing text: String, within limit: Duration = waitLimit) async throws {
         let deadline = ContinuousClock.now + limit
         while !standardErrorTail.contains(text) {
             try #require(ContinuousClock.now < deadline, "the stand-in never wrote \(text) to stderr")

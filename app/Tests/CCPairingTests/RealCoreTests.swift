@@ -42,7 +42,7 @@ import Testing
         flow.showPairing()
         flow.boardText = "pow/cc-app"
         flow.perform(.askForCode)
-        try await waitUntil(flow, within: .seconds(20)) { if case .waiting = $0 { true } else { false } }
+        try await waitUntil(flow) { if case .waiting = $0 { true } else { false } }
         guard case .waiting(_, let code, _, _, _) = flow.phase else { throw CancellationError() }
         return code
     }
@@ -51,7 +51,7 @@ import Testing
     func pair(_ rig: Rig, replacing: Int = 0) async throws -> String {
         let code = try await askForCode(rig.flow)
         try await rig.stub.approve(code)
-        try await waitUntil(rig.flow, within: .seconds(20)) { $0 == .paired(board, typed: board, replaced: replacing) }
+        try await waitUntil(rig.flow) { $0 == .paired(board, typed: board, replaced: replacing) }
         return try #require(rig.store.values["pow/cc-app"])
     }
 
@@ -86,7 +86,7 @@ import Testing
         try await rig.stub.next("DELETE", "/v1/pair", status: 503)
         let code = try await askForCode(rig.flow)
         try await rig.stub.approve(code)
-        try await waitUntil(rig.flow, within: .seconds(20)) { if case .oldKeyLive = $0 { true } else { false } }
+        try await waitUntil(rig.flow) { if case .oldKeyLive = $0 { true } else { false } }
         guard case .oldKeyLive(_, _, let message, nil) = rig.flow.phase else { return }
         #expect(message.contains("answered 503, and nothing was sent again"))
         #expect(rig.flow.screen.notices.first?.title == "The older key still opens pow/cc-app.")
@@ -96,7 +96,7 @@ import Testing
 
         // Revoked again, it goes.
         rig.flow.perform(.revokeOldKeys)
-        try await waitUntil(rig.flow, within: .seconds(20)) { $0 == .paired(board, typed: board, replaced: 1) }
+        try await waitUntil(rig.flow) { $0 == .paired(board, typed: board, replaced: 1) }
         #expect(rig.store.values == ["pow/cc-app": second])
         #expect(try await !rig.stub.opens(first))
     }
@@ -114,13 +114,13 @@ import Testing
         // 1: keep() lists the keys; 2: the listing boards.set is made from fails.
         rig.store.failListings([2])
         try await rig.stub.approve(code)
-        try await waitUntil(rig.flow, within: .seconds(20)) { if case .oldKeyLive = $0 { true } else { false } }
+        try await waitUntil(rig.flow) { if case .oldKeyLive = $0 { true } else { false } }
         guard case .oldKeyLive(_, _, _, let unread) = rig.flow.phase else { return }
         #expect(unread == "The Keychain answered -25308: User interaction is not allowed.")
         #expect(rig.flow.screen.notices.first?.detail.contains("CC does not read the board with it yet") == true)
 
         rig.flow.perform(.revokeOldKeys)
-        try await waitUntil(rig.flow, within: .seconds(20)) { $0 == .paired(board, typed: board, replaced: 1) }
+        try await waitUntil(rig.flow) { $0 == .paired(board, typed: board, replaced: 1) }
         #expect(rig.flow.screen.notices.first?.tone == .success)
         let second = try #require(rig.store.values["pow/cc-app"])
         #expect(rig.store.values == ["pow/cc-app": second])
@@ -137,7 +137,7 @@ import Testing
         // Expired.
         let code = try await askForCode(rig.flow)
         try await rig.stub.expire(code)
-        try await waitUntil(rig.flow, within: .seconds(20)) { if case .gone = $0 { true } else { false } }
+        try await waitUntil(rig.flow) { if case .gone = $0 { true } else { false } }
         #expect(rig.flow.phase == .gone(board, message: "That pairing expired — codes last 10 minutes. Run it again."))
         #expect(rig.flow.screen.notices.first?.detail == "That pairing expired — codes last 10 minutes. Run it again.")
         #expect(rig.flow.screen.actions.map(\.label) == ["Ask for a new code"])
@@ -146,7 +146,7 @@ import Testing
         _ = try await askForCode(rig.flow)
         try await rig.stub.next(
             "GET", "/v1/pair/", status: 410, body: #"{"ok":false,"failures":[{"field":"poll","message":"That pairing does not exist."}]}"#)
-        try await waitUntil(rig.flow, within: .seconds(20)) { if case .gone = $0 { true } else { false } }
+        try await waitUntil(rig.flow) { if case .gone = $0 { true } else { false } }
         #expect(rig.flow.phase == .gone(board, message: "That pairing does not exist."))
         #expect(rig.store.values.isEmpty)
     }
@@ -158,7 +158,7 @@ import Testing
         let code = try await askForCode(rig.flow)
         try await rig.stub.dropCollect(code)
         try await rig.stub.approve(code)
-        try await waitUntil(rig.flow, within: .seconds(20)) { if case .lost = $0 { true } else { false } }
+        try await waitUntil(rig.flow) { if case .lost = $0 { true } else { false } }
         #expect(rig.flow.phase == .lost(board, .answerLost("That pairing was already collected."), label: Self.label))
         let notice = try #require(rig.flow.screen.notices.first)
         #expect(notice.title == "The key never reached this Mac.")
@@ -181,20 +181,20 @@ import Testing
         try await rig.stub.next("DELETE", "/v1/pair", status: 503)
         rig.flow.showUnpair(board)
         rig.flow.perform(.unpair)
-        try await waitUntil(rig.flow, within: .seconds(20)) { if case .unpairFailed = $0 { true } else { false } }
+        try await waitUntil(rig.flow) { if case .unpairFailed = $0 { true } else { false } }
         #expect(rig.store.values["pow/cc-app"] == key)
         #expect(try await rig.stub.opens(key))
 
         // A 200.
         rig.flow.perform(.unpair)
-        try await waitUntil(rig.flow, within: .seconds(20)) { $0 == .unpaired(board) }
+        try await waitUntil(rig.flow) { $0 == .unpaired(board) }
         #expect(rig.store.values["pow/cc-app"] == nil)
         #expect(try await !rig.stub.opens(key))
 
         // A 401: the board holds no such key open.
         rig.flow.showUnpair(other)
         rig.flow.perform(.unpair)
-        try await waitUntil(rig.flow, within: .seconds(20)) { $0 == .unpaired(other) }
+        try await waitUntil(rig.flow) { $0 == .unpaired(other) }
         #expect(rig.store.values.isEmpty)
 
         // The pairing module sent the board nothing but its three requests, and never MCP.
@@ -227,7 +227,7 @@ import Testing
         // Asked for pow/cc-app, which this Mac holds, the console pairs pow/website.
         let code = try await askForCode(rig.flow)
         try await rig.stub.approve(code, for: "pow/website")
-        try await waitUntil(rig.flow, within: .seconds(20)) { if case .lost = $0 { true } else { false } }
+        try await waitUntil(rig.flow) { if case .lost = $0 { true } else { false } }
         #expect(
             rig.flow.phase
                 == .lost(website, .notStored("This Mac holds keys for 20 boards, the most CC reads: unpair one in CC's menu first."), label: Self.label))

@@ -35,12 +35,12 @@ extension WindowTests {
         try await withStudio(studio, named: "counts") { keys in
             // ⌘R reads the board shown again, wherever focus is.
             await keys.press(.r, modifiers: .command)
-            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            _ = await poll(within: waitLimit) { !studio.presses.isEmpty }
             #expect(studio.presses == [.action(.readAgain(CCStudioStates.commitcycle))], "\(studio.presses)")
             studio.presses = []
             // Caps Lock on changes nothing: ⌘R still reads the board again.
             await keys.press(.r, modifiers: [.command, .capsLock])
-            _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+            _ = await poll(within: waitLimit) { !studio.presses.isEmpty }
             #expect(studio.presses == [.action(.readAgain(CCStudioStates.commitcycle))], "⌘R with Caps Lock on: \(studio.presses)")
             studio.presses = []
             // Return on each control does what Space does: each row opens its own page.
@@ -51,7 +51,7 @@ extension WindowTests {
                 // on does what Return did there.
                 studio.presses = []
                 await keys.press(.return, modifiers: .capsLock)
-                _ = await poll(within: .seconds(2)) { !studio.presses.isEmpty }
+                _ = await poll(within: waitLimit) { !studio.presses.isEmpty }
                 #expect(
                     !studio.presses.isEmpty && studio.presses == walked.stops.first?.presses,
                     "Return with Caps Lock on did \(studio.presses), and without it \(walked.stops.first?.presses ?? [])")
@@ -129,7 +129,7 @@ extension WindowTests {
             backing: .buffered, defer: false)
         other.isReleasedWhenClosed = false
         CCScreenRenderer.nested { other.makeKeyAndOrderFront(nil) }
-        _ = await poll(within: .seconds(2)) { other.isKeyWindow }
+        _ = await poll(within: waitLimit) { other.isKeyWindow }
         #expect(!window.isKeyWindow, "\(keys.diagnosis)")
         CCScreenRenderer.nested { other.close() }
         let isKeyAgain = await keys.makeKey()
@@ -141,13 +141,13 @@ extension WindowTests {
         // in it once the main run loop has done its work, before any key comes.
         application.mainMenu = swiftUIMainMenu()
         #expect(!CCMainMenu.hasClose(application.mainMenu))
-        let isBack = await poll(within: .seconds(2)) { CCMainMenu.hasClose(application.mainMenu) }
+        let isBack = await poll(within: waitLimit) { CCMainMenu.hasClose(application.mainMenu) }
         #expect(isBack, "\(CCMainMenu.describe(application.mainMenu))")
         report("the main menu made again while the Studio is open: \(CCMainMenu.describe(application.mainMenu))")
 
         // ⌘W, through the key helper, closes the window through the main menu's Close.
         await keys.press(.w, modifiers: .command)
-        _ = await poll(within: .seconds(3)) { studio.window == nil }
+        _ = await poll(within: waitLimit) { studio.window == nil }
         #expect(
             studio.window == nil && !window.isVisible,
             "⌘W did not close the Studio: \(keys.diagnosis); main menu \(CCMainMenu.describe(application.mainMenu))")
@@ -519,7 +519,7 @@ func withStudio(
     try #require(isKey, "\(name): the Studio's window never became key: \(keys.diagnosis)")
     await CCScreenRenderer.settle(for: .milliseconds(300))
     try await body(keys)
-    _ = await poll(within: .seconds(2)) { studio.window == nil || !window.isVisible }
+    _ = await poll(within: waitLimit) { studio.window == nil || !window.isVisible }
 }
 
 // MARK: - The app's surroundings
