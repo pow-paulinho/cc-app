@@ -91,9 +91,9 @@ my @view_names = (
 );
 
 # CC-61: the view's one send is SwiftTerm's own callback, which passes on, unchanged, the bytes
-# SwiftTerm hands it: the person's keys, paste and clicks, and the terminal's answers to the
-# attach's own queries. Its one feed passes on to the screen what the attach wrote. A session's
-# clipboard read gets nothing.
+# SwiftTerm hands it: the person's keys and paste (the view reports no mouse), and the
+# terminal's answers to the attach's own queries. Its one feed passes on to the screen what the
+# attach wrote. A session's clipboard read gets nothing.
 my $PASS_SEND = qr/func\s+send\s*\(\s*source\s*:\s*TerminalView\s*,\s*data\s*:\s*ArraySlice\s*<\s*UInt8\s*>\s*\)\s*\{\s*(?:self\s*\.\s*)?process\s*\.\s*send\s*\(\s*data\s*:\s*data\s*\)\s*\}/;
 my $PASS_FEED = qr/func\s+dataReceived\s*\(\s*slice\s*:\s*ArraySlice\s*<\s*UInt8\s*>\s*\)\s*\{\s*(?:self\s*\.\s*)?[A-Za-z_][A-Za-z0-9_]*\s*\.\s*feed\s*\(\s*byteArray\s*:\s*slice\s*\)\s*\}/;
 my $NIL_CLIPBOARD = qr/func\s+clipboardRead\s*\(\s*source\s*:\s*TerminalView\s*\)\s*->\s*Data\s*\?\s*\{\s*(?:return\s+)?nil\s*\}/;

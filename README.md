@@ -95,6 +95,16 @@ plan P-1 "CC for Mac".
 - `CCForMacUI`, on macOS, opens the app's screens in windows, and keeps the catalog of
   screens that `RenderScreens` draws to PNGs in CI. See
   [Windows and pictures](#windows-and-pictures).
+- `CCTerminal`, on macOS, is a session's terminal (CC-61), on the session's page while the
+  core lists a session in it: SwiftTerm's view, and in a pseudo-terminal the attach the core
+  names for the session's herdr-core terminal, run exactly as named, with the environment the
+  core built whole (the app's herdr-core's, and `TERM`) and none of the app's descriptors. Only
+  the person's keys and paste reach the session, with a terminal's standard answers to what
+  the attach asks of it, such as device attributes, the cursor's position, its colours and
+  focus reports: it sends no mouse report and no arrow key for the wheel, answers no OSC 52 or
+  kitty clipboard read, and opens no link. SwiftTerm 1.99.6 is a dependency on every
+  platform, so that `app/Package.resolved` is one file; only `CCTerminal` uses it, and Linux
+  builds none of its library.
 - `tools/term-harness/` is CC-4's terminal harness, a Swift package of its own that no
   part of the app links: it replays a Claude Code session recorded with `script -r` into
   SwiftTerm's view and measures it, and runs a program in that view for CC-8.
@@ -1145,8 +1155,11 @@ the board has, so its input stays open a moment):
 - Nothing under `app/` or `core/` types into a session: `tools/guards/no-typing/check.sh`
   fails on herdr-core's input methods and their hc subcommands, the Herdr app's paste and
   send_key, CGEventPost, AppleScript and osascript, TIOCSTI, tmux and screen send-keys, and
-  input frames outside the terminal view, `app/Sources/CCTerminal/`, which is not written
-  yet. It reads text, so it is a tripwire, not a proof.
+  input frames outside the terminal view, `app/Sources/CCTerminal/` (CC-61). Inside it, the
+  one way to the attach passes on what SwiftTerm hands it for the person; the guard fails on
+  any other send, a paste, typed text or a command of the view's own, a write or a feed, a
+  clipboard read or SwiftTerm's view that answers one, a key event the view builds, and a
+  program started there. It reads text, so it is a tripwire, not a proof.
 - A world reads the Studio's state and emits intents, a place to open or a world to show,
   and nothing else (CC-50). `bun tools/guards/worlds/guard.ts app` reads every Swift file in
   a folder named `Worlds` under `app/Sources`, and no other, and fails on an import of any

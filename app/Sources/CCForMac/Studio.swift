@@ -25,6 +25,10 @@ import CCStudioModel
 /// sessions page's Choose… opens an open panel over the window: a board's checkout, which the
 /// core checks, or the claude or the cycle the app names, which a stat checks. What is taken is
 /// kept in the app's defaults.
+///
+/// A session's page holds its terminal (CC-61): the attach the core names for the session's
+/// herdr-core terminal, which the page's view runs, and where only the person's keys and paste
+/// reach the session.
 @MainActor
 final class AppStudio {
     let model: StudioModel
@@ -87,9 +91,16 @@ final class AppStudio {
         let model = StudioModel(links: links, appearance: appearance.store, world: WorldStore(defaults: .standard), actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
+        // CC-61: a session's terminal on its page, the attach the core names for it, which the
+        // page's view runs. With no core, the page says where claude runs, and shows no terminal.
+        var terminal = StudioSessionTerminal.words
+        if let supervisor = core.supervisor {
+            terminal = .attach { try await supervisor.terminalAttach($0) }
+        }
         // The window's events go to the reader one at a time, in the order they came, and then
         // to this Mac's sessions (CC-57).
-        let window = CCStudioWindow(model: model, windows: windows, events: link.events.followed(by: sessions.events))
+        let window = CCStudioWindow(
+            model: model, windows: windows, events: link.events.followed(by: sessions.events), terminal: terminal)
         self.window = window
         // CC-57: Choose… opens its open panel over the window.
         sessions.panel = { [weak window, weak model] choice in

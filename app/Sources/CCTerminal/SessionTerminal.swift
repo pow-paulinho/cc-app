@@ -29,6 +29,31 @@ public struct SessionTerminal: View {
     }
 }
 
+/// The place of a session's terminal showing one of its notices, as it does while no terminal
+/// runs in it: it asks the core nothing and starts nothing, and its button does nothing. The
+/// catalog draws each notice so (CC-61).
+public struct SessionTerminalStill: View {
+    private let notice: SessionTerminalNotice
+
+    public init(_ notice: SessionTerminalNotice) {
+        self.notice = notice
+    }
+
+    public var body: some View {
+        // The button shows for a notice that has one, as the place shows it, and does nothing.
+        SessionTerminalWords(notice: notice, reopen: {})
+            .sessionTerminalGround()
+    }
+}
+
+extension View {
+    /// The ground of the terminal's place: the whole place, on bg-solid.
+    fileprivate func sessionTerminalGround() -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CCColor.bgSolid)
+    }
+}
+
 /// Passes the model's changes on to SwiftUI.
 @MainActor
 final class SessionTerminalObserver: ObservableObject {
@@ -60,8 +85,7 @@ struct SessionTerminalPlace: View {
                 SessionTerminalWords(notice: notice) { model.open() }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(CCColor.bgSolid)
+        .sessionTerminalGround()
         .onAppear { model.open() }
         .onDisappear { model.close() }
     }

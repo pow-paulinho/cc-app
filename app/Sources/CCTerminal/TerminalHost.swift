@@ -16,7 +16,18 @@ import os
 // SwiftTerm hands it: the person's keys and paste, and SwiftTerm's own answers to what the
 // attach asks of the terminal it runs in (its colours, its size, whether it has the focus).
 // The view sends nothing of its own, reports no mouse, answers no clipboard read and opens
-// no link. tools/guards/no-typing holds this folder to that.
+// no link; and the wheel over a fullscreen program's screen, which SwiftTerm would send as
+// arrow keys, goes no further. tools/guards/no-typing holds this folder to that.
+
+extension SessionTerminal {
+    /// Whether a session's terminal has the keyboard in `window`: its view, or a view inside it,
+    /// is the window's first responder. The person's keys are then the session's, Escape and
+    /// Return among them; a window keeps only its own shortcuts with ⌘.
+    @MainActor public static func hasKeyboard(in window: NSWindow?) -> Bool {
+        guard let responder = window?.firstResponder as? NSView else { return false }
+        return sequence(first: responder, next: { $0.superview }).contains { $0 is TerminalHost }
+    }
+}
 
 /// The terminal of one attach: SwiftTerm's view, at the session's size until the place changes
 /// size, then filling it.
@@ -30,7 +41,7 @@ final class TerminalHost: NSView {
     /// The window closed, and the attach with it.
     var onWindowClose: (@MainActor () -> Void)?
 
-    private let terminalView: TerminalView
+    private let terminalView: SessionTerminalView
     private let process: LocalProcess
     private let output: TerminalOutput
     private let link: TerminalLink
@@ -41,6 +52,8 @@ final class TerminalHost: NSView {
     private var fit = TerminalFit()
     private var started = false
     private var stopped = false
+    /// The wheel's monitor, while a window holds the view (``keepsWheel(_:)``).
+    private var wheel: Any?
 
     init(launch: TerminalLaunch) {
         self.launch = launch
@@ -49,7 +62,7 @@ final class TerminalHost: NSView {
         let options = TerminalOptions(
             cols: launch.size?.cols ?? TerminalOptions.default.cols, rows: launch.size?.rows ?? TerminalOptions.default.rows,
             enableOsc8Hyperlinks: false, enableRectangularAreaChecksum: false)
-        let view = TerminalView(frame: .zero, font: CCTextStyle.mono.nsFont, options: options)
+        let view = SessionTerminalView(frame: .zero, font: CCTextStyle.mono.nsFont, options: options)
         terminalView = view
         let events = TerminalEvents()
         self.events = events
@@ -62,6 +75,8 @@ final class TerminalHost: NSView {
         // Only keys and paste: a click selects text, and reaches no session.
         view.allowMouseReporting = false
         view.setAccessibilityLabel("The session's terminal")
+        // Tab is the session's, as in any terminal: ⌘[ leaves the page, and the terminal with it.
+        view.setAccessibilityHelp("Tab and Escape go to the session. Command-[ goes back from the page.")
         addSubview(view)
         applyColors()
         events.ended = { [weak self] status in
@@ -126,6 +141,36 @@ final class TerminalHost: NSView {
         if let newWindow {
             center.addObserver(self, selector: #selector(windowWillClose(_:)), name: NSWindow.willCloseNotification, object: newWindow)
         }
+        if newWindow == nil {
+            stopWheel()
+        } else if wheel == nil {
+            startWheel()
+        }
+    }
+
+    /// Hears the wheel before SwiftTerm does. AppKit calls a local monitor on the main thread,
+    /// as it hands each event on.
+    private func startWheel() {
+        wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            let scroll = TerminalScroll(event)
+            return MainActor.assumeIsolated {
+                self?.keepsWheel(scroll.event) == true ? TerminalScroll(nil) : scroll
+            }.event
+        }
+    }
+
+    private func stopWheel() {
+        if let wheel { NSEvent.removeMonitor(wheel) }
+        wheel = nil
+    }
+
+    /// Whether a wheel event goes no further: it is over this terminal while the session shows
+    /// its alternate screen, a fullscreen program's, where SwiftTerm would send the session an
+    /// arrow key for each line. Elsewhere the wheel scrolls the terminal's own lines, and sends
+    /// nothing.
+    private func keepsWheel(_ event: NSEvent?) -> Bool {
+        guard let event, let window, event.window === window, terminalView.showsAlternateScreen else { return false }
+        return terminalView.bounds.contains(terminalView.convert(event.locationInWindow, from: nil))
     }
 
     /// Closing the window ends the attach; the session runs on in herdr-core, and the place,
@@ -148,6 +193,34 @@ final class TerminalHost: NSView {
             terminalView.caretColor = CCNSColor.primary.usingColorSpace(.sRGB) ?? CCNSColor.primary
             terminalView.selectedTextBackgroundColor = CCNSColor.primarySoft.usingColorSpace(.sRGB) ?? CCNSColor.primarySoft
         }
+    }
+}
+
+/// SwiftTerm's view, which keeps whether the session shows its alternate screen, a fullscreen
+/// program's: there SwiftTerm turns the wheel into arrow keys, which the host keeps from it.
+final class SessionTerminalView: TerminalView {
+    private let alternate = OSAllocatedUnfairLock(initialState: false)
+
+    /// Whether the session shows its alternate screen now.
+    nonisolated var showsAlternateScreen: Bool {
+        alternate.withLock { $0 }
+    }
+
+    /// SwiftTerm tells it of each change of screen, and of a reset, on whichever thread reads
+    /// what the attach wrote.
+    nonisolated override func bufferActivated(source: Terminal) {
+        super.bufferActivated(source: source)
+        let isAlternate = source.isCurrentBufferAlternate
+        alternate.withLock { $0 = isAlternate }
+    }
+}
+
+/// A wheel event on its way through the host's monitor, which AppKit runs on the main thread.
+struct TerminalScroll: @unchecked Sendable {
+    let event: NSEvent?
+
+    init(_ event: NSEvent?) {
+        self.event = event
     }
 }
 

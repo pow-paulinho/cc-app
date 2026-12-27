@@ -302,6 +302,16 @@ it there.
 - **The planted fixture** has 39 kinds, and the clean fixture holds the view's host in the
   shape the view has.
 
+**What the attach sets on the viewer's terminal** (hc 0.1.23 on Linux, CC-61's phase 2): as it
+attaches it asks for the colours (OSC 10, 11 and 12), the cell size (CSI 16t) and the device
+attributes, sets focus reports (1004), and sets the session's own modes on the viewer: the
+alternate screen (1049, 1047, 47), the mouse modes (9, 1000 to 1006, 1015, 1016), bracketed
+paste (2004), the cursor keys (1), the keypad (66) and the kitty keyboard flags. It leaves
+alternate scroll (1007) alone, which SwiftTerm 1.99.6 has on from the start: on an alternate
+screen SwiftTerm sends an arrow key for each line the wheel turns, even with mouse reports
+off. So the view keeps the wheel over a fullscreen program's screen from SwiftTerm, and the
+wheel scrolls only the terminal's own lines.
+
 ## Criterion 3: reach from other processes
 
 **Yes, both can reach the core and send input to another session, and no setting stops it.**

@@ -1917,8 +1917,12 @@ place, the herdr-core terminal a session runs in: the app's own herdr-core, atta
 terminal as a viewer that types. The core names it and runs none of it, and the board is
 asked nothing. The view, `app/Sources/CCTerminal/`, runs exactly what the answer says, in a
 pseudo-terminal with SwiftTerm's local process: never through a shell, with the answer's
-environment and nothing of the app's. Only the person's own keys and paste reach it
-(`tools/guards/no-typing`).
+environment and nothing of the app's. Only the person's own keys and paste reach it, with a
+terminal's standard answers to what the attach asks of it, such as device attributes, the
+cursor's position, its colours and focus reports; it sends no mouse report and no arrow key
+for the wheel, answers no OSC 52 or kitty clipboard read, and opens no link
+(`tools/guards/no-typing`). The app shows it on the session's page while its sessions view
+lists a session in the terminal, until the session ends.
 
 The core answers `ok` only for a terminal a session of its sessions view runs in now: it
 reads herdr-core's list again, and makes the view again from it, before it answers. Before
@@ -1939,7 +1943,7 @@ With `ok` the answer carries:
 | `argv` | The whole argv, `[program, "attach", "--", terminal]`: hc 0.1.23's attach, which types, and gives the session the viewer's size while it is attached; `--` ends the options. |
 | `cwd` | `/`: the attach reads and writes nothing where it starts. |
 | `env` | The whole environment, as `NAME=value`, by name: the one the core starts herdr-core with ("This Mac's sessions"), and `TERM=xterm-256color`, which SwiftTerm emulates. An attach that finds no core on `HC_SOCKET` starts one with its own environment, and with any less that core would keep its state with the person's own hc. |
-| `cols?`, `rows?` | The terminal's size in cells, as herdr-core lists it: the view opens at that size, so the attach does not resize the session, and follows the window once the person resizes it. |
+| `cols?`, `rows?` | The terminal's size in cells, as herdr-core lists it: the view opens at that size where its place holds it, so the attach does not resize the session, and follows its place once the place changes size. Where the place does not hold it, as for a terminal at herdr-core's own size of 200 by 120, the view fills the place, and the session takes its size while it is attached. |
 
 Closing the view ends the attach with `SIGTERM`, and quitting the app closes its
 pseudo-terminal, which ends it too: the session runs on in herdr-core, and the next

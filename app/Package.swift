@@ -16,7 +16,8 @@
 // make-app.sh builds only CCForMac, and never puts either in the app.
 //
 // CC-61: CCTerminal, a session's terminal in the app, runs the attach the core names in
-// SwiftTerm, pinned to one exact version, as CC-4's harness measured it. It is declared on
+// SwiftTerm, pinned to one exact version, as CC-4's harness measured it. CCForMacUI shows it on
+// a session's page, and the catalog draws its words, which start nothing. It is declared on
 // macOS only, and only it uses SwiftTerm's product; the package is a dependency on every
 // platform all the same, so that Package.resolved is the same file on macOS and on Linux.
 // Linux resolves SwiftTerm and builds none of its library: SwiftPM compiles only the
@@ -62,7 +63,9 @@ products.append(.executable(name: "CCForMac", targets: ["CCForMac"]))
 products.append(.executable(name: "RenderScreens", targets: ["RenderScreens"]))
 targets.append(.target(name: "CCDesign", dependencies: ["CCTokens"]))
 targets.append(.testTarget(name: "CCDesignTests", dependencies: ["CCDesign", "CCTokens"]))
-targets.append(.target(name: "CCForMacUI", dependencies: ["CCDesign", "CCTokens", "CCStudioModel", "CCBoardView", "CCFixtures"]))
+// CC-61: with a session's terminal on its page.
+targets.append(
+    .target(name: "CCForMacUI", dependencies: ["CCDesign", "CCTokens", "CCStudioModel", "CCBoardView", "CCFixtures", "CCTerminal"]))
 targets.append(
     .testTarget(
         name: "CCForMacUITests",
