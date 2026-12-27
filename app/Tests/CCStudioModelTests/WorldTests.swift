@@ -367,7 +367,9 @@ private let nb = "\u{00A0}"
     // MARK: - The questions of the sessions the person started (CC-67)
 
     /// Every state a world is drawn in: the Studio's, the Office's, Orbit's and the Terminal's,
-    /// and CC-67's, with the core stopped and with one board's key stopped working.
+    /// the sessions pages', Codex's sessions among them (CC-65), and CC-67's, with the core stopped
+    /// and with one board's key stopped working. One list at a time: a compiler takes the lists
+    /// added in one expression too long to check.
     func everyState() -> [(name: String, state: StudioState)] {
         var stopped = QuestionFixtures.twoBoards()
         stopped.coreChanged(.stopped)
@@ -375,14 +377,16 @@ private let nb = "\u{00A0}"
         var notPaired = QuestionFixtures.ccAppView()
         notPaired.status = .notPaired
         refused.receive(notPaired)
-        return StudioFixtures.named.map { ("studio, \($0.name)", $0.state) } + OfficeFixtures.named.map { ("office, \($0.name)", $0.state) }
-            + OrbitFixtures.all.map { ("orbit, \($0.name)", $0.state) } + TerminalFixtures.all.map { ("terminal, \($0.name)", $0.state) }
-            // The sessions pages' states, Codex's sessions among them (CC-65).
-            + SessionsFixtures.named.map { ("sessions, \($0.name)", $0.state) }
-            + [
-                ("questions, one board", QuestionFixtures.oneBoard()), ("questions, two boards", QuestionFixtures.twoBoards()),
-                ("questions, the core stopped", stopped), ("questions, pow/cc-app not paired any more", refused),
-            ]
+        var states: [(name: String, state: StudioState)] = StudioFixtures.named.map { ("studio, \($0.name)", $0.state) }
+        states += OfficeFixtures.named.map { ("office, \($0.name)", $0.state) }
+        states += OrbitFixtures.all.map { ("orbit, \($0.name)", $0.state) }
+        states += TerminalFixtures.all.map { ("terminal, \($0.name)", $0.state) }
+        states += SessionsFixtures.named.map { ("sessions, \($0.name)", $0.state) }
+        states += [
+            ("questions, one board", QuestionFixtures.oneBoard()), ("questions, two boards", QuestionFixtures.twoBoards()),
+            ("questions, the core stopped", stopped), ("questions, pow/cc-app not paired any more", refused),
+        ]
+        return states
     }
 
     /// Criterion 1 of CC-67, in every world: each world's own summary of what waits counts it as
