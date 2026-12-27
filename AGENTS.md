@@ -207,11 +207,11 @@ bun tools/herdr-core/fetch.ts && cd core && CC_CORE_BIN="$PWD/dist/cc-core" CC_H
 
 A change to `app/scripts/release.sh`, `app/scripts/release/`, `app/scripts/version.sh`,
 `app/scripts/make-app.sh`, `app/scripts/sign-and-notarize.sh`, `app/entitlements/`,
-`tools/release/` or `tools/mac-check.sh` also passes the release's Linux checks (CC-53), and
-runs the release's test again in a bash 3.2 when one is at hand
-(`RELEASE_TEST_BASH=<a bash 3.2> app/scripts/release/test.sh`). When `tools/mac-check.sh`
-changes its steps or its report, `tools/release/record-fixtures.sh` records the Mac check
-reports the release's tests read again:
+`tools/herdr-core/`, `tools/herdr-proof/pins.json`, `tools/release/` or `tools/mac-check.sh`
+also passes the release's Linux checks (CC-53), and runs the release's test again in a bash
+3.2 when one is at hand (`RELEASE_TEST_BASH=<a bash 3.2> app/scripts/release/test.sh`). When
+`tools/mac-check.sh` changes its steps or its report, `tools/release/record-fixtures.sh`
+records the Mac check reports the release's tests read again:
 
 ```bash
 shellcheck app/scripts/release.sh app/scripts/version.sh app/scripts/release/*.sh tools/release/*.sh && app/scripts/release.sh --dry-run --no-mac-check && app/scripts/release/test.sh && bun test ./tools/release

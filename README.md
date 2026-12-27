@@ -148,8 +148,8 @@ of `ci.yml`, or the other way round, or the two differ in order, name or timeout
 
 A change to the release (`app/scripts/release.sh`, `app/scripts/release/`,
 `app/scripts/version.sh`, `app/scripts/make-app.sh`, `app/scripts/sign-and-notarize.sh`,
-`app/entitlements/` or `tools/release/`) passes the release's own checks on Linux too
-(CC-53):
+`app/entitlements/`, `tools/herdr-core/`, `tools/herdr-proof/pins.json` or `tools/release/`)
+passes the release's own checks on Linux too (CC-53):
 
 ```bash
 shellcheck app/scripts/release.sh app/scripts/version.sh app/scripts/release/*.sh tools/release/*.sh
@@ -160,7 +160,8 @@ bun test ./tools/release
 
 `test.sh` makes releases on stand-ins for Apple's tools, in bash 5, and in bash 3.2 with
 `RELEASE_TEST_BASH=<a bash 3.2>`, and checks that its checks catch planted copies that
-break the signing rules, strip the core, upload or log a secret. `tools/release` checks
+break the signing rules, for herdr-core and cc-hook too, strip the core or cc-hook, upload or
+log a secret, or zip an app whose executables are not as they were signed. `tools/release` checks
 the version and each refusal, against reports `tools/mac-check.sh` itself wrote on its
 stand-ins; when it changes its steps, record them again with
 `tools/release/record-fixtures.sh`.
@@ -1008,9 +1009,12 @@ app/scripts/release.sh --mac-check <report.md>
 `<report.md>` is the report of a run of `tools/mac-check.sh --app-steps` at the same commit
 in which every step passed.
 
-It builds the core for darwin-arm64, makes the app with `make-app.sh`, signs it with the
-Developer ID from the inside out, notarizes and staples it with `sign-and-notarize.sh`,
-checks the zip as a person's Mac unpacks it, and writes `build/release/<version>/`:
+It builds the core and cc-hook for darwin-arm64, fetches herdr-core with
+`tools/herdr-core/fetch.ts`, which refuses it unless it matches CC-8's pins, makes the app
+with `make-app.sh`, signs it with the Developer ID from the inside out (herdr-core and
+cc-hook, then the core, then the app), notarizes and staples it with `sign-and-notarize.sh`,
+checks the zip as a person's Mac unpacks it, each executable in it included, and writes
+`build/release/<version>/`:
 `CC-for-Mac-<version>.zip`, its SHA-256 and `report.md`. It uploads nothing and publishes
 nothing. It refuses a tree with changes, a HEAD that is not origin/main, versions that
 disagree, a `core-risk-*` entitlement set and a Mac check report that is not a passing
