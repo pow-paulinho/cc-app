@@ -20,6 +20,7 @@ import { invalidBoards, type Registry } from "../board/registry.ts";
 import { type WriteAction, Writes } from "../board/writes.ts";
 import { type AdminList, AdminReads } from "../board/admin-reads.ts";
 import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
+import { setupFrom } from "../board/setup-read.ts";
 import { taskSpecOf } from "../board/task-spec.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
@@ -170,6 +171,8 @@ export class Core {
       // CC-41
       "board.mint": (params, signal) => this.write(params, signal),
       "admin.read": (params, signal) => this.adminRead(params, signal),
+      // CC-82
+      "setup.read": (params, signal) => this.setupRead(params, signal),
       // CC-64
       "hosts.view": (params) => this.hostsView(params),
       // CC-75
@@ -783,6 +786,46 @@ export class Core {
     );
     if (outcome.status === "over_budget") throw new Refusal("over_budget", outcome.message);
     return outcome;
+  }
+
+  // --- CC-82 ---------------------------------------------------------------------------------
+
+  /**
+   * What a setup wrote into the board's repository, as the board renders it: one GET setup with
+   * this Mac's key, the door GET zones has, within the pages' budget and in line with them, and
+   * held nowhere once answered. The log line says how it ended, never a path or a word of it.
+   */
+  private async setupRead(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.board as string;
+    if (!this.registry.credential(id)) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    const started = this.runtime.monotonic();
+    const result = await this.pages.readOnce(id, "setup", signal);
+    const answer = ((): Record<string, unknown> => {
+      if (result === null) return { status: "not_paired", message: `This core holds no key it can use for ${id} now.` };
+      switch (result.kind) {
+        case "ok": {
+          const setup = setupFrom(result.body);
+          return setup ? { status: "read", ...setup } : { status: "refused", message: `${id} answered in a shape this app cannot read.` };
+        }
+        // A board that predates the route answers it as any route it does not have.
+        case "not_found":
+          return { status: "not_found", message: `${id} does not show what a setup wrote: its service predates it.` };
+        case "wrong_board":
+          return { status: "not_found", message: result.message };
+        case "not_paired":
+          return { status: "not_paired", message: result.message };
+        case "unreachable":
+        case "outside_perimeter":
+        case "paused":
+        case "over_budget":
+          return { status: "unreachable", message: result.message };
+        case "rejected":
+        case "too_old":
+          return { status: "refused", message: result.message };
+      }
+    })();
+    this.runtime.log(`setup read ${id}: ${answer.status}, ${Math.round(this.runtime.monotonic() - started)} ms`);
+    return { board: id, ...answer };
   }
 
   private async startPairing(params: Record<string, unknown>, signal: AbortSignal) {

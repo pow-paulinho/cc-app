@@ -719,10 +719,12 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
         }
     }
 
-    /// Copy, beside a credential the board made: onto the pasteboard, as a secret (CC-41).
+    /// Copy, beside a credential the board made: onto the pasteboard, as a secret (CC-41). What
+    /// the sheet shows goes, which for a connector made for a client (CC-82) is the command or the
+    /// settings with its URL in them.
     public func copyMade() {
         guard case .made(let made, _) = state, let pasteboard else { return }
-        pasteboard.copySecret(made.value)
+        pasteboard.copySecret(screen.made?.value ?? made.value)
         state = .made(made, copied: true)
     }
 

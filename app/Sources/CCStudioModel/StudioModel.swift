@@ -286,4 +286,29 @@ public final class StudioModel: StudioViewModel {
     public func receivedHosts(_ view: HostsView.Snapshot) {
         state.receiveHosts(view)
     }
+
+    // MARK: - The guided setup (CC-82)
+
+    /// The reads the guided setup's waits ask for now, by the model's clock: a wait past its
+    /// limit stops, and says so.
+    public func setupReads() -> [SetupWaitRead] {
+        state.setupReads(at: clock())
+    }
+
+    /// What the core answered of a board's setup; `waiting`: for the wait of the setup.
+    public func receivedSetup(_ answer: SetupRead.Answer, waiting: Bool = false) {
+        state.receivedSetup(answer, waiting: waiting)
+    }
+
+    /// What the core answered of the machines list for the wait of a connector's first call. A
+    /// session the board no longer takes ends the sign-in, as any read's 401 does.
+    public func waited(_ answer: AdminRead.Answer) {
+        state.waited(answer)
+        if answer.status == .refused, answer.http == 401, state.signedIn != nil { onSessionEnded?(answer.message ?? "") }
+    }
+
+    /// The Studio's window closed: every wait of the guided setup stops, and says so.
+    public func setupWindowClosed() {
+        state.setupWindowClosed()
+    }
 }

@@ -33,7 +33,7 @@ public enum AdminFixtures {
         AdminRead.Machine(
             id: "a81d44e09c5f", label: "cycle connect · build-runner-2", pairedBy: "u-ana", pairedAt: "2026-12-01T10:00:00.000Z",
             lastSeenAt: StudioFixtures.iso(-3 * 3600)),
-        AdminRead.Machine(id: "0c5e7b19d2aa", label: "Connector from CC for Mac", pairedBy: "u-owner", pairedAt: "2026-12-20T16:45:00.000Z"),
+        AdminRead.Machine(id: "0c5e7b19d2aa", label: "Cursor · commitcycle", pairedBy: "u-owner", pairedAt: "2026-12-20T16:45:00.000Z"),
     ]
 
     public static let membersRead = AdminRead.Answer(
@@ -59,6 +59,13 @@ public enum AdminFixtures {
             ("machines-empty", page(.machines(board), signedIn: true, answers: [machinesEmpty, membersRead])),
             ("machines-signed-out", page(.machines(board), signedIn: false, answers: [signedOut(.machines)])),
             ("machines-ticket-made", machinesMade()),
+            // CC-82: the guided setup, where Make a connector was.
+            ("machines-connect", machinesSetup(.connect)),
+            ("machines-waiting", machinesSetup(.waiting)),
+            ("machines-wait-stopped", machinesSetup(.stopped)),
+            ("machines-connected", machinesSetup(.connected)),
+            ("machines-setup-wrote", machinesSetup(.wrote)),
+            ("machines-setup-not-found", machinesSetup(.notFound)),
             // CC-42: the organization's plan on the Settings page, read with the person's session.
             ("settings-plan", settingsPlan(planRead)),
             ("settings-plan-lapsed", settingsPlan(lapsedRead)),
@@ -107,6 +114,127 @@ public enum AdminFixtures {
         // The lists read again after it.
         state.receivedAdmin(machinesRead)
         state.receivedAdmin(membersRead)
+        return state
+    }
+
+    // MARK: - The guided setup (CC-82)
+
+    /// The connector made for Claude Code, as the machines list shows it before its first call:
+    /// its id is ``connector``'s machine.
+    public static let setupMachine = AdminRead.Machine(
+        id: "dac5f172e138", label: "Claude Code · commitcycle", pairedBy: "u-owner", pairedAt: StudioFixtures.iso(-120))
+    /// The same once the board saw it call.
+    public static let setupMachineCalled = AdminRead.Machine(
+        id: "dac5f172e138", label: "Claude Code · commitcycle", pairedBy: "u-owner", pairedAt: StudioFixtures.iso(-120),
+        lastSeenAt: StudioFixtures.iso(-30))
+
+    /// The machines list with the connector, called or not.
+    public static func machinesWithConnector(called: Bool) -> AdminRead.Answer {
+        AdminRead.Answer(
+            board: board.description, list: .machines, status: .read,
+            machines: BoardView.Rows(rows: [called ? setupMachineCalled : setupMachine] + machines))
+    }
+
+    /// What a setup wrote: nothing, while the board's map holds no zone.
+    public static let setupEmpty = SetupRead.Answer(board: board.description, status: .read, zones: 0, files: BoardView.Rows(rows: []))
+    /// What a setup wrote, as the board renders it from a map of two zones (pow/commitcycle
+    /// apps/api/src/setup-files.ts, cut short here).
+    public static let setupWrote = SetupRead.Answer(
+        board: board.description, status: .read, zones: 2,
+        files: BoardView.Rows(rows: [
+            SetupRead.File(
+                path: ".zones/zones.yml",
+                content: """
+                    # CC zone map — the parts of this codebase that are dangerous to touch.
+                    # Everything not listed here is unprotected: no approval needed inside a task.
+
+                    version: 1
+
+                    zones:
+                      - id: schema
+                        name: "Database schema"
+                        risk: medium
+                        owner: owner@example.com
+                        paths:
+                          - "apps/api/migrations/**"
+                        default_policy: read-only
+
+                      - id: secrets
+                        name: "Deploy secrets"
+                        risk: high
+                        owner: owner@example.com
+                        secrets: true
+                        paths:
+                          - "infra/secrets/**"
+                        default_policy: deny
+                    """),
+            SetupRead.File(
+                path: ".zones/board.json",
+                content: """
+                    {
+                      "api_url": "https://dash.commitcycle.com",
+                      "tenant": "pow",
+                      "repo": "commitcycle"
+                    }
+                    """),
+            SetupRead.File(
+                path: "AGENTS.md",
+                content: """
+                    <!-- cc:begin -->
+                    ## CommitCycle
+
+                    This repository answers to the board `pow/commitcycle` at https://dash.commitcycle.com.
+
+                    ### Protected zones
+
+                    - **Database schema** (`schema`, read-only): apps/api/migrations/**
+                    - **Deploy secrets** (`secrets`, deny): infra/secrets/**
+                    <!-- cc:end -->
+                    """),
+        ]))
+    /// What a board whose service predates GET setup answers, in the core's words.
+    public static let setupNotFound = SetupRead.Answer(
+        board: board.description, status: .notFound, message: "pow/commitcycle does not show what a setup wrote: its service predates it.")
+
+    /// The guided setup's states on the Machines page.
+    public enum SetupStage {
+        /// The client to choose, and nothing written yet.
+        case connect
+        /// The connector made for Claude Code, waiting for its first call.
+        case waiting
+        /// The wait stopped after its limit.
+        case stopped
+        /// The connector called: the prompt that runs the setup.
+        case connected
+        /// The setup ran: what it wrote.
+        case wrote
+        /// A board whose service predates GET setup.
+        case notFound
+    }
+
+    /// The Machines page at a stage of the guided setup, as the state gets there: the connector
+    /// made through its sheet, the lists read again, the wait's reads and the setup's.
+    public static func machinesSetup(_ stage: SetupStage) -> StudioState {
+        var state = page(.machines(board), signedIn: true, answers: [machinesRead, membersRead])
+        guard stage != .connect, stage != .notFound else {
+            state.receivedSetup(stage == .notFound ? setupNotFound : setupEmpty)
+            return state
+        }
+        state.receivedSetup(setupEmpty)
+        state.wrote(write(.connector(.claudeCode)), .made(connector))
+        state.receivedAdmin(machinesWithConnector(called: false))
+        state.receivedAdmin(membersRead)
+        _ = state.setupReads(at: StudioFixtures.now.addingTimeInterval(-120))
+        switch stage {
+        case .stopped:
+            // No call came within the limit.
+            _ = state.setupReads(at: StudioFixtures.now.addingTimeInterval(GuidedSetup.limit))
+        case .connected, .wrote:
+            state.receivedAdmin(machinesWithConnector(called: true))
+            if stage == .wrote { state.receivedSetup(setupWrote) }
+        default:
+            break
+        }
         return state
     }
 
@@ -181,9 +309,10 @@ public enum AdminFixtures {
 
     /// A made-up invite ticket, which says it is one: the sheet's picture shows it.
     public static let ticket = MadeCredential(kind: .ticket, value: "pair_fixture_not_a_real_ticket", expiresAt: "2026-12-25T12:10:00.000Z")
-    /// A made-up connector, which says it is one.
+    /// A made-up connector, which says it is one, with its machine id (CC-82): the first 12 hex
+    /// digits of the SHA-256 of `ccm_fixture_not_a_real_key`, as the core's fixture has it.
     public static let connector = MadeCredential(
-        kind: .connector, value: "https://dash.commitcycle.com/v1/mcp/ccm_fixture_not_a_real_key")
+        kind: .connector, value: "https://dash.commitcycle.com/v1/mcp/ccm_fixture_not_a_real_key", machine: "dac5f172e138")
 
     /// A change made as the person signed in, or with no one signed in.
     public static func write(_ change: AdminChange, signedIn person: SignedInPerson? = AdminFixtures.signedIn) -> ProposedWrite {
@@ -217,9 +346,12 @@ public enum AdminFixtures {
         WriteFixtures.State(name: "admin-invite", write: write(.invite(label: AdminChange.inviteLabel)), recorder: nil, state: .ready(note: nil)),
         WriteFixtures.State(
             name: "admin-ticket-made", write: write(.invite(label: AdminChange.inviteLabel)), recorder: nil, state: .made(ticket, copied: false)),
+        // CC-82: a connector for a client, then shown once inside what the client takes.
+        WriteFixtures.State(name: "admin-connector", write: write(.connector(.claudeCode)), recorder: nil, state: .ready(note: nil)),
         WriteFixtures.State(
-            name: "admin-connector-copied", write: write(.connector(label: AdminChange.connectorLabel)), recorder: nil,
-            state: .made(connector, copied: true)),
+            name: "admin-connector-made", write: write(.connector(.claudeCode)), recorder: nil, state: .made(connector, copied: false)),
+        WriteFixtures.State(
+            name: "admin-connector-copied", write: write(.connector(.cursor)), recorder: nil, state: .made(connector, copied: true)),
         WriteFixtures.State(
             name: "admin-session-ended", write: write(.mode(.memory)), recorder: nil, state: .refused(http: 401, message: sessionEnded)),
     ]
