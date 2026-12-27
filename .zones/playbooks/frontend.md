@@ -97,3 +97,4 @@ What the app's windows and pictures taught, learned one close at a time.
 - Swift 6.3 gives up type-checking one long sum of fixture lists that 6.4 accepts: build such a list one part at a time (app/Tests/CCStudioModelTests/WorldTests.swift) (CC-67)
 - The Island's shape is computed in the model and tested on Linux, for a display with a notch and one without; the macOS views only draw the shape they are given (app/Sources/CCStudioModel/Island/IslandGeometry.swift) (CC-78)
 - Apple's values are allowed in the Island alone, written once in IslandStyle, each with its no-raw-values reason (app/Sources/CCForMacUI/Island/IslandView.swift) (CC-78)
+- A list the board sends whole in a read the core already makes is paged in the core from memory: each page costs no request, and the read budget holds (core/src/board/pages.ts) (CC-72)
