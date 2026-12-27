@@ -9,7 +9,8 @@ import SwiftUI
 /// the ground the design system measures it on.
 struct OrbitField: View {
     let picture: OrbitPicture
-    @FocusState.Binding var focus: OrbitPicture.Stop?
+    /// The window's focus: a control of Orbit is `.orbit` of its stop.
+    let focus: FocusState<StudioFocus?>.Binding
     /// The control Back returns to, which lies over the anchor.
     let returnStop: OrbitPicture.Stop?
     let anchor: StudioFocusAnchor
@@ -37,14 +38,14 @@ struct OrbitField: View {
     /// the keyboard's order.
     private func board(_ planet: OrbitPicture.Body, stops: [OrbitPicture.Stop]) -> some View {
         ZStack(alignment: .topLeading) {
-            OrbitBodyButton(planet: planet, isFocused: focus == planet.stop) { emit(planet.intent) }
+            OrbitBodyButton(planet: planet, isFocused: focus.wrappedValue == .orbit(planet.stop)) { emit(planet.intent) }
                 .modifier(control(planet.stop, at: planet.frame, among: stops))
             ForEach(picture.items.filter { $0.item.board == planet.board.board }) { item in
-                OrbitItemButton(item: item, isFocused: focus == item.stop) { emit(item.intent) }
+                OrbitItemButton(item: item, isFocused: focus.wrappedValue == .orbit(item.stop)) { emit(item.intent) }
                     .modifier(control(item.stop, at: item.frame, among: stops))
             }
             ForEach(picture.more.filter { $0.key.board == planet.board.board }) { more in
-                OrbitMoreButton(more: more, isFocused: focus == more.stop) { emit(more.intent) }
+                OrbitMoreButton(more: more, isFocused: focus.wrappedValue == .orbit(more.stop)) { emit(more.intent) }
                     .modifier(control(more.stop, at: more.frame, among: stops))
             }
         }
@@ -57,7 +58,7 @@ struct OrbitField: View {
     /// its board's `stops`.
     private func control(_ stop: OrbitPicture.Stop, at frame: OrbitRect, among stops: [OrbitPicture.Stop]) -> OrbitControl {
         OrbitControl(
-            stop: stop, frame: frame, priority: Double(stops.count - (stops.firstIndex(of: stop) ?? stops.count)), focus: $focus,
+            stop: stop, frame: frame, priority: Double(stops.count - (stops.firstIndex(of: stop) ?? stops.count)), focus: focus,
             returnStop: returnStop, anchor: anchor, move: move)
     }
 
@@ -66,19 +67,20 @@ struct OrbitField: View {
         let move: OrbitPicture.Move? =
             direction == .up ? .up : direction == .down ? .down : direction == .left ? .left : direction == .right ? .right : nil
         if let move, let next = picture.stop(from: stop, moving: move) {
-            focus = next
+            focus.wrappedValue = .orbit(next)
         }
     }
 }
 
-/// What every control of the picture shares: it sits where the layout placed it, takes Orbit's
-/// focus as its stop, lies over the anchor while Back returns to it, moves focus with the arrow
-/// keys, and VoiceOver reads it in the keyboard's order: the higher its priority, the sooner.
+/// What every control of the picture shares: it sits where the layout placed it, takes the
+/// window's focus as `.orbit` of its stop, lies over the anchor while Back returns to it, moves
+/// focus with the arrow keys, and VoiceOver reads it in the keyboard's order: the higher its
+/// priority, the sooner.
 struct OrbitControl: ViewModifier {
     let stop: OrbitPicture.Stop
     let frame: OrbitRect
     let priority: Double
-    @FocusState.Binding var focus: OrbitPicture.Stop?
+    let focus: FocusState<StudioFocus?>.Binding
     let returnStop: OrbitPicture.Stop?
     let anchor: StudioFocusAnchor
     let move: @MainActor (OrbitPicture.Stop, MoveCommandDirection) -> Void
@@ -86,7 +88,7 @@ struct OrbitControl: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background { if stop == returnStop { StudioFocusAnchorView(anchor: anchor) } }
-            .focused($focus, equals: stop)
+            .focused(focus, equals: .orbit(stop))
             .onMoveCommand { move(stop, $0) }
             .accessibilitySortPriority(priority)
             .position(x: frame.centre.x, y: frame.centre.y)

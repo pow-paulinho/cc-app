@@ -16,14 +16,14 @@ import SwiftUI
 struct OrbitWorld: View {
     let screen: WorldScreen
     let emit: @MainActor (WorldIntent) -> Void
+    /// The window's focus: a control of Orbit is `.orbit` of its stop, what it draws, a board, an
+    /// item's key or a ring's end, never the place it opens, which several items share (CC-50's
+    /// lesson). The window's first focus stays on the sidebar's first board.
+    let focus: FocusState<StudioFocus?>.Binding
     /// The place of the control that opened the page Back closed: the first control that opens
     /// it takes focus again as Orbit shows.
     var returnTo: Place? = nil
 
-    /// Orbit's own focus, keyed on what it draws: a board, an item's key, or a ring's end, never
-    /// on a place, which several items share (CC-50's lesson). The window's first focus stays on
-    /// the sidebar's first board.
-    @FocusState private var focus: OrbitPicture.Stop?
     /// Where the control Back returns to lies.
     @State private var returnAnchor = StudioFocusAnchor("the control Back returns to in Orbit")
 
@@ -44,11 +44,12 @@ struct OrbitWorld: View {
             VStack(spacing: 0) {
                 OrbitTopBar(waiting: screen.waiting, note: picture.note)
                 Rectangle().fill(CCColor.border).frame(height: 1)
-                OrbitField(picture: picture, focus: $focus, returnStop: returnStop, anchor: returnAnchor, emit: emit)
+                OrbitField(picture: picture, focus: focus, returnStop: returnStop, anchor: returnAnchor, emit: emit)
             }
             .task(id: returnTo) {
-                guard let returnTo, let returnStop else { return }
-                await returnAnchor.settleWorldFocus(on: returnStop, opening: returnTo, get: { focus }, set: { focus = $0 })
+                guard let returnStop else { return }
+                await returnAnchor.settleWorldFocus(
+                    on: .orbit(returnStop), get: { focus.wrappedValue }, set: { focus.wrappedValue = $0 })
             }
         }
     }
