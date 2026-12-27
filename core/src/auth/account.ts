@@ -1,5 +1,5 @@
-// Who the signed-in person is, and a project or a repository made as them (CC-75): what the
-// Account window shows and the two writes it proposes, with the session the app handed back
+// Who the signed-in person is, and a project or a repository made as them (CC-75): what
+// Settings' Account tab shows (CC-77) and the two writes it proposes, with the session the app handed back
 // (sessions.ts) and never a machine's key, to exactly these paths of the service, to no board's
 // routes and never /v1/mcp (pow/commitcycle apps/api/src/routes/identity.ts:268-272 and
 // :340-366; auth.ts:441-486):
@@ -10,7 +10,7 @@
 //   POST /v1/projects/<project>/repos  {"repo", "name"}: a repository added to a project, which
 //                                      makes the board <project>/<repo>
 //
-// The read goes only when the app asks, which it does while the Account window shows, and at
+// The read goes only when the app asks, which it does while Settings' Account tab shows, and at
 // most once in 30 seconds for a service: asked again sooner, the core answers what the last read
 // brought, which it keeps in memory only. A write that was sent lets the next read go at once,
 // so that the window shows what the board holds now. The board counts these requests on the

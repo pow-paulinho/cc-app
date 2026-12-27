@@ -51,8 +51,9 @@ final class AppStudio {
     private let planSheet: CCPlanSheet
 
     /// A Studio fed by `core`, whose Pair a board… and Pair again call `showPairing`, whose
-    /// This Mac card's Notifications… calls `showNotifications`, and whose appearance is the
-    /// app's one choice.
+    /// This Mac card's Notifications… calls `showNotifications`, which opens Settings at its
+    /// Notifications tab (CC-77), and whose appearance is the app's one choice, which Settings
+    /// and the onboarding make: the Studio offers none of its own.
     init(
         core: CoreModel, windows: CCWindowController, appearance: AppAppearance,
         showPairing: @escaping @MainActor @Sendable () -> Void,
@@ -89,7 +90,8 @@ final class AppStudio {
                 }
             },
             showPairing: showPairing,
-            setAppearance: { [weak appearance] in appearance?.applied($0, in: .studio) },
+            // CC-77: no control of the Studio's sets the appearance any more: Settings' does.
+            setAppearance: { _ in },
             showNotifications: showNotifications,
             decide: { decisions.propose?($0) },
             pasteboard: SystemPasteboard(),
@@ -101,7 +103,6 @@ final class AppStudio {
             hosts: { [weak hosts] in hosts?.change($0) })
         // The world a person chose, kept in the app's defaults (CC-50): Rooms until they choose another.
         let model = StudioModel(links: links, appearance: appearance.store, world: WorldStore(defaults: .standard), actions: actions)
-        appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
         // CC-61: a session's terminal on its page, the attach the core names for it, which the
         // page's view runs. With no core, the page says where claude runs, and shows no terminal.
@@ -261,8 +262,9 @@ final class AppStudio {
         model.actions.showWorld(world)
     }
 
-    /// Choose… on the onboarding's tools or repositories: the sessions page's open panel, over
-    /// `window` while it is open, and the choice checked and kept as the page's.
+    /// Choose… on the onboarding's tools or repositories, or on Settings' Tools tab (CC-77): the
+    /// sessions page's open panel, over `window` while it is open, and the choice checked and kept
+    /// as the page's.
     func choose(_ choice: MacChoice, over window: @escaping @MainActor () -> NSWindow?) {
         let model = model
         sessions.choose(choice) { [weak model] choice in
@@ -271,7 +273,7 @@ final class AppStudio {
     }
 
     /// Looks for claude and cycle again, as the window does as it opens: the onboarding's tools,
-    /// as they show.
+    /// as they show, and Settings' Tools tab (CC-77).
     func lookForPrograms() {
         let sessions = sessions
         Task { [weak sessions] in await sessions?.lookForProgramsAgain() }

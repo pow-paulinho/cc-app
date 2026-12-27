@@ -1568,8 +1568,8 @@ service's `/v1/auth/` routes and nowhere else, never to a board's routes or `/v1
   `organizations`, each `{id, role}` with `role` `owner` or `member`: which boards the
   person decides on, and whether they answer for a zone whose owner is a placeholder. It
   never passes on the code the board answers with on a deployment that sends no mail. The
-  app keeps them as of the sign-in; `account.read` reads them again while the Account window
-  shows (CC-75).
+  app keeps them as of the sign-in; `account.read` reads them again while Settings' Account tab
+  shows (CC-75, CC-77).
 - **`auth.logout`** forgets the session at once, whatever the board answers: this Mac is
   signed out. `failed` says the board may not have ended it, so it stays live until it is
   revoked from another of the person's sessions, or for its 30 days.
@@ -1643,7 +1643,7 @@ key. A 401 to the session comes back `refused`, and the core forgets the session
 
 ## Who you are, and a new project or repository
 
-CC-75. The Account window shows who the person signed in on this Mac is, as the board holds
+CC-75. Settings' Account tab (CC-77) shows who the person signed in on this Mac is, as the board holds
 them now, not as it said when they signed in: their projects, their role in each, and each
 project's repositories, every one a board, `<project>/<repo>`. And it makes a project, or adds a
 repository to one, as the person, once they confirmed it behind Touch ID or the Mac's password.
@@ -1668,11 +1668,11 @@ nothing is sent.
   session, as for a list of sessions, and the app signs the person out. Or `refused`, with the
   board's `http` and its words, cleared of the session; or `failed`, with the `message`: no
   answer within 10 seconds, a 5xx, or a sign-in in front of the board.
-- **The budget.** The app asks while the Account window shows, every 10 seconds. The core sends
+- **The budget.** The app asks while Settings' Account tab shows, every 10 seconds. The core sends
   `GET /v1/me` at most once in 30 seconds for a service, and in between answers what the last
   read brought, which it keeps in memory only, with its `read_at`. A read under way is waited
   for, not sent again. Once a write was sent, the next `account.read` reads at once, so that the
-  window shows what the board holds now. So the Account window costs the board two requests a
+  tab shows what the board holds now. So the Account tab costs the board two requests a
   minute at most, on the person's own ceiling (routes.ts, `BOARD_LIMIT`, 300 a minute), and
   none of a board's 60 here.
 - **`account.write`** `{base, action, fields}` sends one write a person confirmed, once, as

@@ -73,8 +73,9 @@ import Testing
             #expect(!copy[key].contains("console"), "\(key)")
         }
         #expect(copy[.menuSetUp] == "Set up CC for Mac…")
-        #expect(copy[.menuAppearance] == "Appearance")
-        // The three choices carry the names the Studio's control gives them.
+        // CC-77: CC's menu offers the appearance no more; Settings' General tab does.
+        #expect(!OnboardingText.allCases.map(\.rawValue).contains("menu.appearance"))
+        // The three choices carry the names the appearance always had.
         for appearance in Appearance.allCases {
             #expect(copy[OnboardingText.label(of: appearance)] == appearance.label)
         }
@@ -82,13 +83,17 @@ import Testing
         // CC-68: the tools, the repositories and the world, each in a few plain words.
         #expect(copy[.toolsTitle] == "Tools" && copy[.repositoriesTitle] == "Repositories")
         #expect(copy[.worldTitle] == "Pick a world" && copy[.appearanceTitle] == "Appearance")
-        #expect(copy[.toolsLater] == "None is needed to continue. You can choose them later on any board's Agent sessions page.")
+        // CC-77: Settings' Tools tab chooses them too.
+        #expect(
+            copy[.toolsLater]
+                == "None is needed to continue. You can choose them later in Settings, under Tools, or on any board's Agent sessions page.")
         // CC-65: codex, between claude and cycle, and claude's cost, now Claude Code's alone.
         #expect(copy[.toolsCodex] == "Starts a task's session in Codex.")
         #expect(copy[.toolsCodexWithout] == "Without it, CC starts no Codex session, and still lists those that run.")
         #expect(
             copy[.toolsClaudeWithout] == "Without it, CC starts no Claude Code session, and lists only those whose hooks tell it of them.")
-        #expect(copy[.worldLater].contains("the Studio's sidebar") && copy[.worldLater].contains("CC's menu, under Appearance"))
+        // CC-77: the appearance is changed later in Settings, no longer in CC's menu.
+        #expect(copy[.worldLater] == "Change the world later in the Studio's sidebar, and the appearance in Settings, under General.")
         // The worlds carry the names the Studio's switcher gives them.
         for world in World.allCases {
             #expect(copy[OnboardingText.label(of: world)] == world.name)
