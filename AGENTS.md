@@ -117,6 +117,36 @@ Swift file for a type it names whose module it does not import (CC-27):
 bun test ./tools/guards/imports && bun tools/guards/imports/guard.ts app
 ```
 
+Four more checks read the code and the generated files as text. Every hand-in runs them
+from the repository root, after the imports guard:
+
+- Every colour, font, size, radius, shadow and duration under `app/Sources` comes from a
+  token (CC-11):
+
+```bash
+bun test ./tools/guards/no-raw-values && bun tools/guards/no-raw-values/guard.ts app/Sources
+```
+
+- Nothing under `app/Sources` reaches the network: the core is the app's only link to CC
+  (CC-2):
+
+```bash
+tools/guards/no-network-in-app/test.sh && tools/guards/no-network-in-app/check.sh
+```
+
+- The Swift that `tools/tokens` generates, and `vendor/hugeicons`, are what the checked copy
+  of the design system says:
+
+```bash
+cd tools/tokens && bun install --frozen-lockfile && bun test && bun generate.ts --check
+```
+
+- The brand files are what `tools/brand` renders:
+
+```bash
+cd tools/brand && bun install --frozen-lockfile && bun test && bun run render.ts --check
+```
+
 A task that changes what a screen shows draws the catalog on a Mac, or takes `screens/`
 from the owner's run of `tools/mac-check.sh`, and looks at every picture it changed:
 
