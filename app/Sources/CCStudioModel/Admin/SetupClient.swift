@@ -135,11 +135,16 @@ public enum SetupClient: String, CaseIterable, Hashable, Sendable {
 
 /// How to add a connector to a client: what to do, in the console's words, and the text to paste,
 /// with the connector's URL in it.
-public struct SetupInstall: Equatable, Sendable {
+public struct SetupInstall: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     /// 'In a terminal, inside the repository, run:'.
     public let say: String
     /// The command or the settings, the URL in them: what Copy puts on the pasteboard.
     public let code: String
     /// What the text is, for VoiceOver: 'command', 'settings', 'URL'.
     public let what: String
+
+    /// The connector's URL is in `code`: no description, debug description or dump prints it.
+    public var description: String { "the \(what), redacted" }
+    public var debugDescription: String { "SetupInstall(\(description))" }
+    public var customMirror: Mirror { Mirror(self, children: ["say": say, "code": "redacted", "what": what]) }
 }

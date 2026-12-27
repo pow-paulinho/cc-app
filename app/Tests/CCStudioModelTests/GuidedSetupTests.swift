@@ -82,9 +82,15 @@ import Testing
         #expect(SetupClient.other.install(url).code == url)
         #expect(SetupClient.allCases.map { $0.install(url).what } == ["command", "settings", "command", "settings", "command", "URL"])
         // No one-click link: the app opens no address but a pull request's or a commit's on github.com.
+        // And none prints the connector: not in a description, a debug description or a dump.
         for client in SetupClient.allCases {
             let install = client.install(url)
             #expect(!install.say.hasPrefix("Or") && !install.code.contains("cursor://") && !install.code.contains("vscode:"), "\(client)")
+            var dumped = ""
+            dump(install, to: &dumped)
+            for text in ["\(install)", String(reflecting: install), "\([install])", dumped] {
+                #expect(!text.contains("ccm_0123") && text.contains(install.what), "\(client) printed: \(text)")
+            }
         }
         // Named after the client and the repository, as the machines list shows it, cut to 80.
         #expect(SetupClient.claudeCode.connectorLabel(repo: "cc-app") == "Claude Code · cc-app")
@@ -396,9 +402,13 @@ import Testing
         #expect(snippets(wrote).first { $0.id == ".zones/board.json" }?.text.contains(#""api_url": "‹a web address›""#) == true)
         #expect(snippets(wrote).first { $0.id == "AGENTS.md" }?.text.contains("answers to the board `pow/commitcycle` at ‹a web address›.\n") == true)
         #expect(texts(wrote).last == "Web addresses are left out here, as everywhere in the app. The files in your repository hold them whole.")
+        // Each file under its path; and nowhere on the page an address, as LinkTests walks it.
+        let headings = wrote.blocks.compactMap { block -> String? in if case .subheading(let text) = block { text } else { nil } }
+        #expect(headings == files.map(\.path))
         var walked = Found()
-        walked.walk(wrote, from: "setup-wrote")
-        #expect(walked.strays.isEmpty && walked.texts.contains { $0.contains("‹a web address›") })
+        walked.walk(page, from: "machines-setup-wrote")
+        #expect(walked.strays.isEmpty, "\(walked.strays)")
+        #expect(walked.texts.contains { $0.contains("‹a web address›") } && !walked.texts.contains { $0.contains("://") })
         // Any web address, whatever ends the sentence round it; an address of another kind is not one.
         let left = AdminPagePresenter.addressesLeftOut(
             "at https://dash.commitcycle.com. And (HTTP://127.0.0.1:8787/v1/x?y=1), \"https://a.example/b\"; mailto:owner@example.com")
