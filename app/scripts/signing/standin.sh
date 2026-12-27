@@ -5,7 +5,8 @@
 #
 # What a signature holds is kept in $STANDIN_STATE/sig/<the path, its slashes as %>: the identity,
 # the identifier, whether it has the hardened runtime and a secure timestamp, its entitlements, and
-# for an app whether its core was signed first. The test's stand-in core reads its own.
+# for an app whether its core, and cc-hook and herdr-core beside it (CC-52), were signed first. The
+# test's stand-in core reads its own.
 #
 #   STANDIN_OS, STANDIN_ARCH      what uname -s and uname -m answer: Darwin and arm64 by default
 #   STANDIN_IDENTITIES            what security find-identity lists: both (the default: an Apple
@@ -94,12 +95,13 @@ codesign_cmd() {
       mkdir -p "$state/sig"
       if [ -d "$path" ]; then
         identifier="${identifier:-com.commitcycle.mac}"
-        core_sig="$(sig_of "$path/Contents/MacOS/cc-core")"
-        if [ -f "$core_sig" ] && [ "$(field identity "$core_sig")" = "$identity" ]; then
-          core_first=yes
-        else
-          core_first=no
-        fi
+        # The core, and each executable beside it that the bundle holds, signed first, by the same identity.
+        core_first=yes
+        for nested in cc-core cc-hook herdr-core; do
+          [ "$nested" = cc-core ] || [ -e "$path/Contents/MacOS/$nested" ] || continue
+          core_sig="$(sig_of "$path/Contents/MacOS/$nested")"
+          if [ ! -f "$core_sig" ] || [ "$(field identity "$core_sig")" != "$identity" ]; then core_first=no; fi
+        done
       else
         identifier="${identifier:-$(basename "$path")}"
         core_first=-
@@ -115,12 +117,14 @@ codesign_cmd() {
         return 1
       fi
       if [ -d "$path" ] && [ -f "$sig" ]; then
-        core_sig="$(sig_of "$path/Contents/MacOS/cc-core")"
-        if [ "$(field core_first "$sig")" != yes ] || [ "$core_sig" -nt "$sig" ]; then
-          echo "$path: a sealed resource is missing or invalid"
-          echo "In subcomponent: $path/Contents/MacOS/cc-core"
-          return 1
-        fi
+        for nested in cc-core cc-hook herdr-core; do
+          core_sig="$(sig_of "$path/Contents/MacOS/$nested")"
+          if [ "$(field core_first "$sig")" != yes ] || [ "$core_sig" -nt "$sig" ]; then
+            echo "$path: a sealed resource is missing or invalid"
+            echo "In subcomponent: $path/Contents/MacOS/$nested"
+            return 1
+          fi
+        done
       fi
       echo "$path: valid on disk"
       echo "$path: satisfies its Designated Requirement"
@@ -257,7 +261,8 @@ case "$name" in
             core_sig="$(sig_of "$app/Contents/MacOS/cc-core")"
             answer="${STANDIN_NOTARY:-Accepted}"
             # As Apple does: no hardened runtime or no secure timestamp on any executable is invalid.
-            for sig in "$(sig_of "$app")" "$core_sig"; do
+            for sig in "$(sig_of "$app")" "$core_sig" "$(sig_of "$app/Contents/MacOS/cc-hook")" \
+              "$(sig_of "$app/Contents/MacOS/herdr-core")"; do
               if [ "$(field runtime "$sig")" != yes ] || [ "$(field timestamp "$sig")" != yes ]; then answer=Invalid; fi
             done
             if [ "$answer" = refused ]; then
