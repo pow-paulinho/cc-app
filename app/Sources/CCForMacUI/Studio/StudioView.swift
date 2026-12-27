@@ -297,7 +297,8 @@ public struct CCStudioView: View {
                 select: { board in observer.model.select(board) },
                 showMore: { more in observer.model.showMore(more.list, of: more.board) },
                 back: { observer.model.back() },
-                filter: { board, filters in observer.model.filter(board, filters) })
+                filter: { board, filters in observer.model.filter(board, filters) },
+                turn: { turn in observer.model.turn(turn) })
         }
     }
 }
@@ -339,6 +340,8 @@ public struct CCStudioContent: View {
     let back: @MainActor () -> Void
     /// Narrows a board's Board page to the filters its bar sets (CC-31).
     let filter: @MainActor (BoardName, BoardList.Filters) -> Void
+    /// Turns a list of a page to one of its pages, as its Previous and Next do (CC-72).
+    let turn: @MainActor (ListTurn) -> Void
     @FocusState private var focus: StudioFocus?
     /// Raised each time a board of the sidebar takes focus while a page shows: the page goes
     /// back to its top, so that Tab comes back to it at Back, then its title, in reading order.
@@ -347,7 +350,8 @@ public struct CCStudioContent: View {
     public init(
         screen: StudioScreen, actions: StudioActions, select: @escaping @MainActor (BoardName) -> Void,
         showMore: @escaping @MainActor (MoreRow) -> Void = { _ in }, back: @escaping @MainActor () -> Void = {},
-        filter: @escaping @MainActor (BoardName, BoardList.Filters) -> Void = { _, _ in }
+        filter: @escaping @MainActor (BoardName, BoardList.Filters) -> Void = { _, _ in },
+        turn: @escaping @MainActor (ListTurn) -> Void = { _ in }
     ) {
         self.screen = screen
         self.actions = actions
@@ -355,6 +359,7 @@ public struct CCStudioContent: View {
         self.showMore = showMore
         self.back = back
         self.filter = filter
+        self.turn = turn
     }
 
     public var body: some View {
@@ -450,7 +455,7 @@ public struct CCStudioContent: View {
             if let page = screen.page {
                 StudioPage(
                     page: page, actions: actions, back: back, focus: $focus, toTop: sidebarTookFocus,
-                    filter: { filters in if let board = page.board?.board { filter(board, filters) } }
+                    filter: { filters in if let board = page.board?.board { filter(board, filters) } }, turn: turn
                 )
                 .id(page.place)
             } else if let room = screen.room {

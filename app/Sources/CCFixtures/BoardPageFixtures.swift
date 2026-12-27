@@ -4,10 +4,12 @@ import Foundation
 
 /// The Board page (CC-31) in each state the task names, with fixture data: loading; every
 /// column read, filters off; filters on, by text and owner, by stuck, by a stat chip, and
-/// matching nothing; a board with no tasks; a column cut at 30 with long titles; a board that
-/// cannot be reached; and one whose key stopped working. Each is the Studio's, with the Board
-/// page open over its board's room, at the fixtures' clock. Foundation only, so that the
-/// tests on Linux read the same lists as the pictures.
+/// matching nothing; a board with no tasks; a column past one page of 30 with long titles; a
+/// board that cannot be reached; and one whose key stopped working. CC-72's besides: every one
+/// of the console's card flags on some card, beside cards with none; the merged chip pressed;
+/// and the long column turned to its second page. Each is the Studio's, with the Board page
+/// open over its board's room, at the fixtures' clock. Foundation only, so that the tests on
+/// Linux read the same lists as the pictures.
 ///
 /// The lists are what the core would answer for each state's filters: built here from one
 /// board's tasks, by the same rules the core applies (core/src/board/list.ts), which the
@@ -18,6 +20,8 @@ public enum BoardPageFixtures {
     /// The states the page is drawn in, in order.
     public static let stateNames = [
         "loading", "content", "filtered", "stuck", "stat-chip", "no-matches", "no-tasks", "long", "unreachable", "not-paired",
+        // CC-72
+        "flags", "merged-chip", "next-page",
     ]
 
     /// Every state, by name, in the order the catalog draws them.
@@ -32,14 +36,28 @@ public enum BoardPageFixtures {
         case "stuck": BoardList.Filters(stuck: true)
         case "stat-chip": BoardList.Filters(state: .inProgress)
         case "no-matches": BoardList.Filters(query: "wombat", topic: "design")
+        // CC-72
+        case "merged-chip": BoardList.Filters(merged: true)
         default: .unfiltered
         }
+    }
+
+    /// The page each state's columns are turned to (CC-72): the long Done column's second.
+    public static func pages(_ name: String) -> BoardList.Pages {
+        name == "next-page" ? BoardList.Pages(done: 1) : .first
     }
 
     /// The Board page in a named state.
     public static func state(_ name: String) -> StudioState {
         let filters = filters(name)
-        let tasks = name == "no-tasks" ? [] : name == "long" ? longTasks() : self.tasks()
+        let pages = pages(name)
+        let tasks: [Card]
+        switch name {
+        case "no-tasks": tasks = []
+        case "long", "next-page": tasks = longTasks()
+        case "flags", "merged-chip": tasks = flaggedTasks()
+        default: tasks = self.tasks()
+        }
         var view = StudioFixtures.commitcycleView()
         view.counts = counts(tasks)
         var read = -12.0
@@ -58,6 +76,10 @@ public enum BoardPageFixtures {
         var state = StudioFixtures.read([view, StudioFixtures.ccAppView()], showing: board)
         state.open(.board(board))
         state.filter(board, filters)
+        // CC-72: each column at the page it is turned to.
+        for column in BoardList.State.allCases where pages[column] > 0 {
+            state.turn(.column(board, column, page: pages[column]))
+        }
         switch name {
         case "loading":
             state.receive(BoardList.Snapshot(board: board.description, status: .updating, filters: filters))
@@ -66,7 +88,7 @@ public enum BoardPageFixtures {
         case "unreachable":
             state.receive(list(tasks, filters: filters, status: .unreachable, read: read))
         default:
-            state.receive(list(tasks, filters: filters, read: read))
+            state.receive(list(tasks, filters: filters, read: read, pages: pages))
         }
         return state
     }
@@ -95,7 +117,7 @@ public enum BoardPageFixtures {
     static func task(
         _ state: BoardList.State, _ id: String, _ title: String, priority: BoardView.Priority = .noPriority, owner: String = "agent",
         plan: (String, String)? = nil, zones: [String] = [], topics: [String] = [], updated: TimeInterval, stuck: BoardList.Stuck? = nil,
-        grant: BoardList.Grant? = nil
+        grant: BoardList.Grant? = nil, signals: [BoardView.Signal]? = nil, openPrs: Int? = nil
     ) -> Card {
         Card(
             state,
@@ -103,7 +125,7 @@ public enum BoardPageFixtures {
                 id: id, title: title, priority: priority, owner: owner, planId: plan?.0, planItem: plan?.1,
                 zones: BoardView.Rows(rows: Array(zones.prefix(3)), leftOut: max(zones.count - 3, 0)),
                 topics: BoardView.Rows(rows: Array(topics.prefix(2)), leftOut: max(topics.count - 2, 0)), updatedAt: iso(updated),
-                stuck: stuck, grant: grant),
+                stuck: stuck, grant: grant, signals: signals, openPrs: openPrs),
             zones: zones, topics: topics, created: updated)
     }
 
@@ -144,6 +166,33 @@ public enum BoardPageFixtures {
             task(.done, "CC-1401", "The board's first release", owner: "paulo", plan: ("P-1", "14"), updated: -200 * 3600),
             task(.canceled, "CC-1398", "Draw the board as a timeline", owner: "paulo", topics: ["design"], updated: -90 * 3600),
         ]
+    }
+
+    /// CC-72: pow/commitcycle's tasks with the console's card flags, as the core gives them from
+    /// the board's task facts: in review, every pull request merged (CC-1419), one open and the
+    /// gate's refusal (CC-1425), and none 14 days into review (CC-1426); in progress, two open
+    /// (CC-1431) and a grant whose time is up (CC-1428, as in every state); and a Todo whose .md
+    /// record says another state (CC-1449). Every other card carries none.
+    public static func flaggedTasks() -> [Card] {
+        var tasks = tasks()
+        for index in tasks.indices {
+            switch tasks[index].row.id {
+            case "CC-1419": tasks[index].row.signals = [.merged]
+            case "CC-1425":
+                tasks[index].row.signals = [.attention]
+                tasks[index].row.openPrs = 1
+            case "CC-1431": tasks[index].row.openPrs = 2
+            case "CC-1449": tasks[index].row.signals = [.diverges]
+            default: break
+            }
+        }
+        let quiet = task(
+            .inReview, "CC-1426", "Draw the review page's empty state", owner: "paulo", topics: ["design"], updated: -15 * 86_400,
+            signals: [.noPR])
+        if let at = tasks.firstIndex(where: { $0.row.id == "CC-1425" }) {
+            tasks.insert(quiet, at: at + 1)
+        }
+        return tasks
     }
 
     /// A board whose Done column runs past 30 and whose titles, zones and topics run to the
@@ -194,12 +243,21 @@ public enum BoardPageFixtures {
         if let topic = filters.topic, !task.topics.contains(topic) { return false }
         if let plan = filters.plan, task.row.planId != plan { return false }
         if filters.stuck == true, task.row.stuck == nil { return false }
+        // CC-72: the merged chip's, in review with every pull request merged.
+        if filters.merged == true, !isMerged(task) { return false }
         return true
     }
 
-    /// The lists the core would answer for `filters`, read `read` seconds before the clock.
+    /// In review, with every pull request merged, as the core counts the merged chip (CC-72).
+    static func isMerged(_ task: Card) -> Bool {
+        task.state == .inReview && task.row.signals?.contains(.merged) == true
+    }
+
+    /// The lists the core would answer for `filters`, read `read` seconds before the clock, each
+    /// column at the page `pages` names (CC-72): a page past its last is its last.
     public static func list(
-        _ tasks: [Card], filters: BoardList.Filters, status: BoardView.Status = .ok, read: TimeInterval = -12
+        _ tasks: [Card], filters: BoardList.Filters, status: BoardView.Status = .ok, read: TimeInterval = -12,
+        pages: BoardList.Pages = .first
     ) -> BoardList.Snapshot {
         let kept = tasks.filter { keeps($0, filters) }
         func column(_ state: BoardList.State) -> BoardView.Rows<BoardList.Row> {
@@ -211,18 +269,23 @@ public enum BoardPageFixtures {
                 rows.sort { (rank[$0.row.priority] ?? 4, $0.created) < (rank[$1.row.priority] ?? 4, $1.created) }
             default: rows.sort { $0.created > $1.created }
             }
-            return BoardView.Rows(rows: rows.prefix(BoardList.columnRows).map(\.row), leftOut: max(rows.count - BoardList.columnRows, 0))
+            let size = BoardList.columnRows
+            let last = max((rows.count + size - 1) / size - 1, 0)
+            let from = min(max(pages[state], 0), last) * size
+            let page = rows.dropFirst(from).prefix(size).map(\.row)
+            return BoardView.Rows(rows: Array(page), leftOut: rows.count - page.count, from: from > 0 ? from : nil)
         }
         let open = tasks.filter { ![.done, .canceled].contains($0.state) }
         func sorted(_ values: [String]) -> [String] { Array(Set(values)).sorted() }
         let zoneNames = ["schema": "Database schema", "contracts": "Shared contracts", "enforcement": "Enforcement layers", "brand": "Brand and design system"]
         let planTitles = ["P-3": "Zones a person can read at a glance", "P-1": "The board's first release", "P-12": "The long plan"]
         return BoardList.Snapshot(
-            board: board.description, status: status, lastOkAt: iso(read), filters: filters, total: tasks.count, shown: kept.count,
+            board: board.description, status: status, lastOkAt: iso(read), filters: filters, pages: pages == .first ? nil : pages,
+            total: tasks.count, shown: kept.count,
             stats: BoardList.Stats(
                 open: open.count, inReview: open.filter { $0.state == .inReview }.count,
                 inProgress: open.filter { $0.state == .inProgress }.count, todo: open.filter { $0.state == .todo }.count,
-                triage: open.filter { $0.state == .triage }.count),
+                triage: open.filter { $0.state == .triage }.count, merged: open.filter(isMerged).count),
             columns: BoardList.Columns(
                 triage: column(.triage), todo: column(.todo), inProgress: column(.inProgress), inReview: column(.inReview),
                 done: column(.done), canceled: column(.canceled)),

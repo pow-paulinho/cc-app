@@ -20,6 +20,10 @@ public protocol StudioViewModel: AnyObject {
     /// Narrows a board's Board page to the filters a person chose (CC-31): the window's own
     /// way through the board's lists, which writes nothing.
     func filter(_ board: BoardName, _ filters: BoardList.Filters)
+    /// Turns a list to one of its pages, as its Previous and Next do (CC-72): a column of the
+    /// Board page, or a page's list. The window's own way through what the core holds, which
+    /// writes nothing.
+    func turn(_ turn: ListTurn)
     /// Called after every change of the screen: the view's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
 }
@@ -30,6 +34,9 @@ extension StudioViewModel {
 
     /// A model that shows no Board page has nothing to filter.
     public func filter(_ board: BoardName, _ filters: BoardList.Filters) {}
+
+    /// A model that shows no list a page at a time has none to turn (CC-72).
+    public func turn(_ turn: ListTurn) {}
 }
 
 /// The Studio's model: it holds what the app hands it, the Keychain's boards, the board
@@ -153,6 +160,11 @@ public final class StudioModel: StudioViewModel {
 
     public func filter(_ board: BoardName, _ filters: BoardList.Filters) {
         state.filter(board, filters)
+    }
+
+    // CC-72
+    public func turn(_ turn: ListTurn) {
+        state.turn(turn)
     }
 
     // MARK: - What the app hands the Studio

@@ -121,11 +121,20 @@ import Testing
         #expect(page.loading == nil)
     }
 
-    @Test func aColumnLongerThanTheCoreListsSaysHowManyMoreAndHowToFindThem() throws {
+    @Test func aColumnLongerThanAPageShowsItsFirstWithNextAndNothingSaysToNarrowTheFilters() throws {
+        // CC-72: a page of 30 at a time, Next to the rest; ListPagesTests turns it.
         let page = try page("long")
         let done = try #require(page.sections.first { $0.title == "Done" })
         #expect(done.count == "75")
-        #expect(done.blocks.last == .more("45 more not listed here: narrow the filters to list them"))
+        #expect(
+            done.blocks.last
+                == .listPager(
+                    ListPager(label: "1–30 of 75", voiceOver: "Done, tasks 1 to 30 of 75", previous: nil, next: .column(board, .done, page: 1))))
+        let mores = page.sections.flatMap(\.blocks).filter { block in
+            if case .more = block { return true }
+            return false
+        }
+        #expect(mores.isEmpty)
         let row = try #require(rows(page).first { $0.id == "CC-14000" })
         #expect(row.lines[1].hasSuffix("+2 · Topics: frontend, backend +2"))
     }
@@ -232,19 +241,22 @@ import Testing
     @Test func theStatChipsCountTheWholeBoardAndEachNarrowsToItsState() throws {
         let content = try #require(try page("content").board)
         #expect(content.statsLabel == "Filter by count")
-        #expect(content.stats.map(\.label) == ["open", "in review", "in progress", "to do", "triage"])
-        #expect(content.stats.map(\.value) == ["13", "2", "3", "5", "3"])
-        #expect(content.stats.map(\.voiceOver) == ["13 open", "2 in review", "3 in progress", "5 to do", "3 triage"])
+        // CC-72: the console's chip of the tasks in review whose pull requests all merged, after
+        // in review; ListPagesTests counts it.
+        #expect(content.stats.map(\.label) == ["open", "in review", "in review with PR merged", "in progress", "to do", "triage"])
+        #expect(content.stats.map(\.value) == ["13", "2", "0", "3", "5", "3"])
+        #expect(
+            content.stats.map(\.voiceOver) == ["13 open", "2 in review", "0 in review with PR merged", "3 in progress", "5 to do", "3 triage"])
         // Open is chosen while nothing narrows the lists.
-        #expect(content.stats.map(\.isOn) == [true, false, false, false, false])
-        #expect(content.stats[2].filters == BoardList.Filters(state: .inProgress))
+        #expect(content.stats.map(\.isOn) == [true, false, false, false, false, false])
+        #expect(content.stats[3].filters == BoardList.Filters(state: .inProgress))
 
         let page = try page("stat-chip")
         let chip = try #require(page.board)
-        #expect(chip.stats.map(\.isOn) == [false, false, true, false, false])
+        #expect(chip.stats.map(\.isOn) == [false, false, false, true, false, false])
         // The counts are the whole board's, whatever the filters.
         #expect(chip.stats.map(\.value) == content.stats.map(\.value))
-        #expect(chip.stats[2].filters == .unfiltered)
+        #expect(chip.stats[3].filters == .unfiltered)
         #expect(chip.stats[0].filters == .unfiltered)
         #expect(chip.stats[1].filters == BoardList.Filters(state: .inReview))
         #expect(ids(page)["In Progress"] == ["CC-1431", "CC-1428", "CC-1440"])
@@ -262,7 +274,7 @@ import Testing
         // Every control keeps the others' filters.
         #expect(bar.stuck.filters == BoardList.Filters(query: "zone", owner: "agent", stuck: true))
         #expect(bar.stats[1].filters == BoardList.Filters(query: "zone", owner: "agent", state: .inReview))
-        #expect(bar.stats.map(\.isOn) == [false, false, false, false, false])
+        #expect(bar.stats.map(\.isOn) == [false, false, false, false, false, false])
         #expect(bar.clear?.filters == .unfiltered)
         // Spaces alone are no filter, as the console counts them.
         #expect(BoardPagePresenter.activeCount(BoardList.Filters(query: "   ")) == 0)

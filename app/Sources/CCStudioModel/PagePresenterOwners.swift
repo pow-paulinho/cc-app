@@ -25,11 +25,12 @@ extension PagePresenter {
             a.risk == b.risk ? a.name.localizedStandardCompare(b.name) == .orderedAscending : rank(a.risk) > rank(b.risk)
         }
         sections += ordered.map { zoneSection($0, board: board, owners: read.zoneOwners, tasksRead: tasksRead, context: context) }
-        if zones.leftOut > 0 {
-            sections.append(
-                PageSection(
-                    id: "more-zones", title: "More zones",
-                    blocks: [.more("\(StudioPresenter.number(zones.leftOut, context)) more zones not listed here")]))
+        // CC-72: every zone of the map, a page at a time, the riskiest first, as the core orders them.
+        if let pager = ListPager.of(
+            total: zones.rows.count + zones.leftOut, from: zones.from ?? 0, shown: zones.rows.count, size: zoneRows, noun: "zones",
+            list: "Zone map", context: context, turn: { .list(.zones(board), page: $0) })
+        {
+            sections.append(PageSection(id: "zone-pages", title: "Zones on other pages", blocks: [.listPager(pager)]))
         }
         return sections
     }
@@ -152,8 +153,8 @@ extension PagePresenter {
             sentences.append(
                 "\(unanswerable.count) \(one ? "zone routes" : "zones route") approvals to somebody who cannot answer: "
                     + "\(unanswerable.joined(separator: ", ")). Nothing is blocked by it — the gate refuses and grants exactly as before — "
-                    + "but a request filed against \(one ? "it" : "them") waits on nobody. Add the address under Settings → Members in the "
-                    + "console, or re-own the zone in .zones/zones.yml and run cycle sync.")
+                    + "but a request filed against \(one ? "it" : "them") waits on nobody. Add the address on the board's Members page, "
+                    + "or re-own the zone in .zones/zones.yml and run cycle sync.")
         }
         if !placeholders.isEmpty {
             let one = placeholders.count == 1
@@ -183,7 +184,7 @@ extension PagePresenter {
                     blocks: [
                         .text(
                             "\(lead) not a member of this organization, so nothing routed to them can be answered: "
-                                + "\(strangers.joined(separator: ", ")). Add the address under Settings → Members in the console, or re-own "
+                                + "\(strangers.joined(separator: ", ")). Add the address on the board's Members page, or re-own "
                                 + "those zones in .zones/zones.yml and run cycle sync. Nothing is blocked by it — the gate refuses and grants "
                                 + "exactly as before.")
                     ]))
