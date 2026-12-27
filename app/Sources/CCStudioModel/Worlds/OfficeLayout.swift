@@ -57,14 +57,7 @@ public struct OfficeLayout: Equatable, Sendable {
     /// what the desks leave out, the tray's papers and what the tray leaves out; then the papers
     /// in the person's own office. Each opens its place, with the room's words for it.
     public var controls: [Control] {
-        var controls: [Control] = []
-        for room in rooms {
-            controls += room.controls
-        }
-        controls += own.papers.map { paper in
-            Control(spot: .inbox(paper.id), frame: paper.frame, voiceOver: paper.item.voiceOver, place: paper.item.place)
-        }
-        return controls
+        rooms.flatMap(\.controls) + own.controls
     }
 
     /// The control that opens `place`, the first in reading order: where focus goes back as
@@ -328,6 +321,13 @@ public struct OfficeLayout: Equatable, Sendable {
         public let leftOut: LeftOut?
         /// What the inbox says while nothing in it: 'Nothing waiting', 'Not read yet'.
         public let empty: String?
+
+        /// The office's controls, its papers, in reading order.
+        public var controls: [Control] {
+            papers.map { paper in
+                Control(spot: .inbox(paper.id), frame: paper.frame, voiceOver: paper.item.voiceOver, place: paper.item.place)
+            }
+        }
     }
 
     /// A control of the Office: what keyboard focus and SwiftUI's identity know it by, where it
@@ -375,7 +375,7 @@ public struct OfficeLayout: Equatable, Sendable {
     static let margin = 3
     static let gap = 3
     /// The person's own office: its wall over its floor.
-    static let ownHeight = 22
+    static let ownHeight = 24
     static let ownWall = 8
     /// The narrowest room: its sign beside its door, and a desk on its floor.
     static let roomWidth = 44
@@ -385,16 +385,19 @@ public struct OfficeLayout: Equatable, Sendable {
     static let lowWall = 15
     static let highWall = 33
     /// The widest sign, on a low wall.
-    static let signWidth = 44
+    static let signWidth = 60
     /// Inside a room's floor.
     static let pad = 2
-    /// A desk with its figure, its plate and room for a bubble over it.
+    /// A desk with its figure, its plate and room for a bubble over it: the plate holds three
+    /// lines of the small type.
     static let seatWidth = 36
-    static let seatHeight = 30
+    static let seatHeight = 33
     static let seatGap = 2
+    /// The line under the desks that counts the rest: a line of the small type.
+    static let moreHeight = 6
     /// The tray, along the floor's foot.
     static let trayHeight = 10
-    static let paperWidth = 16
+    static let paperWidth = 18
     static let paperGap = 1
     static let trayLabelWidth = 18
     /// From this width the tray says what it holds; under it, it shows its mark.
@@ -512,7 +515,7 @@ public struct OfficeLayout: Equatable, Sendable {
         let countsFrame: Frame
         if frame.width >= wideRoom {
             // A low wall: the door, the sign beside it, and the counts beside the sign.
-            let width = min(signWidth, (frame.width - 18) / 3)
+            let width = min(signWidth, (frame.width - 18) / 2)
             door = Frame(x: frame.x + 3, y: frame.y + 3, width: 8, height: wall.height - 3)
             signFrame = Frame(x: frame.x + 13, y: frame.y + 2, width: width, height: 11)
             countsFrame = Frame(x: signFrame.maxX + 2, y: frame.y + 2, width: frame.maxX - 3 - (signFrame.maxX + 2), height: 11)
@@ -564,7 +567,9 @@ public struct OfficeLayout: Equatable, Sendable {
     static let noBreak = "\u{00A0}"
 
     /// The board's desks: one for each task In Progress the floor holds, its last place for the
-    /// rest while there are more; or the room's words for an empty floor.
+    /// rest while there are more; or the room's words for an empty floor. The last place is a line
+    /// under the desks where that leaves as many desks as an empty desk in the last seat would,
+    /// and that seat where it leaves more: a floor of one seat keeps its desk while it can.
     static func layDesks(_ board: WorldBoard, in frame: Frame, locale: Locale) -> (desks: [Desk], more: More?, text: FloorText?) {
         let area = deskArea(of: frame)
         guard let working = board.working else {
@@ -577,46 +582,73 @@ public struct OfficeLayout: Equatable, Sendable {
                 return ([], nil, FloorText(frame: floor, text: notice.text, tone: notice.tone))
             }
         }
-        let grid = seats(in: area)
-        let cells = grid.columns * grid.rows
+        let full = seats(in: area)
+        let cells = full.columns * full.rows
         if working.items.isEmpty, working.leftOut == 0 {
             return ([], nil, working.empty.map { FloorText(frame: area, text: $0, tone: nil) })
         }
         guard cells > 0 else { return ([], nil, nil) }
-        let width = grid.columns * seatWidth + (grid.columns - 1) * seatGap
-        let left = area.x + (area.width - width) / 2
-        func seat(_ index: Int) -> Frame {
-            Frame(
-                x: left + index % grid.columns * (seatWidth + seatGap), y: area.y + index / grid.columns * (seatHeight + seatGap),
-                width: seatWidth, height: seatHeight)
-        }
         let isShort = working.leftOut > 0 || working.items.count > cells
-        let placed = isShort ? min(working.items.count, cells - 1) : working.items.count
-        let desks = working.items.prefix(placed).enumerated().map { index, item in
-            desk(item, at: seat(index))
+        guard isShort else {
+            return (place(working.items, in: area, columns: full.columns), nil, nil)
         }
-        guard isShort else { return (desks, nil, nil) }
+        // The desks over a line for the rest, or in every seat but the last, which holds it.
+        let over = Frame(x: area.x, y: area.y, width: area.width, height: area.height - moreHeight - seatGap)
+        let fewer = seats(in: over)
+        let overLine = min(working.items.count, fewer.columns * fewer.rows)
+        let beforeSeat = min(working.items.count, cells - 1)
+        let onLine = overLine > 0 && overLine >= beforeSeat
+        let placed = onLine ? overLine : beforeSeat
+        let desks = place(Array(working.items.prefix(placed)), in: area, columns: onLine ? fewer.columns : full.columns)
         let count = working.items.count - placed + working.leftOut
         // The room's own words where the count is the view's, the same words for the Office's.
         let row =
             count == working.leftOut
             ? working.more ?? Self.more(count, of: .inProgress, board: board.board, locale: locale)
             : Self.more(count, of: .inProgress, board: board.board, locale: locale)
-        let cell = seat(placed)
+        let short = "\(number(count, locale)) more"
+        if onLine {
+            // As wide as the desks' columns, under the last row of them.
+            let rows = (placed + fewer.columns - 1) / fewer.columns
+            let width = fewer.columns * seatWidth + (fewer.columns - 1) * seatGap
+            let line = Frame(
+                x: area.x + (area.width - width) / 2, y: area.y + rows * (seatHeight + seatGap), width: width, height: moreHeight)
+            let last = More(
+                frame: line, desk: nil, label: line, board: board.board, list: .inProgress, count: count, row: row, short: short)
+            return (desks, last, nil)
+        }
+        let cell = seat(placed, in: area, columns: full.columns)
         let last = More(
             frame: cell, desk: Frame(x: cell.x + 3, y: cell.y + 11, width: 30, height: 5),
-            label: Frame(x: cell.x, y: cell.y + 17, width: seatWidth, height: 13), board: board.board, list: .inProgress, count: count,
-            row: row, short: "\(number(count, locale)) more")
+            label: Frame(x: cell.x, y: cell.y + 17, width: seatWidth, height: 16), board: board.board, list: .inProgress, count: count,
+            row: row, short: short)
         return (desks, last, nil)
+    }
+
+    /// A desk for each of `items`, seat by seat in `columns`, row by row from the top, the
+    /// columns in the middle of `area`.
+    static func place(_ items: [WorldItem], in area: Frame, columns: Int) -> [Desk] {
+        items.enumerated().map { index, item in
+            desk(item, at: seat(index, in: area, columns: columns))
+        }
+    }
+
+    /// The seat at `index` of `columns` seats a row, in the middle of `area`.
+    static func seat(_ index: Int, in area: Frame, columns: Int) -> Frame {
+        let width = columns * seatWidth + (columns - 1) * seatGap
+        let left = area.x + (area.width - width) / 2
+        return Frame(
+            x: left + index % columns * (seatWidth + seatGap), y: area.y + index / columns * (seatHeight + seatGap),
+            width: seatWidth, height: seatHeight)
     }
 
     /// A task's desk at `seat`: the figure behind the desk, the plate under it, and room at the
     /// top for the speech bubble, to the figure's right.
     static func desk(_ item: WorldItem, at seat: Frame) -> Desk {
         Desk(
-            item: item, frame: seat, figure: Frame(x: seat.x + 12, y: seat.y + 4, width: 12, height: 9),
+            item: item, frame: seat, figure: Frame(x: seat.x + 12, y: seat.y + 2, width: 12, height: 10),
             desk: Frame(x: seat.x + 3, y: seat.y + 11, width: 30, height: 5),
-            plate: Frame(x: seat.x, y: seat.y + 17, width: seatWidth, height: 13),
+            plate: Frame(x: seat.x, y: seat.y + 17, width: seatWidth, height: 16),
             bubble: item.requests.map { Bubble(frame: Frame(x: seat.x + 25, y: seat.y, width: 11, height: 8), requests: $0) })
     }
 
@@ -699,8 +731,8 @@ public struct OfficeLayout: Equatable, Sendable {
         return Own(
             frame: frame, wall: wall, floor: floor, heading: Frame(x: frame.x + 3, y: frame.y + 1, width: frame.width - 6, height: 6),
             title: ownTitle, count: waiting.count, parts: waiting.parts, voiceOver: "\(ownTitle), \(waiting.voiceOver)",
-            figure: Frame(x: frame.x + 8, y: wall.maxY + 1, width: 12, height: 9),
-            desk: Frame(x: frame.x + 3, y: wall.maxY + 7, width: 22, height: 5), inbox: inbox, papers: papers, leftOut: leftOut,
+            figure: Frame(x: frame.x + 8, y: wall.maxY + 1, width: 12, height: 10),
+            desk: Frame(x: frame.x + 3, y: wall.maxY + 10, width: 22, height: 5), inbox: inbox, papers: papers, leftOut: leftOut,
             empty: all == 0 ? waiting.voiceOver : nil)
     }
 }

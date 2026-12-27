@@ -108,13 +108,13 @@ import Testing
         #expect(layout.boardsLeftOut == nil)
         let room = try room(commitcycle, in: layout)
         // The whole floor above the person's own office, space-3 in from the panel's edges.
-        #expect(room.frame == OfficeLayout.Frame(x: 3, y: 3, width: 168, height: 123))
-        #expect(layout.own.frame == OfficeLayout.Frame(x: 3, y: 129, width: 168, height: 22))
+        #expect(room.frame == OfficeLayout.Frame(x: 3, y: 3, width: 168, height: 121))
+        #expect(layout.own.frame == OfficeLayout.Frame(x: 3, y: 127, width: 168, height: 24))
         // A wide room: a low wall, the sign beside the door and the counts beside the sign.
         #expect(room.wall == OfficeLayout.Frame(x: 3, y: 3, width: 168, height: 15))
         #expect(room.door == OfficeLayout.Frame(x: 6, y: 6, width: 8, height: 12))
-        #expect(room.sign.frame == OfficeLayout.Frame(x: 16, y: 5, width: 44, height: 11))
-        #expect(room.counts?.frame == OfficeLayout.Frame(x: 62, y: 5, width: 106, height: 11))
+        #expect(room.sign.frame == OfficeLayout.Frame(x: 16, y: 5, width: 60, height: 11))
+        #expect(room.counts?.frame == OfficeLayout.Frame(x: 78, y: 5, width: 90, height: 11))
         #expect(room.sign.name == "pow/commitcycle")
         #expect(room.sign.status == "Updated 12\u{00A0}s ago")
         #expect(room.sign.state == .worked)
@@ -179,7 +179,7 @@ import Testing
         #expect(small.rooms.map(\.frame.y) == [3, 3, 3])
         #expect(small.rooms.map(\.frame.width) == [54, 54, 54])
         let wide = OfficeLayout(try screen(state), size: Self.wide)
-        #expect(wide.rooms.map(\.frame.y) == [3, 106, 106])
+        #expect(wide.rooms.map(\.frame.y) == [3, 105, 105])
         #expect(wide.rooms.map(\.frame.width) == [288, 143, 142])
         // Choose another board in the sidebar: it comes first.
         var chosen = state
@@ -202,10 +202,17 @@ import Testing
         #expect(left.voiceOver == "5 more boards, not shown here. Choose one in the sidebar to show it here first.")
         #expect(small.rooms.allSatisfy { !$0.frame.overlaps(left.frame) })
         #expect(within(small).isEmpty, "\(within(small))")
-        // At the catalog's wide size, all seven.
+        // At the catalog's wide size, all seven. A room of one seat keeps its desk, and counts
+        // the rest on the line under it.
         let wide = OfficeLayout(try screen(state), size: Self.wide)
         #expect(wide.rooms.count == 7 && wide.boardsLeftOut == nil)
         #expect(within(wide).isEmpty, "\(within(wide))")
+        let one = try room(ccApp, in: wide)
+        #expect(OfficeLayout.capacity(of: one.frame) == 1)
+        #expect(one.desks.map(\.item.task) == ["CC-14"])
+        #expect(one.deskMore?.desk == nil && one.deskMore?.count == 1)
+        #expect(one.deskMore?.row.text == "1 more not listed here" && one.deskMore?.short == "1 more")
+        #expect(one.deskMore.map { $0.frame.y >= one.desks[0].frame.maxY } == true)
         // However many boards, each has a room or is counted, and every room holds a desk.
         for count in [2, 5, 12, 40] {
             let boards = (0..<count).compactMap { BoardName(tenant: "pow", repo: "board-\($0)") }
@@ -264,10 +271,12 @@ import Testing
             let layout = OfficeLayout(screen, size: size)
             let room = try room(commitcycle, in: layout)
             let held = OfficeLayout.capacity(of: room.frame)
-            // Every desk the floor holds but its last place, which counts the rest: the rows not
-            // placed and the tasks the view left out.
-            #expect(room.desks.count == min(30, held - 1), "\(size)")
+            // As many desks as the floor holds with its last place, which counts the rest: the
+            // rows not placed and the tasks the view left out, on a line under the desks or in
+            // the last seat, whichever leaves more desks.
             let more = try #require(room.deskMore, "\(size)")
+            #expect(room.desks.count >= min(30, held - 1), "\(size)")
+            #expect(room.desks.count + (more.desk == nil ? 0 : 1) <= held, "\(size)")
             #expect(more.count == 30 - room.desks.count + 98, "\(size)")
             #expect(more.row == OfficeLayout.more(more.count, of: .inProgress, board: commitcycle, locale: StudioFixtures.locale))
             #expect(more.row.place == .board(commitcycle))
