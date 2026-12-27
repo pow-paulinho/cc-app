@@ -51,6 +51,9 @@ enum StudioFocus: Hashable {
     /// A control of Orbit (CC-56), by what it draws: a board's body, an item's key, or the end
     /// of a ring, never by the place it opens, which several of them can share.
     case orbit(OrbitPicture.Stop)
+    /// A line of the Terminal (CC-63), by what it is: a request, a task In Review, a session or
+    /// an event, never by the place it opens, which several lines share; or its cc> line.
+    case terminal(TerminalLayout.Stop)
 }
 
 /// Where a focusable control lies in its window, to give it keyboard focus as Tab does.

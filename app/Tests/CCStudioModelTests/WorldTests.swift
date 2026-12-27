@@ -466,13 +466,18 @@ private let nb = "\u{00A0}"
         #expect(WorldPresenter.switcher([.rooms], chosen: .rooms) == nil)
         #expect(WorldPresenter.switcher([], chosen: .rooms) == nil)
         #expect(StudioPresenter.screen(state, appearance: .system, context: context, worlds: [.rooms]).worlds == nil)
-        // Two worlds or more: this build's, Rooms, the Office (CC-55) and Orbit (CC-56), as the app's
-        // window has them.
+        // Two worlds or more: this build's, Rooms, the Office (CC-55), Orbit (CC-56) and the
+        // Terminal (CC-63), as the app's window has them.
         let two = StudioPresenter.screen(state, appearance: .system, context: context)
         let switcher = try #require(two.worlds)
         #expect(switcher.options.map(\.world) == World.allCases)
         #expect(Array(switcher.options.map(\.name).prefix(2)) == ["Rooms", "Office"])
         #expect(Array(switcher.options.map(\.voiceOver).prefix(2)) == ["Rooms, one board at a time", "Office, every board as a room"])
+        // CC-63: the Terminal last, with its VoiceOver words.
+        #expect(switcher.options.map(\.name) == ["Rooms", "Office", "Orbit", "Terminal"])
+        #expect(switcher.options.last?.world == .terminal)
+        #expect(switcher.options.last?.voiceOver == "Terminal, every board's sessions in one table")
+        #expect(switcher.options.last?.intent == .show(.terminal))
         #expect(switcher.options.map(\.intent) == World.allCases.map { WorldIntent.show($0) })
         #expect(switcher.options.map(\.isSelected) == World.allCases.map { $0 == .rooms })
         #expect(WorldSwitcher.title == "World")

@@ -30,6 +30,8 @@ public enum CCCatalog {
         + [CCStudioOffice.entry]
         // CC-56: Orbit, the person at the centre and every board round them.
         + [CCStudioOrbit.entry]
+        // CC-63: the Terminal, every board's sessions in one table.
+        + [CCStudioTerminal.entry]
         // Signing in (CC-37): the Account window.
         + [CCAccountPage.entry]
         // CC-41: an owner's administration, its pages and the sheet of each change.
