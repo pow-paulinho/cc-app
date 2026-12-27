@@ -19,9 +19,11 @@ public enum BoardPagePresenter {
         let unheld = state.isUnheld(board) && state.core.isRunning
         let notPaired = !unheld && state.isNotPaired(board)
         let filters = state.filters(of: board)
+        // CC-72: the page each column is turned to.
+        let pages = state.pages(of: board)
         // A board that stopped taking the key, or that nothing reads, shows none of what was read of it.
         let list = notPaired || unheld ? nil : state.lists[board]
-        let isUpdating = list.map { $0.filters != filters } ?? false
+        let isUpdating = list.map { $0.filters != filters || ($0.pages ?? .first) != pages } ?? false
         let columns = list?.columns
         let total = list?.total ?? 0
         let active = activeCount(filters)
@@ -71,12 +73,12 @@ public enum BoardPagePresenter {
 
     /// How many filters narrow the lists, as the console counts them: the query, once it is
     /// more than spaces; the zone, or no zone; the owner; stuck; the topic; the plan; and a
-    /// stat chip's state.
+    /// stat chip's state, or the merged chip (CC-72), which the console holds as one filter.
     public static func activeCount(_ filters: BoardList.Filters) -> Int {
         let query = filters.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let given: [Bool] = [
             !query.isEmpty, filters.zone != nil || filters.noZone == true, filters.owner != nil, filters.stuck == true,
-            filters.topic != nil, filters.plan != nil, filters.state != nil,
+            filters.topic != nil, filters.plan != nil, filters.state != nil || filters.merged == true,
         ]
         return given.filter { $0 }.count
     }
@@ -187,29 +189,54 @@ public enum BoardPagePresenter {
             more: leftOut > 0 ? "\(number(leftOut, context)) more not listed" : nil)
     }
 
-    /// The console's stat chips: open, in review, in progress, to do and triage, over the
-    /// whole board. Open narrows nothing, and reads as chosen while nothing does; each other
-    /// narrows the lists to its state, and pressed again lets go of it. The console's chip of
-    /// the tasks in review whose pull request merged is not here: the core does not read the
-    /// pull requests' facts.
+    /// The console's stat chips: open, in review, in review with PR merged (CC-72), in
+    /// progress, to do and triage, over the whole board. Open narrows nothing, and reads as
+    /// chosen while nothing does; each other narrows the lists to its tasks, and pressed again
+    /// lets go of them. As the console holds one stat filter, a chip pressed lets go of the
+    /// other's. The merged chip counts from the board's task facts: '—' until the core has read
+    /// them, and its count in the warning colour once it is more than none.
     static func stats(_ stats: BoardList.Stats?, filters: BoardList.Filters, active: Int, context: StudioContext) -> [BoardStat] {
-        let chips: [(id: String, state: BoardList.State?, label: String, count: Int?)] = [
-            ("open", nil, "open", stats?.open),
-            ("in-review", .inReview, "in review", stats?.inReview),
-            ("in-progress", .inProgress, "in progress", stats?.inProgress),
-            ("todo", .todo, "to do", stats?.todo),
-            ("triage", .triage, "triage", stats?.triage),
+        let chips: [(id: String, kind: StatKind, label: String, count: Int?)] = [
+            ("open", .open, "open", stats?.open),
+            ("in-review", .state(.inReview), "in review", stats?.inReview),
+            ("merged", .merged, "in review with PR merged", stats?.merged),
+            ("in-progress", .state(.inProgress), "in progress", stats?.inProgress),
+            ("todo", .state(.todo), "to do", stats?.todo),
+            ("triage", .state(.triage), "triage", stats?.triage),
         ]
         return chips.map { chip in
             var set = filters
-            set.state = chip.state == nil || filters.state == chip.state ? nil : chip.state
+            let isOn: Bool
+            switch chip.kind {
+            case .open:
+                set.state = nil
+                set.merged = nil
+                isOn = active == 0
+            case .state(let state):
+                set.state = filters.state == state ? nil : state
+                set.merged = nil
+                isOn = filters.state == state
+            case .merged:
+                set.state = nil
+                set.merged = filters.merged == true ? nil : true
+                isOn = filters.merged == true
+            }
             let value = chip.count.map { number($0, context) } ?? "—"
-            let isOn = chip.state == nil ? active == 0 : filters.state == chip.state
-            return BoardStat(
+            var stat = BoardStat(
                 id: chip.id, value: value, label: chip.label,
                 voiceOver: chip.count == nil ? "\(chip.label), not read yet" : "\(value) \(chip.label)", isOn: isOn,
                 filters: set.normalized)
+            stat.isWarning = chip.kind == .merged && (chip.count ?? 0) > 0
+            return stat
         }
+    }
+
+    /// What a stat chip narrows the lists to: nothing, a state, or the tasks in review whose
+    /// pull requests all merged (CC-72).
+    enum StatKind: Equatable {
+        case open
+        case state(BoardList.State)
+        case merged
     }
 
     // MARK: - The columns
@@ -229,11 +256,23 @@ public enum BoardPagePresenter {
             } else {
                 blocks.append(.rows(column.rows.map { row($0, state: state, board: board, zoneNames: zoneNames, context: context) }))
             }
-            if column.leftOut > 0 {
-                blocks.append(.more("\(number(column.leftOut, context)) more not listed here: narrow the filters to list them"))
+            // CC-72: every row of the column, a page at a time, with the filters applied.
+            if let pager = pager(column, state: state, board: board, context: context) {
+                blocks.append(.listPager(pager))
             }
             return PageSection(id: "board-\(state.key)", title: state.rawValue, count: number(column.total, context), blocks: blocks)
         }
+    }
+
+    /// Where a column longer than a page is, and its Previous and Next: '31–60 of 75'. Nil
+    /// while one page holds the column.
+    static func pager(
+        _ column: BoardView.Rows<BoardList.Row>, state: BoardList.State, board: BoardName, context: StudioContext
+    ) -> ListPager? {
+        ListPager.of(
+            total: column.total, from: column.from ?? 0, shown: column.rows.count, size: BoardList.columnRows, noun: "tasks",
+            list: state.rawValue, context: context
+        ) { .column(board, state, page: $0) }
     }
 
     /// What has to happen for a card to arrive in an empty column, as the console says it.
@@ -249,8 +288,9 @@ public enum BoardPagePresenter {
     }
 
     /// A task in a column: its id and priority over its title; who has it, its plan item and
-    /// when it was updated; its zones and topics; its grant, In Progress; and why it is stuck.
-    /// It opens the task's page. VoiceOver reads it all in one, its state included.
+    /// when it was updated; its zones and topics; its grant, In Progress; why it is stuck; and
+    /// the console's card flags that apply (CC-72). It opens the task's page. VoiceOver reads it
+    /// all in one, its state and its flags included.
     static func row(
         _ row: BoardList.Row, state: BoardList.State, board: BoardName, zoneNames: [String: String], context: StudioContext
     ) -> PageRow {
@@ -266,14 +306,27 @@ public enum BoardPagePresenter {
         if let grant { lines.append(grant) }
         let stuck = row.stuck.map { stuckText($0, zoneNames: zoneNames) }
         if let stuck { lines.append(stuck) }
-        let spoken = [
-            row.id, row.title, state.rawValue, priority?.text, row.owner, plan.map { "plan \($0)" }, zones.map { "zones \($0)" },
-            topics.map { "topics \($0)" }, grant, stuck, updated,
+        let flags = flags(row, state: state, now: context.now)
+        // Its flags after its state, each once: a grant line that says it expired says it already.
+        var spoken: [String?] = [row.id, row.title, state.rawValue]
+        spoken += flags.spoken(context, besides: [grant].compactMap { $0 }).map { Optional($0) }
+        spoken += [
+            priority?.text, row.owner, plan.map { "plan \($0)" }, zones.map { "zones \($0)" }, topics.map { "topics \($0)" }, grant,
+            stuck, updated,
         ]
-        return PageRow(
+        var page = PageRow(
             id: row.id, eyebrow: [row.id, priority?.text].compactMap { $0 }.joined(separator: " · "), title: row.title, lines: lines,
             chip: row.stuck == nil ? nil : Chip(text: "Stuck", tone: .warning),
             voiceOver: spoken.compactMap { $0 }.joined(separator: ", "), place: .task(board, row.id))
+        page.flags = flags.chips(context)
+        return page
+    }
+
+    /// The console's card flags of a task in a column (CC-72): its signals and open pull
+    /// requests from the board's task facts, and, In Progress, whether its grant's time is up.
+    static func flags(_ row: BoardList.Row, state: BoardList.State, now: Date) -> [TaskFlag] {
+        let expires = row.grant?.state == .granted ? row.grant?.expires : nil
+        return TaskFlag.of(state: state.rawValue, signals: row.signals ?? [], openPrs: row.openPrs, grantExpires: expires, now: now)
     }
 
     /// The task's plan item, as the console shows it: 'P-1 #10'.

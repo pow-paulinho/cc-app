@@ -783,13 +783,13 @@ describe("review signals", () => {
         { task_id: "CC-3", stale_since: "2026-12-01T00:00:00.000Z", attention: " " },
       ],
     })!;
-    expect(signalsOf(reviews.get("CC-1"))).toEqual(["merged", "attention"]);
+    expect(signalsOf(reviews.get("CC-1"), "In Review")).toEqual(["merged", "attention"]);
     // A merge a client reported, not GitHub: no signal.
-    expect(signalsOf(reviews.get("CC-2"))).toEqual([]);
+    expect(signalsOf(reviews.get("CC-2"), "In Review")).toEqual([]);
     // Stale with a pull request open: not 'no PR'.
-    expect(signalsOf(reviews.get("CC-3"))).toEqual([]);
-    expect(signalsOf(reviews.get("CC-4"))).toEqual(["no_pr"]);
-    expect(signalsOf(reviews.get("CC-5"))).toEqual([]);
+    expect(signalsOf(reviews.get("CC-3"), "In Review")).toEqual([]);
+    expect(signalsOf(reviews.get("CC-4"), "In Review")).toEqual(["no_pr"]);
+    expect(signalsOf(reviews.get("CC-5"), "In Review")).toEqual([]);
     expect(reviewsFrom({ prs: [] })).toBeNull();
   });
 

@@ -102,15 +102,21 @@ public enum BoardView: Sendable {
         /// The ids of the rows left out, in order, at most 100: nil when none was left out,
         /// and for a list that carries none.
         public var leftOutIds: [String]?
-        /// CC-73: where these rows start among every row the core holds, from 0, when they are
-        /// a page of a list past its first; `leftOut` then counts the rows before them too.
+        /// CC-72: on a list shown a page at a time, how many of its rows come before this page's
+        /// first; nil on its first page, and for a list that is not paged. `leftOut` counts the
+        /// rows before it too. The task page's files, related tasks and overlaps, and a file's
+        /// tasks, carry it the same way (CC-73).
         public var from: Int?
+        /// CC-72: on the access requests' page, how many of every request wait on a decision,
+        /// whatever page this is; nil for any other list.
+        public var pending: Int?
 
-        public init(rows: [Row], leftOut: Int = 0, leftOutIds: [String]? = nil, from: Int? = nil) {
+        public init(rows: [Row], leftOut: Int = 0, leftOutIds: [String]? = nil, from: Int? = nil, pending: Int? = nil) {
             self.rows = rows
             self.leftOut = leftOut
             self.leftOutIds = leftOutIds
             self.from = from
+            self.pending = pending
         }
 
         /// Every row the board holds: those here, and those left out.
@@ -124,7 +130,7 @@ public enum BoardView: Sendable {
             case rows
             case leftOut = "left_out"
             case leftOutIds = "left_out_ids"
-            case from  // CC-73
+            case from, pending  // CC-72
         }
     }
 
@@ -159,19 +165,30 @@ public enum BoardView: Sendable {
         public var planId: String?
         public var planItem: String?
         public var grant: Grant
+        /// CC-72: the console's card flags GET task-facts gives it, when it has any.
+        public var signals: [Signal]?
+        /// CC-72: how many of its pull requests are open or a draft: nil for none.
+        public var openPrs: Int?
 
-        public init(id: String, title: String, planId: String? = nil, planItem: String? = nil, grant: Grant) {
+        public init(
+            id: String, title: String, planId: String? = nil, planItem: String? = nil, grant: Grant, signals: [Signal]? = nil,
+            openPrs: Int? = nil
+        ) {
             self.id = id
             self.title = title
             self.planId = planId
             self.planItem = planItem
             self.grant = grant
+            self.signals = signals
+            self.openPrs = openPrs
         }
 
         enum CodingKeys: String, CodingKey {
             case id, title, grant
             case planId = "plan_id"
             case planItem = "plan_item"
+            case signals  // CC-72
+            case openPrs = "open_prs"
         }
     }
 
@@ -239,26 +256,32 @@ public enum BoardView: Sendable {
         public var updatedAt: String?
         /// The review signals GET task-facts gives it (CC-35), when it has any.
         public var signals: [Signal]?
+        /// CC-72: how many of its pull requests are open or a draft: nil for none.
+        public var openPrs: Int?
 
-        public init(id: String, title: String, updatedAt: String? = nil, signals: [Signal]? = nil) {
+        public init(id: String, title: String, updatedAt: String? = nil, signals: [Signal]? = nil, openPrs: Int? = nil) {
             self.id = id
             self.title = title
             self.updatedAt = updatedAt
             self.signals = signals
+            self.openPrs = openPrs
         }
 
         enum CodingKeys: String, CodingKey {
             case id, title, signals
             case updatedAt = "updated_at"
+            case openPrs = "open_prs"  // CC-72
         }
     }
 
-    /// A task In Review's signal, as the console's board flags it from GET task-facts
-    /// (CC-35): every pull request merged, a merge the closing gate refused, no pull request
-    /// 14 days into review.
+    /// A task's signal, as the console's board flags it from GET task-facts (CC-35): every
+    /// pull request merged, a merge the closing gate refused, no pull request 14 days into
+    /// review, each a task In Review's; and, in any state, its .md record saying another
+    /// state than the board's (CC-72).
     public enum Signal: String, Codable, Sendable, CaseIterable {
         case merged, attention
         case noPR = "no_pr"
+        case diverges  // CC-72
     }
 
     public enum Priority: String, Codable, Sendable, CaseIterable {

@@ -27,7 +27,7 @@
 import { abortError, type Runtime } from "../runtime/index.ts";
 import { type REFRESH_OUTCOMES, VIEW_ROWS } from "../protocol/messages.ts";
 import type { BoardClient, BoardCredential, GetResult, Meter } from "./client.ts";
-import { type BoardList, buildList, type ListFilters, listRevision } from "./list.ts";
+import { type BoardList, buildList, type ListFilters, type ListPages, listRevision } from "./list.ts";
 import type { Registry } from "./registry.ts";
 import {
   boardTime,
@@ -423,16 +423,18 @@ export class Reader {
 
   /**
    * The board's lists narrowed to `filters` and their revision (CC-31), made from what the
-   * reader holds of the board, as its view is: nothing is read for them. Undefined when the
-   * core holds no such board. The lists last asked for are kept until what the reader holds,
-   * the board's status or the filters change.
+   * reader holds of the board, as its view is: nothing is read for them, nor for the page of
+   * each column `pages` names, nor for the card flags, which come from the task facts the
+   * reader holds for the whole board (CC-72). Undefined when the core holds no such board. The
+   * lists last asked for are kept until what the reader holds, the board's status, the filters
+   * or the pages change.
    */
-  boardList(id: string, filters: ListFilters): { list: BoardList; revision: string } | undefined {
+  boardList(id: string, filters: ListFilters, pages?: ListPages): { list: BoardList; revision: string } | undefined {
     const held = this.registry.state(id);
     const state = this.stateOf(id);
     if (!held || !state) return undefined;
     const status = state.reading !== null ? "updating" : held.status;
-    const key = JSON.stringify([state.version, status, state.lastOkAt, filters]);
+    const key = JSON.stringify([state.version, status, state.lastOkAt, filters, pages ?? null]);
     if (state.listMemo?.key !== key) {
       const list = buildList(
         {
@@ -444,8 +446,10 @@ export class Reader {
           zones: state.zones,
           plans: state.plans,
           grant: (task) => state.grants.get(task)?.grant,
+          reviews: state.reviews,
         },
         filters,
+        pages,
       );
       state.listMemo = { key, list, revision: listRevision(list) };
     }

@@ -193,7 +193,8 @@ public enum PagePresenter {
             var chips = [Chip(text: task.state, tone: tone(ofTask: task.state), voiceOver: "State: \(task.state)")]
             // CC-35: the console's spike pill, and the board's flags of a task In Review.
             if let kind = kindChip(task) { chips.append(kind) }
-            chips += task.signals.map(signalChip)
+            // CC-72: every one of the console's card flags that applies, in its order.
+            chips += flags(task, context: context).chips(context)
             if let priority = priority(task.priority) {
                 chips.append(Chip(text: priority.text, tone: priority.tone, voiceOver: "Priority: \(priority.text)"))
             }
@@ -607,8 +608,12 @@ public enum PagePresenter {
     ) -> [PageSection] {
         let pending = requests.rows.filter { $0.state == .pending }
         let decided = requests.rows.filter { $0.state != .pending }
+        // CC-72: the board's every request, a page at a time, those waiting on a decision first:
+        // each part counts all of its own, and a page past them shows the decided alone.
+        let waiting = requests.pending ?? pending.count
+        let total = requests.rows.count + requests.leftOut
         var sections: [PageSection] = []
-        if !requests.rows.isEmpty {
+        if !requests.rows.isEmpty, !pending.isEmpty || waiting == 0 {
             var blocks: [PageBlock] = []
             let decider = decider(board, signedIn: signedIn)
             // The board refused a decision from the paired Mac: its words, whole, over the
@@ -623,22 +628,30 @@ public enum PagePresenter {
                     : .rows(pending.map { request($0, board: board, context: context, decisions: decisions, signedIn: signedIn) }))
             sections.append(
                 PageSection(
-                    id: "pending", title: "Waiting on a decision", count: StudioPresenter.number(pending.count, context),
+                    id: "pending", title: "Waiting on a decision", count: StudioPresenter.number(waiting, context),
                     blocks: blocks))
         }
         if !decided.isEmpty {
             sections.append(
                 PageSection(
-                    id: "decided", title: "Decided", count: StudioPresenter.number(decided.count, context),
+                    id: "decided", title: "Decided", count: StudioPresenter.number(max(total - waiting, decided.count), context),
                     blocks: [.rows(decided.map { request($0, board: board, context: context) })]))
         }
-        // What the core left out, pending or decided: under the last part shown.
-        if requests.leftOut > 0, let last = sections.popLast() {
-            let more = PageBlock.more("\(StudioPresenter.number(requests.leftOut, context)) more requests not listed here")
-            sections.append(PageSection(id: last.id, title: last.title, count: last.count, chip: last.chip, blocks: last.blocks + [more]))
+        // CC-72: Previous and Next under the last part shown, while one page does not hold every request.
+        if let pager = ListPager.of(
+            total: total, from: requests.from ?? 0, shown: requests.rows.count, size: requestRows, noun: "requests",
+            list: "Access requests", context: context, turn: { .list(.requests(board), page: $0) }),
+            let last = sections.popLast()
+        {
+            sections.append(
+                PageSection(id: last.id, title: last.title, count: last.count, chip: last.chip, blocks: last.blocks + [.listPager(pager)]))
         }
         return sections
     }
+
+    /// CC-72: the rows of a page of the access requests, as the core pages them
+    /// (core/PROTOCOL.md, page.view).
+    public static let requestRows = 60
 
     /// A request: who asked, for which task and zone, why, and its state. Pressed, the task's
     /// page opens. A pending one carries Approve and Deny, each opening the confirmation sheet,
@@ -730,11 +743,18 @@ public enum PagePresenter {
                 voiceOver: "\(plan.id), \(plan.title), \(chip.text). " + lines.joined(separator: ". "), place: .plan(board, plan.id))
         }
         var blocks: [PageBlock] = [.rows(rows)]
-        if plans.leftOut > 0 {
-            blocks.append(.more("\(StudioPresenter.number(plans.leftOut, context)) more plans not listed here"))
+        // CC-72: every plan, a page at a time.
+        if let pager = ListPager.of(
+            total: plans.rows.count + plans.leftOut, from: plans.from ?? 0, shown: plans.rows.count, size: planRows, noun: "plans",
+            list: "Plans", context: context, turn: { .list(.plans(board), page: $0) })
+        {
+            blocks.append(.listPager(pager))
         }
         return [PageSection(id: "plans", title: "Plans", count: StudioPresenter.number(plans.rows.count + plans.leftOut, context), blocks: blocks)]
     }
+
+    /// CC-72: the rows of a page of the plans, as the core pages them (core/PROTOCOL.md, page.view).
+    public static let planRows = 50
 
     /// '5 of 12 items proved · 2 In Progress · 1 In Review'.
     static func progress(_ counts: BoardView.PlanCounts, context: StudioContext) -> String {
@@ -781,7 +801,11 @@ public enum PagePresenter {
         for phase in plan.phases.rows {
             sections.append(self.phase(phase, plan: plan, board: board, context: context))
         }
-        if plan.phases.leftOut > 0 {
+        // CC-72: every phase and item, a page at a time, Previous and Next after the page's phases.
+        if let pages = plan.itemPages {
+            sections.append(
+                PageSection(id: "item-pages", title: "Items on other pages", blocks: [.listPager(itemPager(pages, plan: plan, board: board, context: context))]))
+        } else if plan.phases.leftOut > 0 {
             sections.append(
                 PageSection(
                     id: "phases-more", title: "More phases",
@@ -917,6 +941,11 @@ public enum PagePresenter {
     static func phase(_ phase: PageView.Phase, plan: PageView.Plan, board: BoardName, context: StudioContext) -> PageSection {
         var blocks: [PageBlock] = []
         if let goal = phase.goal { blocks.append(.text(goal)) }
+        // CC-72: a phase that goes on from the page before says how many of its items come before.
+        let earlier = min(phase.items.from ?? 0, phase.items.leftOut)
+        if earlier > 0 {
+            blocks.append(.more("\(StudioPresenter.number(earlier, context)) earlier \(earlier == 1 ? "item" : "items") of this phase \(earlier == 1 ? "comes" : "come") before this page"))
+        }
         var rows: [PageRow] = []
         for item in phase.items.rows {
             rows.append(self.item(item, phase: phase.key))
@@ -930,8 +959,10 @@ public enum PagePresenter {
             }
         }
         blocks.append(rows.isEmpty ? .empty("No items in this phase yet.") : .rows(rows))
-        if phase.items.leftOut > 0 {
-            blocks.append(.more("\(StudioPresenter.number(phase.items.leftOut, context)) more items not listed here"))
+        // CC-72: and how many come after.
+        let later = phase.items.leftOut - earlier
+        if later > 0 {
+            blocks.append(.more("\(StudioPresenter.number(later, context)) more \(later == 1 ? "item" : "items") of this phase \(later == 1 ? "comes" : "come") after this page"))
         }
         blocks += exitCriteria(phase, context: context)
         if !phase.notYet.rows.isEmpty || phase.notYet.leftOut > 0 {

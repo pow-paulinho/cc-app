@@ -174,6 +174,10 @@ public enum PageBlock: Equatable, Sendable {
     // CC-64: the sessions page's Machines.
     /// A field that names an SSH host, and its Add, which keeps it on this Mac: no board's.
     case hostEntry(HostEntry)
+    // CC-72: a list the core holds whole, shown a page at a time.
+    /// Where a list's page is, and Previous and Next, each turning the list to its page:
+    /// '31–60 of 75'.
+    case listPager(ListPager)
 }
 
 /// One label and its value.
@@ -229,6 +233,10 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     /// The title's own tone, where the console flags the line: an item different from the ask,
     /// a claim for a criterion the task does not have. Nil: the primary text colour.
     public var titleTone: PageTone?
+    // CC-72
+    /// The console's card flags of the task the row shows, under its lines: PR merged, 2 PR
+    /// open, Needs attention… The row's VoiceOver says them too.
+    public var flags: [Chip] = []
 
     public init(
         id: String, eyebrow: String? = nil, title: String, lines: [String] = [], code: [String] = [], chip: Chip? = nil,

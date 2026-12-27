@@ -205,7 +205,8 @@ struct StudioBoardToggle: View {
 
 /// A stat chip: the count over its label, with a border on the panel, and on the brand's
 /// soft ground with the brand's border while it narrows the lists, as the console's `.stat`
-/// is drawn.
+/// is drawn; the merged chip's count in the warning colour while it counts any task, as the
+/// console's `.stat.warn` (CC-72).
 struct StudioBoardStat: View {
     let stat: BoardStat
     let press: () -> Void
@@ -215,7 +216,7 @@ struct StudioBoardStat: View {
         Button(action: press) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(stat.value)
-                    .ccTextStyle(.h4, color: stat.isOn ? CCColor.primaryText : CCColor.textPrimary)
+                    .ccTextStyle(.h4, color: valueColor)
                     .monospacedDigit()
                 Text(stat.label)
                     .ccTextStyle(.small, color: stat.isOn ? CCColor.primaryText : CCColor.textSecondary)
@@ -232,5 +233,12 @@ struct StudioBoardStat: View {
         .accessibilityLabel(stat.voiceOver)
         .accessibilityAddTraits(stat.isOn ? .isSelected : [])
         .ccFocusRing(cornerRadius: CCRadius.radiusMd)
+    }
+
+    /// The count's colour: the warning colour where the presenter says so (CC-72), else the
+    /// brand's while the chip narrows the lists.
+    private var valueColor: Color {
+        if stat.isWarning { return CCColor.warning }
+        return stat.isOn ? CCColor.primaryText : CCColor.textPrimary
     }
 }

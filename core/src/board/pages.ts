@@ -56,6 +56,7 @@ import {
   dropNoteTextToFit,
   filePageFrom,
   grantDetails,
+  heldPlanFrom,
   historyNext,
   historyPageFrom,
   type HistoryLine,
@@ -67,7 +68,8 @@ import {
   ownersPageWith,
   type PageFacts,
   plainId,
-  planPageFrom,
+  planPageAt,
+  plansPageAt,
   plansPageFrom,
   prUrlsFrom,
   recentFilesPageFrom,
@@ -75,6 +77,7 @@ import {
   type Related,
   relatedFrom,
   relatedPath,
+  requestsPageAt,
   requestsPageFrom,
   settingsFrom,
   settingsPageWith,
@@ -368,8 +371,12 @@ export class Pages {
     for (const board of new Set([...this.pages.values()].map((page) => page.board))) this.serve(board);
   }
 
-  /** A page as the app shows it, and its revision; undefined when no page has that id. */
-  view(id: string): { view: Record<string, unknown>; revision: string } | undefined {
+  /**
+   * A page as the app shows it, and its revision; undefined when no page has that id.
+   * `listPage`, from 0: the page of its list to show, for the requests, the zones, the plans
+   * and a plan's phases and items (CC-72), cut from what the page holds, with no read.
+   */
+  view(id: string, listPage?: number): { view: Record<string, unknown>; revision: string } | undefined {
     const page = this.pages.get(id);
     if (!page) return undefined;
     this.partsDue(page);
@@ -393,7 +400,7 @@ export class Pages {
     if (page.lastOkAt !== undefined) view.last_ok_at = new Date(page.lastOkAt).toISOString();
     // What the last good read found, but for a page the board no longer has.
     if (page.facts && state !== "not_found" && state !== "not_paired") {
-      Object.assign(view, this.shown(page, this.completed(page, this.withMentions(page, this.withRelated(page, this.withHistory(page, page.facts))))));
+      Object.assign(view, this.shown(page, this.completed(page, this.withMentions(page, this.withRelated(page, this.withHistory(page, page.facts)))), listPage));
     }
     const clean = this.fit(page, JSON.parse(JSON.stringify(view)) as Record<string, unknown>);
     const revision = createHash("sha256").update(JSON.stringify(clean)).digest("hex").slice(0, 16);
@@ -429,11 +436,15 @@ export class Pages {
    * the page was read, and its details (CC-35); and what is live against the zones, the zones' owners' queues and the
    * quality gates in use, from the reader's tasks, pending requests and grants (CC-34).
    */
-  private shown(page: Page, facts: PageFacts): Record<string, unknown> {
+  private shown(page: Page, facts: PageFacts, listPage?: number): Record<string, unknown> {
     if ("map" in facts) {
       const live = this.liveOf(page.board);
-      return page.place.kind === "owners" ? ownersPageWith(facts.map, live) : zonesPageWith(facts.map, live);
+      return page.place.kind === "owners" ? ownersPageWith(facts.map, live) : zonesPageWith(facts.map, live, listPage);
     }
+    // CC-72: a page of the list, from every row the page holds.
+    if ("requests" in facts) return { requests: requestsPageAt(facts.requests, listPage) };
+    if ("plans" in facts) return { plans: plansPageAt(facts.plans, listPage) };
+    if ("plan" in facts) return { plan: planPageAt(facts.plan, listPage) };
     if ("settings" in facts) return { settings: settingsPageWith(facts.settings, this.reader.held(page.board)?.tasks) };
     if (!("task" in facts) || facts.task.state !== "In Progress") return facts;
     const grant = this.reader.grantOf(page.board, facts.task.id);
@@ -1064,7 +1075,7 @@ export class Pages {
         return plans && { facts: { plans } };
       }
       case "plan": {
-        const plan = planPageFrom(bodies[0], place.id);
+        const plan = heldPlanFrom(bodies[0], place.id);
         return plan && { facts: { plan } };
       }
       case "audit": {

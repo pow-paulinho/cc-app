@@ -46,7 +46,8 @@ import Testing
     func task(_ id: String) -> Place { .task(board, id) }
 
     @Test func aPlansPageIsDrawnInEveryStateAndADraftAndAClosedPlanToo() {
-        #expect(PageFixtures.names(.plan) == PageFixtures.stateNames + ["draft", "closed"])
+        // CC-72: and at its second page, turned to with Next.
+        #expect(PageFixtures.names(.plan) == PageFixtures.stateNames + ["draft", "closed", "next-page"])
         #expect(PageFixtures.named(.plan).map(\.name) == PageFixtures.names(.plan))
         // The access requests' page is drawn on a team board besides (CC-37).
         #expect(PageFixtures.names(.requests) == PageFixtures.stateNames + ["team-refused", "team-signed-in"])

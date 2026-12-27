@@ -136,7 +136,7 @@ The message is plain English, fit to show a person.
 | `terminal.attach.result` | core → app | no | `ok`, with the `program`, its whole `argv`, the `cwd` and the `env` the core builds whole, and the terminal's `cols` and `rows`; or `refused`, with the `reason`. The core runs none of it. |
 | `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; its `audit` trail, its recently changed `files`, or one `file`'s history; or its `github` page. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
-| `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
+| `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds; `list_page`, the page of its list (CC-72). |
 | `page.view.result` | core → app | no | The page's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `page.close.request` | app → core | no | Let go of a page. |
 | `page.close.result` | core → app | no | `closed`: whether the core held the page. |
@@ -152,8 +152,8 @@ The message is plain English, fit to show a person.
 | `pair.revoke.result` | core → app | no | `revoked`, with the board's `tenant` and `repo`; or `not_held` (a 401) or `failed`, with the `message`. |
 | `find.request` | app → core | no | Find tasks, zones and plans on every board the core holds a key for, in what the reader holds: `query`, and `limit`, 1 to 50, when given. |
 | `find.result` | core → app | no | The `matches`, best first, at most 50, how many it `left_out`, every board the core holds a key for, `paired`, those it could not search, `unread`, and those it searched in a read its later reads failed to replace, `stale`, each with its `status`. |
-| `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them. `revision`, when given, is the one the app holds. |
-| `board.list.result` | core → app | no | The lists' `revision` and the `list`, every column's rows and counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
+| `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them, and `pages` name each column's page (CC-72). `revision`, when given, is the one the app holds. |
+| `board.list.result` | core → app | no | The lists' `revision` and the `list`, a page of every column's rows and the counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
 | `board.write.request` | app → core | no | Send a board one write a person confirmed in the app: the `board`, an `action` from the closed list and its typed `fields`, never a method or a path (see "Writes"). |
 | `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one, what a task's write made (CC-38) or a plan's write (CC-39), and a `note`, what the board said beside it (CC-41); `refused`, with the board's `http` status and its own `message`, whole, and its `failures` field by field when it gave them; or `failed`, with the `message` and whether it was `sent`. A move of a task's `done` says more (see "Moving a task"). |
 | `pair.ticket.request` | app → core | **yes** | Collect the key of an invite `ticket` the console made, at `base` (`GET /v1/pair/<ticket>`). |
@@ -272,14 +272,18 @@ pages, 41234 bytes, 12 ms`).
   minutes, and with a full read that `board.refresh` asked for, before it or while it
   read the lists, once they are older than 60 seconds.
 - **Task facts** (CC-35): `GET task-facts`, every pull request and every record of the
-  board, for the review signals of the tasks In Review (below, "A board's view"), rides
+  board, for the console's card flags (below, "A board's view"), rides
   the same slower schedule, with a full read that reads neither zones nor plans: every 5
   minutes, or once older than 60 seconds on `board.refresh`. So no full read sends more
   than four requests, and the first, which reads zones and plans, leaves the task facts to
   the next. It is read while following too, as the menu shows the signals. Its answer is
-  kept as four facts a task, and nothing else of it: how many pull requests, whether
-  GitHub said each merged, whether the closing gate refused a merge, and whether the task
-  has been in review with no pull request. A read of it that fails fails nothing else: the
+  kept as six facts a task, and nothing else of it: how many pull requests, whether
+  GitHub said each merged, whether the closing gate refused a merge, whether the task
+  has been in review with no pull request, how many of its pull requests are open or
+  drafts, and the state its `.md` record last said, cut to 40 code units (CC-72). One
+  answer covers every task of the board, so the flags of every task the Board page lists,
+  a page at a time, cost no request of their own: CC-72 reads nothing more than CC-35 did.
+  A read of it that fails fails nothing else: the
   board's status stays what the full read found, the signals of the last good answer stay,
   and it is asked again when next due.
 - **Grants**: `GET tasks/<id>/grant` for each task In Progress, the ones the view lists
@@ -478,8 +482,8 @@ past those, a list says only how many it left out.
 | List | Rows | Each row | Order |
 | --- | --- | --- | --- |
 | Counts, `counts` | | The number of tasks in each state: `triage`, `todo`, `in_progress`, `in_review`, `done`, `canceled`. | |
-| In Progress, `in_progress` | 30 | `id`, `title`, `plan_id?`, `plan_item?`, `grant` | Most recently updated first. |
-| In Review, `in_review` | 30 | `id`, `title`, `updated_at?`, `signals?` | Most recently updated first. |
+| In Progress, `in_progress` | 30 | `id`, `title`, `plan_id?`, `plan_item?`, `grant`, `signals?`, `open_prs?` | Most recently updated first. |
+| In Review, `in_review` | 30 | `id`, `title`, `updated_at?`, `signals?`, `open_prs?` | Most recently updated first. |
 | Todo, `todo` | 30 | `id`, `title`, `priority`, `created_at?` | `urgent` to `none`, then oldest first. |
 | Access requests, `requests` | 20 | Each pending access request: `id`, `task_id`, `task_title?`, `task_non_goals?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `created_at?` | Newest first. |
 | Zones, `zones` | 30 | `id`, `name`, `risk`, `owner`, `default_policy`, `path_count` | By id. |
@@ -493,12 +497,17 @@ events it holds no more, so the app tells how many it missed. `task_title` is th
 title as the core last read it, whatever its state, and is left out when it holds none. A row says what
 happened and nothing of why or of who: no reason, no actor.
 
-A task In Review's `signals` (CC-35) are what the console's board flags on its card from
+A task's `signals` (CC-35, CC-72) are what the console's board flags on its card from
 `GET task-facts` (pow/commitcycle apps/dashboard/src/lib/use-board.ts, `flagsFor`), in its
 order: `merged`, every pull request of the task merged, as GitHub said it, not a client;
 `attention`, the closing gate refused a merge the board saw; `no_pr`, in review with no
-pull request for 14 days. A row with none leaves the field out, and so does every row
-until the task facts have been read once.
+pull request for 14 days; and `diverges`, the task's `.md` record says another state than
+the board's. The first three are a task's In Review alone, as the console's are; `diverges`
+is any task's. `open_prs` (CC-72) is how many of the task's pull requests are open or
+drafts, in any state, as the console's "N PR open": left out when none is. A row with none of
+them leaves the fields out, and so does every row until the task facts have been read once.
+The console's sixth flag, grant expired, is not the core's to say: a task In Progress
+carries its grant's `expires`, and the app compares it with its own clock.
 
 A grant is `{"state": "unread"}` until it has been read, `{"state": "none"}` when the
 task holds none, or `{"state": "granted", "expires"?, "zones"}`, whose `zones` list
@@ -518,9 +527,11 @@ the board's is not a time. A priority, risk or policy the core does not know rea
 `write`, and a plan of another state, is left out.
 
 So no character takes more than 3 bytes of JSON, and the largest `board.view` answer,
-every list full, its 300 left-out ids among them, and every text at its length in
-three-byte characters, is 260,233 bytes: under 256 KiB, a quarter of the app's 1 MiB line.
-Asked for 150 rows, it is 522,193 bytes: under 512 KiB, half the line. Tests build both.
+every list full, its 300 left-out ids among them, every text at its length in
+three-byte characters, and every row with the flags that take the most bytes, is 262,663
+bytes: under 272 KiB, a quarter of the app's 1 MiB line and the 16 KiB the console's card
+flags took on its rows (CC-72). Asked for 150 rows, it is 534,343 bytes: under 544 KiB, half
+the line and 32 KiB more. Tests build both.
 
 `board.refresh` answers `{board, outcome}`:
 
@@ -557,9 +568,13 @@ brought.
   `unknown_board`; an id that is not a plain path segment, or is shaped like a key, is
   `invalid_params`. Opening a place already open holds the same page again. The core holds
   16 pages at most: opening one more closes the one opened longest ago.
-- **`page.view`** `{page, revision?}` answers `{page, revision, view}`, or `{page,
+- **`page.view`** `{page, revision?, list_page?}` answers `{page, revision, view}`, or `{page,
   revision, unchanged: true}`, as `board.view` does. A page the core does not hold is
-  `unknown_page`: the app opens it again.
+  `unknown_page`: the app opens it again. `list_page` (CC-72), from 0, is the page of the
+  list the page shows: the access requests, the zone map, the plans, or a plan's phases and
+  items; the first when it is left out, the last when it is past the last, and nothing to a
+  page of any other kind. The core builds it from what the page holds, with no read: every
+  row is on some page.
 - **`page.close`** `{page}` lets go of it, and answers whether the core held it. Once
   nothing holds a page, its read under way is aborted and what it read is forgotten.
   `reader.visible` false closes every page, and so does the end of stdin.
@@ -680,19 +695,22 @@ board answered ended, with what the page shows or with its finding there is noth
 | `not_paired` | The board no longer accepts this Mac's key, or the core holds none for the board any more. The page holds nothing. |
 | `refused` | The board refused the read (a 4xx, a 426), or answered in a shape this app cannot read; `message` says which. The page keeps what the last good read found. |
 
-What each holds, each list `{rows, left_out}` as in a view:
+What each holds, each list `{rows, left_out}` as in a view. The access requests, the zone
+map, the plans and a plan's items are listed a page at a time (CC-72), at most the rows the
+table says a page, `list_page` naming which: `left_out` counts the rows on the other pages,
+and `from`, how many come before the page's first, is left out on the first page.
 
 | Page | Holds |
 | --- | --- |
 | `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?, n?}`: who checked it, and what the hand-in note said of it; `n`, its place on the board from 1, which a check names, only when it is not its place in the list (a blank criterion before it was left out, CC-40); `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path, a page of every file the board answers (CC-73, below); `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), none when it has none of them, and its whole `text` either way (CC-51), which the console's "See the full note" opens; `prs` (10) `{number, title, state, linked?}`, newest first, `linked` when its address is that number's pull request of the board's repository on github.com (CC-73, below); `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
-| `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
-| `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. And what is live on it, from what the reader holds (CC-34): `resolution`, whether its owner is a member as GET zone-owners says it (`member`, `stranger`, `unowned`, or `unknown` when the board could not say); `open`, the tasks In Progress whose grant names it; `waiting`, its pending requests; `owner_zones` and `owner_waiting`, the zones its owner answers for and the requests pending across them; `declared` (3) `{task_id, title, state, mode, granted, waiting}`, the tasks that declared it, those holding write access first, then those waiting, then in the board's order. |
+| `requests` (60 a page) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. And `pending`, how many of every request wait on a decision (CC-72). |
+| `zones` (60 a page) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). Every zone of the map up to 1,000, the riskiest first, then by name, as the app's zones page orders them, so that each page goes on from the one before (CC-72). And what is live on it, from what the reader holds (CC-34): `resolution`, whether its owner is a member as GET zone-owners says it (`member`, `stranger`, `unowned`, or `unknown` when the board could not say); `open`, the tasks In Progress whose grant names it; `waiting`, its pending requests; `owner_zones` and `owner_waiting`, the zones its owner answers for and the requests pending across them; `declared` (3) `{task_id, title, state, mode, granted, waiting}`, the tasks that declared it, those holding write access first, then those waiting, then in the board's order. |
 | `zone_owners` | `{determined, reason?, seats?}`: whether the board could say who is a member, why not when it could not, as the board or the console words it, and the organization's seats when it could (CC-34). |
 | `tasks_read` | Whether the reader holds the board's tasks and pending requests: until it does, nothing shows live (CC-34). |
 | `owners` (60) | One row a person who owns zones, and one with `owner` `""` for the zones that name none: `owner`, `resolution`, `high_risk`, the zones it owns rated high; `zones` `{id, name, risk, default_policy, declared, waiting}`; `waiting` `{id, task_id, task_title?, zone_id, zone_name?, mode, created_at?}`, its zones' pending requests, newest first. 60 zones and 60 requests in the whole page, in the rows' order. The most waiting first, then the most zones, then by address, the zones nobody owns last among equals (CC-34). |
 | `settings` | Five parts, each `{"state": "read", …}` or `{"state": "unread", message}` (CC-34): `mode` `{mode, chosen}`, the repository's mode (`memory`, `governance`) and whether a person chose it; `failure_policy` `{policy}` (`open`, `closed`, `reads`, `journal`); `pr_policy` `{pr_open, github_repo?, credential?, never}`, `never` (10) what never turns on; `proof` `{url_labels, notes?, ci_required}`, where a verifier looks by its labels only, 5, never its addresses, the note, and the checks a CI close requires, 10; `gates` `{tasks, counts}`, the tasks the reader holds and how many carry each quality gate, `counts` (20) `{gate, tasks}`, the most carried first. |
-| `plans` (50) | `id`, `title`, `state`, `outcome?`, `counts`, `current_phase?`, `updated_at?`. Active, draft, closed; then by id. |
-| `plan` | `id`, `title`, `state`, `outcome?`, `rev?`, `stage_gate` (`advise` or `enforce`), `goal?`, `owner?`, `current_phase?`, `summary?`, what the person wrote as the plan closed, on a closed plan only; `counts`; `not_yet` (10), what the whole plan leaves for later; `phases` (12) `{key, heading, goal?, complete, exit, not_yet, items}`: 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current, unbound}`, its canceled ones left out as the console leaves them out (`unbound`: put on the item without a person's confirmation); 20 exit criteria in the whole plan `{text, checked_by?, checked_at?, hash?}`, who checked each and when, and the board's hash of its text (CC-39); and 12 lines of what the phases leave for later, both in the phases' order, as the items are; `unplanned` (30) `{task_id, title, state}`; `holds` (12) `{task_id, title, state, hold}`, the tasks start and renew refuse until a person settles them, and why; `proposals` (10), the open ones, newest first, `{n, kind, task_id?, item_ref?, text, author?}`: `kind` is `different`, `beyond` or `note`, `item_ref` the reference of the item its task is on, and `text` keeps its line breaks; `decided` (10), the decided ones, newest first, `{n, state, decided_by?, reason?, rev?}`: `state` is `accepted` or `rejected`, and `rev` the revision it became; `revisions` (8), newest first, `{rev, author?, at?, note?, impact}`, each with 3 `impact` `{task_id, consequence, why, move_to?, follow_up?}`, by task: what the change did to each task it touched (`consequence`, what the person chose or else the default: `cancel`, `unplanned`, `move`, `rebind`, `stale`, `confirm`, `follow_up` or `defer`), and why (its item `removed` or `changed`). |
+| `plans` (50 a page) | `id`, `title`, `state`, `outcome?`, `counts`, `current_phase?`, `updated_at?`. Active, draft, closed; then by id. |
+| `plan` | `id`, `title`, `state`, `outcome?`, `rev?`, `stage_gate` (`advise` or `enforce`), `goal?`, `owner?`, `current_phase?`, `summary?`, what the person wrote as the plan closed, on a closed plan only; `counts`; `not_yet` (10), what the whole plan leaves for later; `phases` (12 a page) `{key, heading, goal?, complete, exit, not_yet, items}`: 60 items a page `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current, unbound}`, its canceled ones left out as the console leaves them out (`unbound`: put on the item without a person's confirmation); 20 exit criteria a page `{text, checked_by?, checked_at?, hash?}`, who checked each and when, and the board's hash of its text (CC-39); and 12 lines of what the phases leave for later, both in the page's phases' order, as the items are. A page of a plan (CC-72) is a run of its phases in order, every item of each on some page: a phase whose items do not fit goes on from the next page, its `items` saying with `from` how many of its own came before and with `left_out` how many are on other pages, and a phase of no item takes no room; `item_pages` `{at, of, from, items}` says which page it is from 0, of how many, where its first item is among the plan's, and how many items the plan lists, and is left out while one page holds them all; `unplanned` (30) `{task_id, title, state}`; `holds` (12) `{task_id, title, state, hold}`, the tasks start and renew refuse until a person settles them, and why; `proposals` (10), the open ones, newest first, `{n, kind, task_id?, item_ref?, text, author?}`: `kind` is `different`, `beyond` or `note`, `item_ref` the reference of the item its task is on, and `text` keeps its line breaks; `decided` (10), the decided ones, newest first, `{n, state, decided_by?, reason?, rev?}`: `state` is `accepted` or `rejected`, and `rev` the revision it became; `revisions` (8), newest first, `{rev, author?, at?, note?, impact}`, each with 3 `impact` `{task_id, consequence, why, move_to?, follow_up?}`, by task: what the change did to each task it touched (`consequence`, what the person chose or else the default: `cancel`, `unplanned`, `move`, `rebind`, `stale`, `confirm`, `follow_up` or `defer`), and why (its item `removed` or `changed`). |
 | `github` | See "The GitHub page" below. |
 
 A task's page also holds, from the same reads (CC-35):
@@ -712,8 +730,9 @@ A task's page also holds, from the same reads (CC-35):
   proof's `n`, which counts the task's criteria from 1. And the proof's whole: `proof?`
   `{verdict, verifier?, by?, at?, summary?, captures}`, the summary cut to 300.
 - `attention?`, why the closing gate refused a merge the board saw (the dossier's meta),
-  cut to 300; `signals`, as in a view's In Review rows, from the dossier, for a task In
-  Review only; each pull request's `verified`, whether GitHub confirmed it.
+  cut to 300; `signals`, as in a view's rows, from the dossier, each in the states the
+  console gives it, and `open_prs?`, as in a view's rows (CC-72); each pull request's
+  `verified`, whether GitHub confirmed it.
 - `grant_details?`, read only In Progress with the grant: `{branch?, holder?, issued_by?,
   issued_at?}`, `holder` `{path, branch?}`, the worktree that holds the grant.
 - `related`: `{"state": "unread"}` until asked, `{"state": "read", "rows"}`, at most 5
@@ -736,14 +755,15 @@ why a task is on hold, a proposal, why a proposal was decided and a revision's n
 closed plan's summary 2,000. Goals, non-goals, reasons, alternatives, a note shown whole, a
 proposal and a plan's summary keep their line breaks. The largest task page, every list
 full and every text at its length in three-byte characters, its `scope` too but for its
-draft, and a page of its overlaps with its pull requests linked (CC-73), is 523,248 bytes with
+draft, and a page of its overlaps with its pull requests linked (CC-73), is 523,287 bytes with
 its newest 25 lines of history and none of its records, its note by its parts without its
 whole text, and of what the board saw only the first of the files it flags (the rest is cut
 to fit: history and records as "The audit trail and the files' history" says, then the
 scope's draft, CC-38, then the note's whole text and the packet's rows, CC-51, and last its
 oldest mentions, CC-42: with its ten at their length, it gives up the packet's other file and
-every mention, and says it was cut), and the largest plan page, every
-part full, 508,895: both under 512 KiB, half the app's 1 MiB line. Tests build them, and the largest list of requests;
+every mention, and says it was cut), and the largest plan page, every part full, its 12
+phases sharing its 60 items, 508,922: both under 512 KiB, half the app's 1 MiB line. Tests
+build them, and the largest page of requests;
 and the largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings,
 27,788 (CC-34).
 
@@ -764,7 +784,10 @@ one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/p
 `planView`) and its revisions (routes/plans.ts). Beside the one fixture of `page.view`,
 `core/protocol/fixtures/page.view/plan.result.json` is a plan's page with every part: the
 page the core builds of an active plan, from an answer the board's own `planView` gave,
-recorded in `core/test/board/recorded/`.
+recorded in `core/test/board/recorded/`. Beside it (CC-72), `plan-pages.result.json` is the
+second page of a plan whose one phase lists 61 items, and `requests.result.json` the second
+page of 61 access requests, 40 of them pending: each the page the core builds of the stub
+board's answer, at `list_page` 1.
 
 ### What the board saw (CC-51)
 
@@ -1058,42 +1081,55 @@ app asks every 2 seconds while the page shows) and keeps the filters only as the
 lists it last made: the reader keeps those until what it holds, the board's status or the
 filters change.
 
-- **`board.list`** `{board, revision?, filters?}` answers `{board, revision, list}`, or
+- **`board.list`** `{board, revision?, filters?, pages?}` answers `{board, revision, list}`, or
   `{board, revision, unchanged: true}` when `revision` is the lists' current one, as
   `board.view` does. The revision is the first 16 hex digits of the SHA-256 of the list's
   JSON. A board the core does not hold is `unknown_board`.
-- **`filters`** is `{query?, zone?, no_zone?, owner?, topic?, plan?, stuck?, state?}`, the
-  console's (pow/commitcycle apps/dashboard/src/lib/use-board.ts), and every one given
+- **`pages`** (CC-72) names the page of each column to list, from 0: `{triage?, todo?,
+  in_progress?, in_review?, done?, canceled?}`. A column it does not name lists its first
+  page, and a page past a column's last lists its last. Every task the filters keep is on
+  some page of its column, so the Board page shows them all, a page at a time, with no read
+  of its own.
+- **`filters`** is `{query?, zone?, no_zone?, owner?, topic?, plan?, stuck?, state?,
+  merged?}`, the console's (pow/commitcycle apps/dashboard/src/lib/use-board.ts), and every one given
   narrows with the others. `query`, up to 200 characters, matches a task whose id and title,
   together, hold it, as find compares text: case and diacritics aside, the query trimmed and
   its spaces one space. `zone` keeps the tasks that declare that zone, and `no_zone: true`
   those that declare none: both at once is `invalid_params`. `owner` keeps the tasks of one
   person as the list names them; `topic` those that declare the topic; `plan` those in the
-  plan; `stuck: true` those that are stuck; `state` those in one state, as a stat chip does.
-  An empty string, and `false`, narrow nothing.
-- **The list** is `{board, status, last_ok_at?, filters, total?, shown?, stats?, columns?,
-  options?}`. `status` and `last_ok_at` are the board's view's. `filters` are the request's,
-  as it sent them. The rest appears once the board's tasks have been read: `total`, the
-  tasks the board holds in its six states; `shown`, those the filters keep; `stats`, the
-  stat chips, which count the whole board whatever the filters: `open` (every task not Done
-  nor Canceled), `in_review`, `in_progress`, `todo` and `triage`; `columns`; and `options`,
-  each filter's choices.
-- **`columns`** holds one list `{rows, left_out}` per state, `triage`, `todo`,
-  `in_progress`, `in_review`, `done` and `canceled`, each of the tasks the filters keep: at
-  most 30 rows, and how many it left out, so a column's count is its rows and those left
-  out. Canceled is a column of its own, which the console counts and does not draw. Triage
+  plan; `stuck: true` those that are stuck; `state` those in one state, as a stat chip does;
+  `merged: true` (CC-72) the tasks In Review whose pull requests all merged, as GitHub said
+  it, as the console's chip "in review with PR merged" does: none until the task facts have
+  been read. An empty string, and `false`, narrow nothing.
+- **The list** is `{board, status, last_ok_at?, filters, pages?, total?, shown?, stats?,
+  columns?, options?}`. `status` and `last_ok_at` are the board's view's. `filters` and
+  `pages` are the request's, as it sent them. The rest appears once the board's tasks have
+  been read: `total`, the tasks the board holds in its six states; `shown`, those the filters
+  keep; `stats`, the stat chips, which count the whole board whatever the filters: `open`
+  (every task not Done nor Canceled), `in_review`, `merged?`, `in_progress`, `todo` and
+  `triage`; `columns`; and `options`, each filter's choices. `merged` (CC-72) counts the
+  tasks In Review whose pull requests all merged, as GitHub said it, as the console counts
+  its chip "in review with PR merged" (use-board.ts, `stats`); it is left out until the task
+  facts have been read, as the console shows that chip unknown.
+- **`columns`** holds one list `{rows, left_out, from?}` per state, `triage`, `todo`,
+  `in_progress`, `in_review`, `done` and `canceled`, each of the tasks the filters keep: the
+  page `pages` names, at most 30 rows, how many of the column are on other pages, and `from`,
+  how many come before the page's first, left out on the first page; so a column's count is
+  its rows and those left out. Canceled is a column of its own, which the console counts and does not draw. Triage
   lists the oldest asked for first, as the board lists its tasks; Todo by priority, `urgent`
   to `none`, then the oldest first; In Progress, In Review, Done and Canceled the most
   recently updated first, as the console lists Done. Ties go by id. A task whose id the
   reader holds empty, as a view holds one it could not read, is neither listed nor counted:
   its id is what opens its page.
 - **A row** is `{id, title, priority, owner, plan_id?, plan_item?, zones, topics,
-  updated_at?, stuck?, grant?}`. `owner` is the person as the console names one on the
+  updated_at?, stuck?, grant?, signals?, open_prs?}`. `owner` is the person as the console names one on the
   board: the part of the task's owner before the `@`, else of whoever asked for it, and
   `unassigned` when the board names neither. `zones` lists the zones it declares, at most 3,
   and `topics` its topics, at most 2, as the console's card shows two, each `{rows,
   left_out}`. A task In Progress has its `grant`: `{"state": "unread"}` until the reader
-  has read it, `{"state": "none"}`, or `{"state": "granted", "expires"?}`.
+  has read it, `{"state": "none"}`, or `{"state": "granted", "expires"?}`. `signals` and
+  `open_prs` are the console's card flags, as in a view's rows (CC-72): every row of every
+  column carries those that apply to it, once the task facts have been read.
 - **Stuck** is the console's: a Todo the gate would refuse, or a task In Progress with no
   grant behind it. A stuck row has `stuck` `{why, zone?, missing?}`: `spec`, with the
   answers the gate asks for that the spec lacks, `missing` (`goal`, `non_goals`,
@@ -1109,14 +1145,15 @@ filters change.
   filters: `zones` `{id, name?}` by id, its name from the zone map once read, at most 60;
   `owners`, at most 60, and `topics`, at most 30, in order; `plans` `{id, title?}` by id, its
   title once plans are read, at most 50. Each is `{rows, left_out}`.
-- **What it does not hold**: the console's chip "in review with PR merged" and its card's
-  flags come from the board's task facts (`GET task-facts`). The reader reads them for a
-  view's In Review rows (CC-35, `signals`), but `board.list` does not carry them yet.
+- **The task facts** (CC-72) are the board's one answer for every task, which the reader
+  reads on its own schedule (above, "The board reader"): the merged chip, its filter and
+  the flags of every row, on every page, cost no request of `board.list`'s own.
 
 Text is cut and cleaned as in a view: ids, zones, topics and plans 40, titles 120, people
 100, a zone's name 60. So the largest `board.list` answer, every column, row and choice full,
-the filters at their longest and every text at its length in three-byte characters, is
-392,028 bytes: under 512 KiB, half the app's 1 MiB line. A test builds it.
+every row with the flags that take the most bytes, the filters and the pages at their
+longest and every text at its length in three-byte characters, is 401,910 bytes: under 512
+KiB, half the app's 1 MiB line. A test builds it.
 
 ## Pairing
 

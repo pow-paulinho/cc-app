@@ -25,8 +25,9 @@ public enum PageFixtures {
     public static let stateNames = ["loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired"]
 
     /// The states a plan's page is drawn in besides, after the others (CC-30): a draft an
-    /// agent made, and a closed plan with its outcome.
-    public static let planStateNames = ["draft", "closed"]
+    /// agent made, and a closed plan with its outcome. CC-72: the second page of a plan longer
+    /// than a page, turned to with Next.
+    public static let planStateNames = ["draft", "closed", "next-page"]
 
     /// The task page's own states, after those every page has (CC-35): a spike in its time
     /// box, a task its plan holds, a task whose proof failed, and one in Triage with what
@@ -99,6 +100,10 @@ public enum PageFixtures {
             state.receive(snapshot(address, kind: kind, facts: .draft))
         case "closed":
             state.receive(snapshot(address, kind: kind, facts: .closed))
+        // CC-72: PageFixtures+Lists.swift.
+        case "next-page":
+            state.turn(.list(place, page: 1))
+            state.receive(nextPage(address, kind: kind))
         case "team-refused":
             state.receive(snapshot(address, kind: kind, facts: .content))
             state.wrote(WriteFixtures.approve, .refused(http: 403, message: WriteFixtures.teamBoardRefusal))
@@ -764,6 +769,7 @@ public enum PageFixtures {
         case "empty": plan(.empty)
         case "draft": plan(.draft)
         case "closed": plan(.closed)
+        case "next-page": nextPagePlan()  // CC-72
         default: plan(.content)
         }
     }
@@ -917,7 +923,7 @@ public enum PageFixtures {
     }
 
     /// A phase of six items whose texts run long, each with its tasks, four exit criteria and
-    /// two lines of not yet; the first leaves items out, and the last exit criteria.
+    /// two lines of not yet; the first leaves some of its not yet out, and the last exit criteria.
     static func longPhase(_ phase: Int) -> PageView.Phase {
         let items: [PageView.Item] = (1...6).map { longItem($0, phase: phase) }
         let exit: [PageView.ExitCriterion] = (1...4).map { longExit($0, phase: phase) }
@@ -927,7 +933,8 @@ public enum PageFixtures {
             goal: "The pages of this phase, each read through the reader's budget and drawn at both sizes.", complete: phase < 3,
             exit: PageView.Rows(rows: phase == 5 ? [] : exit, leftOut: phase == 5 ? 6 : 0),
             notYet: PageView.Rows(rows: later, leftOut: phase == 1 ? 3 : 0),
-            items: PageView.Rows(rows: items, leftOut: phase == 1 ? 4 : 0))
+            // CC-72: every item of each phase, as the plan's page shows them a page at a time.
+            items: PageView.Rows(rows: items))
     }
 
     /// An exit criterion of a long phase: those of the phases before the current one checked.

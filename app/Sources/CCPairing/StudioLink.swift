@@ -24,6 +24,8 @@ public final class StudioLink {
     private var askedRows: [BoardName: BoardView.ListRows] = [:]
     /// The board's lists last handed to the reader (CC-31).
     private var shownList: BoardList.Address?
+    /// The page each open page's list was turned to, last handed to the reader (CC-72).
+    private var shownListPages: [PageAddress: Int] = [:]
     /// The last hand-over to the reader, which the next waits for: they arrive in order.
     private var handing: Task<Void, Never>?
     /// The lists of an owner's administration last read for the page on top (CC-41).
@@ -156,6 +158,17 @@ public final class StudioLink {
     /// over the room, the one on top last, and how many rows each room's lists ask for.
     private func follow(_ state: StudioState) {
         guard let reader else { return }
+        // CC-72: the page each open page's list is turned to, before the pages themselves, so
+        // that the reader asks for a page at its list's page from the first.
+        let listPages = state.listPages
+        if listPages != shownListPages {
+            shownListPages = listPages
+            let previous = handing
+            handing = Task {
+                await previous?.value
+                await reader.show(listPages: listPages)
+            }
+        }
         let pages = state.openPages
         if pages != shownPages {
             shownPages = pages

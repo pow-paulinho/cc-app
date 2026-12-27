@@ -230,6 +230,8 @@ public enum PageView: Sendable {
         public var proof: Proof?
         public var attention: String?
         public var signals: [BoardView.Signal]
+        /// CC-72: how many of its pull requests are open or a draft, as its dossier says: nil for none.
+        public var openPrs: Int?
         public var grantDetails: GrantDetails?
         public var related: Related
         /// A Done task's audit records, newest first, once read (CC-33).
@@ -265,7 +267,7 @@ public enum PageView: Sendable {
             note: Note? = nil, prs: Rows<PullRequest> = .init(rows: []), history: History = .init(rows: [], more: false),
             mode: TaskMode = .standard, timeBox: String? = nil, expectedFiles: Rows<String> = .init(rows: []),
             triageDraft: Bool = false, suggestion: Suggestion? = nil, plan: TaskPlan? = nil, proof: Proof? = nil,
-            attention: String? = nil, signals: [BoardView.Signal] = [], grantDetails: GrantDetails? = nil,
+            attention: String? = nil, signals: [BoardView.Signal] = [], openPrs: Int? = nil, grantDetails: GrantDetails? = nil,
             related: Related = .unread,
             audits: Rows<AuditRecord>? = nil, auditsReading: Bool? = nil, cut: Bool? = nil,
             scope: TaskScope? = nil, mentions: Mentions? = nil,
@@ -302,6 +304,7 @@ public enum PageView: Sendable {
             self.proof = proof
             self.attention = attention
             self.signals = signals
+            self.openPrs = openPrs
             self.grantDetails = grantDetails
             self.related = related
             self.audits = audits
@@ -317,6 +320,7 @@ public enum PageView: Sendable {
         enum CodingKeys: String, CodingKey {
             case id, title, state, priority, topics, goal, branch, owner, criteria, zones, grant, files, note, prs, history
             case mode, suggestion, plan, proof, attention, signals, related
+            case openPrs = "open_prs"  // CC-72
             case timeBox = "time_box"
             case expectedFiles = "expected_files"
             case triageDraft = "triage_draft"
@@ -678,6 +682,8 @@ public enum PageView: Sendable {
         public var decided: Rows<DecidedProposal>
         /// The revisions, newest first.
         public var revisions: Rows<Revision>
+        /// CC-72: which page of its phases and items this is, while one page does not hold them all.
+        public var itemPages: ItemPages?
 
         public init(
             id: String, title: String, state: BoardView.PlanState, outcome: Outcome? = nil, rev: Int? = nil,
@@ -685,7 +691,7 @@ public enum PageView: Sendable {
             summary: String? = nil, counts: BoardView.PlanCounts, notYet: Rows<String> = .init(rows: []), phases: Rows<Phase>,
             unplanned: Rows<PlanTask> = .init(rows: []), holds: Rows<Hold> = .init(rows: []),
             proposals: Rows<Proposal> = .init(rows: []), decided: Rows<DecidedProposal> = .init(rows: []),
-            revisions: Rows<Revision> = .init(rows: [])
+            revisions: Rows<Revision> = .init(rows: []), itemPages: ItemPages? = nil
         ) {
             self.id = id
             self.title = title
@@ -705,6 +711,7 @@ public enum PageView: Sendable {
             self.proposals = proposals
             self.decided = decided
             self.revisions = revisions
+            self.itemPages = itemPages
         }
 
         enum CodingKeys: String, CodingKey {
@@ -712,6 +719,23 @@ public enum PageView: Sendable {
             case stageGate = "stage_gate"
             case currentPhase = "current_phase"
             case notYet = "not_yet"
+            case itemPages = "item_pages"  // CC-72
+        }
+    }
+
+    /// CC-72: a plan's page of its phases and items: which page it is, from 0, of how many,
+    /// where its first item is among the plan's, from 0, and how many items the plan lists.
+    public struct ItemPages: Codable, Sendable, Equatable {
+        public var at: Int
+        public var of: Int
+        public var from: Int
+        public var items: Int
+
+        public init(at: Int, of: Int, from: Int, items: Int) {
+            self.at = at
+            self.of = of
+            self.from = from
+            self.items = items
         }
     }
 

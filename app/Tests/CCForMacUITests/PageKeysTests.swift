@@ -383,6 +383,11 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                 for step in steps {
                     if let action = step { stops.append(.action(action)) }
                 }
+            // CC-72: a list's Previous and Next, each while it has a page to turn to.
+            case .listPager(let pager):
+                for step in [pager.previous, pager.next] {
+                    if let turn = step { stops.append(.turn(turn)) }
+                }
             case .button(let button):
                 if !button.isBusy { stops.append(.action(button.action)) }
             default:

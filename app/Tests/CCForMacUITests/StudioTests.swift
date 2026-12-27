@@ -322,6 +322,8 @@ enum StudioPress: Equatable, CustomStringConvertible {
     case showMore(BoardName, BoardView.GrowingList)
     /// Back, from a page.
     case back
+    /// CC-72: a list's Previous or Next, turning it to its page.
+    case turn(ListTurn)
 
     var description: String {
         switch self {
@@ -348,6 +350,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
+        case .turn(let turn): "turn \(turn)"
         }
     }
 }
@@ -407,6 +410,11 @@ final class RecordedStudio: StudioViewModel {
 
     func back() {
         recorded.presses.append(.back)
+    }
+
+    // CC-72
+    func turn(_ turn: ListTurn) {
+        recorded.presses.append(.turn(turn))
     }
 }
 

@@ -3,9 +3,11 @@ import Foundation
 
 // The Board page (CC-31): a paired board as the console's board lists it, every task by its
 // state, narrowed by the console's filters. Its columns are the page's sections, in
-// ``PageScreen/sections``; what the page has beyond any other is here, in
+// ``PageScreen/sections``, each a page of 30 rows at a time, with Previous and Next where the
+// column holds more (CC-72); what the page has beyond any other is here, in
 // ``PageScreen/board``: the console's filter bar and its stat chips. The view lays them out;
-// every control hands the filters it sets to the model, which writes nothing.
+// every control hands the filters it sets, or the page it turns to, to the model, which writes
+// nothing.
 
 /// The Board page's filter bar and stat chips, as ``BoardPagePresenter`` words them.
 public struct BoardPageScreen: Equatable, Sendable {
@@ -106,11 +108,12 @@ public struct BoardFilterButton: Equatable, Sendable {
 /// A stat chip: a count of the whole board, whatever the filters, which narrows the lists to
 /// its tasks when pressed, as the console's does.
 public struct BoardStat: Equatable, Sendable, Identifiable {
-    /// 'open', 'in-review', 'in-progress', 'todo' or 'triage'.
+    /// 'open', 'in-review', 'merged' (CC-72), 'in-progress', 'todo' or 'triage'.
     public let id: String
-    /// '12', or '—' until the board's tasks have been read.
+    /// '12', or '—' until the board's tasks have been read: the merged chip's until its task
+    /// facts have been read (CC-72).
     public let value: String
-    /// 'open', 'in review', 'in progress', 'to do', 'triage'.
+    /// 'open', 'in review', 'in review with PR merged', 'in progress', 'to do', 'triage'.
     public let label: String
     /// '12 open'.
     public let voiceOver: String
@@ -118,4 +121,8 @@ public struct BoardStat: Equatable, Sendable, Identifiable {
     public let isOn: Bool
     /// The filters a press sets.
     public let filters: BoardList.Filters
+    // CC-72
+    /// The count is drawn in the warning colour, as the console draws the merged chip's while
+    /// it counts any task.
+    public var isWarning = false
 }
