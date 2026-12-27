@@ -20,10 +20,16 @@ import CCStudioModel
 /// (CC-38), whose write goes through the same sheet, which hangs from the form. A plan's steps
 /// (CC-39) open their form or the plan's editor over the window, and the confirmation sheet
 /// of the write it proposes over that.
+///
+/// This Mac's agent sessions (CC-57) come from the core while the window is open, and the
+/// sessions page's Choose… opens an open panel over the window: a board's checkout, which the
+/// core checks, or the claude or the cycle the app names, which a stat checks. What is taken is
+/// kept in the app's defaults.
 @MainActor
 final class AppStudio {
     let model: StudioModel
     private let link: StudioLink
+    private let sessions: SessionsLink
     private let window: CCStudioWindow
     private let findPanel: CCFindPanel
     private let desk: WriteDesk
@@ -46,6 +52,9 @@ final class AppStudio {
         }
         let link = StudioLink(reader: core.supervisor.map { BoardViewPoller(core: $0) }, handOvers: core.supervisor?.handOvers)
         self.link = link
+        // CC-57: this Mac's sessions, and the sessions page's choices, kept in the app's defaults.
+        let sessions = SessionsLink(core: core.supervisor, store: MacSetupStore(defaults: .standard), home: NSHomeDirectory())
+        self.sessions = sessions
         // Every place opens here: a pull request or a commit on github.com in the browser, any
         // other in this window. No place is the console's (CC-41).
         let inApp = InAppPlaces()
@@ -72,14 +81,20 @@ final class AppStudio {
             pasteboard: SystemPasteboard(),
             exportBoard: { exports.exporter?.export($0) },
             compose: { composer.open?($0) },
-            plan: { steps.perform?($0) })
+            plan: { steps.perform?($0) },
+            choose: { [weak sessions] in sessions?.choose($0) })
         // The world a person chose, kept in the app's defaults (CC-50): Rooms until they choose another.
         let model = StudioModel(links: links, appearance: appearance.store, world: WorldStore(defaults: .standard), actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
-        // The window's events go to the reader one at a time, in the order they came.
-        let window = CCStudioWindow(model: model, windows: windows, events: link.events)
+        // The window's events go to the reader one at a time, in the order they came, and then
+        // to this Mac's sessions (CC-57).
+        let window = CCStudioWindow(model: model, windows: windows, events: link.events.followed(by: sessions.events))
         self.window = window
+        // CC-57: Choose… opens its open panel over the window.
+        sessions.panel = { [weak window, weak model] choice in
+            await OpenPanel.choose(SessionsPresenter.panel(choice, mac: model?.state.mac ?? MacSetup()), over: window?.window)
+        }
         // Export (CC-36): the core reads the board's export, and the save panel, over the
         // window, writes it where the person chooses.
         exports.exporter = BoardExporter(core: core.supervisor, model: model) { [weak window] export in
@@ -142,6 +157,7 @@ final class AppStudio {
         core.boardsInUseChanged = { [weak model] in model?.paired($0) }
         core.studioCoreChanged = { [weak model] in model?.coreChanged($0) }
         link.feed(model)
+        sessions.feed(model)
         // CC's menu shows every board whenever the app runs: the poll follows from launch,
         // and the core keeps each board current from its events feed while no window is open.
         if let reader = link.reader { Task { await reader.follow(true) } }

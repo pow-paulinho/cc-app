@@ -1952,6 +1952,8 @@ export const HOOKS_STATUSES = ["listening", "failed"] as const;
 export const AGENTS_STATUSES = ["off", "polling", "failed"] as const;
 /** The most UTF-16 code units of each text of a session. */
 export const SESSION_TEXT = { id: 160, path: 1024, branch: 255, name: 120, terminal: 40 } as const;
+/** The most terminals the core reads of herdr-core's list (herdr.ts), so the most a view counts (CC-57). */
+export const HERDR_TERMINALS_MAX = 500;
 
 const localPath = str({ max: SESSION_TEXT.path, pattern: /^\/[^\0]*$/ });
 const localSessionId = str({ max: SESSION_TEXT.id, pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]*$/ });
@@ -1979,10 +1981,24 @@ const sessionRow = object(
 );
 const sessionsView = object({
   sessions: rows(sessionRow, SESSIONS_ROWS),
-  herdr: object({ status: str({ values: HERDR_STATUSES }), message }, ["message"]),
+  herdr: object(
+    { status: str({ values: HERDR_STATUSES }), terminals: int({ min: 0, max: HERDR_TERMINALS_MAX }), message },
+    ["terminals", "message"],
+  ),
   hooks: object({ status: str({ values: HOOKS_STATUSES }), socket: localPath, message }, ["socket", "message"]),
   agents: object({ status: str({ values: AGENTS_STATUSES }), message }, ["message"]),
 });
+
+// --- A board's checkout on this Mac (CC-57) -----------------------------------------------
+//
+// Whether a folder the person chose is the top folder of a git checkout whose
+// .zones/board.json names the board: read as the sessions read a session's folder. See
+// PROTOCOL.md, "A board's checkout on this Mac".
+
+/** Why a folder is not a board's checkout: each the app words for the person. */
+export const CHECKOUT_REFUSALS = ["not_a_folder", "not_a_checkout", "not_top_level", "no_board", "other_board"] as const;
+/** The folder the person chose: an absolute path, on one line. */
+const checkoutPath = str({ max: SESSION_TEXT.path, pattern: /^\/[^\0\n\r]*$/ });
 
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
@@ -2021,6 +2037,8 @@ export const params = {
   "board.refresh": object({ board: boardId }),
   // CC-52: this Mac's sessions.
   "sessions.view": object({ claude: claudePath, revision }, ["claude", "revision"]),
+  // CC-57: a board's checkout on this Mac.
+  "checkout.check": object({ board: boardId, path: checkoutPath }),
   "page.open": object({ board: boardId, place }),
   "page.view": object({ page: pageId, revision }, ["revision"]),
   "page.close": object({ page: pageId }),
@@ -2179,6 +2197,15 @@ export const results = {
   "board.refresh": object({ board: boardId, outcome: str({ values: REFRESH_OUTCOMES }) }),
   // CC-52: this Mac's sessions.
   "sessions.view": anyOf(object({ revision, view: sessionsView }), object({ revision, unchanged: literal(true) })),
+  // CC-57: a board's checkout on this Mac.
+  "checkout.check": anyOf(
+    object({ board: boardId, path: checkoutPath, status: literal("ok"), checkout: localPath }),
+    object(
+      { board: boardId, path: checkoutPath, status: literal("refused"), reason: str({ values: CHECKOUT_REFUSALS }), top: localPath, names: boardId },
+      ["top", "names"],
+    ),
+    object({ board: boardId, path: checkoutPath, status: literal("failed"), message }),
+  ),
   "page.open": object({ page: pageId }),
   "page.view": anyOf(
     object({ page: pageId, revision, view: pageView }),

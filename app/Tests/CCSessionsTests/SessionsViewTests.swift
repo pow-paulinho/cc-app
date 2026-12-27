@@ -81,7 +81,8 @@ struct Answer: Codable, Equatable {
         #expect(lead.branch == "main" && lead.task == nil && lead.startedBy == .you)
         #expect(view.sessions.rows[2].heardFrom == .agents && view.sessions.rows[2].state == .turnEnded)
         #expect(view.sessions.rows[3].state == .ended && view.sessions.rows[3].pid == nil)
-        #expect(view.herdr == SessionsView.Herdr(status: .running))
+        // CC-57: herdr-core's live terminals, which run on when the window closes.
+        #expect(view.herdr == SessionsView.Herdr(status: .running, terminals: 3))
         #expect(view.hooks.status == .listening && view.hooks.socket?.hasSuffix("/cc-for-mac/hook.sock") == true)
         #expect(view.agents == SessionsView.Agents(status: .polling))
     }

@@ -187,6 +187,11 @@ extension WindowTests {
             report("the domain held the appearance \(appearanceBefore) before the session, which starts with none")
         }
         defaults.removeObject(forKey: AppDefaults.appearance)
+        // CC-57: the sessions page's choices start from none too, and are put back as they were.
+        let choiceKeys = [AppDefaults.checkouts, AppDefaults.claudePath, AppDefaults.cyclePath]
+        let choicesBefore = choiceKeys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(choiceKeys, choicesBefore) { defaults.set(value, forKey: key) } }
+        for key in choiceKeys { defaults.removeObject(forKey: key) }
         let before = AppDefaultsDomain.values()
         // The menu bar item, as the app has one, about which AppKit keeps keys of its own.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -222,6 +227,8 @@ extension WindowTests {
         let written = after.keys.filter { after[$0] != before[$0] }.sorted()
         report("the session wrote these defaults: \(written)")
         #expect(written.contains(AppDefaults.appearance))
+        // Opening pages chooses nothing: no checkout, claude or cycle is written.
+        #expect(choiceKeys.allSatisfy { after[$0] == nil }, "\(written)")
         // The last choice the session made, System, is the one kept.
         #expect(after[AppDefaults.appearance] == Appearance.system.rawValue, "appearance: \(after[AppDefaults.appearance] ?? "none")")
         for key in written where !AppDefaults.owned.contains(key) {
@@ -282,7 +289,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its twelve actions, a board's room asked for,
+/// What one press in the Studio did: one of its thirteen actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -310,6 +317,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.compose(let kind)): "open the form \(kind)"
         case .action(.plan(let step)): "open the plan step \(step)"
         case .action(.showWorld(let world)): "show the world \(world.rawValue)"
+        case .action(.choose(let choice)): "choose \(choice)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -317,7 +325,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The twelve actions, each recording its call and doing nothing else.
+/// The thirteen actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -335,7 +343,8 @@ final class RecordedActions {
             exportBoard: { [weak self] in self?.presses.append(.action(.exportBoard($0))) },
             compose: { [weak self] in self?.presses.append(.action(.compose($0))) },
             plan: { [weak self] in self?.presses.append(.action(.plan($0))) },
-            showWorld: { [weak self] in self?.presses.append(.action(.showWorld($0))) })
+            showWorld: { [weak self] in self?.presses.append(.action(.showWorld($0))) },
+            choose: { [weak self] in self?.presses.append(.action(.choose($0))) })
     }
 }
 
@@ -426,6 +435,10 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
         }
         if let files = room.files {
             stops.append(.action(.open(files.place)))
+        }
+        // CC-57: this Mac's agent sessions, in a card of their own.
+        if let sessions = room.sessions {
+            stops.append(.action(.open(sessions.place)))
         }
         // The zones' owners and the board's settings (CC-34).
         if let owners = room.owners {
