@@ -1,3 +1,4 @@
+import CCDesign
 import CCTokens
 import CoreGraphics
 import SwiftUI
@@ -71,23 +72,69 @@ public struct CCCatalogEntry: Sendable, Identifiable {
     /// spreads across it, as the find panel's card's shadow does across the room round the
     /// card that holds it. RenderScreens looks for the ground in the band alone there.
     public let marginShowsGround: Bool
+    /// Where in the page's margin RenderScreens looks for the ground: 16 points in from the
+    /// left, or, in the Studio's window, in the canvas right of its panel (CC-70).
+    public let margin: CCCatalogMargin
 
     public var id: String { screen.id }
 
     public init(
         screen: CCScreen, states: [CCCatalogState], showsFocus: Bool = false, ground: CCColorToken = .canvas,
-        marginShowsGround: Bool = true
+        marginShowsGround: Bool = true, margin: CCCatalogMargin = .leading
     ) {
         self.screen = screen
         self.states = states
         self.showsFocus = showsFocus
         self.ground = ground
         self.marginShowsGround = marginShowsGround
+        self.margin = margin
+    }
+
+    /// An entry drawn in the Studio's window, on a screen of the Studio's title and minimum
+    /// size: its pictures show focus, and its margin is read right of the panel
+    /// (``CCCatalogMargin/studio``). Every such entry is made here, so that a new one cannot
+    /// miss where its margin lies; CatalogMarginTests fails one that is not.
+    public static func studio(screen: CCScreen, states: [CCCatalogState]) -> CCCatalogEntry {
+        CCCatalogEntry(screen: screen, states: states, showsFocus: true, margin: .studio)
     }
 
     /// The state of this name.
     public func state(named name: String) -> CCCatalogState? {
         states.first { $0.name == name }
+    }
+}
+
+/// Where RenderScreens looks for a screen's ground in the page's margin: a column of each
+/// picture, at half the picture's height, where nothing the screen draws in any of its states
+/// reaches.
+public enum CCCatalogMargin: Sendable {
+    /// 16 points in from the left, halfway into a 32-point margin (space-8): every screen but
+    /// those drawn in the Studio's window.
+    case leading
+    /// The Studio's window: the canvas strip right of its inset panel, 6 points in from the
+    /// window's right edge, halfway across the strip. Nothing else lies there, by the layout's
+    /// own constants:
+    /// - The panel stops ``CCStudioPage/panelInset`` (space-3, 12 points) short of the window's
+    ///   right edge, at every size, and clips what it holds to its rounded shape, focus outlines
+    ///   and scroll bars with it.
+    /// - Its shadow-sm reaches 4 points past the shape at most: CCDesign's Shadow.swift masks an
+    ///   outer shadow at its offset (0 and 1), its spread (0) and three halves of its blur (2).
+    ///   The column lies 6 points past the panel.
+    /// - A part a Studio entry draws alone on the canvas, as studio-task-history-parts and
+    ///   studio-session-terminal do, keeps space-6 (24 points) of canvas round it.
+    ///
+    /// Not 16 points in from the left, where every other screen's margin is read: that is the
+    /// sidebar's foot, the This Mac card, the worlds' switcher and the appearance control, which
+    /// grows with the card's sessions line (CC-57) above half a 640-point window.
+    case studio
+
+    /// The column, in pixels from the left, of a picture `width` pixels wide drawn at `scale`
+    /// pixels a point.
+    public func column(inWidth width: Int, scale: Int) -> Int {
+        switch self {
+        case .leading: Int(CCSpace.space8) * scale / 2
+        case .studio: width - Int(CCStudioPage.panelInset) * scale / 2
+        }
     }
 }
 

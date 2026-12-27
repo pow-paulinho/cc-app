@@ -32,11 +32,11 @@ public enum CCTaskFormPage {
     public static let pagesScreen = CCScreen(
         id: "studio-task-writes", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
 
-    public static let pages = CCCatalogEntry(
+    public static let pages = CCCatalogEntry.studio(
         screen: pagesScreen,
         states: TaskFormFixtures.pageStates.map { entry in
             CCCatalogState(entry.name) { CCStudioView(model: CCStudioStates.model(entry.state)) }
-        }, showsFocus: true)
+        })
 }
 
 /// Passes the form's changes on to SwiftUI, and each control's value back to the form: a

@@ -4,7 +4,8 @@ import Foundation
 /// access requests and the tasks In Review it has seen, and the grant expiry it notified or
 /// scheduled for each task In Progress; and, since CC-32, when it first read the board, the
 /// board's events it has seen, and the end of each grant it announced or scheduled as
-/// expired. Ids and times only: no title, no reason, no key. The
+/// expired; and, since CC-67, the waits of the sessions on the board it has seen. Ids and times
+/// only: no title, no reason, no key. The
 /// app keeps it in one file in its Application Support (``NotificationLedgerFile``); the core
 /// writes nothing.
 public struct NotificationLedger: Codable, Equatable, Sendable {
@@ -36,10 +37,17 @@ public struct NotificationLedger: Codable, Equatable, Sendable {
         /// (CC-37): the board's event for one is this Mac's own, recorded as seen and not
         /// announced. Kept while within the catch-up window, or until its event comes.
         public var mine: [String: Date]
+        /// Each session on the board that waited for the person, by its id, with the `since` of
+        /// that wait as the core gave it (CC-67): its question was notified, or recorded as seen
+        /// while the kind was off. Forgotten once the session is seen doing anything but waiting,
+        /// so that its next wait notifies; one the core no longer lists is kept for 30 days from
+        /// its `since`. Nil until a question was first seen on the board.
+        public var questions: [String: String]?
 
         public init(
             requests: [String: Date]? = nil, inReview: [String: Date]? = nil, grants: [String: Grant] = [:],
-            since: Date? = nil, events: [String: Date]? = nil, ends: [String: Grant] = [:], mine: [String: Date] = [:]
+            since: Date? = nil, events: [String: Date]? = nil, ends: [String: Grant] = [:], mine: [String: Date] = [:],
+            questions: [String: String]? = nil
         ) {
             self.requests = requests
             self.inReview = inReview
@@ -48,10 +56,11 @@ public struct NotificationLedger: Codable, Equatable, Sendable {
             self.events = events
             self.ends = ends
             self.mine = mine
+            self.questions = questions
         }
 
         /// A board as kept, by this app or an earlier one, which kept no `since`, `events`,
-        /// `ends` or `mine`.
+        /// `ends`, `mine` or `questions`.
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             requests = try container.decodeIfPresent([String: Date].self, forKey: .requests)
@@ -61,10 +70,11 @@ public struct NotificationLedger: Codable, Equatable, Sendable {
             events = try container.decodeIfPresent([String: Date].self, forKey: .events)
             ends = try container.decodeIfPresent([String: Grant].self, forKey: .ends) ?? [:]
             mine = try container.decodeIfPresent([String: Date].self, forKey: .mine) ?? [:]
+            questions = try container.decodeIfPresent([String: String].self, forKey: .questions)
         }
 
         enum CodingKeys: String, CodingKey {
-            case requests, grants, since, events, ends, mine
+            case requests, grants, since, events, ends, mine, questions
             case inReview = "in_review"
         }
     }

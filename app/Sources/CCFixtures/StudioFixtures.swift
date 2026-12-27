@@ -86,6 +86,8 @@ public enum StudioFixtures {
         ("exporting", exported(.exporting)),
         ("export-failed", exported(.failed("pow/commitcycle predates the export. Update it."))),
         ("export-saved", exported(.saved("commitcycle-board.md"))),
+        // CC-67: the questions of the sessions the person started, in pow/cc-app's Waiting list.
+        ("questions", QuestionFixtures.twoBoards()),
     ]
 
     /// The app's model in a fixture state, at the fixtures' clock, locale and time zone,

@@ -30,12 +30,11 @@ public enum CCSessionStartPages {
 
     /// A task's page with its Session part, and the session's place. CC-61: the place's terminal
     /// as it opens, which asks the core nothing; studio-session-terminal draws each of its words.
-    public static let entry = CCCatalogEntry(
+    public static let entry = CCCatalogEntry.studio(
         screen: screen,
         states: SessionStartFixtures.named.map { entry in
             CCCatalogState(entry.name) {
                 CCStudioView(model: CCStudioStates.model(entry.state)).environment(\.studioSessionTerminal, .still(.opening))
             }
-        },
-        showsFocus: true)
+        })
 }

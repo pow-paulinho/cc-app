@@ -4,11 +4,13 @@ import CCStudioModel
 import Foundation
 
 // This Mac's agent sessions in the Studio (CC-57), as the app makes them and the tests make
-// them too: the sessions the core reports while the window is open, and the sessions page's
-// choices, each board's checkout on this Mac, which the core checks, and the claude, the codex
-// (CC-65) and the cycle the app names, which a stat checks. What is taken is kept in the app's defaults
-// (``MacSetupStore``), and nothing else of this Mac is: nothing is written to Claude Code's
-// settings or Codex's, and nothing here starts, stops or types into a session.
+// them too: the sessions the core reports while the window is open, and since CC-67 while it is
+// closed and the app wants them, for the questions of the sessions the person started; and the
+// sessions page's choices, each board's checkout on this Mac, which the core checks, and the
+// claude, the codex (CC-65) and the cycle the app names, which a stat checks. What is taken is
+// kept in the app's defaults (``MacSetupStore``), and nothing else of this Mac is: nothing is
+// written to Claude Code's settings or Codex's, and nothing here starts, stops or types into a
+// session.
 
 /// How the app tells a file is claude, codex or cycle, with a stat and nothing more: it never runs one
 /// to find out. It finds them only in the usual install places (``MacProgram/usualPlaces(home:)``),
@@ -67,19 +69,23 @@ public final class SessionsLink {
     private var checks: [BoardName: Task<Void, Never>] = [:]
     /// The claude last named to the poll, which hears of a change only.
     private var named: String??
+    /// Whether the poll asks while the window is closed, as the app last said (CC-67).
+    private var whileClosed = false
 
     /// Opens the open panel for a choice, over the Studio, and answers the absolute path chosen,
     /// or nil when the person canceled: the app's, set once the window exists.
     public var panel: (@MainActor (MacChoice) async -> String?)?
 
     /// A link asking `core`, the supervisor, or nothing when the build has none; keeping its
-    /// choices in `store`; telling programs with `files`, in the usual places under `home`.
+    /// choices in `store`; telling programs with `files`, in the usual places under `home`. The
+    /// poll asks every `interval` while the window is open, and every `closedInterval` while it
+    /// is closed and the app wants it to (CC-67).
     public init(
         core: (any CoreCalling)?, store: MacSetupStore, files: ProgramFiles = .system, home: String,
-        interval: Duration = .seconds(2)
+        interval: Duration = SessionsPoller.openInterval, closedInterval: Duration = SessionsPoller.closedInterval
     ) {
         self.core = core
-        self.poller = core.map { SessionsPoller(core: $0, interval: interval) }
+        self.poller = core.map { SessionsPoller(core: $0, interval: interval, closedInterval: closedInterval) }
         self.store = store
         self.files = files
         self.home = home
@@ -89,8 +95,9 @@ public final class SessionsLink {
 
     /// The window's events, each to the poll, in the order they came. As the window opens and
     /// comes forward, the programs are looked for again: one installed since is found. The close
-    /// ends once the round under way is over, and the core gets nothing more from the poll until
-    /// the window opens again (CC-64).
+    /// ends once the round under way is over, and the core gets nothing more of the window's poll
+    /// until the window opens again (CC-64): only the closed window's, naming no claude, while
+    /// the app wants it (CC-67).
     public var events: StudioWindowEvents {
         StudioWindowEvents(
             opened: { [weak self] in
@@ -125,6 +132,16 @@ public final class SessionsLink {
 
     /// What this Mac is, as the sessions page shows it.
     public var setup: MacSetup { mac }
+
+    /// Whether the poll asks while the window is closed (CC-67): every 5 seconds, naming no claude.
+    /// The app wants it while the Island shows or a paired board's Questions notifications are on
+    /// (``QuestionsPoll``), and says so at each change of either and of the boards paired; the
+    /// poll hears of a change only.
+    public func pollWhileClosed(_ wanted: Bool) async {
+        guard wanted != whileClosed else { return }
+        whileClosed = wanted
+        await poller?.pollWhileClosed(wanted)
+    }
 
     // MARK: - Choices
 

@@ -18,6 +18,8 @@ import os
 final class AppIsland: ObservableObject {
     /// Whether the Island shows, for CC's menu, which checks Show the Island.
     @Published private(set) var isShown: Bool
+    /// Called after Show the Island is turned on or off: the sessions' poll follows it (CC-67).
+    var onChange: (@MainActor () -> Void)?
     private let store: IslandSettingsStore
     private let model: IslandModel
     private let panel: CCIslandPanel
@@ -51,6 +53,7 @@ final class AppIsland: ObservableObject {
         store.isShown = shown
         isShown = shown
         if shown { show() } else { hide() }
+        onChange?()
         log.notice("island: \(shown ? "shown" : "turned off", privacy: .public) from CC's menu")
     }
 

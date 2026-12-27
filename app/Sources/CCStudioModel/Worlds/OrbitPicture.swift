@@ -34,7 +34,9 @@ public struct OrbitPicture: Equatable, Sendable {
         /// The disc and its word.
         public let frame: OrbitRect
         /// What VoiceOver reads: 'You', and what waits on the person across every board, as the
-        /// world sums the boards up: 'You, 7 waiting, 2 requests, 5 in review'.
+        /// world sums the boards up: 'You, 7 waiting, 2 requests, 5 in review'. It counts the
+        /// questions of the sessions the person started (CC-67), which no ring draws: 'You, 9
+        /// waiting, 2 requests, 5 in review, 2 questions'.
         public let voiceOver: String
 
         /// 'You'.
@@ -237,10 +239,10 @@ public struct OrbitPicture: Equatable, Sendable {
     /// The rings, innermost first: what sits on each.
     public static let kinds: [WorldItem.Kind] = [.request, .review, .working]
 
-    /// A ring's title.
+    /// A ring's title. A question (CC-67) sits on no ring, and would need the person now.
     public static func title(of ring: WorldItem.Kind) -> String {
         switch ring {
-        case .request: "Needs you now"
+        case .request, .question: "Needs you now"
         case .review: "To review"
         case .working: "Working"
         }

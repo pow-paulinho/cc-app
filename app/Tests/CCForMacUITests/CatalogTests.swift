@@ -37,7 +37,8 @@ import Testing
 
     @Test func theNotificationsWindowIsDrawnWithKindsOnKindsOffAndNotificationsDenied() throws {
         let entry = try #require(CCCatalog.entry(CCNotificationsPage.screen.id))
-        #expect(entry.states.map(\.name) == ["kinds-on", "kinds-off", "permission-denied", "no-board-paired", "what-happened-off"])
+        #expect(
+            entry.states.map(\.name) == ["kinds-on", "kinds-off", "permission-denied", "no-board-paired", "what-happened-off", "questions-off"])
         #expect(entry.states.map(\.name) == NotificationFixtures.all.map(\.name))
         #expect(entry.showsFocus && entry.screen.isResizable)
         #expect(entry.screen.title == "Notifications")
@@ -70,7 +71,7 @@ import Testing
     @Test func theIslandIsDrawnCollapsedAndOpenedWithOneBoardThreeBoardsAndNothingWaiting() throws {
         let entry = try #require(CCCatalog.entry(CCIslandPage.screen.id))
         #expect(entry.states.map(\.name) == IslandFixtures.all.map(\.name))
-        for size in ["one-board", "three-boards", "nothing-waiting"] {
+        for size in ["one-board", "three-boards", "nothing-waiting", "with-questions"] {
             #expect(entry.state(named: "collapsed-\(size)") != nil, "\(size)")
             #expect(entry.state(named: "opened-\(size)") != nil, "\(size)")
         }
@@ -323,6 +324,8 @@ import Testing
                 "plan-sheet", "plan-write-sheet",
                 // CC-41.
                 "admin-sheet",
+                // CC-60: a session's start.
+                "session-start-sheet",
             ])
         #expect(pictures.count == resizable * 2 * 2 + fixed * 2)
         for entry in CCCatalog.entries {

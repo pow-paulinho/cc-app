@@ -43,8 +43,9 @@ public struct WorldBoard: Equatable, Sendable, Identifiable {
     /// '12 tasks · Board': the room's way to the board's Board page. Nil once the board's key
     /// stopped working.
     public let boardPage: LinkRow?
-    /// What waits on the person: its pending access requests, one by one, and its tasks In
-    /// Review. Nil while the room shows no Waiting list.
+    /// What waits on the person: its pending access requests, one by one, the questions of the
+    /// sessions the person started (CC-67), and its tasks In Review. Nil while the room shows no
+    /// Waiting list.
     public let waiting: WorldList?
     /// What is working: its tasks In Progress, each with its grant and whether a request of its
     /// waits on the person. Nil while the room shows no In Progress list.
@@ -86,8 +87,8 @@ public struct WorldNotice: Equatable, Sendable {
 public struct WorldList: Equatable, Sendable {
     /// 'Waiting' or 'In Progress', as the room titles the list.
     public let title: String
-    /// How many, as the room counts them: requests and tasks In Review together, for what
-    /// waits.
+    /// How many, as the room counts them: requests, tasks In Review and questions (CC-67)
+    /// together, for what waits.
     public let count: String
     /// '2 access requests': the room's row of them, which opens the board's access requests.
     /// Nil while none waits, and on the list of what is working.
@@ -103,12 +104,19 @@ public struct WorldList: Equatable, Sendable {
     /// How many tasks the board's view left out, which ``more`` counts (CC-55): a world that
     /// leaves more of them out counts them together. 0 while it left none out.
     public var leftOut = 0
+    /// The questions of the sessions the person started on the board (CC-67), each the room's
+    /// row for it, in the room's order: after the requests, before the tasks In Review. Empty
+    /// while none waits, and on the list of what is working. Apart from ``items``, which a world
+    /// lays out by kind: a world that lists what waits on the person lists them too, and one that
+    /// cannot counts them.
+    public var questions: [WorldItem] = []
 }
 
 /// One thing a world shows on a board, with its words and the place it opens: a pending
-/// access request, a task In Review or a task In Progress. A task's words and place are its
-/// row's in the room. A request, which the room counts in one row, has the Island's words for
-/// it, and opens what that row opens: the board's access requests.
+/// access request, a task In Review, a task In Progress or a session's question. A task's words
+/// and place are its row's in the room. A request, which the room counts in one row, has the
+/// Island's words for it, and opens what that row opens: the board's access requests. A question
+/// has its row's words in the room, and opens the session's place (CC-67).
 public struct WorldItem: Equatable, Sendable, Identifiable {
     /// What an item is.
     public enum Kind: Hashable, Sendable {
@@ -118,13 +126,17 @@ public struct WorldItem: Equatable, Sendable, Identifiable {
         case review
         /// A task In Progress, at work under its grant.
         case working
+        /// A session the person started, or the app did, that waits for them in its terminal
+        /// (CC-67): it waits on the person's answer, which no world gives.
+        case question
     }
 
     /// What an item is across screens: its board, its kind and its id.
     public struct Key: Hashable, Sendable {
         public let board: BoardName
         public let kind: Kind
-        /// The request's id, such as REQ-12, or the task's, such as CC-14.
+        /// The request's id, such as REQ-12, the task's, such as CC-14, or the session's, as the
+        /// core reports it.
         public let id: String
 
         public init(board: BoardName, kind: Kind, id: String) {
@@ -135,14 +147,16 @@ public struct WorldItem: Equatable, Sendable, Identifiable {
     }
 
     public let key: Key
-    /// The task's id, such as CC-14: for a request, the task it is for.
+    /// The task's id, such as CC-14: for a request, the task it is for; for a question, its
+    /// session's task, or 'No task', as the sessions page says of a session that has none.
     public let task: String
-    /// A task's title; for a request, its id and what it asks for: 'REQ-12 · write to schema'.
+    /// A task's title; for a request, its id and what it asks for: 'REQ-12 · write to schema';
+    /// for a question, who asks and what for: 'CC-61's session asks a question'.
     public let title: String
     /// A task In Progress's plan chip: 'P-1 #10'.
     public let plan: String?
     /// A task In Progress's grant, 'Grant · 3h 12m left'; when a task In Review was last
-    /// updated; how long ago a request was made.
+    /// updated; how long ago a request was made, or a question began to wait.
     public let detail: String?
     /// The detail's colour, when it needs one: an expired grant.
     public let detailTone: StudioTone?
@@ -154,25 +168,28 @@ public struct WorldItem: Equatable, Sendable, Identifiable {
     /// What VoiceOver reads: the room's words for the row, then, for a task In Progress, those
     /// of its requests that wait.
     public let voiceOver: String
-    /// Where it opens: the task's page, or the board's access requests.
+    /// Where it opens: the task's page, the board's access requests, or a question's session's
+    /// place, the board's agent sessions for a session that has no task.
     public let place: Place
 
     public var id: Key { key }
     public var kind: Kind { key.kind }
     public var board: BoardName { key.board }
-    /// Whether it waits on the person: a request, a task In Review, or a task In Progress with a
-    /// request that does.
+    /// Whether it waits on the person: a request, a task In Review, a question, or a task In
+    /// Progress with a request that does.
     public var waitsOnPerson: Bool { kind != .working || requests != nil }
 }
 
-/// What waits on the person across every board: the pending access requests and the tasks In
-/// Review of each board, in the sidebar's order of the boards.
+/// What waits on the person across every board: the pending access requests, the tasks In
+/// Review and the questions of the sessions the person started (CC-67) of each board, in the
+/// sidebar's order of the boards.
 public struct WorldWaiting: Equatable, Sendable {
-    /// '7 waiting': every board's pending access requests and tasks In Review together, as the
-    /// sidebar counts each board's and the Island adds them up. Nil while nothing waits, and
-    /// until a board has been read.
+    /// '7 waiting': every board's pending access requests, tasks In Review and questions
+    /// together, as the sidebar counts each board's and the Island adds them up. Nil while
+    /// nothing waits, and until a board has been read.
     public let count: String?
-    /// '2 requests · 5 in review', as the menu words a board's. Nil while nothing waits.
+    /// '2 requests · 5 in review', as the menu words a board's, with '2 questions' after them
+    /// while questions wait. Nil while nothing waits.
     public let parts: String?
     /// What VoiceOver reads for it: '7 waiting, 2 requests, 5 in review', 'Nothing waiting',
     /// 'Not read yet', or 'No board is paired with this Mac'.
@@ -185,4 +202,7 @@ public struct WorldWaiting: Equatable, Sendable {
     /// How many wait, as ``count`` counts them (CC-55): a world that lists fewer counts the
     /// rest, the requests and tasks the boards' views left out among them. 0 while nothing waits.
     public var total = 0
+    /// Every question the boards' rooms list (CC-67), board by board, read as the requests are,
+    /// its board before 'Answer in its terminal'. ``count`` and ``total`` count them.
+    public var questions: [WorldItem] = []
 }

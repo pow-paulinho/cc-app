@@ -26,11 +26,16 @@ public enum WorldPresenter {
     public static func board(_ board: BoardName, state: StudioState, context: StudioContext) -> WorldBoard {
         let held = state.views[board]
         let notPaired = state.isNotPaired(board)
+        // CC-67: the questions of the sessions the person started, which the sidebar counts and
+        // the room lists, as the Studio gives them.
+        let questions = QuestionPresenter.rows(state, board: board, context: context)
         let row = StudioPresenter.boardRow(
-            board, view: held?.view, isNotPaired: notPaired, isSelected: board == state.shown, context: context)
+            board, view: held?.view, isNotPaired: notPaired, isSelected: board == state.shown, questions: questions.count,
+            context: context)
         let room = StudioPresenter.room(
             board, held: held, core: state.core, unheld: state.isUnheld(board), asked: state.asked.contains(board),
-            rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board])
+            rows: state.rows[board] ?? BoardView.ListRows(), context: context, exporting: state.exports[board],
+            questions: questions)
         // The view the room's rows come from: none of it once the board's key stopped working.
         let view = notPaired ? nil : held?.view
         return WorldBoard(
@@ -51,15 +56,16 @@ public enum WorldPresenter {
     }
 
     /// What waits on the person on the board: the room's Waiting list, with each pending access
-    /// request the view holds before the tasks In Review, and the room's words for the tasks
-    /// the view left out.
+    /// request the view holds before the tasks In Review, the room's words for the tasks the view
+    /// left out, and the room's row for each question (CC-67).
     static func waiting(_ list: WaitingList, view: BoardView.Snapshot?, board: BoardName, context: StudioContext) -> WorldList {
         let requests = (view?.requests?.rows ?? []).map { request($0, board: board, context: context) }
         let review = list.review.map { task($0, kind: .review, board: board) }
         let leftOut = view?.inReview?.leftOut ?? 0
         return WorldList(
             title: list.title, count: list.count, requests: list.requests, items: requests + review,
-            more: more(leftOut, of: .inReview, board: board, context: context), empty: list.empty, leftOut: leftOut)
+            more: more(leftOut, of: .inReview, board: board, context: context), empty: list.empty, leftOut: leftOut,
+            questions: list.questions.map { question($0, board: board) })
     }
 
     /// What is working on the board: the room's In Progress list, each task with the room's row
@@ -97,6 +103,16 @@ public enum WorldPresenter {
             detail: row.detail, detailTone: nil, flags: [], requests: nil, voiceOver: row.voiceOver, place: row.place)
     }
 
+    /// A question, as a world shows it (CC-67): the room's row for it, its words, VoiceOver's and
+    /// its place, the session's; by its session's task, or the sessions page's 'No task'. Nothing
+    /// in a world answers it: the person answers in the session's terminal.
+    static func question(_ row: QuestionRow, board: BoardName) -> WorldItem {
+        WorldItem(
+            key: WorldItem.Key(board: board, kind: .question, id: row.id), task: row.task ?? SessionsPresenter.noTask,
+            title: row.text, plan: nil, detail: row.detail, detailTone: nil, flags: [], requests: nil, voiceOver: row.voiceOver,
+            place: row.place)
+    }
+
     /// What a world says under a list the board's view cut short. The room lists more of it in
     /// place, which a world cannot: it says the room's words for the tasks it does not list,
     /// and opens the board's Board page, which lists them all.
@@ -116,7 +132,9 @@ public enum WorldPresenter {
 
     /// What waits on the person across every board: the totals of every board the sidebar
     /// counts, a board not read yet and one whose key stopped working counting nothing, as in
-    /// the sidebar, the menu and the Island; and the items each board shows of them.
+    /// the sidebar, the menu and the Island; and the items each board shows of them. A board's
+    /// questions (CC-67) count as the Island counts them, with its requests and tasks In Review:
+    /// while the core runs, the board is paired and its key works.
     static func waiting(_ boards: [WorldBoard], state: StudioState, context: StudioContext) -> WorldWaiting {
         let several = boards.count > 1
         let items = boards.flatMap { board in
@@ -124,34 +142,47 @@ public enum WorldPresenter {
         }
         let requests = items.filter { $0.kind == .request }
         let review = items.filter { $0.kind == .review }
+        let questions = boards.flatMap { board in
+            (board.waiting?.questions ?? []).map { several ? on(board.name, $0) : $0 }
+        }
         guard !boards.isEmpty else {
             return WorldWaiting(count: nil, parts: nil, voiceOver: StudioPresenter.emptyRoom.title, requests: [], review: [])
         }
-        let counted = state.boards.filter { !state.isNotPaired($0) }.compactMap { board -> (requests: Int, review: Int)? in
+        typealias Counted = (requests: Int, review: Int, questions: Int)
+        let counted = state.boards.filter { !state.isNotPaired($0) }.compactMap { board -> Counted? in
             guard let view = state.views[board]?.view, StudioPresenter.waiting(in: view) != nil else { return nil }
-            return (view.requests?.total ?? 0, view.counts?.inReview ?? view.inReview?.total ?? 0)
+            return (view.requests?.total ?? 0, view.counts?.inReview ?? view.inReview?.total ?? 0, state.questions(on: board).count)
         }
         guard !counted.isEmpty else {
-            return WorldWaiting(count: nil, parts: nil, voiceOver: notReadYet, requests: requests, review: review)
+            return WorldWaiting(
+                count: nil, parts: nil, voiceOver: notReadYet, requests: requests, review: review, questions: questions)
         }
         let asked = counted.map(\.requests).reduce(0, +)
         let inReview = counted.map(\.review).reduce(0, +)
-        guard asked + inReview > 0 else {
-            return WorldWaiting(count: nil, parts: nil, voiceOver: nothingWaiting, requests: requests, review: review)
+        let asking = counted.map(\.questions).reduce(0, +)
+        let total = asked + inReview + asking
+        guard total > 0 else {
+            return WorldWaiting(
+                count: nil, parts: nil, voiceOver: nothingWaiting, requests: requests, review: review, questions: questions)
         }
-        let count = "\(StudioPresenter.number(asked + inReview, context)) waiting"
-        let parts = MenuPresenter.parts(requests: asked, review: inReview, working: 0, context: context)
+        let count = "\(StudioPresenter.number(total, context)) waiting"
+        let parts = MenuPresenter.parts(requests: asked, review: inReview, questions: asking, working: 0, context: context)
         return WorldWaiting(
             count: count, parts: parts, voiceOver: "\(count), \(parts.replacingOccurrences(of: " · ", with: ", "))",
-            requests: requests, review: review, total: asked + inReview)
+            requests: requests, review: review, total: total, questions: questions)
     }
 
     /// An item in a list of every board's, which VoiceOver reads with its board, as Find reads
-    /// a match on one of several boards.
+    /// a match on one of several boards: last, or, for a question (CC-67), before what its words
+    /// end with, 'Answer in its terminal'.
     static func on(_ board: String, _ item: WorldItem) -> WorldItem {
-        WorldItem(
+        let answer = ". \(QuestionPresenter.answer)"
+        let voiceOver =
+            item.kind == .question && item.voiceOver.hasSuffix(answer)
+            ? "\(item.voiceOver.dropLast(answer.count)), on \(board)\(answer)" : "\(item.voiceOver), on \(board)"
+        return WorldItem(
             key: item.key, task: item.task, title: item.title, plan: item.plan, detail: item.detail, detailTone: item.detailTone,
-            flags: item.flags, requests: item.requests, voiceOver: "\(item.voiceOver), on \(board)", place: item.place)
+            flags: item.flags, requests: item.requests, voiceOver: voiceOver, place: item.place)
     }
 
     // MARK: - The Studio's part

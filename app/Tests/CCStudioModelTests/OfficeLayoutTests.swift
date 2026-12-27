@@ -161,6 +161,49 @@ import Testing
         WorldItem.Key(board: board ?? commitcycle, kind: kind, id: id)
     }
 
+    /// CC-67: the person's own office counts what waits as the Island does, the questions of the
+    /// sessions the person started among it, and lays a paper for each question after the
+    /// requests, before the tasks In Review, with the room's words for it: each opens the
+    /// session's place. No room's floor or tray holds one.
+    @Test func theOwnOfficeHasAPaperForEachQuestionAfterTheRequests() throws {
+        let state = try state("questions")
+        let screen = try screen(state)
+        let questions = [QuestionFixtures.permission.id, QuestionFixtures.question.id].map { key(.question, $0, on: ccApp) }
+        let wide = OfficeLayout(screen, size: Self.wide)
+        #expect(wide.own.count == "8 waiting")
+        #expect(wide.own.count == IslandPresenter.screen(state, context: context).collapsed.count)
+        #expect(wide.own.parts == "3 requests · 3 in review · 2 questions")
+        #expect(wide.own.voiceOver == "Your office, 8 waiting, 3 requests, 3 in review, 2 questions")
+        // Board by board, in the sidebar's order: the requests, the questions, the tasks In Review.
+        #expect(
+            wide.own.papers.map(\.id) == [key(.request, "REQ-12", on: ccApp), key(.request, "REQ-88"), key(.request, "REQ-91")]
+                + questions + [key(.review, "CC-5", on: ccApp), key(.review, "CC-1419"), key(.review, "CC-1425")])
+        #expect(wide.own.papers.map(\.item.task) == ["CC-14", "CC-1431", "CC-1428", "CC-65", "CC-61", "CC-5", "CC-1419", "CC-1425"])
+        #expect(
+            wide.own.papers.map(\.caption) == [
+                "cc-app", "commitcycle", "commitcycle", "cc-app", "cc-app", "cc-app", "commitcycle", "commitcycle",
+            ])
+        #expect(wide.own.leftOut == nil && wide.own.empty == nil)
+        // A question's paper: the room's words for it, with its board, and the session's place.
+        let paper = try #require(wide.own.papers.first { $0.id == questions[1] })
+        #expect(paper.item.title == "CC-61's session asks a question")
+        #expect(paper.item.voiceOver == "CC-61's session asks a question, 3\u{00A0}min ago, on pow/cc-app. Answer in its terminal")
+        #expect(paper.item.place == .session(ccApp, "CC-61"))
+        let control = try #require(wide.controls.first { $0.spot == .inbox(questions[1]) })
+        #expect(control.voiceOver == paper.item.voiceOver && control.intent == .open(.session(ccApp, "CC-61")))
+        // Back from the session's place gives focus back to its paper.
+        #expect(wide.spot(opening: .session(ccApp, "CC-65")) == .inbox(questions[0]))
+        // No room's floor or tray holds a question.
+        #expect(wide.rooms.allSatisfy { room in (room.tray?.papers ?? []).allSatisfy { $0.item.kind == .review } })
+        #expect(wide.rooms.allSatisfy { room in room.desks.allSatisfy { $0.item.kind == .working } })
+        // At the window's smallest: four papers, and the other four counted, as everything that waits.
+        let small = OfficeLayout(screen, size: Self.minimum)
+        let requests = [key(.request, "REQ-12", on: ccApp), key(.request, "REQ-88"), key(.request, "REQ-91")]
+        #expect(small.own.papers.map(\.id) == requests + [questions[0]])
+        #expect(small.own.leftOut?.count == 4 && small.own.leftOut?.text == "4 more not listed here")
+        #expect(within(small).isEmpty && within(wide).isEmpty, "\(within(small)) \(within(wide))")
+    }
+
     @Test func threeBoardsEachHaveARoomTheBoardChosenFirst() throws {
         let state = try state("three-boards")
         let others = state.boards.filter { $0 != commitcycle }
@@ -397,7 +440,8 @@ import Testing
                 screen.boards.flatMap { ($0.working?.items ?? []) + ($0.waiting?.items ?? []) }.map { ($0.key, $0) },
                 uniquingKeysWith: { first, _ in first })
             let waiting = Dictionary(
-                (screen.waiting.requests + screen.waiting.review).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                (screen.waiting.requests + screen.waiting.questions + screen.waiting.review).map { ($0.key, $0) },
+                uniquingKeysWith: { first, _ in first })
             for size in Self.sizes {
                 let layout = OfficeLayout(screen, size: size)
                 let at = "\(name) at \(size)"

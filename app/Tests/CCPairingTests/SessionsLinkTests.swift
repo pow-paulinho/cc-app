@@ -9,18 +9,21 @@ import Testing
 /// places with a stat, and a file chosen in their place is taken only when it is that program;
 /// a board's checkout is taken only once the core said it is the top folder of a checkout whose
 /// `.zones/board.json` names the board, and is kept in the app's defaults under `checkouts`.
+/// With the window closed, the poll asks every 5 seconds naming no claude while the app wants
+/// it, and not at all otherwise (CC-67).
 @MainActor @Suite struct SessionsLinkTests {
     static let ccApp = BoardName(tenant: "pow", repo: "cc-app")!
     static let commitcycle = BoardName(tenant: "pow", repo: "commitcycle")!
 
     /// A core that answers sessions.view with the view it holds and checkout.check as told, and
-    /// notes the claude each sessions.view named; told to, it holds its sessions.view answers
-    /// until released (CC-64).
+    /// notes the claude each sessions.view named, and when it came (CC-67); told to, it holds its
+    /// sessions.view answers until released (CC-64).
     final class SessionsCore: CoreCalling, @unchecked Sendable {
         private let lock = NSLock()
         private var view: SessionsView.Snapshot
         private var revision = 1
         private var claudes: [String?] = []
+        private var times: [ContinuousClock.Instant] = []
         private var checks: [CheckoutCheck.Params] = []
         private var holding = false
         private var held: [CheckedContinuation<Void, Never>] = []
@@ -45,6 +48,8 @@ import Testing
         }
 
         var named: [String?] { lock.withLock { claudes } }
+        /// When each sessions.view came, in order (CC-67).
+        var asked: [ContinuousClock.Instant] { lock.withLock { times } }
         var checked: [CheckoutCheck.Params] { lock.withLock { checks } }
 
         /// From now on, each sessions.view answer waits until ``release()`` (CC-64).
@@ -67,6 +72,7 @@ import Testing
             if let params = params as? SessionsView.Params {
                 let waits: Bool = lock.withLock {
                     claudes.append(params.claude)
+                    times.append(.now)
                     return holding
                 }
                 if waits {
@@ -296,6 +302,153 @@ import Testing
         // A fixed wait, for nothing to happen in it: closed, the window asks no more.
         try await Task.sleep(for: .milliseconds(100))
         #expect(core.named.count == 2)
+    }
+
+    // MARK: - CC-67: the poll while the window is closed
+
+    /// With the window closed, the poll asks every 5 seconds naming no claude while the app wants
+    /// it, which it does while the Island shows or a paired board's Questions notifications are on
+    /// (``QuestionsPoll``), and not at all otherwise; with the window open, it asks as before. The
+    /// intervals here are short, the closed one ten times the open one, so that a round of either
+    /// tells which poll asked it.
+    @Test func withTheWindowClosedThePollAsksNamingNoClaudeOnlyWhileTheIslandShowsOrQuestionsNotify() async throws {
+        #expect(SessionsPoller.openInterval == .seconds(2))
+        #expect(SessionsPoller.closedInterval == .seconds(5))
+        let core = SessionsCore(view: SessionsFixturesForLink.view(terminals: 2))
+        let files = Self.files(programs: ["/Users/someone/.local/bin/claude"])
+        let closedInterval: Duration = .milliseconds(300)
+        let link = SessionsLink(
+            core: core, store: MacSetupStore(holding: [:]), files: files, home: "/Users/someone", interval: .milliseconds(30),
+            closedInterval: closedInterval)
+        let model = model(link)
+        let ccApp = Self.ccApp
+        let questionsOff = NotificationSettings(off: [ccApp: [.questions]])
+        func want(islandShown: Bool, settings: NotificationSettings) async {
+            await link.pollWhileClosed(QuestionsPoll.whileClosed(paired: [ccApp], islandShown: islandShown, settings: settings))
+        }
+
+        // The Island not shown and Questions off: the window closed asks nothing.
+        await want(islandShown: false, settings: questionsOff)
+        // A fixed wait, for nothing to happen in it: longer than either interval.
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(core.named.isEmpty)
+
+        // Questions on: a round at once, naming no claude, then one every closed interval.
+        await want(islandShown: false, settings: NotificationSettings())
+        try await until { core.named.count >= 3 }
+        #expect(core.named.allSatisfy { $0 == nil })
+        // The view reaches the model, as the window's does.
+        try await until { model.state.sessions?.herdr.terminals == 2 }
+        // Each round after the wait of the closed poll, never the open one's.
+        let times = core.asked
+        for (before, after) in zip(times, times.dropFirst()) {
+            #expect(after - before >= closedInterval, "\(after - before)")
+        }
+
+        // Off again: nothing more is asked.
+        await want(islandShown: false, settings: questionsOff)
+        await link.poller?.roundsDone()
+        var asked = core.named.count
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(core.named.count == asked)
+
+        // The Island shows: the closed window's poll again, whatever the settings say.
+        await want(islandShown: true, settings: questionsOff)
+        try await until { core.named.count >= asked + 2 }
+        #expect(core.named.dropFirst(asked).allSatisfy { $0 == nil })
+
+        // The window opens: the window's poll, with the claude the app names, as before.
+        await link.events.opened()
+        asked = core.named.count
+        try await until { core.named.count >= asked + 5 }
+        #expect(core.named.dropFirst(asked).allSatisfy { $0 == "/Users/someone/.local/bin/claude" })
+        // Whether the app wants the closed window's poll changes nothing while the window is open.
+        await want(islandShown: false, settings: questionsOff)
+        await want(islandShown: true, settings: questionsOff)
+        asked = core.named.count
+        try await until { core.named.count >= asked + 3 }
+        #expect(core.named.dropFirst(asked).allSatisfy { $0 == "/Users/someone/.local/bin/claude" })
+
+        // The window closes while the app wants it: the closed window's poll, naming no claude.
+        await link.events.closed()
+        asked = core.named.count
+        try await until { core.named.count >= asked + 2 }
+        #expect(core.named.dropFirst(asked).allSatisfy { $0 == nil })
+        // Turned off with the window closed, it stops.
+        await want(islandShown: false, settings: questionsOff)
+        await link.poller?.roundsDone()
+        asked = core.named.count
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(core.named.count == asked)
+        // And the window that opens and closes again leaves it off.
+        await link.events.opened()
+        try await until { core.named.count > asked }
+        await link.events.closed()
+        asked = core.named.count
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(core.named.count == asked)
+    }
+
+    /// CC-64's rule holds for the closed window's poll too: a round queued before the window opens
+    /// or closes asks nothing after it, whichever poll it was of.
+    @Test func aRoundUnderWayAsTheWindowOpensOrClosesSendsNothingAfterTheChangeWhileTheAppWantsThePoll() async throws {
+        let core = SessionsCore(view: SessionsFixturesForLink.view(terminals: 2))
+        let files = Self.files(programs: ["/Users/someone/.local/bin/claude", "/Users/someone/tools/claude"])
+        let link = SessionsLink(
+            core: core, store: MacSetupStore(holding: [:]), files: files, home: "/Users/someone", interval: .seconds(60),
+            closedInterval: .seconds(60))
+        let model = model(link)
+        let poller = try #require(link.poller)
+
+        // The window is open, and the app wants the closed window's poll: the window's asks.
+        core.hold()
+        await link.events.opened()
+        try await until { core.named.count == 1 }
+        await link.pollWhileClosed(true)
+        #expect(core.named == ["/Users/someone/.local/bin/claude"])
+        // Another round of the window's queues behind it: the person chose another claude.
+        let choosing = Task { await link.choose(.program(.claude), path: "/Users/someone/tools/claude") }
+        try await until { model.state.mac.programs[.claude] == .chosen("/Users/someone/tools/claude") }
+        // The window closes while the first round is under way; then the core answers it. The
+        // round queued asks nothing: the closed window's poll asks, naming no claude.
+        await poller.windowClosed()
+        core.release()
+        await choosing.value
+        try await until { core.named.count == 2 }
+        await poller.roundsDone()
+        #expect(core.named == ["/Users/someone/.local/bin/claude", nil])
+        // A fixed wait, for nothing more to happen in it: the next round is a minute away.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(core.named.count == 2)
+
+        // The closed window's poll has a round under way as the window opens: nothing of the
+        // closed window's is asked after the open, and the window's asks with its claude.
+        core.hold()
+        await poller.pollWhileClosed(false)
+        await poller.pollWhileClosed(true)
+        try await until { core.named.count == 3 }
+        #expect(core.named.last == .some(nil))
+        await link.events.opened()
+        core.release()
+        try await until { core.named.count == 4 }
+        await poller.roundsDone()
+        #expect(core.named.last == "/Users/someone/tools/claude")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(core.named.count == 4)
+
+        // Turned off while a round of the closed window's is under way: nothing after it.
+        await link.events.closed()
+        try await until { core.named.count == 5 }
+        core.hold()
+        await poller.pollWhileClosed(false)
+        await poller.pollWhileClosed(true)
+        try await until { core.named.count == 6 }
+        await link.pollWhileClosed(false)
+        core.release()
+        await poller.roundsDone()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(core.named.count == 6)
+        #expect(core.named.suffix(2) == [nil, nil])
     }
 
     // MARK: - The checkout

@@ -5,9 +5,10 @@ import CCTokens
 import SwiftUI
 
 /// The person's own office (CC-55), along the floor's foot: their desk, and in their inbox a paper
-/// for each thing that waits on them across every board, each pending request and then each task
-/// In Review, board by board, as many as it holds; how many more wait, in its last place. Its wall
-/// says how many wait, as the Island counts them. A paper is a control that opens its place, with
+/// for each thing that waits on them across every board, each pending request, then each question
+/// of the sessions the person started (CC-67), then each task In Review, board by board, as many as
+/// it holds; how many more wait, in its last place. Its wall says how many wait, as the Island
+/// counts them. A paper is a control that opens its place, with
 /// the room's words for its row; the keyboard reaches the papers after every room, as the office
 /// is a focus section of its own.
 struct OfficeOwnView: View {
@@ -101,17 +102,18 @@ struct OfficeOwnView: View {
     }
 }
 
-/// A paper in the person's inbox: a request, with its key, or a task In Review, with an eye on
-/// it, by the task's id, and the board's repo under it.
+/// A paper in the person's inbox: a request, with its key, a question (CC-67), with the room's
+/// mark for it, or a task In Review, with an eye on it, by the task's id, and the board's repo
+/// under it.
 struct OfficeInboxPaper: View {
     let paper: OfficeLayout.Paper
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXs)
         HStack(spacing: CCSpace.space1) {
-            CCIconView(paper.item.kind == .request ? .key01 : .eye)
+            CCIconView(icon)
                 .frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
-                .foregroundStyle(paper.item.kind == .request ? CCColor.warning : CCColor.textSecondary)
+                .foregroundStyle(tint)
             VStack(alignment: .leading, spacing: 0) {
                 Text(paper.item.task)
                     .ccTextStyle(.small, color: CCColor.textPrimary)
@@ -128,6 +130,25 @@ struct OfficeInboxPaper: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background { shape.fill(CCColor.bgSolid) }
         .overlay { shape.strokeBorder(CCColor.border) }
+    }
+
+    /// A request's key, a question's mark, as the room and the Island draw it, and an eye on a
+    /// task In Review.
+    private var icon: CCIcon {
+        switch paper.item.kind {
+        case .request: .key01
+        case .question: .helpCircle
+        case .review, .working: .eye
+        }
+    }
+
+    /// What waits on the person's decision or answer in the warning colour, as the Terminal marks
+    /// it; a task In Review in the secondary.
+    private var tint: Color {
+        switch paper.item.kind {
+        case .request, .question: CCColor.warning
+        case .review, .working: CCColor.textSecondary
+        }
     }
 }
 

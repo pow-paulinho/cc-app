@@ -276,7 +276,8 @@ public struct OfficeLayout: Equatable, Sendable {
         public let more: More?
     }
 
-    /// A paper in a tray, or in the person's own office: a task In Review, or a request.
+    /// A paper in a tray, or in the person's own office: a task In Review, a request, or a
+    /// session's question (CC-67).
     public struct Paper: Equatable, Sendable, Identifiable {
         public let item: WorldItem
         public let frame: Frame
@@ -307,16 +308,19 @@ public struct OfficeLayout: Equatable, Sendable {
         /// 'Your office', then how many wait, on the wall.
         public let heading: Frame
         public let title: String
-        /// '7 waiting', as the Island counts every board's. Nil while nothing waits.
+        /// '7 waiting', as the Island counts every board's, the questions of the sessions the
+        /// person started among them (CC-67). Nil while nothing waits.
         public let count: String?
-        /// '2 requests · 5 in review'. Nil while nothing waits.
+        /// '2 requests · 5 in review', with '2 questions' after them while questions wait. Nil
+        /// while nothing waits.
         public let parts: String?
         /// 'Your office, 7 waiting, 2 requests, 5 in review'.
         public let voiceOver: String
         /// The person, at their desk.
         public let figure: Frame
         public let desk: Frame
-        /// Where the papers lie: each pending request, then each task In Review, board by board.
+        /// Where the papers lie: each pending request, then each question (CC-67), then each task
+        /// In Review, board by board, as the room lists them.
         public let inbox: Frame
         public let papers: [Paper]
         /// The inbox's last place, while more waits than it holds.
@@ -702,14 +706,15 @@ public struct OfficeLayout: Equatable, Sendable {
     // MARK: - The person's own office
 
     /// The person's own office: their desk, and a paper for each thing that waits on them, as
-    /// many as it holds, its last place for the rest while there are more.
+    /// many as it holds, its last place for the rest while there are more. A question (CC-67) is
+    /// a paper of its own, with the room's words for it, and opens the session's place.
     static func own(_ screen: WorldScreen, in frame: Frame) -> Own {
         let waiting = screen.waiting
         let wall = Frame(x: frame.x, y: frame.y, width: frame.width, height: min(ownWall, frame.height))
         let floor = Frame(x: frame.x, y: wall.maxY, width: frame.width, height: frame.maxY - wall.maxY)
         let inbox = Frame(x: frame.x + 29, y: wall.maxY + 2, width: frame.width - 32, height: 10)
         let names = Dictionary(screen.boards.map { ($0.board, $0.board.repo) }, uniquingKeysWith: { first, _ in first })
-        let items = waiting.requests + waiting.review
+        let items = waiting.requests + waiting.questions + waiting.review
         // Everything that waits, the requests and tasks the boards' views left out among them.
         let all = max(waiting.total, items.count + screen.boards.map { $0.waiting?.leftOut ?? 0 }.reduce(0, +))
         let step = inboxPaperWidth + inboxGap
@@ -753,6 +758,7 @@ public enum OfficeSpot: Hashable, Sendable {
     case paper(WorldItem.Key)
     /// The last place of a room's floor or tray: how many more of the list, the Board page.
     case more(BoardName, BoardView.GrowingList)
-    /// A paper in the person's own office: a request or a task In Review, which opens its page.
+    /// A paper in the person's own office: a request, a question or a task In Review, which
+    /// opens its place.
     case inbox(WorldItem.Key)
 }

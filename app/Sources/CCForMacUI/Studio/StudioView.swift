@@ -14,10 +14,14 @@ public enum CCStudioPage {
     public static let screen = CCScreen(id: "studio", title: "CC", minimumSize: CGSize(width: 960, height: 640))
 
     /// Every state the task names, with fixture data, for RenderScreens.
-    public static let entry = CCCatalogEntry(screen: screen, states: CCStudioStates.all, showsFocus: true)
+    public static let entry = CCCatalogEntry.studio(screen: screen, states: CCStudioStates.all)
 
     /// The sidebar's width, as the console's (app.css, `.cc-sidebar`).
     static let sidebarWidth: CGFloat = 250
+    /// The canvas the inset panel leaves above it, below it and at its right, between it and
+    /// the window's edges: space-3. RenderScreens reads the Studio's margin in the strip at its
+    /// right (``CCCatalogMargin/studio``).
+    static let panelInset = CCSpace.space3
     /// The top bar's height, as the console's (app.css, `.cc-topbar`): 56 points.
     static let topBarHeight = CCSpace.space12 + CCSpace.space2
     /// An icon beside a row's words.
@@ -54,6 +58,10 @@ enum StudioFocus: Hashable {
     /// A line of the Terminal (CC-63), by what it is: a request, a task In Review, a session or
     /// an event, never by the place it opens, which several lines share; or its cc> line.
     case terminal(TerminalLayout.Stop)
+    /// A question of the room's Waiting list (CC-67), by its session's id, never by the place it
+    /// opens: two sessions on one task open the same, and a session with no task opens the
+    /// board's agent sessions, as the room's own row does.
+    case question(String)
 }
 
 /// Where a focusable control lies in its window, to give it keyboard focus as Tab does.
@@ -375,7 +383,11 @@ public struct CCStudioContent: View {
     /// Back closed, or the first board. The root asks for it only while the room shows.
     private var defaultFocus: StudioFocus? {
         if let page = screen.page { return StudioFocus.title(page.place) }
-        if let row = screen.focusOnReturn { return StudioFocus.row(row) }
+        if let row = screen.focusOnReturn {
+            // CC-67: a question takes focus by its session's id.
+            if let question = screen.room?.question(returningTo: row) { return StudioFocus.question(question.id) }
+            return StudioFocus.row(row)
+        }
         return screen.boards.first.map { StudioFocus.board($0.board) }
     }
 
@@ -457,7 +469,7 @@ public struct CCStudioContent: View {
             shape.fill(CCColor.bgElev1).ccShadow(.shadowSm, in: shape)
         }
         .overlay { shape.strokeBorder(CCColor.border) }
-        .padding([.top, .bottom, .trailing], CCSpace.space3)
+        .padding([.top, .bottom, .trailing], CCStudioPage.panelInset)
     }
 }
 
@@ -684,6 +696,12 @@ struct StudioRoom: View {
         place == returnTo ? returnAnchor : nil
     }
 
+    /// The question Back returns to (CC-67), by its session's id: the first that opens the
+    /// session's place Back closed.
+    private var returnQuestion: String? {
+        room.question(returningTo: returnTo)?.id
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
@@ -735,9 +753,23 @@ struct StudioRoom: View {
                                 }
                                 .focused($focus, equals: .row(requests.place))
                             }
+                            // CC-67: the questions of the sessions the person started, each opening its session.
+                            ForEach(waiting.questions.keyed) { keyed in
+                                StudioQuestionButton(
+                                    row: keyed.row, isFirst: keyed.offset == 0 && waiting.requests == nil,
+                                    isFocused: focus == .question(keyed.row.id),
+                                    anchor: keyed.row.id == returnQuestion ? returnAnchor : nil
+                                ) {
+                                    actions.open(keyed.row.place)
+                                }
+                                .focused($focus, equals: .question(keyed.row.id))
+                            }
+                            if let note = waiting.questionsNote {
+                                StudioQuestionsNote(text: note)
+                            }
                             ForEach(waiting.review.keyed) { keyed in
                                 StudioTaskButton(
-                                    row: keyed.row, isFirst: keyed.offset == 0 && waiting.requests == nil,
+                                    row: keyed.row, isFirst: keyed.offset == 0 && waiting.requests == nil && waiting.questions.isEmpty,
                                     isFocused: focus == .row(keyed.row.place), anchor: anchor(for: keyed.row.place)
                                 ) {
                                     actions.open(keyed.row.place)
@@ -843,7 +875,9 @@ struct StudioRoom: View {
         }
         .task(id: returnTo) {
             guard let returnTo, NSApplication.shared.isFullKeyboardAccessEnabled else { return }
-            await returnAnchor.settleFocus(on: .row(returnTo), get: { focus }, set: { focus = $0 })
+            // CC-67: a question takes focus by its session's id.
+            let wanted = returnQuestion.map { StudioFocus.question($0) } ?? .row(returnTo)
+            await returnAnchor.settleFocus(on: wanted, get: { focus }, set: { focus = $0 })
         }
     }
 

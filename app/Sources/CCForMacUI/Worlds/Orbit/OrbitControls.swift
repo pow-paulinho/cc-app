@@ -138,10 +138,10 @@ struct OrbitItemButton: View {
         .accessibilityLabel(item.voiceOver)
     }
 
-    /// The chip's words.
+    /// The chip's words. No ring holds a question (CC-67): it needs the person now, as a request.
     private var ink: Color {
         switch item.ring {
-        case .request: CCColor.warning
+        case .request, .question: CCColor.warning
         case .review: CCColor.info
         case .working: CCColor.textPrimary
         }
@@ -150,7 +150,7 @@ struct OrbitItemButton: View {
     /// The chip's ground.
     private var ground: Color {
         switch item.ring {
-        case .request: CCColor.warningSoft
+        case .request, .question: CCColor.warningSoft
         case .review: CCColor.infoSoft
         case .working: CCColor.bgElev2
         }

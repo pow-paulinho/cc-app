@@ -266,7 +266,7 @@ extension WindowTests {
             CCStudioPage.entry.states.map(\.name) == [
                 "no-board-paired", "loading", "counts", "long-titles", "1500-tasks", "no-zones-no-requests",
                 "cannot-be-reached", "not-paired", "paused", "wrong-board", "too-old", "outside-perimeter",
-                "core-not-running", "stale-after-restart", "exporting", "export-failed", "export-saved",
+                "core-not-running", "stale-after-restart", "exporting", "export-failed", "export-saved", "questions",
             ])
         // The console's frame: a 250-point sidebar, in a window wider than 880 points.
         #expect(CCStudioPage.screen.minimumSize.width > 880)
@@ -419,6 +419,8 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
             if let requests = waiting.requests {
                 stops.append(.action(.open(requests.place)))
             }
+            // CC-67: the questions of the sessions the person started, after the requests.
+            stops += waiting.questions.map { StudioPress.action(.open($0.place)) }
             stops += waiting.review.map { StudioPress.action(.open($0.place)) }
             if let more = waiting.more, more.canShowMore {
                 stops.append(.showMore(more.board, more.list))
