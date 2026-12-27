@@ -279,6 +279,29 @@ it there.
   `app/` or `core/`. It is a tripwire for the ordinary ways, not a proof that no way exists.
   The proof that no way exists is architectural; see criterion 3.
 
+**Since CC-61**, the terminal view exists, and the guard reads it as follows:
+
+- **The view** runs the attach the core names for a session's terminal, in SwiftTerm, and
+  passes on only what SwiftTerm hands it for the person. Inside it, the guard also refuses any
+  byte the person did not type:
+  - a `send` other than the one pass-through of SwiftTerm's callback,
+    `func send(source: TerminalView, data: ArraySlice<UInt8>) { process.send(data: data) }`;
+  - a `feed` other than the one that passes the attach's output to the screen;
+  - SwiftTerm's other ways to send, a paste, `insertText` or `doCommand` of the view's own,
+    and a write to a descriptor;
+  - SwiftTerm's `LocalProcessTerminalView`, the pasteboard, and any answer to a session's
+    clipboard read but `nil`: herdr-core 0.1.23 hands the viewer that types a session's OSC 52
+    read and sends the session the viewer's answer;
+  - a program of the view's own, or one it names itself.
+- **The hc subcommand** `attach` without `--observe` is now its own rule, `hc-attach`. It is
+  allowed in the view, and in the core's three files that name the attach the view runs:
+  `core/src/sessions/attach.ts`, its example answer and its test.
+- **CC's own method** `terminal.attach` (the app asks its core which attach to run) carries no
+  input frame. `guard.conf` lists, in `cc-method` lines, the files that may name it; in them a
+  `terminal.attach` written with herdr-core's params is still herdr-core's.
+- **The planted fixture** has 39 kinds, and the clean fixture holds the view's host in the
+  shape the view has.
+
 ## Criterion 3: reach from other processes
 
 **Yes, both can reach the core and send input to another session, and no setting stops it.**

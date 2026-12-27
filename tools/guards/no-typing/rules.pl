@@ -2,7 +2,7 @@
 # The rules of tools/guards/no-typing/check.sh, which hands this the files to read (CC-8).
 #
 #   perl rules.pl --root <repository root> --view <terminal view path>
-#                 [--allow <path>=<rule>]... -- <file>...
+#                 [--allow <path>=<rule>]... [--cc-method <path>=<method>]... -- <file>...
 #
 # It prints one finding a line, "path:line: rule: why", then the line itself, and exits
 # 0 whether or not it found any: check.sh decides. It reads text, not Swift or
@@ -10,12 +10,13 @@
 use strict;
 use warnings;
 
-my ($root, $view, @allow, @files);
+my ($root, $view, @allow, @cc_methods, @files);
 while (@ARGV) {
   my $arg = shift @ARGV;
   if ($arg eq '--root') { $root = shift @ARGV }
   elsif ($arg eq '--view') { $view = shift @ARGV }
   elsif ($arg eq '--allow') { push @allow, [split /=/, shift(@ARGV), 2] }
+  elsif ($arg eq '--cc-method') { push @cc_methods, [split /=/, shift(@ARGV), 2] }
   elsif ($arg eq '--') { @files = @ARGV; last }
   else { die "rules.pl: unknown argument $arg\n" }
 }
@@ -67,7 +68,39 @@ my @names = (
 my @view_names = (
   ['view-synthesized-keys', qr/(?:${B}NSEvent\s*\.\s*keyEvent|\.keyEvent\s*\(|${B}postEvent\s*\(|${B}sendEvent\s*\()/,
     'the terminal view sends only what the person pressed, and builds no key events of its own'],
+  # CC-61: SwiftTerm's ways to hand the session bytes, which only SwiftTerm calls, for the
+  # person: the view calls none of them itself.
+  ['view-input', qr/${B}send(?:Response|UserInput|MouseEvent|MotionEvent|Motion|HostMouse|Button[A-Za-z]*|Key[A-Za-z]*)\s*\(/,
+    "sends bytes of the view's own to the session: only SwiftTerm sends, for the person"],
+  ['view-input', qr/${B}(?:paste|pasteText|pastePrimarySelection)\s*\(/,
+    "pastes on the view's own: only the person pastes, through SwiftTerm's own paste"],
+  ['view-input', qr/${B}(?:insertText|doCommand)\s*\(/,
+    "types text or presses a key on the view's own: only the person's keys reach SwiftTerm"],
+  ['view-input', qr/${B}(?:write|pwrite|writev)\s*\(|${B}FileHandle\s*\(\s*fileDescriptor/,
+    "writes to a file descriptor, which may be the session's terminal"],
+  # A session reads the clipboard with OSC 52, which herdr-core 0.1.23 hands the viewer that
+  # types, and sends the session the viewer's answer.
+  ['view-clipboard', qr/${B}LocalProcessTerminalView${A}/,
+    "SwiftTerm's LocalProcessTerminalView answers a session's clipboard read (OSC 52) with the person's clipboard, and opens its links in the browser: the view hosts a TerminalView of its own"],
+  ['view-clipboard', qr/${B}(?:NSPasteboard|UIPasteboard)${A}/,
+    "reads or writes the person's clipboard: only SwiftTerm's own copy and paste do, for the person"],
+  ['view-clipboard', qr/${B}(?:clipboardReadRequest|kittyClipboard[A-Za-z]*)${A}/,
+    "answers a session's clipboard read: the session would read the person's clipboard without a paste"],
+  ['view-program', qr/${B}(?:Process|NSTask)\s*\(\s*\)|${B}(?:posix_spawnp?|fork|forkpty|vfork|execv[pe]?|execl[pe]?|system|popen)\s*\(/,
+    "starts a program of its own: the view runs only the attach the core named"],
 );
+
+# CC-61: the view's one send is SwiftTerm's own callback, which passes on, unchanged, the bytes
+# SwiftTerm hands it: the person's keys, paste and clicks, and the terminal's answers to the
+# attach's own queries. Its one feed passes on to the screen what the attach wrote. A session's
+# clipboard read gets nothing.
+my $PASS_SEND = qr/func\s+send\s*\(\s*source\s*:\s*TerminalView\s*,\s*data\s*:\s*ArraySlice\s*<\s*UInt8\s*>\s*\)\s*\{\s*(?:self\s*\.\s*)?process\s*\.\s*send\s*\(\s*data\s*:\s*data\s*\)\s*\}/;
+my $PASS_FEED = qr/func\s+dataReceived\s*\(\s*slice\s*:\s*ArraySlice\s*<\s*UInt8\s*>\s*\)\s*\{\s*(?:self\s*\.\s*)?[A-Za-z_][A-Za-z0-9_]*\s*\.\s*feed\s*\(\s*byteArray\s*:\s*slice\s*\)\s*\}/;
+my $NIL_CLIPBOARD = qr/func\s+clipboardRead\s*\(\s*source\s*:\s*TerminalView\s*\)\s*->\s*Data\s*\?\s*\{\s*(?:return\s+)?nil\s*\}/;
+
+# herdr-core's terminal.attach takes the viewer's size, and whether it only watches; CC's own
+# method of that name takes only the terminal.
+my $HERDR_ATTACH_PARAMS = qr/["']?(?:cols|rows|observe|history|display|caller|resize_notifications|resumed)["']?\s*[:=]/;
 
 my %why_cli = (
   send => ['hc-send', "`hc send` pastes text into a session and presses Enter"],
@@ -89,9 +122,18 @@ sub under {
   return $file eq $prefix || index($file, "$prefix/") == 0;
 }
 
+# Whether guard.conf lists `file` as one that names CC's own method `method` (CC-61).
+sub cc_method {
+  my ($file, $method) = @_;
+  for my $entry (@cc_methods) {
+    return 1 if $entry->[1] eq $method && under($file, $entry->[0]);
+  }
+  return 0;
+}
+
 sub found {
   my ($file, $text, $pos, $rule, $why) = @_;
-  return if $rule eq 'input-frames' && under($file, $view);
+  return if ($rule eq 'input-frames' || $rule eq 'hc-attach') && under($file, $view);
   for my $entry (@allow) {
     return if $entry->[1] eq $rule && under($file, $entry->[0]);
   }
@@ -170,7 +212,7 @@ sub cli_use {
     }
   } elsif ($command eq 'attach') {
     unless (grep { $_ eq '--observe' } @words) {
-      found($file, $text, $pos, 'input-frames', '`hc attach` sends what is typed in its terminal to the session: only the terminal view may');
+      found($file, $text, $pos, 'hc-attach', '`hc attach` sends what is typed in its terminal to the session: only the terminal view may run it');
     }
   }
 }
@@ -204,6 +246,37 @@ for my $file (@files) {
         found($file, $text, $-[0], $name, $why);
       }
     }
+    # CC-61: every send, feed and clipboard answer of the view is one of the three it may write.
+    my @kept;
+    while ($text =~ /$PASS_SEND|$PASS_FEED|$NIL_CLIPBOARD/g) {
+      push @kept, [$-[0], $+[0]];
+    }
+    my $kept = sub {
+      my ($at) = @_;
+      return scalar grep { $at >= $_->[0] && $at < $_->[1] } @kept;
+    };
+    while ($text =~ /${B}send\s*\(\s*(?!\))/g) {
+      next if $kept->($-[0]);
+      found($file, $text, $-[0], 'view-input',
+        "sends bytes of the view's own: its one send passes on, unchanged, what SwiftTerm hands it for the person, func send(source: TerminalView, data: ArraySlice<UInt8>) { process.send(data: data) }");
+    }
+    while ($text =~ /${B}(?:feed|feedPreservingSelection)\s*\(/g) {
+      next if $kept->($-[0]);
+      found($file, $text, $-[0], 'view-input',
+        "feeds the terminal bytes of the view's own, whose answers would reach the session: its one feed passes on what the attach wrote, func dataReceived(slice: ArraySlice<UInt8>) { ....feed(byteArray: slice) }");
+    }
+    while ($text =~ /${B}clipboardRead${A}/g) {
+      next if $kept->($-[0]);
+      found($file, $text, $-[0], 'view-clipboard',
+        "answers a session's clipboard read (OSC 52): the view's answer is nil, func clipboardRead(source: TerminalView) -> Data? { nil }");
+    }
+    while ($text =~ /${B}startProcess\s*$BAL/g) {
+      my ($at, $group) = ($-[0], $+{bal});
+      if ($group =~ /["']/) {
+        found($file, $text, $at, 'view-program',
+          "starts a program the view names itself: it runs only the program, argv, environment and folder the core named");
+      }
+    }
   }
 
   # terminal.run is refused unless its program is an absolute path or it names none:
@@ -228,6 +301,12 @@ for my $file (@files) {
   while ($text =~ /${B}terminal\.attach${A}/g) {
     my ($start, $end) = ($-[0], $+[0]);
     my $params = params_of($text, $start, $end);
+    # CC's own method of that name (CC-61), in a file guard.conf lists for it: its params, or
+    # none beside the name. One written with herdr-core's params is herdr-core's.
+    if (cc_method($file, 'terminal.attach') && !(defined $params && $params =~ $HERDR_ATTACH_PARAMS)) {
+      pos($text) = $end;
+      next;
+    }
     unless (defined $params && $params =~ /["']?observe["']?\s*[:=]\s*true/) {
       found($file, $text, $start, 'input-frames',
         "herdr-core's terminal.attach without observe: true carries input frames, which only the terminal view may send");
