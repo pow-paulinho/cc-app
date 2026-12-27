@@ -12,12 +12,11 @@ public enum CCStudioOffice {
     public static let screen = CCScreen(
         id: "studio-office", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
 
-    public static let entry = CCCatalogEntry(
+    public static let entry = CCCatalogEntry.studio(
         screen: screen,
         states: OfficeFixtures.named.map { fixture in
             CCCatalogState(fixture.name) { CCStudioView(model: CCStudioStates.model(fixture.state)) }
-        },
-        showsFocus: true)
+        })
 
     /// The floor the Office has in a Studio window whose screen is `size` points: the panel,
     /// beside the sidebar and inside the panel's space-3 inset, in the Office's steps.

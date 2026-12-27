@@ -15,10 +15,9 @@ public enum CCSessionsPages {
     public static let screen = CCScreen(
         id: "studio-sessions", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
 
-    public static let entry = CCCatalogEntry(
+    public static let entry = CCCatalogEntry.studio(
         screen: screen,
         states: SessionsFixtures.named.map { entry in
             CCCatalogState(entry.name) { CCStudioView(model: CCStudioStates.model(entry.state)) }
-        },
-        showsFocus: true)
+        })
 }

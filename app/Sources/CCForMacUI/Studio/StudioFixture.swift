@@ -52,11 +52,10 @@ public enum CCStudioPages {
 
     /// Every kind of page's entry, in the order the catalog draws them.
     public static let entries: [CCCatalogEntry] = PageFixtures.Kind.allCases.map { kind in
-        CCCatalogEntry(
+        CCCatalogEntry.studio(
             screen: screen(kind),
             states: PageFixtures.named(kind).map { entry in
                 CCCatalogState(entry.name) { CCStudioView(model: CCStudioStates.model(entry.state)) }
-            },
-            showsFocus: true)
+            })
     }
 }

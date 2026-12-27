@@ -14,10 +14,14 @@ public enum CCStudioPage {
     public static let screen = CCScreen(id: "studio", title: "CC", minimumSize: CGSize(width: 960, height: 640))
 
     /// Every state the task names, with fixture data, for RenderScreens.
-    public static let entry = CCCatalogEntry(screen: screen, states: CCStudioStates.all, showsFocus: true)
+    public static let entry = CCCatalogEntry.studio(screen: screen, states: CCStudioStates.all)
 
     /// The sidebar's width, as the console's (app.css, `.cc-sidebar`).
     static let sidebarWidth: CGFloat = 250
+    /// The canvas the inset panel leaves above it, below it and at its right, between it and
+    /// the window's edges: space-3. RenderScreens reads the Studio's margin in the strip at its
+    /// right (``CCCatalogMargin/studio``).
+    static let panelInset = CCSpace.space3
     /// The top bar's height, as the console's (app.css, `.cc-topbar`): 56 points.
     static let topBarHeight = CCSpace.space12 + CCSpace.space2
     /// An icon beside a row's words.
@@ -457,7 +461,7 @@ public struct CCStudioContent: View {
             shape.fill(CCColor.bgElev1).ccShadow(.shadowSm, in: shape)
         }
         .overlay { shape.strokeBorder(CCColor.border) }
-        .padding([.top, .bottom, .trailing], CCSpace.space3)
+        .padding([.top, .bottom, .trailing], CCStudioPage.panelInset)
     }
 }
 
