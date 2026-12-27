@@ -163,6 +163,10 @@ extension StudioState {
             ending = .failed(message: message, sent: sent)
             // It may have been done: the lists say whether.
             readAgain = sent
+        // CC-62: only a move run as cycle ends so, never an owner's change.
+        case .ran(let ran):
+            ending = .failed(message: ran.printed, sent: ran.mayHaveHappened)
+            readAgain = ran.mayHaveHappened
         }
         var held = admin[board] ?? BoardAdmin()
         held.last = AdminOutcome(change: change, ending: ending)

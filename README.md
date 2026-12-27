@@ -31,6 +31,11 @@ signed in and through the same sheet (CC-41). The app opens no console page for 
 Each board's Agent sessions page lists this Mac's Claude Code sessions in its checkouts, those
 with a task first, then the Leads, and holds the board's checkout on this Mac and the claude and
 cycle the app names, each chosen in an open panel (CC-57).
+From a task In Review, Close and Send back run as cycle in the task's own worktree when this
+Mac can: the core finds the worktree of the board's checkout that has the task's branch checked
+out, and runs `cycle verify --close` or `cycle start <task> --reason` there, once, behind Touch
+ID, on the person's own cycle login, and the sheet shows what cycle printed; otherwise they go
+to the board as before, and the sheet says why (CC-62).
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
 (CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a

@@ -35,14 +35,18 @@ extension WriteSheetPresenter {
     /// this board's last write from this Mac, when the app has learned it.
     static func moveSheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
         guard case .move(let move) = write.kind else { preconditionFailure("not a move") }
+        // CC-62: a close or a send-back looked for, or run, as cycle in the task's own worktree
+        // has its own words (TaskMoveWaySheet.swift).
+        if let sheet = cycleSheet(write, move: move, recorder: recorder, state: state) { return sheet }
         let board = write.board
         // A reviewer's move goes as the person signed in on this Mac (CC-37), and waits for one.
         let waitsForAPerson = move.step.isReviewers && write.decider == .pairedMac
-        let isOver = [.done, .refused, .failed].contains(state.kind)
+        let isOver = [.done, .refused, .failed, .ran].contains(state.kind)
         let isReady = state.kind == .ready
         var facts = [PageFact(label: "Board", value: board.description)]
         facts.append(PageFact(label: "Task", value: move.title.map { "\(move.task) · \($0)" } ?? move.task))
         facts += moveFacts(move)
+        facts += boardWayFacts(move, board: board)  // CC-62: why it goes to the board, not as cycle
         facts.append(PageFact(label: "Recorded as", value: recordedAs(write, recorder: recorder)))
 
         let fields = move.fields.map { field(for: $0, of: move, isEnabled: isReady && !waitsForAPerson) }
@@ -60,7 +64,8 @@ extension WriteSheetPresenter {
             confirm: isOver || waitsForAPerson ? nil : confirmText(move.step),
             cancel: isOver || waitsForAPerson ? "Close" : (move.step == .cancel ? "Keep the task" : "Cancel"),
             isBusy: state == .authenticating || state == .sending, canCancel: state != .sending,
-            voiceOver: status.map { [$0.text, $0.detail].compactMap { $0 }.joined(separator: " ") } ?? "",
+            // CC-62: while nothing else is said, that a close or a send-back goes to the board, and why.
+            voiceOver: status.map { [$0.text, $0.detail].compactMap { $0 }.joined(separator: " ") } ?? boardWayVoiceOver(move, board: board),
             fields: fields, canConfirm: write.canConfirm)
     }
 

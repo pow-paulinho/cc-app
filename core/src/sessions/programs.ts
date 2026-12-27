@@ -2,12 +2,25 @@
 // path, with an environment it builds whole, never the core's own, with no stdin, a time
 // limit and a cap on what it reads back. They are herdr-core, /usr/bin/git, /bin/ps and the
 // claude the app names; nothing else, and never one a request could choose but claude, whose
-// arguments are fixed.
+// arguments are fixed. CC-62 adds the cycle the app names, with the arguments of a close or a
+// send-back a person confirmed (cycle.ts).
 //
 // Each run the core starts is ended by its own pid when the core stops, and none outlives
 // its limit.
 
-export type Ran = { status: number | null; stdout: string; stderr: string; timedOut: boolean; tooLong: boolean };
+export type Ran = {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  tooLong: boolean;
+  /** CC-62: what it printed past a cap was read and dropped (readsOn, or stderr past its cap). */
+  cut?: boolean;
+  /** CC-62: the signal that ended it, when one did that was not the core's own. */
+  signal?: string;
+  /** CC-62: the core stopped, and ended it with the rest. */
+  stopped?: boolean;
+};
 
 export type RunOptions = {
   env: Record<string, string>;
@@ -15,6 +28,10 @@ export type RunOptions = {
   timeoutMs: number;
   /** The most bytes of stdout it keeps; past it, the program is ended and tooLong set. */
   maxBytes: number;
+  /** CC-62: past maxBytes, the program runs on to its end, and what it prints more is dropped. */
+  readsOn?: boolean;
+  /** CC-62: the most bytes of stderr it keeps; 16 KiB unless said. */
+  maxErrorBytes?: number;
 };
 
 /** The system's own folders, and nothing of the person's PATH. */
@@ -48,6 +65,7 @@ export class Programs {
     this.running.add(handle);
     let timedOut = false;
     let tooLong = false;
+    let cut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill(9);
@@ -55,13 +73,27 @@ export class Programs {
     try {
       const [stdout, stderr] = await Promise.all([
         readCapped(child.stdout as ReadableStream<Uint8Array>, options.maxBytes, () => {
+          if (options.readsOn) {
+            cut = true;
+            return;
+          }
           tooLong = true;
           child.kill(9);
         }),
-        readCapped(child.stderr as ReadableStream<Uint8Array>, 16 * 1024, () => {}),
+        readCapped(child.stderr as ReadableStream<Uint8Array>, options.maxErrorBytes ?? 16 * 1024, () => {
+          cut = true;
+        }),
       ]);
       const status = await child.exited;
-      return { status: timedOut || tooLong ? null : status, stdout, stderr, timedOut, tooLong };
+      const ran: Ran = { status: timedOut || tooLong ? null : status, stdout, stderr, timedOut, tooLong };
+      if (cut) ran.cut = true;
+      // CC-62: ended by a signal the core did not send, which an exit status alone would hide;
+      // or by the core's own stop.
+      if (!timedOut && !tooLong && child.signalCode) {
+        if (this.stopped) ran.stopped = true;
+        else ran.signal = String(child.signalCode);
+      }
+      return ran;
     } finally {
       clearTimeout(timer);
       this.running.delete(handle);
@@ -79,11 +111,14 @@ export class Programs {
 async function readCapped(stream: ReadableStream<Uint8Array>, max: number, over: () => void): Promise<string> {
   const chunks: Uint8Array[] = [];
   let bytes = 0;
+  // CC-62: once past the cap, nothing more is kept, so what is kept is the output's start whole.
+  let full = false;
   const reader = stream.getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (bytes + value.length > max) {
+    if (full || bytes + value.length > max) {
+      full = true;
       over();
       // Read on to the end, which the kill brings, and keep nothing more.
       continue;

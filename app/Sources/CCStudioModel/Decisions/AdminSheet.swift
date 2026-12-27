@@ -210,8 +210,9 @@ public enum AdminSheetPresenter {
             return WriteSheetStatus(
                 tone: sent ? .warning : .danger, text: sent ? "No answer came back that CC can read." : "Nothing was sent.",
                 detail: message)
-        // CC-39's sign-in state is a plan's person step's: a change is never proposed in it.
-        case .cancelled, .signIn:
+        // CC-39's sign-in state is a plan's person step's: a change is never proposed in it; and
+        // CC-62's cycle end is a move's.
+        case .cancelled, .signIn, .ran:
             return nil
         }
     }
