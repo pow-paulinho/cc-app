@@ -22,6 +22,9 @@ struct StudioWorld: View {
     var body: some View {
         switch screen.world {
         case .rooms: EmptyView()
+        // CC-56: the person at the centre, every board round them, what needs them sooner
+        // drawn closer. Orbit keeps focus of its own, keyed on what it draws.
+        case .orbit: OrbitWorld(screen: screen, emit: emit, returnTo: returnTo)
         }
     }
 }

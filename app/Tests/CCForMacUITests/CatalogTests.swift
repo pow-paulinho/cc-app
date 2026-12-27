@@ -146,6 +146,16 @@ import Testing
         #expect(sheets.showsFocus && !sheets.screen.isResizable && sheets.screen.minimumSize == CCWriteSheetPage.size)
     }
 
+    // MARK: Orbit (CC-56)
+
+    @Test func orbitIsDrawnForOneBoardThreeBoardsAFailedReadEmptyRingsAndCrowdedRings() throws {
+        let entry = try #require(CCCatalog.entry(CCStudioOrbitPage.screen.id))
+        #expect(entry.states.map(\.name) == OrbitFixtures.all.map(\.name))
+        #expect(["one-board", "three-boards", "read-failed", "empty-rings", "crowded-rings"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.title == CCStudioPage.screen.title)
+    }
+
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
         let ids = CCCatalog.entries.map(\.screen.id)
         #expect(Set(ids).count == ids.count)

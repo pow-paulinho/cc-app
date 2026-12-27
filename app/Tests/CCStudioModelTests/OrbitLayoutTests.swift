@@ -24,8 +24,8 @@ import Testing
 
     /// The view's sizes, as it takes them from the design system's tokens (OrbitWorld).
     static let metrics = OrbitLayout.Metrics(
-        margin: 16, gap: 8, bodyDisc: 40, bodyTag: OrbitSize(width: 128, height: 40), personDisc: 48,
-        personTag: OrbitSize(width: 48, height: 20), item: OrbitSize(width: 80, height: 24), labelHeight: 20, letter: 8,
+        margin: 16, gap: 8, bodyDisc: 40, bodyTag: OrbitSize(width: 128, height: 44), personDisc: 48,
+        personTag: OrbitSize(width: 48, height: 24), item: OrbitSize(width: 80, height: 24), labelHeight: 20, letter: 8,
         labelInset: 8)
 
     func state(_ name: String) throws -> StudioState {

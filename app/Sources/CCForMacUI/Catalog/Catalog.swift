@@ -14,6 +14,8 @@ public enum CCCatalog {
     public static let entries: [CCCatalogEntry] =
         [CCSpecimen.entry, CCCanary.entry, CCPairingPage.entry, CCStudioPage.entry]
         + CCStudioPages.entries + [CCOnboardingPage.entry, CCNotificationsPage.entry, CCFindPage.entry, CCIslandPage.entry]
+        // CC-56: Orbit, a world of the Studio's window.
+        + [CCStudioOrbitPage.entry]
         // The Board page (CC-31), filters off and on.
         + [CCStudioBoardPage.entry]
         // The confirmation sheet (CC-29).

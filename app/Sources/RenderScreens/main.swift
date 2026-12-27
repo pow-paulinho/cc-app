@@ -489,6 +489,9 @@ enum RenderScreens {
         // The Notifications window (CC-7): Open System Settings on the canvas, then each
         // board's switches on its card.
         FocusWalk(screen: CCNotificationsPage.screen.id, state: "permission-denied"),
+        // Orbit (CC-56): the worlds' switcher, the board, This Mac's two buttons and the three
+        // appearances, then the body and each item on its ring, round to the first board again.
+        FocusWalk(screen: CCStudioOrbitPage.screen.id, state: "one-board"),
     ]
 
     /// The most Tabs a round may take before it fails for not coming back to its first stop.
