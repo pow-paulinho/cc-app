@@ -36,12 +36,15 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     case pairPairedWithMany = "pair.pairedWith.many"
     case pairNoLongerPaired = "pair.noLongerPaired"
 
-    // Step 3: the tools (CC-68), claude and cycle, each what it is for and what cannot be done
-    // without it.
+    // Step 3: the tools (CC-68), claude, codex (CC-65) and cycle, each what it is for and what
+    // cannot be done without it.
     case toolsTitle = "tools.title"
     case toolsLede = "tools.lede"
     case toolsClaude = "tools.claude"
     case toolsClaudeWithout = "tools.claude.without"
+    // CC-65: codex, which starts a task's session in Codex.
+    case toolsCodex = "tools.codex"
+    case toolsCodexWithout = "tools.codex.without"
     case toolsCycle = "tools.cycle"
     case toolsCycleWithout = "tools.cycle.without"
     case toolsLater = "tools.later"
@@ -94,6 +97,7 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     /// it has words here.
     public static let tools: [MacProgram: [OnboardingText]] = [
         .claude: [.toolsClaude, .toolsClaudeWithout],
+        .codex: [.toolsCodex, .toolsCodexWithout],
         .cycle: [.toolsCycle, .toolsCycleWithout],
     ]
 

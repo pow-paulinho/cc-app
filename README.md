@@ -1001,6 +1001,10 @@ did. An onboarding already open comes forward as it stands. The choice is
    with **Choose…**, the page's open panel, here over the onboarding. Each says what it is
    for and what cannot be done without it. As the step shows, the app looks for both again,
    with a stat; it runs neither to find it.
+
+   Since CC-65 codex is one of them, between claude and cycle, and found and chosen the same
+   way: it starts a task's session in Codex, and without it CC starts no Codex session, and
+   still lists those that run. It is kept under `codexPath`, as the sessions page keeps it.
 4. **Repositories** (CC-68): each paired board's checkout on this Mac, the row its sessions
    page shows, under the board's name, with **Choose…**, which the core checks as on the page.
 5. **How decisions work**, as text.

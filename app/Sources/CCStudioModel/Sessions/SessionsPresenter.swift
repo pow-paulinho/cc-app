@@ -414,7 +414,8 @@ public enum SessionsPresenter {
         case .chosen?: lines.append("Chosen by you")
         case .notFound(let searched)?:
             lines.append(searched.isEmpty ? "Not found" : "Not in \(listed(searched, or: true))")
-            if program == .claude, saysWithout { lines.append("Without it, CC lists only the sessions whose hooks tell it of them.") }
+            // CC-65: Codex's sessions are listed without claude: what it costs is Claude Code's.
+            if program == .claude, saysWithout { lines.append("Without it, CC lists only the Claude Code sessions whose hooks tell it of them.") }
             // CC-65: Codex's sessions are listed all the same; a start needs claude or codex.
             if program == .codex, saysWithout { lines.append("Without it, CC starts no Codex session, and still lists those that run.") }
             chip = Chip(text: "Not found", tone: program == .claude ? .warning : .neutral)

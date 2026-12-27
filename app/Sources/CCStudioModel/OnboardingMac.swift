@@ -1,17 +1,17 @@
 import Foundation
 
-// The onboarding's tools and repositories, steps 3 and 4 (CC-68): claude and cycle, and each
-// paired board's checkout on this Mac, as each board's Agent sessions page shows them (CC-57),
-// each with its Choose…, which the app answers with the page's own open panel over the
-// onboarding. The rows are the page's, in its words: the tools add what each program is for and
-// what cannot be done without it, and the repositories name each row's board. The onboarding
+// The onboarding's tools and repositories, steps 3 and 4 (CC-68): claude, codex (CC-65) and
+// cycle, and each paired board's checkout on this Mac, as each board's Agent sessions page shows
+// them (CC-57), each with its Choose…, which the app answers with the page's own open panel over
+// the onboarding. The rows are the page's, in its words: the tools add what each program is for
+// and what cannot be done without it, and the repositories name each row's board. The onboarding
 // keeps none of it: what is chosen is checked and kept as the page keeps it (``MacSetupStore``),
 // and neither step is needed to continue.
 
 extension OnboardingModel {
-    /// Step 3's rows: claude, then cycle, as the sessions page shows them, with what each is for
-    /// and what cannot be done without it under its name. A program a later build adds to
-    /// ``MacProgram`` shows as the page shows it.
+    /// Step 3's rows: claude, codex (CC-65), then cycle, as the sessions page shows them, with
+    /// what each is for and what cannot be done without it under its name. A program a later
+    /// build adds to ``MacProgram`` shows as the page shows it.
     public var tools: [PageRow] {
         OnboardingRows.tools(mac, copy: copy)
     }

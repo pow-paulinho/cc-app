@@ -2,10 +2,10 @@ import CCStudioModel
 import Foundation
 
 /// This Mac in each state the onboarding's tools and repositories draw (CC-68), on the sessions
-/// fixtures' Mac (CC-57): claude and cycle found in the usual install places, in none of them,
-/// chosen by the person, and a file chosen that is not the program; each paired board's
-/// checkout not chosen yet, chosen, being checked, and refused. What the catalog draws, and what
-/// the tests on Linux read.
+/// fixtures' Mac (CC-57): claude, codex (CC-65) and cycle found in the usual install places, in
+/// none of them, chosen by the person, and a file chosen that is not the program; each paired
+/// board's checkout not chosen yet, chosen, being checked, and refused. What the catalog draws,
+/// and what the tests on Linux read.
 public enum OnboardingFixtures {
     public static let ccApp = StudioFixtures.ccApp
     public static let commitcycle = StudioFixtures.commitcycle
@@ -16,26 +16,29 @@ public enum OnboardingFixtures {
 
     // MARK: - The tools
 
-    /// claude in Claude Code's installer's place, and cycle in Homebrew's.
+    /// claude in Claude Code's installer's place, and codex and cycle in Homebrew's.
     public static let toolsFound = MacSetup(programs: [
-        .claude: .found("\(home)/.local/bin/claude"), .cycle: .found("/opt/homebrew/bin/cycle"),
+        .claude: .found("\(home)/.local/bin/claude"), .codex: .found("/opt/homebrew/bin/codex"), .cycle: .found("/opt/homebrew/bin/cycle"),
     ])
 
-    /// Neither in any usual install place, and none chosen.
+    /// None in any usual install place, and none chosen.
     public static let toolsNotFound = MacSetup(programs: [
         .claude: .notFound(searched: MacProgram.usualPlaces(home: home)),
+        .codex: .notFound(searched: MacProgram.usualPlaces(home: home)),
         .cycle: .notFound(searched: MacProgram.usualPlaces(home: home)),
     ])
 
     /// Each chosen by the person in the open panel, from a folder the app does not look in.
     public static let toolsChosen = MacSetup(programs: [
-        .claude: .chosen("\(home)/.npm-global/bin/claude"), .cycle: .chosen("\(home)/tools/cycle"),
+        .claude: .chosen("\(home)/.npm-global/bin/claude"), .codex: .chosen("\(home)/.npm-global/bin/codex"),
+        .cycle: .chosen("\(home)/tools/cycle"),
     ])
 
-    /// claude found, and cycle in no usual place, the file chosen for it refused as no cycle.
+    /// claude and codex found, and cycle in no usual place, the file chosen for it refused as no cycle.
     public static let toolsRefused = MacSetup(
         programs: [
-            .claude: .found("\(home)/.local/bin/claude"), .cycle: .notFound(searched: MacProgram.usualPlaces(home: home)),
+            .claude: .found("\(home)/.local/bin/claude"), .codex: .found("/opt/homebrew/bin/codex"),
+            .cycle: .notFound(searched: MacProgram.usualPlaces(home: home)),
         ],
         refusals: [.program(.cycle): .program(.cycle, path: "\(home)/Downloads/cycle-0.1.26.tar.gz", .otherName)])
 

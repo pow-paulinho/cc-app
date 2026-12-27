@@ -297,7 +297,7 @@ import Testing
         #expect(none[0].lines == ["Not chosen yet: the top folder of a checkout of pow/cc-app on this Mac."] && none[0].code.isEmpty)
         #expect(none[0].voiceOver == "Checkout on this Mac: not chosen yet")
         let places = "/Users/someone/.local/bin, /Users/someone/.claude/local, /opt/homebrew/bin, /usr/local/bin or /Users/someone/.bun/bin"
-        #expect(none[1].lines == ["Not in \(places)", "Without it, CC lists only the sessions whose hooks tell it of them."])
+        #expect(none[1].lines == ["Not in \(places)", "Without it, CC lists only the Claude Code sessions whose hooks tell it of them."])
         #expect(none[1].chip == Chip(text: "Not found", tone: .warning) && none[1].code.isEmpty)
         #expect(none[2].lines == ["Not in \(places)", "Without it, CC starts no Codex session, and still lists those that run."])
         #expect(

@@ -218,7 +218,7 @@ public final class SessionsLink {
         }
     }
 
-    /// Looks for claude and cycle again, as the window's events do as it opens and comes
+    /// Looks for claude, codex and cycle again, as the window's events do as it opens and comes
     /// forward: the onboarding's, as its tools show (CC-68).
     public func lookForProgramsAgain() async {
         await programsMayHaveChanged()
