@@ -22,7 +22,9 @@ public enum CCTaskFormPage {
     /// under its field, with a field the page cut, waiting on its sheet, drafted, and with no
     /// model to draft; and asking for access, as it opens and refused. CC-74: the scoping form
     /// with its title and the files the task expects to touch, and with the task's spec not read;
-    /// and the amendment of a started task's ask, signed in and signed out.
+    /// and the amendment of a started task's ask, signed in and signed out. CC-85: the scoping
+    /// form saying how near its task is to the gate: answers missing, a zone waiting on its owner,
+    /// and ready.
     public static let entry = CCCatalogEntry(
         screen: screen,
         states: TaskFormFixtures.names.map { name in

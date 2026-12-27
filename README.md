@@ -822,9 +822,10 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
 - How near a task is to the gate (CC-85): the scope form says it as the person types. Over its
   buttons, the count, **Spec n/5**, as the console counts it, and what the task lacks; under
   each answer the gate would refuse, the gate's own words; under the zones, what the gate says
-  of each zone the map does not hold or that waits on its owner, with the request that asks for
-  it; and, with nothing missing, that the gate would accept it now and that the board decides,
-  when the task is moved to In Progress. The core says it (`gate.readiness`) from its copy of
+  of a zone the map does not hold; for a high-risk zone the task writes, that its access
+  requests are not read, so whether its owner approved it is not known; and, with nothing
+  missing, that the gate would accept it now and that the board decides, when the task is
+  moved to In Progress. The core says it (`gate.readiness`) from its copy of
   the board's rules in `core/vendor/commitcycle/`, files of pow/commitcycle taken at the commit
   its `PROVENANCE.json` names, with each file's hash, which a test holds the copy to; it asks
   the board nothing for it, and sends nothing. What the form sends is what it would send
