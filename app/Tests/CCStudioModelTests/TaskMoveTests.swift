@@ -365,12 +365,14 @@ import Testing
             // CC-62: a close and a send-back on both ways.
             "close-looking", "close-cycle", "close-cycle-running", "close-cycle-done", "close-cycle-refused", "close-cycle-board-refused",
             "close-board-no-worktree", "send-back-cycle", "send-back-cycle-done", "send-back-board-no-checkout",
+            // CC-83: a hand-in on both ways.
+            "hand-in-cycle", "hand-in-cycle-running", "hand-in-cycle-done", "hand-in-cycle-refused", "hand-in-board-no-worktree",
         ])
         for fixture in MoveFixtures.all {
             let sheet = fixture.screen
             #expect(sheet.facts.first == PageFact(label: "Board", value: "pow/cc-app"), "\(fixture.name)")
             #expect(sheet.facts.contains { $0.label == "Task" }, "\(fixture.name)")
-            let busy: Set<String> = ["hand-in-sending", "close-looking", "close-cycle-running"]
+            let busy: Set<String> = ["hand-in-sending", "close-looking", "close-cycle-running", "hand-in-cycle-running"]
             #expect(sheet.isBusy == busy.contains(fixture.name), "\(fixture.name)")
             #expect(sheet.status == nil || !sheet.voiceOver.isEmpty, "\(fixture.name)")
             for field in sheet.fields {

@@ -35,8 +35,8 @@ extension WriteSheetPresenter {
     /// this board's last write from this Mac, when the app has learned it.
     static func moveSheet(_ write: ProposedWrite, recorder: String?, state: WriteConfirmationState) -> WriteSheet {
         guard case .move(let move) = write.kind else { preconditionFailure("not a move") }
-        // CC-62: a close or a send-back looked for, or run, as cycle in the task's own worktree
-        // has its own words (TaskMoveWaySheet.swift).
+        // CC-62, CC-83: a close, a send-back or a hand-in looked for, or run, as cycle in the
+        // task's own worktree has its own words (TaskMoveWaySheet.swift).
         if let sheet = cycleSheet(write, move: move, recorder: recorder, state: state) { return sheet }
         let board = write.board
         // A reviewer's move goes as the person signed in on this Mac (CC-37), and waits for one,
@@ -70,7 +70,7 @@ extension WriteSheetPresenter {
             confirm: isOver || waitsForAPerson ? nil : confirmText(move.step),
             cancel: isOver || waitsForAPerson ? "Close" : (move.step == .cancel ? "Keep the task" : "Cancel"),
             isBusy: state == .authenticating || state == .sending, canCancel: state != .sending,
-            // CC-62: while nothing else is said, that a close or a send-back goes to the board, and why.
+            // CC-62, CC-83: while nothing else is said, that a close, a send-back or a hand-in goes to the board, and why.
             voiceOver: status.map { [$0.text, $0.detail].compactMap { $0 }.joined(separator: " ") } ?? boardWayVoiceOver(move, board: board),
             fields: fields, canConfirm: write.canConfirm)
     }

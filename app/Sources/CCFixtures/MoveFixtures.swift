@@ -168,7 +168,7 @@ public enum MoveFixtures {
             // CC-74: a cancel the board takes only from a person, as the person signed in and while nobody is.
             State(name: "cancel-person", write: cancelAsPerson(decider: person), recorder: "owner@example.com", state: .ready(note: nil)),
             State(name: "cancel-sign-in", write: cancelAsPerson(decider: .pairedMac), recorder: "owner@example.com", state: .signIn),
-        ] + cycle  // CC-62: a close and a send-back on both ways (CycleFixtures.swift)
+        ] + cycle  // CC-62: a close and a send-back on both ways, and CC-83 a hand-in (CycleFixtures.swift)
     }()
 
     /// A state by name.

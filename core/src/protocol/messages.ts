@@ -2170,15 +2170,15 @@ const codexPath = str({ max: SESSION_TEXT.path, pattern: /^\/(?:[^\0\n\r]*\/)?co
 /** What a Codex session's start names: a start's fields, with the codex the app names for claude. */
 const codexStartFields = { board: boardId, task: startTask, checkout: checkoutPath, codex: codexPath, cycle: cyclePath };
 
-// --- Close and send back in the task's own worktree (CC-62) --------------------------------
+// --- Hand in, close and send back in the task's own worktree (CC-62, CC-83) ----------------
 //
 // The worktree of a board's checkout that has a task's branch checked out, read with
 // /usr/bin/git; and the one cycle command a close or a send-back runs there, by the cycle the
-// app names, once a person confirmed it. See PROTOCOL.md, "Close and send back in the task's
-// own worktree".
+// app names, once a person confirmed it, and since CC-83 a hand-in's. See PROTOCOL.md, "Hand
+// in, close and send back in the task's own worktree".
 
-/** The moves cycle makes in a task's worktree, and no other. */
-export const CYCLE_ACTIONS = ["task.close", "task.send_back"] as const;
+/** The moves cycle makes in a task's worktree, and no other: CC-62's two, and CC-83's hand-in. */
+export const CYCLE_ACTIONS = ["task.close", "task.send_back", "task.hand_in"] as const;
 /** Why the core found no worktree to run cycle in: each the app words for the person. */
 export const WORKTREE_MISSES = ["no_worktree", "several", "gone", "no_board", "other_board", "not_a_checkout"] as const;
 /** The most UTF-16 code units an answer carries of each of cycle's two streams. */
@@ -2346,7 +2346,8 @@ export const params = {
     object({ ...codexStartFields, skip_fetch: literal(true) }, ["skip_fetch"]),
     object({ ...codexStartFields, again: literal(true) }),
   ),
-  // CC-62: the task's own worktree, and the one cycle command a close or a send-back runs there.
+  // CC-62: the task's own worktree, and the one cycle command a close or a send-back runs there;
+  // CC-83: and a hand-in's.
   "worktree.find": object({ board: boardId, checkout: checkoutPath, branch: taskBranch }),
   "cycle.run": anyOf(
     object({
@@ -2362,6 +2363,8 @@ export const params = {
       ),
     }),
     object({ ...cyclePlace, action: literal("task.send_back"), fields: object({ task: plainId, reason: cycleSaid(MOVE_TEXT.reason) }) }),
+    // CC-83: the note, held to what the board keeps, as board.write's task.hand_in holds it.
+    object({ ...cyclePlace, action: literal("task.hand_in"), fields: object({ task: plainId, note: cycleSaid(MOVE_TEXT.note) }) }),
   ),
   "cycle.wait": object({ run: cycleRunId }),
   // CC-61: a session's terminal in the app.

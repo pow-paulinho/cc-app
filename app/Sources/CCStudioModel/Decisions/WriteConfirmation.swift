@@ -418,8 +418,8 @@ public struct ConfirmedWrite: Sendable, Equatable {
     /// What the core is asked to send to the board: nil for a session's start (CC-60).
     public var params: BoardWrite.Params? { write.params }
 
-    /// CC-62: what the core is asked to run as cycle, when the write is a close or a send-back
-    /// that goes in the task's own worktree; nil when it goes to the board.
+    /// CC-62: what the core is asked to run as cycle, when the write is a close or a send-back,
+    /// or since CC-83 a hand-in, that goes in the task's own worktree; nil when it goes to the board.
     public var cycle: CycleRun.Params? { write.cycleRun }
 }
 
@@ -440,8 +440,8 @@ public enum WriteOutcome: Sendable, Equatable {
     /// No usable answer, in the core's words or the app's. `sent`: whether it left the Mac,
     /// so that the board may have done it.
     case failed(message: String, sent: Bool)
-    /// CC-62: a close or a send-back ran as cycle in the task's own worktree, and ended so,
-    /// with what cycle printed.
+    /// CC-62: a close or a send-back, or since CC-83 a hand-in, ran as cycle in the task's own
+    /// worktree, and ended so, with what cycle printed.
     case ran(CycleRan)
 }
 
@@ -479,7 +479,7 @@ public enum WriteConfirmationState: Sendable, Equatable {
     /// pressed Copy.
     case made(MadeCredential, copied: Bool)
     // CC-62
-    /// A close or a send-back ran as cycle in the task's own worktree, and ended so.
+    /// A close, a send-back or a hand-in (CC-83) ran as cycle in the task's own worktree, and ended so.
     case ran(CycleRan)
 
     /// Whether the sheet's work is over: closed, or a write ended.
@@ -759,8 +759,8 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
         write.kind = .move(move)
     }
 
-    /// CC-62: the way the core's look settles a close or a send-back on, while the sheet waits
-    /// for the person and the way is not settled yet. Nothing else changes the way.
+    /// CC-62: the way the core's look settles a close, a send-back or a hand-in on, while the
+    /// sheet waits for the person and the way is not settled yet. Nothing else changes the way.
     public func found(_ way: TaskMove.Way) {
         guard case .ready = state, case .move(var move) = write.kind, !move.isSettled else { return }
         move.way = way
@@ -794,8 +794,9 @@ public final class WriteDesk {
     private weak var studio: StudioModel?
     /// Where a sheet's Copy puts a credential the board made (CC-41): the Mac's pasteboard in the app.
     public var pasteboard: (any Pasteboard)?
-    /// CC-62: asks the core for a task's worktree, so that a close or a send-back goes as cycle
-    /// there. Without one, as a desk made for CC-40's tests is, they go to the board as before.
+    /// CC-62: asks the core for a task's worktree, so that a close or a send-back, and since CC-83
+    /// a hand-in, goes as cycle there. Without one, as a desk made for CC-40's tests is, they go
+    /// to the board as before.
     private let finder: (any WorktreeFinding)?
 
     public init(
@@ -817,7 +818,8 @@ public final class WriteDesk {
         // the sheet names; with nobody, it says to sign in and sends nothing.
         var proposed = write
         if proposed.isPerson { proposed.decider = PagePresenter.decider(write.board, signedIn: studio?.state.signedIn) }
-        // CC-62: a close or a send-back goes as cycle in the task's own worktree when this Mac can.
+        // CC-62: a close or a send-back goes as cycle in the task's own worktree when this Mac can;
+        // CC-83: a hand-in too.
         var looking: CyclePlace?
         if finder != nil, case .move(var move) = proposed.kind,
             let way = TaskMove.way(for: move, board: write.board, mac: studio?.state.mac ?? MacSetup())

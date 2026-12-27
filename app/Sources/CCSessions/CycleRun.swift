@@ -1,9 +1,9 @@
 import Foundation
 
-// Close and send back in the task's own worktree, as core/PROTOCOL.md describes it under "Close
-// and send back in the task's own worktree" (CC-62): the data only, with no core. CCCoreLink
-// asks the core for it (`worktree.find`, `cycle.run`); the Studio's model decides which way a
-// close or a send-back goes, and words cycle's answer.
+// Hand in, close and send back in the task's own worktree, as core/PROTOCOL.md describes it
+// under "Hand in, close and send back in the task's own worktree" (CC-62, CC-83): the data only,
+// with no core. CCCoreLink asks the core for it (`worktree.find`, `cycle.run`); the Studio's
+// model decides which way a close, a send-back or a hand-in goes, and words cycle's answer.
 
 /// The worktree of a board's checkout on this Mac that has a task's branch checked out, read
 /// with git by the core. CCCoreLink makes this the `worktree.find` method.
@@ -78,18 +78,20 @@ public enum WorktreeFind: Sendable {
     }
 }
 
-/// A close or a send-back a person confirmed, run as cycle in the task's own worktree, on the
-/// person's own cycle login. CCCoreLink makes this the `cycle.run` method.
+/// A close, a send-back or a hand-in a person confirmed, run as cycle in the task's own
+/// worktree, on the person's own cycle login. CCCoreLink makes this the `cycle.run` method.
 public enum CycleRun: Sendable {
-    /// The two moves cycle makes there, by their names in `board.write`.
+    /// The moves cycle makes there, by their names in `board.write`, in the core's order.
     public enum Action: String, Codable, Sendable, CaseIterable {
         /// `cycle verify --close`.
         case close = "task.close"
         /// `cycle start <task> --reason`.
         case sendBack = "task.send_back"
+        /// `cycle submit --note` (CC-83).
+        case handIn = "task.hand_in"
     }
 
-    /// A close's fields, or a send-back's, as a move of `board.write` carries them.
+    /// A close's fields, a send-back's or a hand-in's, as a move of `board.write` carries them.
     public struct Fields: Codable, Sendable, Equatable {
         public var task: String
         /// A close's links, each after its own `--evidence`.
@@ -98,15 +100,22 @@ public enum CycleRun: Sendable {
         public var override: String?
         /// A send-back's reason, after `--reason`.
         public var reason: String?
+        /// A hand-in's note, whole, after `--note` (CC-83).
+        public var note: String?
 
         /// A close's.
         public static func close(task: String, evidence: [String], override: String?) -> Fields {
-            Fields(task: task, evidence: evidence, override: override, reason: nil)
+            Fields(task: task, evidence: evidence, override: override, reason: nil, note: nil)
         }
 
         /// A send-back's.
         public static func sendBack(task: String, reason: String) -> Fields {
-            Fields(task: task, evidence: nil, override: nil, reason: reason)
+            Fields(task: task, evidence: nil, override: nil, reason: reason, note: nil)
+        }
+
+        /// A hand-in's (CC-83).
+        public static func handIn(task: String, note: String) -> Fields {
+            Fields(task: task, evidence: nil, override: nil, reason: nil, note: note)
         }
     }
 

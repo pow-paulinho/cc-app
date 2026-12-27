@@ -260,6 +260,9 @@ enum RenderScreens {
         var problems: [String] = []
         var files: [IndexFile] = []
         var bands: [String: CGFloat] = [:]
+        // A picture of a screen that shows focus, taken while another app was in front, is set
+        // aside and taken again once every other picture is drawn (CC-84).
+        var takeAgain: [CCPictureSpec] = []
         for spec in CCCatalog.pictures {
             guard let entry = CCCatalog.entry(spec.screen), let state = entry.state(named: spec.state) else {
                 problems.append("\(spec.file): not in the catalog")
@@ -268,28 +271,52 @@ enum RenderScreens {
             do {
                 let taken = try await take(spec, entry: entry, state: state, on: stage, scratch: scratch)
                 try taken.picture.write(to: folder.appendingPathComponent(spec.file))
-                problems += taken.problems
+                let again = entry.showsFocus && !(taken.active && taken.key)
+                if again {
+                    takeAgain.append(spec)
+                } else {
+                    problems += taken.problems
+                }
                 bands[spec.file] = taken.band
-                files.append(
-                    IndexFile(
-                        file: spec.file, screen: spec.screen, state: spec.state, theme: spec.theme.rawValue,
-                        size: spec.size,
-                        points: .init(width: Int(spec.points.width), height: Int(spec.points.height)),
-                        window: .init(width: Int(taken.picture.points.width), height: Int(taken.picture.points.height)),
-                        band: Double(taken.band),
-                        pixels: .init(width: taken.picture.pixelWidth, height: taken.picture.pixelHeight),
-                        source: taken.source, backingScale: taken.backingScale, active: taken.active, key: taken.key,
-                        margin: taken.margin.map { "\($0)" } ?? "unread"))
-                say(
-                    "drew \(spec.file): \(taken.picture.pixelWidth)x\(taken.picture.pixelHeight) px at \(taken.backingScale)x, "
-                        + "band \(taken.band) pt, active: \(taken.active), key: \(taken.key), "
-                        + "margin \(taken.margin.map { "\($0)" } ?? "unread")"
-                        + (taken.problems.isEmpty ? "" : "; \(taken.problems.count) problem(s)"))
+                files.append(indexFile(spec, taken))
+                var line = "drew \(spec.file): \(taken.picture.pixelWidth)x\(taken.picture.pixelHeight) px at "
+                line += "\(taken.backingScale)x, band \(taken.band) pt, active: \(taken.active), key: \(taken.key), "
+                line += "margin \(taken.margin.map { "\($0)" } ?? "unread")"
+                if !taken.problems.isEmpty { line += "; \(taken.problems.count) problem(s)" }
+                if again { line += "; another app was in front: it is taken again once every other picture is drawn" }
+                say(line)
             } catch {
                 problems.append("\(spec.file): \(error)")
             }
         }
         say("drew \(files.count) pictures in \(clock.now - start)")
+
+        // A moment's other app does not fail the run: each picture set aside is taken again,
+        // once RenderScreens has brought itself forward, and the second picture is the one kept,
+        // with its line of index.json and its problems. One still taken while another app was in
+        // front fails the run, as the first would have.
+        if !takeAgain.isEmpty {
+            say("taking \(takeAgain.count) picture(s) again, which another app was in front of as they were taken")
+            CCScreenRenderer.nested { application.activate(ignoringOtherApps: true) }
+            await CCScreenRenderer.settle(for: .milliseconds(1000))
+        }
+        for spec in takeAgain {
+            guard let entry = CCCatalog.entry(spec.screen), let state = entry.state(named: spec.state) else { continue }
+            do {
+                let taken = try await take(spec, entry: entry, state: state, on: stage, scratch: scratch)
+                try taken.picture.write(to: folder.appendingPathComponent(spec.file))
+                problems += taken.problems.map { "\($0) (the second try, once every other picture was drawn)" }
+                bands[spec.file] = taken.band
+                if let at = files.firstIndex(where: { $0.file == spec.file }) {
+                    files[at] = indexFile(spec, taken)
+                }
+                var line = "took \(spec.file) again: active: \(taken.active), key: \(taken.key)"
+                if !taken.problems.isEmpty { line += "; \(taken.problems.count) problem(s)" }
+                say(line)
+            } catch {
+                problems.append("\(spec.file): \(error) (the second try, once every other picture was drawn)")
+            }
+        }
 
         // Every entry, state, theme and size has its file, a 2x sRGB PNG of its window, the
         // screen's size under the band, that is not one flat colour.
@@ -325,6 +352,19 @@ enum RenderScreens {
                 + "sRGB, not one flat colour, with its ground in its margin and in the band at its top but for the window's "
                 + "buttons, which sit inside the band, and every one that shows focus taken in the active app's key window")
         return 0
+    }
+
+    /// The line of index.json that says what a picture is, and how it was taken.
+    static func indexFile(_ spec: CCPictureSpec, _ taken: Taken) -> IndexFile {
+        IndexFile(
+            file: spec.file, screen: spec.screen, state: spec.state, theme: spec.theme.rawValue,
+            size: spec.size,
+            points: .init(width: Int(spec.points.width), height: Int(spec.points.height)),
+            window: .init(width: Int(taken.picture.points.width), height: Int(taken.picture.points.height)),
+            band: Double(taken.band),
+            pixels: .init(width: taken.picture.pixelWidth, height: taken.picture.pixelHeight),
+            source: taken.source, backingScale: taken.backingScale, active: taken.active, key: taken.key,
+            margin: taken.margin.map { "\($0)" } ?? "unread")
     }
 
     /// A picture as RenderScreens took it, and what index.json says of it.

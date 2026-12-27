@@ -87,7 +87,7 @@ struct CCWriteSheetContent: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ScrollView {
-                // CC-62: what cycle printed, first, once a close or a send-back ran as cycle.
+                // CC-62: what cycle printed, first, once a close, a send-back or a hand-in ran as cycle.
                 if let printed = screen.printed {
                     WriteSheetPrintedView(printed: printed)
                     Rectangle().fill(CCColor.border).frame(height: 1)

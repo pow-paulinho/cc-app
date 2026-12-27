@@ -66,9 +66,9 @@ public struct TaskMove: Hashable, Sendable {
     /// A close's override, once the closing gate asked for one.
     public var override = ""
 
-    /// CC-62: which way a close or a send-back goes: as cycle in the task's own worktree, to
-    /// the board and why, or not settled while the core looks (TaskMoveWay.swift). nil, to the
-    /// board, as every move went since CC-40.
+    /// CC-62: which way a close or a send-back goes, and since CC-83 a hand-in: as cycle in the
+    /// task's own worktree, to the board and why, or not settled while the core looks
+    /// (TaskMoveWay.swift). nil, to the board, as every move went since CC-40.
     public var way: Way?
 
     /// What the page read of the task, for the sheet's words.
@@ -180,7 +180,8 @@ public struct TaskMove: Hashable, Sendable {
         case .reason:
             return text.count > BoardWrite.moveReasonLength ? "At most \(BoardWrite.moveReasonLength) characters: one line." : nil
         case .note:
-            return text.count > BoardWrite.moveNoteLength ? "At most \(BoardWrite.moveNoteLength) characters: the most the board keeps." : nil
+            // Counted as the core and the board count it, in UTF-16 code units (CC-83).
+            return text.utf16.count > BoardWrite.moveNoteLength ? "At most \(BoardWrite.moveNoteLength) characters: the most the board keeps." : nil
         case .branch:
             if text.count > BoardWrite.moveBranchLength { return "At most \(BoardWrite.moveBranchLength) characters." }
             return text.unicodeScalars.contains { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }
