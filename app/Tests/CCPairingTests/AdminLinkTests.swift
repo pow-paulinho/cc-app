@@ -20,11 +20,7 @@ import Testing
         let confirmation = WriteConfirmation(
             AdminFixtures.write(change), recorder: nil, authenticator: Passes(), sender: CoreWriter(core: core))
         confirmation.confirm()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !confirmation.state.isOver {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await until { confirmation.state.isOver }
         return confirmation.state
     }
 

@@ -184,7 +184,7 @@ import Testing
 /// The real core reads pages from the stub board, one at a time with the other tests that do.
 @Suite(.serialized) struct PageReaderTests {
     func waitForPage(
-        _ core: some CoreCalling, _ page: String, within limit: Duration = .seconds(20),
+        _ core: some CoreCalling, _ page: String, within limit: Duration = waitLimit,
         until done: (PageView.Snapshot) -> Bool
     ) async throws -> PageView.Snapshot {
         let deadline = ContinuousClock.now + limit
@@ -422,7 +422,7 @@ extension ChangeLog {
     let plan = PageAddress(board: "pow/cc-app", place: .plan("P-1"))
 
     func waitFor(_ log: ChangeLog, pages count: Int) async throws {
-        try await log.waitForChanges(within: .seconds(5)) { _ in log.pages.count >= count }
+        try await log.waitForChanges(within: waitLimit) { _ in log.pages.count >= count }
     }
 
     @Test func thePollHoldsTheWindowsPagesOpenReadsTheOneOnTopAndClosesWhatTheWindowLetsGo() async throws {
@@ -436,7 +436,7 @@ extension ChangeLog {
         try await waitFor(log, pages: 1)
         #expect(log.pages == [#"task("CC-14") 00000000000000a1"#])
         // Rounds ask with the revision held, and publish nothing more.
-        try await log.waitForChanges(within: .seconds(5)) { _ in
+        try await log.waitForChanges(within: waitLimit) { _ in
             core.calls.filter { $0 == "\(PageView.name) page-1 00000000000000a1" }.count >= 3
         }
         #expect(log.pages.count == 1)
@@ -506,7 +506,7 @@ extension ChangeLog {
         }
         func rounds(_ more: Int) async throws {
             let start = core.calls.filter { $0.hasPrefix(BoardView.name) }.count
-            try await log.waitForChanges(within: .seconds(5)) { _ in
+            try await log.waitForChanges(within: waitLimit) { _ in
                 core.calls.filter { $0.hasPrefix(BoardView.name) }.count >= start + more
             }
         }
@@ -537,7 +537,7 @@ extension ChangeLog {
         let poller = BoardViewPoller(core: core, interval: .milliseconds(20))
         await poller.windowOpened()
         await poller.rows(BoardView.ListRows(inProgress: 60), of: "pow/cc-app")
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit
         while !core.calls.contains("\(BoardView.name) 60/30") {
             try #require(ContinuousClock.now < deadline, "\(core.calls)")
             try await Task.sleep(for: .milliseconds(20))
@@ -574,7 +574,7 @@ extension ChangeLog {
         let log = ChangeLog(poller)
         await poller.windowOpened()
         await poller.show(pages: [PageAddress(board: stub.board, place: .task("CC-4"))])
-        try await log.waitForChanges(within: .seconds(20)) { changes in
+        try await log.waitForChanges(within: waitLimit) { changes in
             changes.contains { change in
                 if case .page(let view, _) = change { return view.state == .content }
                 return false

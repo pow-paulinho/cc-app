@@ -81,12 +81,6 @@ import Testing
         return model
     }
 
-    func waitUntil(_ condition: @MainActor () -> Bool) async {
-        for _ in 0..<400 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     // MARK: - The programs
 
     @Test func claudeAndCycleAreFoundInTheFirstUsualPlaceThatHoldsThemAndNowhereElse() {
@@ -183,22 +177,25 @@ import Testing
         let model = model(link)
         #expect(model.state.sessions == nil)
         await link.events.opened()
-        await waitUntil { model.state.sessions != nil }
+        try await until { model.state.sessions != nil }
         #expect(model.state.sessions?.herdr.terminals == 2)
         #expect(core.named.allSatisfy { $0 == "/Users/someone/.local/bin/claude" } && !core.named.isEmpty)
 
         core.show(SessionsFixturesForLink.view(terminals: 3))
-        await waitUntil { model.state.sessions?.herdr.terminals == 3 }
+        try await until { model.state.sessions?.herdr.terminals == 3 }
         #expect(model.state.sessions?.herdr.terminals == 3)
         // The claude a person chose is named from the next ask on.
         await link.choose(.program(.claude), path: "/Users/someone/tools/claude")
-        await waitUntil { core.named.last == "/Users/someone/tools/claude" }
+        try await until { core.named.last == "/Users/someone/tools/claude" }
         #expect(core.named.last == "/Users/someone/tools/claude")
 
         // Closed, the window asks no more.
         await link.events.closed()
+        // A fixed wait, for an ask under way as the window closed to reach the core: the close does
+        // not wait for it.
         try await Task.sleep(for: .milliseconds(60))
         let asked = core.named.count
+        // A fixed wait, for nothing to happen in it: no round asks once the window has closed.
         try await Task.sleep(for: .milliseconds(100))
         #expect(core.named.count == asked)
     }
@@ -252,11 +249,11 @@ import Testing
             return choice == .checkout(Self.ccApp) ? "/Users/someone/code/cc-app" : nil
         }
         model.actions.perform(.choose(.checkout(Self.ccApp)))
-        await waitUntil { model.state.mac.checkouts[Self.ccApp] != nil }
+        try await until { model.state.mac.checkouts[Self.ccApp] != nil }
         #expect(model.state.mac.checkouts == [Self.ccApp: "/Users/someone/code/cc-app"])
         // Canceled: nothing changes.
         model.actions.perform(.choose(.program(.cycle)))
-        await waitUntil { asked.choices.count == 2 }
+        try await until { asked.choices.count == 2 }
         #expect(asked.choices == [.checkout(Self.ccApp), .program(.cycle)])
         #expect(model.state.mac.refusals.isEmpty)
     }

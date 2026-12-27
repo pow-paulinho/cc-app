@@ -34,16 +34,6 @@ import Testing
         var desk: PlanDesk?
     }
 
-    func until(
-        within limit: Duration = .seconds(30), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
-    ) async throws {
-        let deadline = ContinuousClock.now + limit
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            try await Task.sleep(for: .milliseconds(20))
-        }
-    }
-
     @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
     func aDraftFromMarkdownThenItsChangeWithWhatItDoesFirstEachSentOnceAndAPersonsStepNotAtAll() async throws {
         let stub = try await StubBoard.start()

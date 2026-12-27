@@ -43,7 +43,7 @@ const ORDER = [
 /** A reviewer's, which go with a person's session: this core holds none, so nothing is sent. */
 const PERSON: readonly string[] = ["task.check", "task.close"];
 
-/** A core in this process, reading the stub board, its waits cut short and a write's own 10 s whole. */
+/** A core in this process, reading the stub board, its waits cut short and each request's own 10 s whole. */
 function inProcessCore() {
   const runtime: Runtime = {
     fetch: (url, init) => fetch(url, init),
@@ -52,7 +52,10 @@ function inProcessCore() {
     sleep: (ms, signal) => sleep(Math.min(ms, 5), signal),
     log: () => {},
   };
-  const client = new BoardClient(runtime);
+  // A read keeps its own 10 s as a write does: cut to 5 ms, an answer a busy machine gives
+  // later is tried again, and the tries spend the board's budget until the page's next read
+  // waits a minute for room (CC-58).
+  const client = new BoardClient({ ...runtime, sleep });
   const registry = new Registry(client, runtime);
   const writes = new Writes({ ...runtime, sleep }, client);
   return new Core(runtime, client, registry, undefined, undefined, undefined, writes);
@@ -122,8 +125,10 @@ describe("a move through the core", () => {
       };
       return answer.result.view.task;
     };
+    // 15 s: room for a busy machine, and short of the reader's 20 s floor, so what shows the
+    // move is the page's own read after the write, not the reader's next full read.
     const until = async (check: (task: Awaited<ReturnType<typeof shown>>) => boolean) => {
-      const deadline = performance.now() + 6_000;
+      const deadline = performance.now() + 15_000;
       while (!check(await shown())) {
         if (performance.now() > deadline) throw new Error(JSON.stringify(await shown()));
         await Bun.sleep(10);
@@ -146,7 +151,7 @@ describe("a move through the core", () => {
     });
     await until((task) => task?.state === "In Progress" && task.branch === "task/CC-5-the-menu");
     core.abortAll();
-  }, 15_000);
+  }, 40_000);
 
   test("never carries a method, a path, an actor or a field a move does not have: such params are refused, and nothing is sent", async () => {
     ready();
