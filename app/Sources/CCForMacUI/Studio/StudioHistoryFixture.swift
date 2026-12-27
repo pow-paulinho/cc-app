@@ -13,12 +13,11 @@ public enum CCStudioHistoryPage {
     public static let screen = CCScreen(
         id: "studio-task-history-parts", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
 
-    public static let entry = CCCatalogEntry(
+    public static let entry = CCCatalogEntry.studio(
         screen: screen,
         states: PageFixtures.taskPartsStateNames.map { name in
             CCCatalogState(name) { CCStudioTaskParts(model: CCStudioStates.model(PageFixtures.taskPartsState(name))) }
-        },
-        showsFocus: true)
+        })
 }
 
 /// A task's page's audit record and history, alone on the window's canvas: the history's

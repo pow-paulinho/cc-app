@@ -16,12 +16,11 @@ public enum CCSessionTerminalPages {
         id: "studio-session-terminal", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
 
     /// Every notice, light and dark, at the window's smallest size and the catalog's wide one.
-    public static let entry = CCCatalogEntry(
+    public static let entry = CCCatalogEntry.studio(
         screen: screen,
         states: SessionTerminalFixtures.all.map { fixture in
             CCCatalogState(fixture.name) { CCSessionTerminalPart(notice: fixture.notice) }
-        },
-        showsFocus: true)
+        })
 }
 
 /// The session's place's terminal slot, alone on the window's canvas, its terminal showing a

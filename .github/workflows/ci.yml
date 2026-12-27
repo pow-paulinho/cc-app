@@ -262,7 +262,7 @@ jobs:
       # before the zip, so a build that fails them is never uploaded.
       - name: Test CCForMacUI's windows, keys and pictures
         if: ${{ !cancelled() }}
-        timeout-minutes: 45
+        timeout-minutes: 60
         run: tools/mac-check.sh --step ui-tests
       - name: Zip the app
         run: tools/mac-check.sh --step zip

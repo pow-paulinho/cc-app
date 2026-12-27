@@ -16,12 +16,11 @@ public enum CCStudioTerminal {
         id: "studio-terminal", title: CCStudioPage.screen.title, minimumSize: CCStudioPage.screen.minimumSize)
 
     /// Every state, light and dark, at the window's smallest size and the catalog's wide one.
-    public static let entry = CCCatalogEntry(
+    public static let entry = CCCatalogEntry.studio(
         screen: screen,
         states: TerminalFixtures.all.map { fixture in
             CCCatalogState(fixture.name) { CCStudioView(model: CCStudioStates.model(fixture.state)) }
-        },
-        showsFocus: true)
+        })
 
     /// How many characters a line of the Terminal holds across in a Studio window whose screen is
     /// `size` points: the panel, beside the sidebar and inside the panel's space-3 inset, in the

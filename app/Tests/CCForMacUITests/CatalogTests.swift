@@ -324,6 +324,8 @@ import Testing
                 "plan-sheet", "plan-write-sheet",
                 // CC-41.
                 "admin-sheet",
+                // CC-60: a session's start.
+                "session-start-sheet",
             ])
         #expect(pictures.count == resizable * 2 * 2 + fixed * 2)
         for entry in CCCatalog.entries {

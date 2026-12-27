@@ -223,6 +223,19 @@ extension WindowTests {
     }
 
     @Test func voiceOverReadsThePagesTitleAndEachPartsTitleAsHeadings() async throws {
+        // The headings have come only through the accessibility API, which macOS opens to a
+        // process it trusts. Without that trust, one issue says so and how to give it, and no
+        // page opens (CC-70): read in this process alone, each of the twelve waited out the
+        // whole wait for headings that never came.
+        guard AXIsProcessTrusted() else {
+            Issue.record(
+                """
+                macOS does not trust this process for Accessibility, so VoiceOver's reading of the pages was not \
+                tried: in System Settings › Privacy & Security › Accessibility, turn on the app the tests run in, \
+                such as Terminal, then run them again
+                """)
+            return
+        }
         for kind in PageFixtures.Kind.allCases {
             let state = PageFixtures.state(kind, "content")
             let model = CCStudioStates.model(state)

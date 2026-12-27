@@ -431,7 +431,9 @@ Every screen opens in a window one way, and becomes a picture to review one way 
   and the band's. It fails when a face of Plus Jakarta Sans does not resolve, when macOS
   will not make that display, and when a picture is missing, one flat colour, not 2x, not
   its ground in its margin, not its ground in the band anywhere but the window's buttons
-  (the canvas, or bg-solid for a sheet; the find panel's margin holds its card's shadow,
+  (the canvas, or bg-solid for a sheet; the margin is read 16 points in from the left, but
+  in the Studio's window, whose sidebar's foot rises past halfway down there, in the canvas
+  right of its panel; the find panel's margin holds its card's shadow,
   so the band alone shows its ground there), or without those buttons inside the band, or, for a screen that shows focus
   such as the canary, taken while it was not the active app with the window key. It never
   starts the core, and it is never part of the app.
@@ -470,7 +472,8 @@ warning line, as far as its Retry. Each picture is `<screen>-<state>-<theme>-foc
 n the Tabs pressed, and the log says where focus is in each. Every stop shows the design
 system's focus outline ([Keyboard focus](#keyboard-focus)). It fails unless the window is
 key, each Tab moves focus, focus lies inside the window, the scroll view it lies in shows
-its outline whole, and each round comes back to its first stop, and it needs keyboard
+its outline whole, and each round comes back to its first stop, within the Tabs its walk
+counts for it (a plan's page, 43) or 40, and it needs keyboard
 navigation on (System Settings › Keyboard › Keyboard navigation), so CI runs it after it
 turns that on, into `screens/focus/`.
 
@@ -516,10 +519,11 @@ write shows (CC-47). On its pages, Return on a row opens the row's
 page with focus on its title, ⌘[ and Escape go back, and back in the room focus is on
 the row that opened the page, while a Tab pressed at once after Return or Escape stays
 where it put focus; Tab reaches every control of each kind of page in reading order
-from its title, VoiceOver finds the title and each part's title as headings, read
-from the window's accessibility tree in the test's process or, where macOS trusts it,
-through the accessibility API, and a session of pages writes nothing it showed to disk
-(CC-21).
+from its title, VoiceOver finds the title and each part's title as headings, read,
+where macOS trusts the test's process for Accessibility, from the window's accessibility
+tree in that process or through the accessibility API (where it does not, the test
+records one issue that says how to give it, and opens no page: CC-70), and a session of
+pages writes nothing it showed to disk (CC-21).
 SwiftUI keeps a proxy view of its own over
 each button it draws, which AppKit cannot name, so the test tells each stop by where
 it lies and names it by what Space does there: asks for a code, confirms the code
