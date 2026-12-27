@@ -224,7 +224,10 @@ a tap. It builds nothing, and runs only when asked: a release alone publishes no
 2. **The tap**: a public GitHub repository named `homebrew-<name>`, such as
    `<owner>/homebrew-tap`, with a first commit. `--tap <owner>/<name>` names it, and people
    install with `brew install --cask <owner>/<name>/cc-for-mac`, which the README's
-   [Install](../README.md#install) section then names in place of `<owner>/<tap>`.
+   [Install](../README.md#install) section then names in place of `<owner>/<tap>`. Its default
+   branch must take a push from the account below: a rule that asks for a pull request is
+   one `git push --dry-run` cannot see, and it would stop a publish half way, after the
+   GitHub release.
 3. **gh, signed in on the signing Mac** as an account that may write to both: `brew install
    gh`, then `gh auth login`, then `gh auth setup-git`, so that git pushes to the tap as that
    account too.

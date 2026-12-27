@@ -499,7 +499,8 @@ for path in args:
     real="${STANDIN_GIT:-$(cat "$state/real-git" 2>/dev/null)}"
     real="${real:-/usr/bin/git}"
     # git's own options come before its command: -C <folder>, -c <name>=<value>, and the like.
-    i=1 dir=. command=""
+    # A repository named any other way than by -C is one this stand-in cannot read the remote of.
+    i=1 dir=. command="" elsewhere=""
     while [ "$i" -le $# ]; do
       arg="${!i}"
       case "$arg" in
@@ -507,7 +508,12 @@ for path in args:
           i=$((i + 1))
           dir="${!i}"
           ;;
-        -c) i=$((i + 1)) ;;
+        -c | --config-env) i=$((i + 1)) ;;
+        --git-dir | --work-tree | --namespace)
+          i=$((i + 1))
+          elsewhere=1
+          ;;
+        --git-dir=* | --work-tree=* | --namespace=*) elsewhere=1 ;;
         -*) ;;
         *)
           command="$arg"
@@ -536,6 +542,7 @@ for path in args:
           exit 128
         fi
         url="$("$real" -C "$dir" remote get-url --push "${remote:-origin}" 2>/dev/null)"
+        [ -z "$elsewhere" ] || url=""
         case "$url" in
           /* | file://*) ;;
           *)
