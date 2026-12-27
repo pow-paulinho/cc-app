@@ -31,9 +31,11 @@ extension FindViewModel {
     public func opened() {}
 }
 
-/// ⌘K's model (CC-24). It asks the core's `find` for the query typed and shows its answer;
-/// a row opens its place through the Studio's own ``StudioActions/open``. It holds nothing
-/// once the panel closes: every opening starts with an empty field.
+/// ⌘K's model (CC-24). It asks the core's `find` for the query typed and shows its answer,
+/// with the sessions the Studio holds that answer the same query set among its matches
+/// (CC-69), which it asks the core nothing for; a row opens its place through the Studio's own
+/// ``StudioActions/open``. It holds nothing once the panel closes: every opening starts with an
+/// empty field.
 ///
 /// Each query typed gets the next sequence number, and an answer to any but the latest is
 /// dropped. At most one find is under way: a query typed while one is asked waits for its
@@ -58,6 +60,8 @@ public final class FindModel: FindViewModel {
     private let context: @MainActor () -> StudioContext
     /// What a session's start needs on this Mac (CC-60): the offer under a task in Todo.
     private let mac: @MainActor () -> MacSetup
+    /// The sessions the Studio holds (CC-69), found among the core's matches.
+    private let sessions: @MainActor () -> FindSessions
     private let actions: StudioActions
     private let dismiss: @MainActor () -> Void
     /// Whether the panel is open: a closed panel asks nothing, and drops every answer.
@@ -73,10 +77,12 @@ public final class FindModel: FindViewModel {
 
     /// A model that asks the core through `ask`, reads the core's state through `core` and the
     /// locale through `context`, opens places through `actions`, and closes the panel through
-    /// `close`. `mac`: what a session's start needs on this Mac (CC-60).
+    /// `close`. `mac`: what a session's start needs on this Mac (CC-60). `sessions`: the sessions
+    /// the Studio holds (CC-69); none by default.
     public init(
         ask: @escaping Ask, core: @escaping @MainActor () -> StudioCore, context: @escaping @MainActor () -> StudioContext,
-        actions: StudioActions, close: @escaping @MainActor () -> Void, mac: @escaping @MainActor () -> MacSetup = { MacSetup() }
+        actions: StudioActions, close: @escaping @MainActor () -> Void, mac: @escaping @MainActor () -> MacSetup = { MacSetup() },
+        sessions: @escaping @MainActor () -> FindSessions = { FindSessions() }
     ) {
         self.ask = ask
         self.core = core
@@ -84,10 +90,11 @@ public final class FindModel: FindViewModel {
         self.actions = actions
         self.dismiss = close
         self.mac = mac
+        self.sessions = sessions
     }
 
     public var screen: FindScreen {
-        FindPresenter.screen(state, core: core(), context: context(), mac: mac())
+        FindPresenter.screen(state, core: core(), context: context(), mac: mac(), sessions: sessions())
     }
 
     /// The panel opened: an empty field, and what waits for the owner listed under it.
@@ -199,11 +206,15 @@ public final class FindModel: FindViewModel {
         next.answer = answer
         next.answeredQuery = query
         next.failed = false
-        // The row the person chose stays selected while the answer holds it. Until they choose
-        // one, the selection is the first row of each answer, the best match; a choice the
-        // answer no longer holds is forgotten, and the first row is selected again.
+        // The row the person chose stays selected while the answer holds it, or the sessions
+        // found with it do. Until they choose one, the selection is the first row of each
+        // answer, the best match; a choice the answer no longer holds is forgotten, and the
+        // first row is selected again.
+        let running = core().isRunning
         if let selected = state.selected,
-            !FindPresenter.rows(answer, mac: core().isRunning ? mac() : nil).contains(where: { $0.key == selected })
+            !FindPresenter.rows(
+                answer, query: query, mac: running ? mac() : nil, sessions: running ? sessions() : FindSessions(), context: context()
+            ).contains(where: { $0.key == selected })
         {
             next.selected = nil
         }

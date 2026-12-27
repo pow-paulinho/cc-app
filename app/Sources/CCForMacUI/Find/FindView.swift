@@ -25,8 +25,9 @@ public enum CCFindPage {
 
     /// Every state of the panel, with fixture data, for RenderScreens: matches of every kind,
     /// what waits, none, a board not read yet, a board searched in its last good read, a long
-    /// title, and the core stopped. The card's shadow fills its margin, which shows no one
-    /// colour: RenderScreens finds the canvas in the band at the window's top (CC-44).
+    /// title, the core stopped, and sessions found beside tasks, zones and plans (CC-69). The
+    /// card's shadow fills its margin, which shows no one colour: RenderScreens finds the
+    /// canvas in the band at the window's top (CC-44).
     public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true, marginShowsGround: false)
 
     static let states: [CCCatalogState] = FindFixtures.all.map { fixture in
@@ -200,7 +201,8 @@ struct FindLine: View {
 }
 
 /// A match: its kind's icon, its id, its title, its board while more than one is paired, and a
-/// task's state. The selected row sits on primary-soft; a click opens it.
+/// task's state; a session (CC-69), under who it is, what runs it and where. The selected row
+/// sits on primary-soft; a click opens it.
 struct FindRowButton: View {
     let row: FindRow
     let isSelected: Bool
@@ -217,11 +219,20 @@ struct FindRowButton: View {
                     .ccTextStyle(.small, color: isSelected ? CCColor.primaryText : CCColor.textSecondary)
                     .lineLimit(1)
                     .fixedSize()
-                Text(row.title)
-                    .ccTextStyle(.body, color: CCColor.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(row.title)
+                        .ccTextStyle(.body, color: CCColor.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    // A session's second line (CC-69): what runs it and where.
+                    if let runs = row.runs {
+                        Text(runs)
+                            .ccTextStyle(.small, color: CCColor.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let board = row.board {
                     Text(board)
                         .ccTextStyle(.small, color: CCColor.textSecondary)
@@ -251,13 +262,15 @@ struct FindRowButton: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// The vendored icon of a kind: a task, a zone's shield, a plan's queue, a request's key.
-    static func icon(_ kind: Find.Kind) -> CCIcon {
+    /// The vendored icon of a kind: a task, a zone's shield, a plan's queue, a request's key, a
+    /// session's terminal, as the room's Agent sessions row has it.
+    static func icon(_ kind: FindRow.Kind) -> CCIcon {
         switch kind {
         case .task: .task01
         case .zone: .shield01
         case .plan: .queue01
         case .request: .key01
+        case .session: .computerTerminal01
         }
     }
 }
