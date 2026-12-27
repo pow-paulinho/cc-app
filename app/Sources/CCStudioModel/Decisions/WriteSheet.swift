@@ -35,7 +35,8 @@ public struct WriteSheet: Equatable, Sendable {
     public var checks: [WriteSheetCheck] = []
     /// A credential the board made, shown once with Copy (CC-41): nil on every other sheet.
     public var made: WriteSheetMade? = nil
-    /// CC-62: what cycle printed, once a close or a send-back ran as cycle: nil on every other sheet.
+    /// CC-62: what cycle printed, once a close, a send-back or a hand-in (CC-83) ran as cycle: nil
+    /// on every other sheet.
     public var printed: WriteSheetPrinted? = nil
     /// The place the sheet closes onto once the write ended (CC-60): the session a start
     /// started. Nil on every other sheet.
@@ -121,8 +122,8 @@ public struct WriteSheetMade: Equatable, Sendable {
     public let voiceOver: String
 }
 
-/// What cycle printed, in the sheet of a close or a send-back it ran (CC-62): its words as it
-/// printed them, which the app shows and does not judge.
+/// What cycle printed, in the sheet of a close, a send-back or a hand-in it ran (CC-62, CC-83):
+/// its words as it printed them, which the app shows and does not judge.
 public struct WriteSheetPrinted: Equatable, Sendable {
     /// 'What cycle printed'.
     public let label: String

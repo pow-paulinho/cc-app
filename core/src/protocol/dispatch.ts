@@ -137,7 +137,7 @@ export class Core {
       "checkout.check": (params) => this.localSessions.checkout(params.board as string, params.path as string),
       // CC-60: a session's start through the gate, which only a confirmed write sends.
       "session.start": (params, signal) => this.localSessions.startSession(params as StartParams, signal),
-      // CC-62: the task's own worktree, and a close or a send-back run there as cycle.
+      // CC-62: the task's own worktree, and a close or a send-back run there as cycle; CC-83: a hand-in too.
       "worktree.find": (params) =>
         this.localSessions.worktree(params.board as string, params.checkout as string, params.branch as string),
       "cycle.run": (params) => this.runCycle(params),
@@ -525,11 +525,11 @@ export class Core {
   }
 
   /**
-   * CC-62: a close or a send-back a person confirmed in the app, set going once as cycle in the
-   * task's own worktree, on the person's own cycle login: the core holds no key for it, and
-   * needs none. One at a time with the board's writes, as each is a decision, until cycle ends.
-   * Done, or ended without saying, the board's next read comes soon and the task's page reads
-   * again, when the core holds the board. cycle.wait answers its end.
+   * CC-62: a close or a send-back a person confirmed in the app, and since CC-83 a hand-in, set
+   * going once as cycle in the task's own worktree, on the person's own cycle login: the core
+   * holds no key for it, and needs none. One at a time with the board's writes, as each is a
+   * decision, until cycle ends. Done, or ended without saying, the board's next read comes soon
+   * and the task's page reads again, when the core holds the board. cycle.wait answers its end.
    */
   private async runCycle(params: Record<string, unknown>) {
     const request = params as unknown as CycleRequest;
