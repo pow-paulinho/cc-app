@@ -1,8 +1,10 @@
 import Foundation
 
 // The Account window (CC-37): sign in with an emailed code, see who is signed in, sign out,
-// and the person's sessions, each but this Mac's with Revoke. The presenter decides every
-// word and which buttons work, from the window's phase; the view lays them out.
+// and the person's sessions, each but this Mac's with Revoke; and since CC-75 their projects,
+// as the board holds them now, with a new project or repository (AccountProjects.swift). The
+// presenter decides every word and which buttons work, from the window's phase; the view lays
+// them out.
 
 /// One of the person's sessions, as the board lists it: never its token.
 public struct AccountSession: Equatable, Sendable, Identifiable {
@@ -102,12 +104,26 @@ public enum AccountAction: Equatable, Sendable {
     case readSessions
     case revoke(String)
     case signOut
+    // CC-75: the person's projects.
+    case readProjects
+    /// The form of a new project.
+    case newProject
+    /// The form of a repository added to the project of this id.
+    case newRepository(project: String)
+    case setProjectName(String)
+    case setRepository(String)
+    /// The form's button: proposes its write, which CC's window confirms behind Touch ID.
+    case proposeProject
+    /// The form's Cancel: the list again, and nothing proposed.
+    case closeForm
 }
 
 /// A text field of the window.
 public struct AccountField: Equatable, Sendable {
-    public enum Kind: Sendable, Equatable {
+    public enum Kind: Sendable, Hashable {
         case email, code
+        // CC-75: a new project's name, and a repository's.
+        case projectName, repository
     }
 
     public let kind: Kind
@@ -116,6 +132,10 @@ public struct AccountField: Equatable, Sendable {
     public let prompt: String
     public let isEnabled: Bool
     public let voiceOver: String
+    /// CC-75: under the field, what it makes or what is wrong with what was typed.
+    public var hint: String? = nil
+    /// CC-75: what was typed is wrong, and the hint says why.
+    public var isWrong = false
 }
 
 /// A button of the window.
@@ -176,6 +196,8 @@ public struct AccountScreen: Equatable, Sendable {
     public let isBusy: Bool
     /// What VoiceOver reads as the window changes: the status, when there is one.
     public let voiceOver: String
+    /// CC-75: the person's projects, or the form of a new one, while they are signed in.
+    public var projects: AccountProjectsPart? = nil
 }
 
 /// What the Account window draws and what its buttons do: the app's flow, or a catalog fixture.
@@ -194,6 +216,18 @@ public enum AccountPresenter {
     public static let menuSignIn = "Sign in…"
     /// CC's menu, while somebody is signed in.
     public static func menuSignedIn(_ email: String) -> String { "Signed in as \(email)…" }
+
+    /// The window in a phase, with the person's projects while they are signed in (CC-75).
+    /// `paired`: the boards this Mac holds a key for, which the list marks.
+    public static func screen(
+        _ phase: AccountPhase, host: String, context: StudioContext, projects: AccountProjects?, paired: Set<BoardName>
+    ) -> AccountScreen {
+        var screen = screen(phase, host: host, context: context)
+        if case .signedIn = phase, let projects {
+            screen.projects = projectsPart(projects, paired: paired, host: host, context: context)
+        }
+        return screen
+    }
 
     /// The window in a phase. `host`: the service's, such as dash.commitcycle.com.
     public static func screen(_ phase: AccountPhase, host: String, context: StudioContext) -> AccountScreen {
@@ -218,7 +252,8 @@ public enum AccountPresenter {
     // MARK: - Signing in
 
     static let lede =
-        "Sign in as yourself to decide access requests on boards with more than one member, as the zone's owner. "
+        "You are not signed in on this Mac: CC shows none of your projects, and decides as the paired Mac. "
+        + "Sign in as yourself to see your projects and make new ones, and to decide on your boards as yourself. "
         + "CC mails you a code: there is no password. Each decision still goes through Touch ID or your Mac's password."
 
     static func signedOut(email: String, note: AccountNote?, busy: Bool, host: String) -> AccountScreen {
@@ -286,15 +321,25 @@ public enum AccountPresenter {
             PageFact(
                 label: "Session",
                 value: "Signed in on this Mac \(StudioPresenter.ago(person.signedInAt, context: context)), until \(day(ends, context: context)), in this Mac's Keychain"))
-        let lede =
-            "CC decides access requests as \(person.email) on the boards of these organizations, with this Mac's session, "
-            + "each decision behind Touch ID or your Mac's password. Nothing else is done as you."
+        let lede = signedInLede(person)
         let signOut = AccountButton(
             text: "Sign out", voiceOver: "Sign out of \(person.host) on this Mac", action: .signOut, role: .danger, isEnabled: !busy)
         return AccountScreen(
             title: "Signed in to CC", lede: lede, facts: facts, email: nil, code: nil, status: status, primary: nil,
             secondary: [signOut], sessions: busy ? nil : sessionsPart(sessions, context: context), isBusy: busy,
             voiceOver: voiceOver(status))
+    }
+
+    /// What CC does as the person with this Mac's session (CC-75): every write whose credential
+    /// is their session, each behind Touch ID or the Mac's password; what this window does with it
+    /// when they press it; and what it reads with it.
+    static func signedInLede(_ person: SignedInPerson) -> String {
+        "With this Mac's session, CC does as \(person.email) only what you confirm behind Touch ID or your Mac's password: "
+            + "deciding access requests, checking criteria and closing as a reviewer, a plan's steps for a person, "
+            + "an owner's settings, zone map, members and machines, confirming pairing codes, making invite tickets and connectors, "
+            + "and making projects and repositories. In this window, it revokes the sessions you choose, and signs out when you ask. "
+            + "With it, CC reads who you are, your projects, your organizations' members, machines and plan, and your sessions, "
+            + "and shows what a change to a plan would do before you confirm it. Nothing else is done as you."
     }
 
     /// 'pow (owner) · acme (member)', or that the person belongs to none.

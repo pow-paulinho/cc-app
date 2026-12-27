@@ -502,6 +502,8 @@ public struct StudioState: Equatable, Sendable {
     /// a refusal of theirs is the board's word on that request, which the sheet showed. `at`:
     /// when it was sent, for a decision the board did or may have done, which ``sent`` keeps.
     public mutating func wrote(_ write: ProposedWrite, _ outcome: WriteOutcome, at: Date? = nil) {
+        // CC-75: a project or a repository is the Account window's to show, and goes to no board.
+        if case .project = write.kind { return }
         // CC-60: a session's start is kept for its task's page and its session's; it is no
         // decision, and goes to no board.
         if case .session(let session) = write.kind {
