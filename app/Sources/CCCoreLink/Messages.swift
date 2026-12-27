@@ -404,6 +404,8 @@ public enum CoreMessages {
         SessionStart.self,
         // CC-62
         WorktreeFind.self, CycleRun.self, CycleWait.self,
+        // CC-64
+        HostsView.self,
         // CC-61
         TerminalAttach.self,
     ]

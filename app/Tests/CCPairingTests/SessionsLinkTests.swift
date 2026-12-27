@@ -14,13 +14,16 @@ import Testing
     static let commitcycle = BoardName(tenant: "pow", repo: "commitcycle")!
 
     /// A core that answers sessions.view with the view it holds and checkout.check as told, and
-    /// notes the claude each sessions.view named.
+    /// notes the claude each sessions.view named; told to, it holds its sessions.view answers
+    /// until released (CC-64).
     final class SessionsCore: CoreCalling, @unchecked Sendable {
         private let lock = NSLock()
         private var view: SessionsView.Snapshot
         private var revision = 1
         private var claudes: [String?] = []
         private var checks: [CheckoutCheck.Params] = []
+        private var holding = false
+        private var held: [CheckedContinuation<Void, Never>] = []
         var answer: @Sendable (CheckoutCheck.Params) throws -> CheckoutCheck.Result
 
         init(
@@ -44,10 +47,39 @@ import Testing
         var named: [String?] { lock.withLock { claudes } }
         var checked: [CheckoutCheck.Params] { lock.withLock { checks } }
 
+        /// From now on, each sessions.view answer waits until ``release()`` (CC-64).
+        func hold() {
+            lock.withLock { holding = true }
+        }
+
+        /// The answers held go, and the next go at once.
+        func release() {
+            let waiting: [CheckedContinuation<Void, Never>] = lock.withLock {
+                holding = false
+                let waiting = held
+                held = []
+                return waiting
+            }
+            for continuation in waiting { continuation.resume() }
+        }
+
         func call<Method: CoreMethod>(_ method: Method.Type, _ params: Method.Params?, timeout: Duration) async throws -> Method.Result {
             if let params = params as? SessionsView.Params {
-                let result: SessionsView.Result = lock.withLock {
+                let waits: Bool = lock.withLock {
                     claudes.append(params.claude)
+                    return holding
+                }
+                if waits {
+                    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                        let now: Bool = lock.withLock {
+                            guard holding else { return true }
+                            held.append(continuation)
+                            return false
+                        }
+                        if now { continuation.resume() }
+                    }
+                }
+                let result: SessionsView.Result = lock.withLock {
                     let current = "r\(revision)"
                     return params.revision == current
                         ? SessionsView.Result(revision: current, unchanged: true) : SessionsView.Result(revision: current, view: view)
@@ -189,15 +221,62 @@ import Testing
         try await until { core.named.last == "/Users/someone/tools/claude" }
         #expect(core.named.last == "/Users/someone/tools/claude")
 
-        // Closed, the window asks no more.
+        // Closed, the window asks no more: the close ends once the round under way is over (CC-64).
         await link.events.closed()
-        // A fixed wait, for an ask under way as the window closed to reach the core: the close does
-        // not wait for it.
-        try await Task.sleep(for: .milliseconds(60))
         let asked = core.named.count
         // A fixed wait, for nothing to happen in it: no round asks once the window has closed.
         try await Task.sleep(for: .milliseconds(100))
         #expect(core.named.count == asked)
+    }
+
+    // CC-64: the close does not let a round reach the core after it, as the hosts' poll does not.
+
+    /// The close of the sessions' poll neither waited for a round under way nor stopped one queued
+    /// behind it (CC-58). Now a round queued before the close asks nothing after it, and the close
+    /// as the window sends it ends once the round under way is over.
+    @Test func aRoundUnderWayAsTheWindowClosesSendsNothingToTheCoreAfterTheClose() async throws {
+        let core = SessionsCore(view: SessionsFixturesForLink.view(terminals: 2))
+        let files = Self.files(programs: ["/Users/someone/.local/bin/claude", "/Users/someone/tools/claude"])
+        let link = SessionsLink(core: core, store: MacSetupStore(holding: [:]), files: files, home: "/Users/someone", interval: .seconds(60))
+        let model = model(link)
+        let poller = try #require(link.poller)
+        core.hold()
+        await link.events.opened()
+        // The first round's question reached the core, which holds its answer.
+        try await until { core.named.count == 1 }
+        // Another round queues behind it: the person chose another claude, which the poll names at once.
+        let choosing = Task { await link.choose(.program(.claude), path: "/Users/someone/tools/claude") }
+        // The choice is in the model only once the link has handed it to the poll, before the close
+        // below: the poll takes them in that order.
+        try await until { model.state.mac.programs[.claude] == .chosen("/Users/someone/tools/claude") }
+        // The window closes while the first round is under way; then the core answers it.
+        await poller.windowClosed()
+        core.release()
+        await poller.roundsDone()
+        await choosing.value
+        #expect(core.named == ["/Users/someone/.local/bin/claude"])
+        // The answer to the question asked before the close still reaches the model.
+        try await until { model.state.sessions?.herdr.terminals == 2 }
+
+        // Opened again, and closed while a round is under way: the close waits for it.
+        core.hold()
+        await link.events.opened()
+        try await until { core.named.count == 2 }
+        let closed = Happened()
+        let closing = Task { @MainActor in
+            await link.events.closed()
+            closed.isSet = true
+        }
+        // A fixed wait, in which the close must not end: the round under way holds it.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!closed.isSet)
+        core.release()
+        await closing.value
+        #expect(closed.isSet)
+        #expect(core.named == ["/Users/someone/.local/bin/claude", "/Users/someone/tools/claude"])
+        // A fixed wait, for nothing to happen in it: closed, the window asks no more.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(core.named.count == 2)
     }
 
     // MARK: - The checkout

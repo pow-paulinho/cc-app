@@ -262,6 +262,20 @@ import Testing
         #expect(pages.screen.minimumSize == CCStudioPage.screen.minimumSize)
     }
 
+    // MARK: The sessions on SSH machines (CC-64)
+
+    @Test func theSessionsOnSSHMachinesAreDrawnInEveryStateTheTaskNames() throws {
+        // A host read, from each board's page; a host unreachable beside one read; two hosts
+        // read; hosts refused and not read in each way, with a name refused in Machines; the core
+        // reading them; and the core stopped: each in light and dark, at the window's two sizes.
+        let pages = try #require(CCCatalog.entry(CCSessionsPages.screen.id))
+        #expect(
+            [
+                "sessions-machine-read", "sessions-machine-other-board", "sessions-machine-unreachable", "sessions-machines-two",
+                "sessions-machine-refused", "sessions-machine-not-read", "sessions-machine-reading", "sessions-machine-core-stopped",
+            ].allSatisfy { pages.state(named: $0) != nil })
+    }
+
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
         let ids = CCCatalog.entries.map(\.screen.id)
         #expect(Set(ids).count == ids.count)

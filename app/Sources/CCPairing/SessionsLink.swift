@@ -88,7 +88,9 @@ public final class SessionsLink {
     }
 
     /// The window's events, each to the poll, in the order they came. As the window opens and
-    /// comes forward, the programs are looked for again: one installed since is found.
+    /// comes forward, the programs are looked for again: one installed since is found. The close
+    /// ends once the round under way is over, and the core gets nothing more from the poll until
+    /// the window opens again (CC-64).
     public var events: StudioWindowEvents {
         StudioWindowEvents(
             opened: { [weak self] in
@@ -100,7 +102,11 @@ public final class SessionsLink {
                 await self?.programsMayHaveChanged()
                 await self?.poller?.windowCameForward()
             },
-            closed: { [weak self] in await self?.poller?.windowClosed() })
+            closed: { [weak self] in
+                guard let poller = self?.poller else { return }
+                await poller.windowClosed()
+                await poller.roundsDone()
+            })
     }
 
     /// Hands the model this Mac as the link knows it, and every view of the sessions the poll

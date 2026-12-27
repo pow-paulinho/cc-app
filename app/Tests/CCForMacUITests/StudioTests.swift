@@ -187,8 +187,9 @@ extension WindowTests {
             report("the domain held the appearance \(appearanceBefore) before the session, which starts with none")
         }
         defaults.removeObject(forKey: AppDefaults.appearance)
-        // CC-57: the sessions page's choices start from none too, and are put back as they were.
-        let choiceKeys = [AppDefaults.checkouts, AppDefaults.claudePath, AppDefaults.cyclePath]
+        // CC-57: the sessions page's choices start from none too, and are put back as they were;
+        // so do the SSH hosts named in Machines (CC-64).
+        let choiceKeys = [AppDefaults.checkouts, AppDefaults.claudePath, AppDefaults.cyclePath, AppDefaults.sshHosts]
         let choicesBefore = choiceKeys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(choiceKeys, choicesBefore) { defaults.set(value, forKey: key) } }
         for key in choiceKeys { defaults.removeObject(forKey: key) }
@@ -227,7 +228,7 @@ extension WindowTests {
         let written = after.keys.filter { after[$0] != before[$0] }.sorted()
         report("the session wrote these defaults: \(written)")
         #expect(written.contains(AppDefaults.appearance))
-        // Opening pages chooses nothing: no checkout, claude or cycle is written.
+        // Opening pages chooses nothing: no checkout, claude or cycle is written, and no host.
         #expect(choiceKeys.allSatisfy { after[$0] == nil }, "\(written)")
         // The last choice the session made, System, is the one kept.
         #expect(after[AppDefaults.appearance] == Appearance.system.rawValue, "appearance: \(after[AppDefaults.appearance] ?? "none")")
@@ -289,7 +290,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its thirteen actions, a board's room asked for,
+/// What one press in the Studio did: one of its fourteen actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -318,6 +319,8 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.plan(let step)): "open the plan step \(step)"
         case .action(.showWorld(let world)): "show the world \(world.rawValue)"
         case .action(.choose(let choice)): "choose \(choice)"
+        // CC-64
+        case .action(.hosts(let change)): "change Machines: \(change)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -325,7 +328,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The thirteen actions, each recording its call and doing nothing else.
+/// The fourteen actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -344,7 +347,9 @@ final class RecordedActions {
             compose: { [weak self] in self?.presses.append(.action(.compose($0))) },
             plan: { [weak self] in self?.presses.append(.action(.plan($0))) },
             showWorld: { [weak self] in self?.presses.append(.action(.showWorld($0))) },
-            choose: { [weak self] in self?.presses.append(.action(.choose($0))) })
+            choose: { [weak self] in self?.presses.append(.action(.choose($0))) },
+            // CC-64
+            hosts: { [weak self] in self?.presses.append(.action(.hosts($0))) })
     }
 }
 

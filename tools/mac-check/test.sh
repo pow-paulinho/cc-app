@@ -295,10 +295,14 @@ interrupted() {
   standin_defaults write -g AppleInterfaceStyle -string Dark
   [ "$keychains" = login ] || : >"$state/keychains"
   # A background job of a script ignores SIGINT, unless job control puts it in a group of its own,
-  # as a terminal runs a command.
+  # as a terminal runs a command. A test that was itself started from a background job begins
+  # with SIGINT and SIGQUIT ignored, which the run would inherit and could not trap: perl puts
+  # both back to their defaults before it starts the run (CC-66).
   set -m
+  # shellcheck disable=SC2016
   (cd "$tree" && exec env -i PATH="$bin:/usr/bin:/bin" HOME="$home" STANDIN_STATE="$state" \
-    STANDIN_HANG="$hang" tools/mac-check.sh --app-steps) >"$out" 2>&1 &
+    STANDIN_HANG="$hang" /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or die "exec: $!\n"' \
+    tools/mac-check.sh --app-steps) >"$out" 2>&1 &
   pid=$!
   set +m
   while [ ! -s "$marker" ] && [ "$waited" -lt 600 ]; do

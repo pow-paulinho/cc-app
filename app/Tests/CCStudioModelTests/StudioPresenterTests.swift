@@ -486,9 +486,9 @@ private let nb = "\u{00A0}"
     }
 }
 
-/// The appearance store, and the actions value's eleven members.
+/// The appearance store, and the actions value's fourteen members.
 @Suite @MainActor struct StudioActionsTests {
-    @Test func theActionsValueHasExactlyThirteenMembers() {
+    @Test func theActionsValueHasExactlyFourteenMembers() {
         let labels = Mirror(reflecting: StudioActions.none).children.compactMap(\.label)
         // The fifth, CC-7's: the Notifications window. The sixth, CC-29's: a decision, which
         // opens the confirmation sheet and sends nothing itself. The seventh, CC-33's: more of
@@ -496,11 +496,12 @@ private let nb = "\u{00A0}"
         // The ninth, CC-36's: Export. The tenth, CC-38's: a form, whose write goes through the
         // same sheet. The eleventh, CC-39's: a plan's step, whose write goes through it too.
         // The twelfth, CC-50's: another world, which shows the boards another way. The
-        // thirteenth, CC-57's: an open panel for a checkout, claude or cycle on this Mac.
+        // thirteenth, CC-57's: an open panel for a checkout, claude or cycle on this Mac. The
+        // fourteenth, CC-64's: an SSH host added to the sessions page's Machines, or removed.
         #expect(
             labels == [
                 "open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide", "showMore", "copy",
-                "exportBoard", "compose", "plan", "showWorld", "choose",
+                "exportBoard", "compose", "plan", "showWorld", "choose", "hosts",
             ])
     }
 
@@ -521,10 +522,11 @@ private let nb = "\u{00A0}"
         // The third, CC-7's: the kinds of notification turned off, board by board; the fourth,
         // CC-28's: whether the Island shows; the fifth, CC-50's: the world a person chose; the
         // sixth to the eighth, CC-57's: each board's checkout on this Mac, and the claude and the
-        // cycle a person chose.
+        // cycle a person chose; the ninth, CC-64's: the SSH hosts a person named in Machines.
         #expect(
             AppDefaults.owned == [
                 "appearance", "onboardingFinished", "notifications", "showIsland", "world", "checkouts", "claudePath", "cyclePath",
+                "sshHosts",
             ])
     }
 

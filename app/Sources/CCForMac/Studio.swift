@@ -26,6 +26,10 @@ import CCStudioModel
 /// core checks, or the claude or the cycle the app names, which a stat checks. What is taken is
 /// kept in the app's defaults.
 ///
+/// The SSH hosts the person names in the sessions page's Machines (CC-64) are kept in the app's
+/// defaults, and while the window is open the core reads their sessions through /usr/bin/ssh, one
+/// host at a time; the close ends once the round under way is over.
+///
 /// A session's page holds its terminal (CC-61): the attach the core names for the session's
 /// herdr-core terminal, which the page's view runs, and where only the person's keys and paste
 /// reach the session.
@@ -34,6 +38,8 @@ final class AppStudio {
     let model: StudioModel
     private let link: StudioLink
     private let sessions: SessionsLink
+    // CC-64
+    private let hosts: HostsLink
     private let window: CCStudioWindow
     private let findPanel: CCFindPanel
     private let desk: WriteDesk
@@ -59,6 +65,9 @@ final class AppStudio {
         // CC-57: this Mac's sessions, and the sessions page's choices, kept in the app's defaults.
         let sessions = SessionsLink(core: core.supervisor, store: MacSetupStore(defaults: .standard), home: NSHomeDirectory())
         self.sessions = sessions
+        // CC-64: the SSH hosts named in Machines, kept in the app's defaults, and their sessions.
+        let hosts = HostsLink(core: core.supervisor, store: HostsStore(defaults: .standard))
+        self.hosts = hosts
         // Every place opens here: a pull request or a commit on github.com in the browser, any
         // other in this window. No place is the console's (CC-41).
         let inApp = InAppPlaces()
@@ -86,7 +95,9 @@ final class AppStudio {
             exportBoard: { exports.exporter?.export($0) },
             compose: { composer.open?($0) },
             plan: { steps.perform?($0) },
-            choose: { [weak sessions] in sessions?.choose($0) })
+            choose: { [weak sessions] in sessions?.choose($0) },
+            // CC-64: Machines' Add and Remove.
+            hosts: { [weak hosts] in hosts?.change($0) })
         // The world a person chose, kept in the app's defaults (CC-50): Rooms until they choose another.
         let model = StudioModel(links: links, appearance: appearance.store, world: WorldStore(defaults: .standard), actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
@@ -97,10 +108,11 @@ final class AppStudio {
         if let supervisor = core.supervisor {
             terminal = .attach { try await supervisor.terminalAttach($0) }
         }
-        // The window's events go to the reader one at a time, in the order they came, and then
-        // to this Mac's sessions (CC-57).
+        // The window's events go to the reader one at a time, in the order they came, then to
+        // this Mac's sessions (CC-57), and then to the SSH hosts' (CC-64).
         let window = CCStudioWindow(
-            model: model, windows: windows, events: link.events.followed(by: sessions.events), terminal: terminal)
+            model: model, windows: windows, events: link.events.followed(by: sessions.events).followed(by: hosts.events),
+            terminal: terminal)
         self.window = window
         // CC-57: Choose… opens its open panel over the window.
         sessions.panel = { [weak window, weak model] choice in
@@ -169,6 +181,8 @@ final class AppStudio {
         core.studioCoreChanged = { [weak model] in model?.coreChanged($0) }
         link.feed(model)
         sessions.feed(model)
+        // CC-64
+        hosts.feed(model)
         // CC's menu shows every board whenever the app runs: the poll follows from launch,
         // and the core keeps each board current from its events feed while no window is open.
         if let reader = link.reader { Task { await reader.follow(true) } }

@@ -63,11 +63,19 @@ public actor SessionsPoller {
         await round()
     }
 
-    /// The window closed: the poll stops. The core keeps what it reads the sessions from.
+    /// The window closed: the poll stops, and a round queued before asks nothing (CC-64). A round
+    /// whose question the core already has may still be answered: ``roundsDone()`` waits for it.
+    /// The core keeps what it reads the sessions from.
     public func windowClosed() {
         windowOpen = false
         polling?.cancel()
         polling = nil
+    }
+
+    /// Waits until every round queued so far is over (CC-64): after ``windowClosed()``, the core
+    /// gets nothing more from the poll.
+    public func roundsDone() async {
+        await asking?.value
     }
 
     /// One round, after the one under way: the view, or that it is unchanged.
@@ -82,6 +90,8 @@ public actor SessionsPoller {
     }
 
     private func ask() async {
+        // A round that waited for another while the window closed asks nothing (CC-58).
+        guard windowOpen else { return }
         do {
             let result = try await core.sessionsView(claude: claude, holding: revision)
             revision = result.revision
