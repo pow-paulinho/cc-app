@@ -51,9 +51,10 @@ Mac can: the core finds the worktree of the board's checkout that has the task's
 out, and runs `cycle verify --close` or `cycle start <task> --reason` there, once, behind Touch
 ID, on the person's own cycle login, and the sheet shows what cycle printed; otherwise they go
 to the board as before, and the sheet says why (CC-62).
-While no board is paired, a launch opens the onboarding, four steps from opening the app
-to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
-(CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
+While no board is paired, a launch opens the onboarding, six steps from opening the app
+to a board's room in the world picked, and so does opening the app again; Set up CC for
+Mac… opens it again (CC-15, CC-18, CC-68, [The onboarding](#the-onboarding)). A new
+access request, a hand-in, a
 grant about to end, and what happened on the board (a request decided, a task closed,
 sent back, paused or canceled, a grant expired) post a macOS notification, whose click
 opens its page in the Studio (CC-7, CC-32, [Notifications](#notifications)). Everything else is on the board `pow/cc-app`, in the
@@ -518,9 +519,11 @@ it lies and names it by what Space does there: asks for a code, confirms the cod
 In the onboarding, with the app's own flow and a core that hands over a key once told
 the code was typed, the keys alone go from the welcome to Open CC: Tab through each
 step, ⌘V into the board's field, Return there asking for a code and, once the key is
-stored, pressing Continue, and Space picking each appearance, which the window draws at
-once. In its window the proxy does not always lie over the button that has focus, so
-its test tells each stop by what Space does there alone, from no control focused.
+stored, pressing Continue, Space on each Choose… of the tools and the repositories, which
+asks for its open panel, and Space picking each world, which the Studio is told to show, and
+each appearance, which the window draws at once. In its window the proxy does not always
+lie over the button that has focus, so its test tells each stop by what Space does there
+alone, from no control focused.
 The key helper holds a window key in the active app for a second before a test goes on,
 and brings the app forward again before a key where it went to the back: the controller
 makes the app an accessory as its last window closes, and the system sends the app to
@@ -556,8 +559,8 @@ an outline, never `shadow-glow`.
   controls take focus nor their order.
 - The design system's buttons draw it themselves: `.cc(...)` is a primitive style, which
   draws the button it is given as a button of its own, so it can turn that button's ring
-  off. The Studio's boards, rows and appearance options, the onboarding's appearance cards
-  and the pairing view's field take the modifier where they are built.
+  off. The Studio's boards, rows and appearance options, the onboarding's world and appearance
+  cards and the pairing view's field take the modifier where they are built.
 - The outline lies outside the control, so whatever holds a control gives it room: the
   Studio's cards keep their rows `space-2` inside their edge, the sidebar's list of boards
   `space-1` from the top and bottom of its scroll view, and the appearance control its
@@ -970,10 +973,10 @@ center what it decided (`SystemNotificationCenter`), and its click to the Studio
 ## The onboarding
 
 At every launch while no board has a key in use, the first included, the app opens the
-onboarding: four steps from opening the app to a paired board's room in the Studio
-(CC-15). With a board paired, a launch opens the Studio instead. Paired means a key in
-use, as the Studio lists boards: a board with only an older key counts as none, there and
-on step 2. **Set up CC for Mac…**,
+onboarding: six steps from opening the app to a paired board's room in the Studio, in the
+world picked (CC-15, CC-68). With a board paired, a launch opens the Studio instead. Paired
+means a key in use, as the Studio lists boards: a board with only an older key counts as
+none, there and on step 2. **Set up CC for Mac…**,
 in the menu, opens the onboarding again at its first step, whether or not it ran to its
 end before. Opening the app again from Finder or the Dock while no board is paired opens
 the onboarding instead of an empty Studio (CC-18): at step 2 if it ran to its end before,
@@ -982,8 +985,9 @@ did. An onboarding already open comes forward as it stands. The choice is
 `ReopenWindow`, from the boards in use and `onboardingFinished` alone, beside
 `LaunchWindow`.
 
-1. **Welcome**: the logo, what this version does, the cycle in five words, and what is
-   not in this version yet.
+1. **Welcome**: the logo, what this version does (what each paired board holds, this Mac's
+   agent sessions with the tasks they work on, and decisions made in CC behind Touch ID or
+   the Mac's password), and the cycle in five words.
 2. **Pair**: the view of **Pair a board…**, as it is, over the app's one pairing flow: a
    pairing started in the menu's window shows here, and the other way round. **Continue**
    waits until the board has handed over a key and the Keychain holds it, and says **Pair
@@ -992,9 +996,21 @@ did. An onboarding already open comes forward as it stands. The choice is
    paired with pow/cc-app.** (both boards' names for two, how many for more), Continue can
    be pressed, and the view still pairs another board (CC-18). Once the view says Paired
    itself, the line steps aside.
-3. **How decisions work**, as text.
-4. **Appearance**: System, Light or Dark, System by default, applied to every window at
-   once. **Open CC** closes the onboarding and opens the Studio.
+3. **Tools** (CC-68): claude and cycle, each the row each board's Agent sessions page shows
+   (CC-57), where it was found in the usual install places, chosen, or looked for in vain,
+   with **Choose…**, the page's open panel, here over the onboarding. Each says what it is
+   for and what cannot be done without it. As the step shows, the app looks for both again,
+   with a stat; it runs neither to find it.
+4. **Repositories** (CC-68): each paired board's checkout on this Mac, the row its sessions
+   page shows, under the board's name, with **Choose…**, which the core checks as on the page.
+5. **How decisions work**, as text.
+6. **Pick a world** (CC-68): Rooms, Office, Orbit or Terminal, named as the Studio's
+   switcher names them, Rooms by default, shown in the Studio at once; beside it the
+   appearance, System, Light or Dark, System by default, applied to every window at once.
+   **Open CC** closes the onboarding and opens the Studio, in the world picked.
+
+Only step 2 is needed to continue: the tools and the repositories can be left as they are,
+and chosen later on any board's Agent sessions page.
 
 If every board is unpaired, in CC's menu, while the onboarding is past step 2, **Continue**
 and **Open CC** take the person back to step 2, which says why, **This Mac is no longer
@@ -1005,13 +1021,18 @@ paired with a board.**, and waits for a key again; nothing is written and no Stu
   Continue in the footer. Return presses Continue, or Open CC, wherever the focus is,
   unless the pairing view offers a primary button of its own that can be pressed: with a
   name in the board's field, Return asks for a code, as in the pairing window. The window
-  draws one primary button at a time. Space presses the control that has focus, and picks
-  an appearance. ⌘W closes the window.
+  draws one primary button at a time. Space presses the control that has focus, opens a
+  Choose…, and picks a world or an appearance. ⌘W closes the window.
 - **Appearance**, in the menu, changes the choice later, with a check on the one chosen.
-  The Studio's control, the onboarding and the menu share one choice.
-- The onboarding keeps two things, in the app's defaults: `onboardingFinished`, once Open
-  CC is pressed, and the appearance. It reads nothing itself, and pairs only through the
-  pairing view it hosts.
+  The Studio's control, the onboarding and the menu share one choice; the Studio's switcher
+  and the onboarding share the world.
+- The onboarding keeps one thing of its own, in the app's defaults: `onboardingFinished`,
+  once Open CC is pressed. What it shows is kept where the rest of the app keeps it: the
+  world under `world`, as the switcher keeps it, the appearance under `appearance`, and
+  claude, cycle and the checkouts under `claudePath`, `cyclePath` and `checkouts`, as the
+  sessions page keeps them, so a second run starts from them. It reads nothing itself, pairs
+  only through the pairing view it hosts, and installs nothing: no hook, and nothing in
+  `~/.claude` or the person's settings.
 - Every word it shows is in one file, `app/Sources/CCStudioModel/Resources/Onboarding.strings`,
   which make-app.sh copies into the app's Resources. A test holds the file to the keys
   the views ask for, and fails on Connected, Guarded, Installed, Watch, Approve, Sign in
