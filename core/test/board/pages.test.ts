@@ -469,20 +469,10 @@ describe("the board's pages", () => {
     await t.pair();
     const id = await t.open({ kind: "zones" });
     await t.clock.advance(0);
-    // Nothing is live before the reader reads the board's tasks (CC-34).
+    // Nothing is live before the reader reads the board's tasks (CC-34). The riskiest first (CC-72).
     const live = { open: 0, waiting: 0, owner_zones: 1, owner_waiting: 0, declared: { rows: [], left_out: 0 } };
     expect((await t.page(id)).zones).toEqual({
       rows: [
-        {
-          id: "zone-2",
-          name: "Two",
-          risk: "medium",
-          owner: "pat@example.com",
-          default_policy: "open",
-          paths: { rows: ["b/**", "c.ts"], left_out: 0 },
-          resolution: "stranger",
-          ...live,
-        },
         {
           id: "zone-10",
           name: "Ten",
@@ -491,6 +481,16 @@ describe("the board's pages", () => {
           default_policy: "deny",
           paths: { rows: ["a/**"], left_out: 0 },
           resolution: "member",
+          ...live,
+        },
+        {
+          id: "zone-2",
+          name: "Two",
+          risk: "medium",
+          owner: "pat@example.com",
+          default_policy: "open",
+          paths: { rows: ["b/**", "c.ts"], left_out: 0 },
+          resolution: "stranger",
           ...live,
         },
       ],
@@ -2020,12 +2020,13 @@ describe("the zones' owners and the board's settings", () => {
     expect(view.zone_owners).toEqual({ determined: true, seats: 3 });
     expect(view.tasks_read).toBe(true);
     const byId = Object.fromEntries(view.zones.rows.map((row: any) => [row.id, row]));
+    // The riskiest first, then by name (CC-72).
     expect(view.zones.rows.map((row: any) => [row.id, row.resolution])).toEqual([
+      ["infra", "stranger"],
+      ["core", "member"],
+      ["new", "unowned"],
       ["app", "member"],
       ["brand", "member"],
-      ["core", "member"],
-      ["infra", "stranger"],
-      ["new", "unowned"],
     ]);
     expect(byId.core).toMatchObject({ open: 1, waiting: 1, owner_zones: 2, owner_waiting: 1 });
     // Live first: the task holding the grant, then the one waiting, then the rest in the board's order.

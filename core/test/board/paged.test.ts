@@ -106,24 +106,28 @@ describe("the requests, a page at a time", () => {
 });
 
 describe("the zones, a page at a time", () => {
-  test("every zone of the map on some page, in the map's order, each owner's share counting the whole map", async () => {
+  test("every zone of the map on some page, the riskiest first, then by name, each owner's share counting the whole map", async () => {
     const t = setup();
     for (let i = 0; i < 130; i++) {
       t.facts.zones.push(stubZone({ zone_id: `zone-${i}`, name: `Zone ${i}`, owner: i % 2 ? "pat@example.com" : "owner@example.com" }));
     }
+    // Last in the map, and the riskiest: first on the first page, whatever the map's order.
+    t.facts.zones.push(stubZone({ zone_id: "release", name: "Release and signing", risk: "high" }));
+    t.facts.zones.push(stubZone({ zone_id: "docs", name: "Docs", risk: "low" }));
     await t.pair();
     const id = await t.open({ kind: "zones" });
     await t.clock.advance(0);
     const reads = t.reads().length;
     const pages = [await t.view(id), await t.view(id, 1), await t.view(id, 2)];
     expect(pages.map((page) => shape(page.zones))).toEqual([
-      [60, 70, undefined],
-      [60, 70, 60],
-      [10, 120, 120],
+      [60, 72, undefined],
+      [60, 72, 60],
+      [12, 120, 120],
     ]);
     const ids = pages.flatMap((page) => page.zones.rows.map((row: { id: string }) => row.id));
-    expect(ids).toEqual(Array.from({ length: 130 }, (_, i) => `zone-${i}`));
-    expect(pages[2]!.zones.rows[0]).toMatchObject({ id: "zone-120", owner_zones: 65 });
+    // Names compared as a person reads them: Zone 2 before Zone 10.
+    expect(ids).toEqual(["release", ...Array.from({ length: 130 }, (_, i) => `zone-${i}`), "docs"]);
+    expect(pages[2]!.zones.rows[0]).toMatchObject({ id: "zone-119", owner_zones: 65 });
     expect(t.reads().length).toBe(reads);
   });
 });

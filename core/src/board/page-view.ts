@@ -1701,6 +1701,12 @@ function liveIndex(live: Live) {
   return { waitingOn, granted, declaring, read: live.tasks !== undefined && live.requests !== undefined };
 }
 
+/** The riskiest zone first, then by name, numbers as numbers: the order of the zones' page (CC-72). */
+function byRisk(a: { risk: string; name: string }, b: { risk: string; name: string }): number {
+  const rank = (risk: string) => RISKS.length - RISKS.indexOf(risk as (typeof RISKS)[number]);
+  return rank(b.risk) - rank(a.risk) || a.name.localeCompare(b.name, "en", { numeric: true, sensitivity: "base" });
+}
+
 /**
  * The zone map as the console's shows it (apps/dashboard/src/views/Zones.vue): each zone with
  * how many tasks hold write access on it now, the requests waiting on its owner, how much of
@@ -1708,7 +1714,7 @@ function liveIndex(live: Live) {
  * live ones first: those with access open, then those waiting, each in the board's order.
  * `tasks_read` says whether the reader holds the board's tasks and pending requests: until it
  * does, what is live is not known. `page`, from 0, is the page of the map shown, PAGE_ROWS.zones
- * zones a page (CC-72).
+ * zones a page, the riskiest first, then by name (CC-72).
  */
 export function zonesPageWith(
   map: ZoneMap,
@@ -1724,8 +1730,9 @@ export function zonesPageWith(
     const owner = ownerOf.get(request.zoneId);
     if (owner !== undefined) queueOf.set(owner, (queueOf.get(owner) ?? 0) + 1);
   }
-  // CC-72: the page of the map asked for, every zone on some page.
-  const shown = pageOf(map.zones, ROWS.zones, page);
+  // CC-72: the page of the map asked for, every zone on some page: the riskiest first, then by
+  // name, as the zones' page orders them, so that each page goes on from the one before.
+  const shown = pageOf([...map.zones].sort(byRisk), ROWS.zones, page);
   const rows = shown.rows.map((zone): ZoneMapRow => {
     const holders = index.granted.get(zone.id) ?? new Set<string>();
     const waiting = index.waitingOn.get(zone.id) ?? [];
