@@ -149,6 +149,26 @@ that what it changes is put back after a pass, a failure, Ctrl-C and SIGTERM.
 `drift.test.ts` fails when a step is in the script and not in the `App on macOS` job
 of `ci.yml`, or the other way round, or the two differ in order, name or timeout.
 
+A change to the release (`app/scripts/release.sh`, `app/scripts/release/`,
+`app/scripts/version.sh`, `app/scripts/make-app.sh`, `app/scripts/sign-and-notarize.sh`,
+`app/entitlements/`, `tools/herdr-core/`, `tools/herdr-proof/pins.json` or `tools/release/`)
+passes the release's own checks on Linux too (CC-53):
+
+```bash
+shellcheck app/scripts/release.sh app/scripts/version.sh app/scripts/release/*.sh tools/release/*.sh
+app/scripts/release.sh --dry-run --no-mac-check
+app/scripts/release/test.sh
+bun test ./tools/release
+```
+
+`test.sh` makes releases on stand-ins for Apple's tools, in bash 5, and in bash 3.2 with
+`RELEASE_TEST_BASH=<a bash 3.2>`, and checks that its checks catch planted copies that
+break the signing rules, for herdr-core and cc-hook too, strip the core or cc-hook, upload or
+log a secret, or zip an app whose executables are not as they were signed. `tools/release` checks
+the version and each refusal, against reports `tools/mac-check.sh` itself wrote on its
+stand-ins; when it changes its steps, record them again with
+`tools/release/record-fixtures.sh`.
+
 What only a Mac can check, the owner checks after the merge, from a clean clone at the
 merged commit, with one command:
 
@@ -980,6 +1000,35 @@ flag off the core inside the app. To sign a copy with a Developer ID, notarize a
 staple it, run `app/scripts/sign-and-notarize.sh` on the owner's Mac:
 [docs/proofs/signing.md](docs/proofs/signing.md) says what it needs first and how to
 check the result on a second Mac.
+
+## Make a release
+
+A release is made from main, on the owner's Mac, with one command (CC-53):
+
+```bash
+app/scripts/release.sh --mac-check <report.md>
+```
+
+`<report.md>` is the report of a run of `tools/mac-check.sh --app-steps` at the same commit
+in which every step passed.
+
+It builds the core and cc-hook for darwin-arm64, fetches herdr-core with
+`tools/herdr-core/fetch.ts`, which refuses it unless it matches CC-8's pins, makes the app
+with `make-app.sh`, signs it with the Developer ID from the inside out (herdr-core and
+cc-hook, then the core, then the app), notarizes and staples it with `sign-and-notarize.sh`,
+checks the zip as a person's Mac unpacks it, each executable in it included, and writes
+`build/release/<version>/`:
+`CC-for-Mac-<version>.zip`, its SHA-256 and `report.md`. It uploads nothing and publishes
+nothing. It refuses a tree with changes, a HEAD that is not origin/main, versions that
+disagree, a `core-risk-*` entitlement set and a Mac check report that is not a passing
+`tools/mac-check.sh --app-steps` run at HEAD; without `--mac-check` it asks for
+`--no-mac-check` to go on. `--dry-run` prints every command in order and runs none.
+
+The version has one source: `CFBundleShortVersionString` is core/package.json's
+`version`, which the core answers hello with, and `CFBundleVersion` the count of commits
+at HEAD, both written by `make-app.sh`. [docs/releasing.md](docs/releasing.md) says what
+the owner needs first, how to run it, what it writes, and how to check the zip on a
+second Mac.
 
 ## The core's protocol
 
