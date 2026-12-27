@@ -217,7 +217,7 @@ extension AdminPagePresenter {
     /// What stands in a setup's file for each web address it holds.
     static let addressPlaceholder = "‹a web address›"
 
-    /// The text with each `http://` or `https://` address in place of ``addressPlaceholder``, as
+    /// The text with ``addressPlaceholder`` in place of each `http://` or `https://` address, as
     /// the app writes out no address (CC-21): the board's own, in `.zones/board.json`'s `api_url`
     /// and in AGENTS.md's block, and any other. Punctuation that ends a sentence or closes a bracket
     /// after the address stays: "…at https://dash.commitcycle.com." keeps its full stop.
