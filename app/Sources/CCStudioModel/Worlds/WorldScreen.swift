@@ -16,6 +16,9 @@ public struct WorldScreen: Equatable, Sendable {
     public let focus: BoardName?
     /// What waits on the person across every board.
     public let waiting: WorldWaiting
+    /// The locale the room writes its counts in (CC-55): a world that counts what it leaves out
+    /// words its count as the room words its own, 1,470 in English.
+    public var locale = Locale(identifier: "en_US_POSIX")
 }
 
 /// One paired board in a world: its sidebar row, whether its last read worked, its counts,
@@ -91,6 +94,9 @@ public struct WorldList: Equatable, Sendable {
     public let more: LinkRow?
     /// What the room says while the list is empty.
     public let empty: String?
+    /// How many tasks the board's view left out, which ``more`` counts (CC-55): a world that
+    /// leaves more of them out counts them together. 0 while it left none out.
+    public var leftOut = 0
 }
 
 /// One thing a world shows on a board, with its words and the place it opens: a pending
@@ -170,4 +176,7 @@ public struct WorldWaiting: Equatable, Sendable {
     public let requests: [WorldItem]
     /// Every task In Review the boards' views hold, board by board, read as the requests are.
     public let review: [WorldItem]
+    /// How many wait, as ``count`` counts them (CC-55): a world that lists fewer counts the
+    /// rest, the requests and tasks the boards' views left out among them. 0 while nothing waits.
+    public var total = 0
 }
