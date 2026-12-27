@@ -2,13 +2,13 @@ import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
 /// open the pairing window, set the appearance, open the Notifications window, propose a
-/// decision, read more of a task's page (CC-33), copy a task's prompt or branch (CC-35), and
-/// save a board's export (CC-36), and open a form that writes a task before the gate or asks
-/// for access (CC-38). The Studio's views get one of these from their model, and every control
-/// calls one of its ten members. The window sends nothing to a board itself: a decision it
-/// proposes, and a form's write, open the confirmation sheet, which sends it only once the
-/// person confirmed it behind Touch ID or the Mac's password (CC-29), and every other decision
-/// is the console's.
+/// decision, read more of a task's page (CC-33), copy a task's prompt or branch (CC-35),
+/// save a board's export (CC-36), open a form that writes a task before the gate or asks for
+/// access (CC-38), and show another world (CC-50). The Studio's views get one of these from
+/// their model, and every control calls one of its twelve members. The window sends nothing
+/// to a board itself: a decision it proposes, and a form's write, open the confirmation
+/// sheet, which sends it only once the person confirmed it behind Touch ID or the Mac's
+/// password (CC-29), and every other decision is the console's.
 public struct StudioActions: Sendable {
     /// Opens a place: a page inside the app, or, for what writes, the console in the default
     /// browser. The one route every row and button of the Studio, the menu and the pages
@@ -41,6 +41,9 @@ public struct StudioActions: Sendable {
     /// Opens one of a plan's steps, as the plans' and a plan's pages offer them (CC-39): a form
     /// or the plan's editor, or straight the confirmation sheet. It sends nothing itself.
     public var plan: @MainActor @Sendable (PlanStep) -> Void
+    /// Shows another world, as the switcher and a world's own ``WorldIntent/show(_:)`` do
+    /// (CC-50). The Studio's model keeps the choice in the app's defaults; nothing else changes.
+    public var showWorld: @MainActor @Sendable (World) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
@@ -53,7 +56,8 @@ public struct StudioActions: Sendable {
         copy: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in },
         compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in },
-        plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in }
+        plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in },
+        showWorld: @escaping @MainActor @Sendable (World) -> Void = { _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
@@ -66,6 +70,7 @@ public struct StudioActions: Sendable {
         self.exportBoard = exportBoard
         self.compose = compose
         self.plan = plan
+        self.showWorld = showWorld
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -85,11 +90,17 @@ public struct StudioActions: Sendable {
         case .exportBoard(let board): exportBoard(board)
         case .compose(let kind): compose(kind)
         case .plan(let step): plan(step)
+        case .showWorld(let world): showWorld(world)
         }
+    }
+
+    /// Does what a world emits (CC-50): opens the place, or shows the world.
+    @MainActor public func perform(_ intent: WorldIntent) {
+        perform(intent.action)
     }
 }
 
-/// What one control of the Studio does: one of the eleven members of ``StudioActions``.
+/// What one control of the Studio does: one of the twelve members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
@@ -107,6 +118,19 @@ public enum StudioAction: Hashable, Sendable {
     case compose(TaskFormKind)
     /// One of a plan's steps (CC-39).
     case plan(PlanStep)
+    /// Another world (CC-50).
+    case showWorld(World)
+}
+
+extension WorldIntent {
+    /// What the Studio does for it (CC-50): opens the place, or shows the world. A world emits
+    /// nothing else, so it can make no other action.
+    public var action: StudioAction {
+        switch self {
+        case .open(let place): .open(place)
+        case .show(let world): .showWorld(world)
+        }
+    }
 }
 
 /// Where a task's Copy prompt and Copy branch put their text (CC-35): the Mac's general
@@ -174,8 +198,10 @@ public enum AppDefaults {
     /// Whether the Island shows (CC-28): it does until a person turns it off, and the key is
     /// written only while it is off.
     public static let showIsland = "showIsland"
+    /// The world a person chose (CC-50): `rooms` for now. Written once a person chooses one.
+    public static let world = "world"
     /// Every key the app owns.
-    public static let owned: Set<String> = [appearance, onboardingFinished, notifications, showIsland]
+    public static let owned: Set<String> = [appearance, onboardingFinished, notifications, showIsland, world]
 }
 
 /// The appearance a person chose, kept in the app's defaults under one key, `appearance`.
@@ -204,6 +230,37 @@ public final class AppearanceStore {
         set {
             held = newValue
             defaults?.set(newValue.rawValue, forKey: AppDefaults.appearance)
+        }
+    }
+}
+
+/// The world a person chose (CC-50), kept in the app's defaults under one key, `world`, as the
+/// appearance is. A value this build does not know, a world of a later build say, or none,
+/// reads as Rooms, and stays in the defaults until a person chooses a world. The switcher sets
+/// it; it holds a choice and nothing else.
+@MainActor
+public final class WorldStore {
+    private let defaults: UserDefaults?
+    private var held: World
+
+    /// A store in `defaults`: the app's, `.standard`.
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+        held = defaults.string(forKey: AppDefaults.world).flatMap(World.init(rawValue:)) ?? .rooms
+    }
+
+    /// A store that keeps its choice in memory only: tests' and the catalog's, which write nothing.
+    public init(holding world: World) {
+        defaults = nil
+        held = world
+    }
+
+    /// The choice: Rooms until a person picks another.
+    public var world: World {
+        get { held }
+        set {
+            held = newValue
+            defaults?.set(newValue.rawValue, forKey: AppDefaults.world)
         }
     }
 }

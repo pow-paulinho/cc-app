@@ -73,7 +73,8 @@ final class AppStudio {
             exportBoard: { exports.exporter?.export($0) },
             compose: { composer.open?($0) },
             plan: { steps.perform?($0) })
-        let model = StudioModel(links: links, appearance: appearance.store, actions: actions)
+        // The world a person chose, kept in the app's defaults (CC-50): Rooms, in this build.
+        let model = StudioModel(links: links, appearance: appearance.store, world: WorldStore(defaults: .standard), actions: actions)
         appearance.listen(as: .studio) { [weak model] in model?.appearanceChanged() }
         self.model = model
         // The window's events go to the reader one at a time, in the order they came.

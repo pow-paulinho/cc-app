@@ -106,6 +106,12 @@ import Testing
             await Task.yield()
         }
 
+        // A world (CC-50): every state of the Studio, every board at once, as a world shows it.
+        for (name, state) in StudioFixtures.named {
+            found.walk(WorldPresenter.screen(state, context: context), from: "world, \(name)")
+            await Task.yield()
+        }
+
         // The Board page (CC-31): every state the catalog draws, and each with the core stopped.
         for (name, state) in BoardPageFixtures.named {
             var stopped = state
@@ -141,11 +147,11 @@ import Testing
         }
 
         // Each presenter yielded places: a presenter the test did not reach would yield none.
-        for source in ["Studio", "page", "menu", "find", "island", "board page", "pairing", "admin page"] {
+        for source in ["Studio", "page", "menu", "find", "island", "world", "board page", "pairing", "admin page"] {
             #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
         }
-        // Find and the Island open pages in the app: nothing in them decides or writes.
-        for (source, place) in found.places where source.hasPrefix("find") || source.hasPrefix("island") {
+        // Find, the Island and a world open pages in the app: nothing in them decides or writes.
+        for (source, place) in found.places where ["find", "island", "world"].contains(where: { source.hasPrefix($0) }) {
             #expect(place.isInApp, "\(source): \(place)")
         }
         #expect(found.places.count > 100, "only \(found.places.count) places")
