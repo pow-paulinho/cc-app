@@ -186,6 +186,10 @@ The message is plain English, fit to show a person.
 | `admin.read.result` | core → app | no | `read`, with the `members` and the `seats`, the `machines`, or the `entitlement`; `signed_out`, with the `message`, when no person is signed in; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
 | `hosts.view.request` | app → core | no | The sessions on the SSH `hosts` the person named, each an alias or a host's name, ten at most (CC-64); `revision`, when given, is the one the app holds. See "Sessions on an SSH machine". |
 | `hosts.view.result` | core → app | no | The hosts' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
+| `account.read.request` | app → core | no | Who the person signed in at `base` is, with their session: `GET /v1/me`, at most once in 30 seconds (CC-75). See "Who you are, and a new project or repository". |
+| `account.read.result` | core → app | no | `read`, with the person's `email`, their `projects`, each with its `id`, `name`, their `role` and its `repos`, and when it was `read_at`; `signed_out`, with the `message`; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
+| `account.write.request` | app → core | no | One write a person confirmed, as the person signed in at `base`, with their session: `project.create`, with the project's `name`, or `project.repo`, with the `project` and the repository's name, `repo` (CC-75). |
+| `account.write.result` | core → app | no | `done`, with the `project` made or the `repo` added; `refused`, with the board's `http` status, its words and its `failures`, field by field; or `failed`, with `sent` and the `message`. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -218,7 +222,9 @@ The message is plain English, fit to show a person.
   sent by a module of their own too, each once for one `board.write`, and the tests hold
   them to that list. The readers send only `GET`, and their tests hold them to it.
   And signing in's five, under `/v1/auth/` and nowhere else, which a module of their own
-  sends with a person's session instead of a key (see "Signing in").
+  sends with a person's session instead of a key (see "Signing in"). And, with the same
+  session, `GET /v1/me`, `POST /v1/projects` and `POST /v1/projects/<project>/repos`, which
+  a module of their own sends too (see "Who you are, and a new project or repository").
 - Every call sends `cc-protocol: 1` and follows no redirect.
 - A board gets at most 60 calls in any minute, retries included, against the key's
   allowance of 300 a minute that it shares with the board's MCP connector.
@@ -1447,8 +1453,9 @@ service's `/v1/auth/` routes and nowhere else, never to a board's routes or `/v1
   Keychain, an item of its own, and hands it back in `session.set`: after `boards.set` and
   `hello` when a core starts, and whenever it changes. `session.set` replaces what the core
   held, one session for a service at most. The core holds sessions in memory only and
-  sends one only to its service, on the requests above that take it and on the writes
-  whose credential is the person's session (see "Writes").
+  sends one only to its service, on the requests above that take it, on the writes
+  whose credential is the person's session (see "Writes"), and on the account's read and
+  writes (see "Who you are, and a new project or repository", CC-75).
 - **Never anywhere else.** A session has no prefix the core's redaction recognises, so
   every word of the board's that an answer carries has the session the request carried
   taken out of it; the log says which service, which request and how it ended, never a
@@ -1465,7 +1472,9 @@ service's `/v1/auth/` routes and nowhere else, never to a board's routes or `/v1
 - **`auth.verify`'s answer** carries `email`, the address the board signed in, and
   `organizations`, each `{id, role}` with `role` `owner` or `member`: which boards the
   person decides on, and whether they answer for a zone whose owner is a placeholder. It
-  never passes on the code the board answers with on a deployment that sends no mail.
+  never passes on the code the board answers with on a deployment that sends no mail. The
+  app keeps them as of the sign-in; `account.read` reads them again while the Account window
+  shows (CC-75).
 - **`auth.logout`** forgets the session at once, whatever the board answers: this Mac is
   signed out. `failed` says the board may not have ended it, so it stays live until it is
   revoked from another of the person's sessions, or for its 30 days.
@@ -1536,6 +1545,65 @@ key. A 401 to the session comes back `refused`, and the core forgets the session
   hex digits of the key's hash, as the board gives it, never the key; `paired_by` the user id
   of the member who paired it, which the app names from the members list. A revoked machine
   reads nothing, and is left out, as the console leaves it out.
+
+## Who you are, and a new project or repository
+
+CC-75. The Account window shows who the person signed in on this Mac is, as the board holds
+them now, not as it said when they signed in: their projects, their role in each, and each
+project's repositories, every one a board, `<project>/<repo>`. And it makes a project, or adds a
+repository to one, as the person, once they confirmed it behind Touch ID or the Mac's password.
+A project is what the board calls an organization: the tenant of its boards' addresses. Every
+request here carries the person's session, as `authorization: Bearer <session>`, and never a
+machine's key, which the board does not take on these routes ("Sign in first.",
+pow/commitcycle apps/api/src/routes/identity.ts:250); with no session held for the service,
+nothing is sent.
+
+| Method | Request | Credential | What it is |
+| --- | --- | --- | --- |
+| Who you are, `account.read` | `GET /v1/me` | the person's session | Who the session is: `{user, projects}`, each project with the person's `role` and its `repos` (identity.ts:268-272). |
+| A new project, `account.write` `project.create` | `POST /v1/projects` `{"name"}` | the person's session | A new project, whose owner the person becomes; its id is the name's address, with `-2`, `-3`… when that one is taken (auth.ts:441-471). |
+| A repository added, `account.write` `project.repo` | `POST /v1/projects/<project>/repos` `{"repo", "name"}` | the person's session | A repository added to a project the person belongs to, which makes the board `<project>/<repo>`: its id is the name's address, and the board shows the name, both what the person typed, as the console sends them (auth.ts:473-486). |
+
+- **`account.read`** `{base}` answers `{status: "read", email, projects, read_at}`: the
+  person's address; their projects, 50 at most, in the order the board made them, each
+  `{id, name, role, repos}`, `role` `owner` or `member`, and `repos` its repositories, 50 at
+  most, each `{id, name}`, every list with the rows it `left_out`; and when the board answered,
+  ISO 8601. A name the board does not give is its id. Or `signed_out`, with the `message`, when
+  the core holds no session for the service, or the board answered 401: the core forgets the
+  session, as for a list of sessions, and the app signs the person out. Or `refused`, with the
+  board's `http` and its words, cleared of the session; or `failed`, with the `message`: no
+  answer within 10 seconds, a 5xx, or a sign-in in front of the board.
+- **The budget.** The app asks while the Account window shows, every 10 seconds. The core sends
+  `GET /v1/me` at most once in 30 seconds for a service, and in between answers what the last
+  read brought, which it keeps in memory only, with its `read_at`. A read under way is waited
+  for, not sent again. Once a write was sent, the next `account.read` reads at once, so that the
+  window shows what the board holds now. So the Account window costs the board two requests a
+  minute at most, on the person's own ceiling (routes.ts, `BOARD_LIMIT`, 300 a minute), and
+  none of a board's 60 here.
+- **`account.write`** `{base, action, fields}` sends one write a person confirmed, once, as
+  the person signed in at `base`: `project.create` with `{name}`, the project's name as they
+  typed it; `project.repo` with `{project, repo}`, the project's id and the repository's name as
+  they typed it. A name has something in it, 200 characters at most; the board makes the address
+  from it, and refuses one with no letter or digit in its words. It goes one at a time with every
+  write to a board, `board.write` and `board.mint`: while one is on its way, it answers `failed`
+  and sends nothing. It is never sent again on its own, goes on a connection that is not kept,
+  follows no redirect and waits 10 seconds for the board's answer.
+- **Its answer**: `{action, status: "done", project: {id, name}}` for a project made, its id the
+  address the board gave it; `{action, status: "done", repo: {project, id, name}}` for a
+  repository added, `<project>/<id>` the board's address. Or `refused`, with the board's `http`,
+  its words, whole, and its `failures`, field by field: a project with no name (400), the
+  board's five projects a minute (429), a project the person does not belong to (403), a
+  repository the project has already (409). A 401 forgets the session, as any write a person
+  makes does, and the app signs the person out. Or `failed`, with `sent`: false when the core
+  holds no session for the service, or another write was on its way; true when the board did not
+  answer, answered with a 5xx or in a shape this app cannot read, and the `message` says the
+  board may have done it. Either way, the next read shows what the board holds.
+- **Nothing pairs on its own.** A repository added makes a board this Mac holds no key for. The
+  app offers to pair with it, through the pairing that exists ("Pairing"): only once the person
+  asks for a code and confirms it does this Mac hold a key for the new board.
+- **The log** says which service, which request and how it ended, with the milliseconds:
+  `account: dash.commitcycle.com read, 2 projects, 120 ms`, `account: dash.commitcycle.com
+  project.create, done, 140 ms`. Never a name, an address or the session.
 
 ## A task's mentions and the organization's plan (CC-42)
 
