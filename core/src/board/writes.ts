@@ -79,18 +79,29 @@
 // connector made (board.mint). Each row names the person's session, never the key, and some
 // go to one of the board's identity routes under /v1, each naming this board: admin-writes.ts
 // says which. A 401 to one of them forgets the session, as for CC-37's decision.
+//
+// CC-74 puts two rows between CC-39's and CC-41's, in ask-writes.ts, each with the session of the
+// person signed in, not sent without one, and forgotten on a 401 as a decision's is: the ask
+// amended after the gate (task.amend), and a cancel the board takes only from a person
+// (task.cancel.person). And task.scope sends a title and the expected files too, the expected
+// files as the board keeps them (overlap.ts, normalizeExpectedFiles), so that what is sent is
+// what it holds.
 
 import { clear } from "../auth/sessions.ts";
 import {
   ACCESS_MODES,
+  EXPECTED_FILE,
   PRIORITIES,
   SPEC_ROWS,
   SPEC_TEXT,
+  SPEC_WHOLE_ROWS,
+  SPEC_WHOLE_TEXT,
   TASK_MODES,
   TIME_BOXES,
   WRITE_ACTIONS,
   WRITE_FAILURES_MAX,
 } from "../protocol/messages.ts";
+import { type AskAction, ASK_WRITES, askDone, askRequest, isAskWrite } from "./ask-writes.ts";
 import { isMoveWrite, type MoveAction, MOVE_WRITES, moveDone, moveRequest } from "./move-writes.ts";
 import {
   isPlanWrite,
@@ -153,6 +164,8 @@ type CreateFields = { title: string; requested_by?: string };
 type FileFields = { plan: string; item: string; title?: string };
 /** The spec fields task.scope may send: only those a person changed, at least one. */
 type ScopeFields = { task: string } & Partial<{
+  // CC-74
+  title: string;
   goal: string;
   non_goals: string;
   acceptance_criteria: string[];
@@ -161,10 +174,23 @@ type ScopeFields = { task: string } & Partial<{
   mode: (typeof TASK_MODES)[number];
   topics: string[];
   priority: (typeof PRIORITIES)[number];
+  // CC-74: as the board keeps them.
+  expected_files: string[];
 }>;
 type AccessFields = { task: string; zone: string; mode: (typeof ACCESS_MODES)[number]; reason: string; alternative: string };
 /** The spec fields of task.scope, in the order the board's PUT lists them (store.ts, PATCHABLE_TASK_FIELDS). */
-const SCOPE_KEYS = ["goal", "non_goals", "affected_zones", "acceptance_criteria", "quality_gate", "mode", "topics", "priority"] as const;
+const SCOPE_KEYS = [
+  "title",
+  "goal",
+  "non_goals",
+  "affected_zones",
+  "acceptance_criteria",
+  "quality_gate",
+  "mode",
+  "topics",
+  "priority",
+  "expected_files",
+] as const;
 type TimeBox = (typeof TIME_BOXES)[number];
 type PersonDecideFields = DecideFields & { time_box: TimeBox };
 
@@ -250,6 +276,8 @@ export const WRITES = {
   ...MOVE_WRITES,
   // CC-39: plans.
   ...PLAN_WRITES,
+  // CC-74: a task's writes as the person signed in on this Mac.
+  ...ASK_WRITES,
   // CC-41: the board's settings, members, machines and the pairing code, with a person's session.
   ...ADMIN_WRITES,
 } as const satisfies Record<WriteAction, (fields: never) => WriteRequest>;
@@ -303,6 +331,8 @@ export function request(action: WriteAction, fields: unknown): WriteRequest | nu
   if (isMoveWrite(action)) return moveRequest(action, fields as Record<string, unknown>);
   // CC-39.
   if (isPlanWrite(action)) return planRequest(action, fields as Record<string, unknown>);
+  // CC-74.
+  if (isAskWrite(action)) return askRequest(action, fields as Record<string, unknown>);
   switch (action) {
     case "access.decide": {
       const { request, decision } = fields as Record<string, unknown>;
@@ -634,6 +664,8 @@ export type PreviewOutcome = PreviewAnswer | Exclude<WriteOutcome, { status: "do
  */
 function doneOf(action: WriteAction, answer: Record<string, unknown>): WriteOutcome | null {
   if (isPlanWrite(action)) return planDone(action, answer);
+  // CC-74: an amendment's answer is task.scope's, a person's cancel a move's.
+  if (isAskWrite(action)) return askDone(action, answer);
   const read = READ_DONE[action];
   if (read) return read(answer);
   if (answer.ok !== true) return null;
@@ -684,7 +716,7 @@ const texts = (value: unknown, max: number, rows: number): value is string[] =>
 
 /** A task's write's fields, checked again here: the path is built from them, and the body is them. */
 function taskRequest(
-  action: Exclude<WriteAction, "access.decide" | "access.decide.person" | MoveAction | PlanWriteAction | AdminAction>,
+  action: Exclude<WriteAction, "access.decide" | "access.decide.person" | MoveAction | PlanWriteAction | AskAction | AdminAction>,
   fields: Record<string, unknown>,
 ): WriteRequest | null {
   const id = (value: unknown): value is string => typeof value === "string" && plainId(value);
@@ -704,16 +736,22 @@ function taskRequest(
       if (!id(task)) return null;
       const scope: ScopeFields = { task };
       const { goal, non_goals: nonGoals, acceptance_criteria: criteria, affected_zones: zones, quality_gate: gate, mode, topics, priority } = fields;
+      // CC-74: a title, and texts as long as task.spec answers whole.
+      const { title, expected_files: expected } = fields;
+      if (title !== undefined) {
+        if (!said(title, SPEC_WHOLE_TEXT.title)) return null;
+        scope.title = title;
+      }
       if (goal !== undefined) {
-        if (!said(goal, SPEC_TEXT.long)) return null;
+        if (!said(goal, SPEC_WHOLE_TEXT.long)) return null;
         scope.goal = goal;
       }
       if (nonGoals !== undefined) {
-        if (typeof nonGoals !== "string" || nonGoals.length > SPEC_TEXT.long) return null;
+        if (typeof nonGoals !== "string" || nonGoals.length > SPEC_WHOLE_TEXT.long) return null;
         scope.non_goals = nonGoals;
       }
       if (criteria !== undefined) {
-        if (!texts(criteria, SPEC_TEXT.line, SPEC_ROWS.criteria)) return null;
+        if (!texts(criteria, SPEC_WHOLE_TEXT.line, SPEC_WHOLE_ROWS.criteria)) return null;
         scope.acceptance_criteria = criteria;
       }
       if (zones !== undefined) {
@@ -742,6 +780,13 @@ function taskRequest(
       if (priority !== undefined) {
         if (typeof priority !== "string" || !(PRIORITIES as readonly string[]).includes(priority)) return null;
         scope.priority = priority as ScopeFields["priority"];
+      }
+      // CC-74: each as the board keeps it, once, so that the board keeps what is sent.
+      if (expected !== undefined) {
+        if (!Array.isArray(expected) || expected.length > SPEC_WHOLE_ROWS.expected_files) return null;
+        if (!expected.every((path) => typeof path === "string" && path.length <= SPEC_WHOLE_TEXT.path && EXPECTED_FILE.test(path))) return null;
+        if (new Set(expected).size !== expected.length) return null;
+        scope.expected_files = expected as string[];
       }
       // Nothing changed is nothing to send.
       if (!SCOPE_KEYS.some((key) => scope[key] !== undefined)) return null;

@@ -18,11 +18,29 @@ public enum TaskFormKind: Hashable, Sendable {
     case scope(BoardName, task: String)
     /// An access request for a task in Todo or In Progress.
     case askForAccess(BoardName, task: String)
+    /// CC-74: the ask of a task In Progress or In Review, its goal, non-goals and criteria,
+    /// amended as the person signed in.
+    case amend(BoardName, task: String)
 
     public var board: BoardName {
         switch self {
-        case .newTask(let board), .fileTask(let board, _, _, _, _), .scope(let board, _), .askForAccess(let board, _): board
+        case .newTask(let board), .fileTask(let board, _, _, _, _), .scope(let board, _), .askForAccess(let board, _), .amend(let board, _): board
         }
+    }
+
+    /// The task whose spec the form changes, which it reads whole before it shows a field: the
+    /// scope form's and the amendment's (CC-74). Nil for any other form.
+    public var specTask: String? {
+        switch self {
+        case .scope(_, let task), .amend(_, let task): task
+        case .newTask, .fileTask, .askForAccess: nil
+        }
+    }
+
+    /// Whether it is the scope form, which offers the board's draft.
+    var isScope: Bool {
+        if case .scope = self { return true }
+        return false
     }
 }
 
@@ -41,7 +59,8 @@ public struct TaskFormScreen: Equatable, Sendable {
     public let footer: String?
     /// The button that opens the confirmation sheet.
     public let submit: TaskFormButton
-    /// A second write the form can propose: the board's draft of the four answers.
+    /// A second button: the board's draft of the four answers, a write the form can propose;
+    /// or, when the task's spec could not be read, Read again (CC-74).
     public let extra: TaskFormButton?
     /// Cancel, or Escape: the form closes and nothing is sent.
     public let cancel: String
@@ -82,6 +101,8 @@ public struct TaskFormButton: Equatable, Sendable {
 public enum TaskFormFieldID: String, Sendable, Hashable, CaseIterable {
     case title, goal, nonGoals, criteria, zones, mode, topics, priority, qualityGate
     case zone, accessMode, reason, alternative
+    // CC-74
+    case expectedFiles
 }
 
 /// One question of a form, with what it holds now.
@@ -100,8 +121,8 @@ public struct TaskFormField: Equatable, Sendable, Identifiable {
         case several([TaskFormOption])
         /// Each zone not touched, read or written.
         case zones([TaskFormZone])
-        /// Shown, and not offered to change: the page could not show it whole, so the form
-        /// leaves it as the board has it.
+        /// Shown, and not offered to change: the core could not answer it whole, so the form
+        /// leaves it as the board has it (CC-74).
         case readOnly(String)
     }
 
@@ -220,6 +241,41 @@ public enum TaskFormText {
     public static let qualityGateHint = "The check the close will run. It can be changed until the task closes."
     public static let autoTriage = "Auto-triage drafted answers for this spec. Nothing is applied until you choose it in the form."
 
+    // CC-74: the title and the files a task expects to touch, as `cycle scope` sets them
+    // (pow/commitcycle packages/cli/src/commands.ts, --title and --files).
+    public static let taskTitle = "Title"
+    public static let taskTitleHint = "One line. Unless a start names a branch, the gate names it after the title."
+    public static let expectedFiles = "Which files will it touch?"
+    public static let expectedFilesPlaceholder = "app/Sources/CCStudioModel/Tasks/"
+    public static let expectedFilesHint =
+        "One a line, from the repository's root: a folder ends with /. The board names the other open tasks on the same files, as advice, never a refusal."
+
+    // CC-74: the amendment of the ask after the gate: the console's ScopeForm with `ask`.
+    /// The states whose ask a person amends, as the console offers Amend the ask (TaskDetail.vue, canAmend).
+    public static let amendStates: Set<String> = ["In Progress", "In Review"]
+
+    /// The console's notice over the amendment.
+    public static func amendLede(_ task: String) -> String {
+        "\(task) was started against these answers. A change is recorded on the task with the text it replaces."
+    }
+
+    /// What a field the core could not answer whole says under what the page shows of it: why
+    /// the form leaves it as the board holds it (CC-74). Never the console: the app sends none of
+    /// it, and changes the rest.
+    public static func leftAsItIs(_ field: TaskSpecRead.Field) -> String {
+        let whole: String =
+            switch field {
+            case .title: "up to 300 characters, on one line"
+            case .goal, .nonGoals: "up to 20,000 characters"
+            case .acceptanceCriteria: "up to 100 criteria, each on one line and up to 2,000 characters"
+            case .affectedZones: "up to 30 zones, each with an id CC can send"
+            case .qualityGate: "up to 100 characters, on one line"
+            case .topics: "up to 12 topics, each on one line and up to 100 characters"
+            case .expectedFiles: "up to 200 paths, each on one line and up to 300 characters"
+            }
+        return "The board holds more of this than CC reads whole (\(whole)), or text shaped like a key, which CC never shows: the form leaves it as it is, and sends none of it."
+    }
+
     /// The disciplines a task may name: the board's TOPICS (pow/commitcycle apps/api/src/store.ts).
     public static let topicChoices = [
         "product", "design", "backend", "db", "frontend", "qa", "security", "release", "docs", "changelog", "enforcement",
@@ -245,6 +301,7 @@ public enum TaskFormText {
     /// The facts a scope's confirmation sheet shows: each field it changes, under its question.
     static func facts(of scope: BoardWrite.TaskScope) -> [PageFact] {
         var facts: [PageFact] = []
+        if let title = scope.title { facts.append(PageFact(label: Self.taskTitle, value: title)) }  // CC-74
         if let goal = scope.goal { facts.append(PageFact(label: Self.goal, value: goal)) }
         if let nonGoals = scope.nonGoals { facts.append(PageFact(label: Self.nonGoals, value: nonGoals.isEmpty ? "None" : nonGoals)) }
         if let criteria = scope.acceptanceCriteria {
@@ -258,6 +315,16 @@ public enum TaskFormText {
         if let topics = scope.topics { facts.append(PageFact(label: Self.topics, value: topics.isEmpty ? "None" : topics.joined(separator: ", "))) }
         if let priority = scope.priority { facts.append(PageFact(label: Self.priority, value: label(priority))) }
         if let gate = scope.qualityGate { facts.append(PageFact(label: Self.qualityGate, value: gate)) }
+        // CC-74
+        if let files = scope.expectedFiles {
+            facts.append(PageFact(label: Self.expectedFiles, value: files.isEmpty ? "None" : files.joined(separator: "\n")))
+        }
         return facts
+    }
+
+    /// The facts an amendment's confirmation sheet shows (CC-74): each answer it changes, under
+    /// its question.
+    static func facts(of amend: BoardWrite.TaskAmend) -> [PageFact] {
+        facts(of: BoardWrite.TaskScope(task: amend.task, goal: amend.goal, nonGoals: amend.nonGoals, acceptanceCriteria: amend.acceptanceCriteria))
     }
 }

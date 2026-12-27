@@ -22,6 +22,7 @@ import { invalidBoards, type Registry } from "../board/registry.ts";
 import { type WriteAction, Writes } from "../board/writes.ts";
 import { type AdminList, AdminReads } from "../board/admin-reads.ts";
 import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
+import { taskSpecOf } from "../board/task-spec.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
 import { bundledHerdr, bundledHook, LocalSessions } from "../sessions/sessions.ts";
@@ -178,6 +179,8 @@ export class Core {
       // CC-75
       "account.read": (params, signal) => this.account.read(this.serviceBase(params), signal),
       "account.write": (params, signal) => this.accountWrite(params, signal),
+      // CC-74
+      "task.spec": (params, signal) => this.taskSpec(params, signal),
     };
   }
 
@@ -699,6 +702,43 @@ export class Core {
     } finally {
       this.writing = false;
     }
+  }
+
+  /**
+   * CC-74: a task's spec whole, as the board holds it, for a person to change: one GET
+   * tasks/<task> within the pages' budget, held nowhere once answered (board/task-spec.ts).
+   */
+  private async taskSpec(params: Record<string, unknown>, signal: AbortSignal) {
+    const id = params.board as string;
+    const task = params.task as string;
+    if (!this.registry.credential(id)) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
+    const started = this.runtime.monotonic();
+    const result = await this.pages.readOnce(id, `tasks/${task}`, signal);
+    const answer = ((): Record<string, unknown> => {
+      if (result === null) return { status: "not_paired", message: `This core holds no key it can use for ${id} now.` };
+      switch (result.kind) {
+        case "ok": {
+          const spec = taskSpecOf(result.body, task);
+          return spec ? { status: "content", ...spec } : { status: "refused", message: `${id} answered in a shape this app cannot read.` };
+        }
+        case "not_found":
+          return { status: "not_found", message: `${id} has no task ${task}.` };
+        case "wrong_board":
+          return { status: "not_found", message: result.message };
+        case "not_paired":
+          return { status: "not_paired", message: result.message };
+        case "unreachable":
+        case "outside_perimeter":
+        case "paused":
+        case "over_budget":
+          return { status: "unreachable", message: result.message };
+        case "rejected":
+        case "too_old":
+          return { status: "refused", message: result.message };
+      }
+    })();
+    this.runtime.log(`task spec ${id}: ${answer.status}, ${Math.round(this.runtime.monotonic() - started)} ms`);
+    return { board: id, task, ...answer };
   }
 
   /**
