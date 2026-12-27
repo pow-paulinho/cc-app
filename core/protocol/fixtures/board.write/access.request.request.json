@@ -1,0 +1,1 @@
+{"id":56,"method":"board.write","params":{"board":"pow/cc-app","action":"access.request","fields":{"task":"CC-4","zone":"core","mode":"write","reason":"It reads the core state to show it in the menu.","alternative":"The menu shows the board only, without the core state."}},"timeout_ms":20000}

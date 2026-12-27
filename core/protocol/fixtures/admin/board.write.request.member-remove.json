@@ -1,0 +1,1 @@
+{"id":78,"method":"board.write","params":{"board":"pow/cc-app","action":"member.remove","fields":{"member":"b3e1d7c4-0a2f-4e6b-8d9c-1f5a7e3b2c60"}},"timeout_ms":20000}

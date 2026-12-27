@@ -21,6 +21,13 @@
 // The poll token never leaves this module: no answer carries it, and no log line. The
 // key leaves it once, in the pair.wait answer that ends the pairing; until that answer
 // takes it, the core holds it in memory, and then forgets it.
+//
+// An invite ticket (CC-36) is a poll token too: the console makes one with the board
+// already chosen (POST /v1/pair/invite, which only a person in the console sends), and
+// shows it as `cycle connect pair_…`. pair.ticket brings it from the app, and the core
+// collects its key with the same GET a code's poll sends, at once rather than in 2
+// seconds, and with the same outcomes, pair.wait and pair.cancel. The ticket goes no
+// further than the token of a code does: no answer, no log line.
 
 import { BOARD_PROTOCOL, isBoardName, origin, outsidePerimeter } from "../board/client.ts";
 import { couldNotReach } from "../network/unreachable.ts";
@@ -39,6 +46,12 @@ export const PAIRING = {
   pollLimitMs: 11 * 60_000,
   /** How long the poll waits after the board says it asks too often (routes.ts:403-441). */
   slowDownMs: 15_000,
+  /**
+   * When the core stops asking about a ticket on its own (CC-36). A ticket was confirmed
+   * when the console made it, so the board's first answer decides; only a poll that got no
+   * answer is sent again, and a minute of them is enough to say the board is not answering.
+   */
+  ticketLimitMs: 60_000,
 } as const;
 
 /** What a code looks like: 8 of the board's 32 characters, written XXXX-XXXX (pairing.ts:29-51). */
@@ -50,6 +63,8 @@ const KEY = /^ccm_[A-Za-z0-9_-]{8,196}$/;
 const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
 /** The board's 410 for a pairing whose key it already handed over (pairing.ts:164). */
 const ALREADY_COLLECTED = /already collected/i;
+/** What a ticket that is a code's poll token, which nobody confirmed, is: the CLI's words for it (cycle connect). */
+const NOT_A_TICKET = "That link is not a connection invite. Copy it again from the board.";
 
 export type StartResult =
   | { status: "waiting"; pairing: string; code: string; expires_at: string }
@@ -100,6 +115,8 @@ type Pairing = {
    * said since that the code is waiting: it may have made the key, and its answer been lost.
    */
   unanswered: boolean;
+  /** An invite ticket the console made, which pair.ticket brought (CC-36), rather than a code this core asked for. */
+  ticket: boolean;
 };
 
 /** What one poll learned. */
@@ -154,22 +171,46 @@ export class Pairings {
     for (const pairing of this.held.values()) {
       if (pairing.outcome === null) this.halt(pairing);
     }
+    const pairing = this.begin(base, token, false);
+    this.runtime.log(`pairing: ${host} gave a code`);
+    void this.poll(pairing);
+    return { status: "waiting", pairing: pairing.id, code, expires_at: expiresAt };
+  }
+
+  /**
+   * Collects the key of an invite ticket the console made (CC-36): GET /v1/pair/<ticket>
+   * at once, and again only when no answer came, for a minute at most. It ends as a code's
+   * pairing does, for pair.wait to take: paired, with the board the console chose; gone
+   * when the board does not know the ticket, it expired, or another machine collected it;
+   * failed when it is a code's poll token nobody confirmed, or the board answered otherwise.
+   * A pairing still under way is stopped, as a newer pair.start stops it.
+   */
+  ticketPairing(base: string, ticket: string): { status: "waiting"; pairing: string } {
+    for (const pairing of this.held.values()) {
+      if (pairing.outcome === null) this.halt(pairing);
+    }
+    const pairing = this.begin(base, ticket, true);
+    this.runtime.log(`pairing: a ticket for ${new URL(base).host}`);
+    void this.poll(pairing);
+    return { status: "waiting", pairing: pairing.id };
+  }
+
+  private begin(base: string, token: string, ticket: boolean): Pairing {
     const pairing: Pairing = {
       id: crypto.randomUUID(),
       base: origin(base),
       token,
-      deadline: this.runtime.monotonic() + PAIRING.pollLimitMs,
+      deadline: this.runtime.monotonic() + (ticket ? PAIRING.ticketLimitMs : PAIRING.pollLimitMs),
       outcome: null,
       waiters: new Set(),
       controller: new AbortController(),
       collecting: false,
       stopping: false,
       unanswered: false,
+      ticket,
     };
     this.held.set(pairing.id, pairing);
-    this.runtime.log(`pairing: ${host} gave a code`);
-    void this.poll(pairing);
-    return { status: "waiting", pairing: pairing.id, code, expires_at: expiresAt };
+    return pairing;
   }
 
   /**
@@ -310,17 +351,24 @@ export class Pairings {
   private async poll(pairing: Pairing): Promise<void> {
     const signal = pairing.controller.signal;
     const host = new URL(pairing.base).host;
-    let wait: number = PAIRING.pollMs;
+    // A ticket was confirmed when the console made it: its first GET goes at once.
+    let wait: number = pairing.ticket ? 0 : PAIRING.pollMs;
     try {
       for (;;) {
-        await this.runtime.sleep(wait, signal);
+        if (wait > 0) await this.runtime.sleep(wait, signal);
+        if (signal.aborted) throw abortError();
         if (this.runtime.monotonic() >= pairing.deadline) {
           this.end(
             pairing,
-            this.unconfirmed(pairing, "Then the code expired before the board said whether it had.") ?? {
-              status: "failed",
-              message: `${host} did not hand over a key before the code expired: ask for a new code.`,
-            },
+            pairing.ticket
+              ? (this.unconfirmed(pairing, "Then the core stopped asking.") ?? {
+                  status: "failed",
+                  message: `${host} did not hand over the ticket's key within a minute: try the link again.`,
+                })
+              : (this.unconfirmed(pairing, "Then the code expired before the board said whether it had.") ?? {
+                  status: "failed",
+                  message: `${host} did not hand over a key before the code expired: ask for a new code.`,
+                }),
           );
           return;
         }
@@ -335,6 +383,9 @@ export class Pairings {
         }
         if (step === "pending") pairing.unanswered = false;
         if (step === "unanswered") pairing.unanswered = true;
+        // A ticket the console made is confirmed already: one that is waiting for a person
+        // is a code's poll token, which this Mac did not ask for (cycle connect's words).
+        if (step === "pending" && pairing.ticket) step = { status: "failed", message: NOT_A_TICKET };
         if (typeof step === "object") {
           const failed = step.status === "failed" ? this.unconfirmed(pairing, `Then the pairing stopped: ${step.message}`) : null;
           this.end(pairing, failed ?? step);
@@ -353,7 +404,7 @@ export class Pairings {
 
   /** One GET /v1/pair/<poll token>, and what it decides. */
   private async collect(pairing: Pairing, host: string, signal: AbortSignal): Promise<Step> {
-    const sent = await this.send(`${pairing.base}/v1/pair/${pairing.token}`, signal, { method: "GET" });
+    const sent = await this.send(`${pairing.base}/v1/pair/${pairing.token}`, signal, { method: "GET", once: pairing.ticket });
     // No answer, or a 5xx: the board may have made the key and the answer been lost on
     // the way. The next poll asks again, and the board's 410 says so if it was.
     if ("message" in sent) return "unanswered";
@@ -382,8 +433,11 @@ export class Pairings {
       return "unanswered";
     }
     if (response.status === 410) {
-      const message = boardMessage(body) ?? "The board no longer knows this code.";
-      return { status: ALREADY_COLLECTED.test(message) ? "lost" : "gone", message };
+      const message = boardMessage(body) ?? (pairing.ticket ? "That link has already been used or has expired. Mint a new one from the board." : "The board no longer knows this code.");
+      // A ticket's key collected with no poll of this core unanswered was collected by
+      // another machine, the console having shown the ticket: nothing was made for this Mac.
+      const ours = !pairing.ticket || pairing.unanswered;
+      return { status: ALREADY_COLLECTED.test(message) && ours ? "lost" : "gone", message };
     }
     if (response.status === 429) return "slow_down";
     return { status: "failed", message: refusal(response, body, host) };
@@ -397,7 +451,7 @@ export class Pairings {
   private async send(
     url: string,
     signal: AbortSignal,
-    init: { method: "GET" | "POST" | "DELETE"; headers?: Record<string, string>; body?: string },
+    init: { method: "GET" | "POST" | "DELETE"; headers?: Record<string, string>; body?: string; once?: boolean },
   ): Promise<Answer | { message: string }> {
     const host = new URL(url).host;
     const controller = new AbortController();
@@ -430,7 +484,9 @@ export class Pairings {
           signal: controller.signal,
           // POST and DELETE on a connection of their own, which is not kept: on a pooled
           // one that dies once the request is written, Bun sends a DELETE again by itself.
-          ...(init.method === "GET" ? {} : { keepalive: false }),
+          // A ticket's GET too (CC-36): its first answer hands the key over, and the poll,
+          // not Bun, decides whether to ask again.
+          ...(init.method === "GET" && !init.once ? {} : { keepalive: false }),
         });
       } catch (error) {
         if (signal.aborted) throw abortError();

@@ -9,7 +9,17 @@ import { join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { buildView, type GrantFacts, type PlanFacts, revisionOf, type TaskFacts } from "../../src/board/view.ts";
 import { PAGES, Pages } from "../../src/board/pages.ts";
-import { type PlanPage, planPageFrom, requestsPageFrom, type TaskPage, taskPageFrom } from "../../src/board/page-view.ts";
+import {
+  cutMentionsToFit,
+  dropDraftToFit,
+  mentionsFrom,
+  type PlanPage,
+  planPageFrom,
+  relatedFrom,
+  requestsPageFrom,
+  type TaskPage,
+  taskPageFrom,
+} from "../../src/board/page-view.ts";
 import { READER, Reader } from "../../src/board/reader.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
@@ -19,6 +29,17 @@ import {
   PAGE_MAX_BYTES,
   PAGE_ROWS,
   PAGE_TEXT,
+  // CC-38.
+  DRAFT_ROWS,
+  DRAFT_TEXT,
+  SCOPE_FIELDS,
+  PLAN_COUNTS,
+  PLAN_PAGE_ROWS,
+  PLAN_PAGE_TEXT,
+  SIGNALS,
+  TASK_MENTIONS,
+  TASK_PAGE_ROWS,
+  TASK_PAGE_TEXT,
   VIEW_LEFT_OUT_IDS,
   VIEW_MAX_BYTES,
   VIEW_MOST_MAX_BYTES,
@@ -52,7 +73,7 @@ afterEach(() => {
 });
 
 type Answer = { id: number; result?: any; error?: { code: string; message: string } };
-type Place = { kind: "task" | "plan"; id: string } | { kind: "requests" | "zones" | "plans" };
+type Place = { kind: "task" | "plan"; id: string } | { kind: "requests" | "zones" | "plans" | "owners" | "settings" };
 
 /** A core on a test clock, reading a stub board in this process. */
 function setup() {
@@ -202,7 +223,7 @@ function planView(id: string, title: string) {
 }
 
 describe("a task's page", () => {
-  test("four reads, and the task as the console's drawer shows it", async () => {
+  test("four reads, then its related tasks once and its mentions, and the task as the console's drawer shows it", async () => {
     const t = setup();
     fullTask(t);
     await t.pair();
@@ -216,6 +237,10 @@ describe("a task's page", () => {
       "tasks/CC-7/dossier",
       "tasks/CC-7/files",
       "tasks/CC-7/events?limit=25&order=newest",
+      // Its related tasks, once it shows (CC-35): its title, the task itself left out.
+      "related?q=Every%20click%20opens%20inside%20the%20app&task=CC-7&limit=5",
+      // Its mentions, after each read of it that worked, last (CC-42).
+      "tasks/CC-7/mentions",
     ]);
     const view = await t.page(id);
     expect(view.state).toBe("content");
@@ -287,8 +312,10 @@ describe("a task's page", () => {
     });
     // The log says how the read went, never what it brought.
     const lines = t.logged.filter((message) => message.startsWith("page "));
-    expect(lines).toHaveLength(1);
+    expect(lines).toHaveLength(3);
     expect(lines[0]).toMatch(/^page pow\/cc-app task: ok, 4 of 4 reads, \d+ ms$/);
+    expect(lines[1]).toMatch(/^page pow\/cc-app task \(related\): ok, \d+ ms$/);
+    expect(lines[2]).toMatch(/^page pow\/cc-app task \(mentions\): ok, \d+ ms$/);
     for (const message of t.logged) expect(message).not.toContain("Every click");
   });
 
@@ -415,6 +442,7 @@ describe("the board's pages", () => {
       requested_by: "owner@example.com",
       state: "pending",
       created_at: t.at(-5_000),
+      zone_owner: "owner@example.com",
     });
     expect(view.requests.rows[0].task_title).toBeUndefined();
     expect(view.requests.rows[2]).toMatchObject({ state: "approved", decided_by: "owner@example.com", decided_at: t.at(-1_000) });
@@ -429,10 +457,30 @@ describe("the board's pages", () => {
     await t.pair();
     const id = await t.open({ kind: "zones" });
     await t.clock.advance(0);
+    // Nothing is live before the reader reads the board's tasks (CC-34).
+    const live = { open: 0, waiting: 0, owner_zones: 1, owner_waiting: 0, declared: { rows: [], left_out: 0 } };
     expect((await t.page(id)).zones).toEqual({
       rows: [
-        { id: "zone-2", name: "Two", risk: "medium", owner: "pat@example.com", default_policy: "open", paths: { rows: ["b/**", "c.ts"], left_out: 0 } },
-        { id: "zone-10", name: "Ten", risk: "high", owner: "owner@example.com", default_policy: "deny", paths: { rows: ["a/**"], left_out: 0 } },
+        {
+          id: "zone-2",
+          name: "Two",
+          risk: "medium",
+          owner: "pat@example.com",
+          default_policy: "open",
+          paths: { rows: ["b/**", "c.ts"], left_out: 0 },
+          resolution: "stranger",
+          ...live,
+        },
+        {
+          id: "zone-10",
+          name: "Ten",
+          risk: "high",
+          owner: "owner@example.com",
+          default_policy: "deny",
+          paths: { rows: ["a/**"], left_out: 0 },
+          resolution: "member",
+          ...live,
+        },
       ],
       left_out: 0,
     });
@@ -465,9 +513,308 @@ describe("the board's pages", () => {
       text: "Every click opens inside",
       state: "in_progress",
       why: "CC-7 is In Progress",
-      tasks: { rows: [{ task_id: "CC-7", title: "Every click opens inside the app", state: "In Progress", current: true }], left_out: 0 },
+      tasks: { rows: [{ task_id: "CC-7", title: "Every click opens inside the app", state: "In Progress", current: true, unbound: false }], left_out: 0 },
     });
     expect(view.unplanned).toEqual({ rows: [{ task_id: "CC-9", title: "A fix", state: "Done" }], left_out: 0 });
+  });
+});
+
+/** GET plans/<id> as the board answered it: recorded with its own planView (see recorded/README.md). */
+const recorded = (name: "draft" | "active" | "closed") =>
+  JSON.parse(readFileSync(join(import.meta.dir, "recorded", `plan-${name}.json`), "utf8")) as { plan: Record<string, any>; revisions: unknown[] };
+
+describe("a plan's page, complete (CC-30)", () => {
+  test("a draft: its work not yet confirmed by a person, its exit criteria unchecked, and its revisions newest first", () => {
+    const page = planPageFrom(recorded("draft"), "P-7")!;
+    expect(page).toMatchObject({ id: "P-7", state: "draft", rev: 2, stage_gate: "advise", current_phase: "f1" });
+    expect(page.summary).toBeUndefined();
+    expect(page.not_yet).toEqual({ rows: ["Writing to a plan from the app", "Plans on more than one board at once"], left_out: 0 });
+    const [first, second] = page.phases.rows;
+    // CC-39: each with the hash of its whole text, which names it when a person checks it.
+    expect(first!.exit).toEqual({
+      rows: [
+        { text: "The owner read the plan page on the Mac", hash: "d6b31981cfde84929db7a773f1f1c847" },
+        { text: "VoiceOver reads every row", hash: "44497b6922dcef0ebd107ec52b9d4286" },
+      ],
+      left_out: 0,
+    });
+    expect(first!.not_yet).toEqual({ rows: ["Exit criteria checked from the app"], left_out: 0 });
+    expect(second!.exit).toEqual({ rows: [], left_out: 0 });
+    // The import put the work on its items: nobody confirmed it there yet.
+    expect(first!.items.rows.map((item) => [item.state, item.tasks.rows.map((task) => [task.task_id, task.current, task.unbound])])).toEqual([
+      ["in_progress", [["CC-30", false, true]]],
+      ["stale", [["CC-21", false, true]]],
+    ]);
+    expect(first!.items.rows[1]!.why).toBe("CC-21 put on this item without a person's confirmation; confirm it, or file the difference once the plan is active.");
+    expect(page.holds).toEqual({ rows: [], left_out: 0 });
+    expect(page.proposals).toEqual({ rows: [], left_out: 0 });
+    expect(page.decided).toEqual({ rows: [], left_out: 0 });
+    expect(page.revisions.rows.map((revision) => [revision.rev, revision.author, revision.note, revision.impact.rows.length])).toEqual([
+      [2, "machine:mac-mini", "A closed plan's outcome is its own item.", 0],
+      [1, "machine:mac-mini", undefined, 0],
+    ]);
+  });
+
+  test("an active plan: who checked each exit criterion and when, the holds, the proposals open and decided, and what each revision did", () => {
+    const page = planPageFrom(recorded("active"), "P-1")!;
+    expect(page).toMatchObject({ id: "P-1", state: "active", rev: 3, stage_gate: "enforce", current_phase: "f2", owner: "owner@example.com" });
+    expect(page.counts).toMatchObject({ holds: 1, proposals: 2, items: 5 });
+    expect(page.not_yet.rows).toEqual(["Windows and Linux", "AI code review"]);
+    const [reader, studio] = page.phases.rows;
+    expect(reader).toMatchObject({ heading: "Phase 1 — The reader", complete: true });
+    expect(studio!.exit.rows).toEqual([
+      {
+        text: "Every page is drawn light and dark, at both sizes",
+        checked_by: "owner@example.com",
+        checked_at: "2026-12-21T11:00:00.000Z",
+        hash: "90d07cc7334749e6e829cdfb9684076b",
+      },
+      { text: "VoiceOver reads every row of every page", hash: "207438e12ed2bc5603321594840e253d" },
+      { text: "The owner opened each page from the menu", hash: "8a4302195bb14078739fdc3dd4b0b161" },
+    ]);
+    expect(studio!.not_yet.rows).toEqual(["Deciding from the app", "A queue of tasks to start"]);
+    // A canceled task stands for no item: the console lists none, and neither does the page.
+    const item = studio!.items.rows.find((row) => row.key === "5")!;
+    expect(item.tasks).toEqual({ rows: [{ task_id: "CC-30", title: "The plan page, complete", state: "In Review", current: true, unbound: false }], left_out: 0 });
+    expect(studio!.items.rows.find((row) => row.key === "4")!.tasks.rows).toEqual([
+      { task_id: "CC-21", title: "Every click opens inside the app", state: "Done", current: false, unbound: false },
+    ]);
+    expect(page.holds.rows).toEqual([
+      {
+        task_id: "CC-7",
+        title: "Notifications for a new request",
+        state: "Todo",
+        hold: 'P-1 r3 removed item 6 ("Notifications for a new request") — notifications wait for the decisions',
+      },
+    ]);
+    expect(page.proposals.rows).toEqual([
+      { n: 5, kind: "beyond", task_id: "CC-30", item_ref: "P-1#5", text: "- An item's tasks say which a person has not confirmed.", author: "owner@example.com" },
+      {
+        n: 4,
+        kind: "different",
+        task_id: "CC-30",
+        item_ref: "P-1#5",
+        text: "- Revisions show under the plan, not in a tab of their own.\n- Decided proposals list ten, as the console does.",
+        author: "owner@example.com",
+      },
+    ]);
+    expect(page.decided.rows).toEqual([
+      { n: 3, state: "accepted", decided_by: "owner@example.com", rev: 2 },
+      { n: 2, state: "rejected", decided_by: "owner@example.com", reason: "The zones have a page of their own." },
+      { n: 1, state: "accepted", decided_by: "owner@example.com", reason: "Kept as one: the window and its pages ship together." },
+    ]);
+    expect(page.revisions.rows).toEqual([
+      {
+        rev: 3,
+        author: "owner@example.com",
+        at: "2026-12-22T16:00:00.000Z",
+        note: "Notifications wait for the decisions.",
+        impact: { rows: [{ task_id: "CC-7", consequence: "defer", why: "removed" }], left_out: 0 },
+      },
+      {
+        rev: 2,
+        author: "owner@example.com",
+        at: "2026-12-20T12:00:00.000Z",
+        note: "From proposal #3 (CC-21): Back goes back to the page under it.",
+        impact: { rows: [{ task_id: "CC-21", consequence: "stale", why: "changed" }], left_out: 0 },
+      },
+      { rev: 1, author: "owner@example.com", at: "2026-12-01T09:00:00.000Z", impact: { rows: [], left_out: 0 } },
+    ]);
+  });
+
+  test("a closed plan: how it ended and its summary, its line breaks kept, and no phase where the work is", () => {
+    const page = planPageFrom(recorded("closed"), "P-2")!;
+    expect(page).toMatchObject({ id: "P-2", state: "closed", outcome: "achieved", rev: 1, stage_gate: "advise" });
+    expect(page.current_phase).toBeUndefined();
+    expect(page.summary).toBe("Shipped to the first two boards.\nThe grant's renewal moved to P-3.");
+    expect(page.phases.rows[0]!.exit.rows).toEqual([
+      {
+        text: "A task without four answers cannot start",
+        checked_by: "owner@example.com",
+        checked_at: "2026-11-29T15:00:00.000Z",
+        hash: "fdf2e0af11ae6a7abf3c038fd738f99d",
+      },
+    ]);
+    expect(page.phases.rows[0]!.items.rows.map((item) => [item.state, item.why])).toEqual([
+      ["proved", "CC-2 closed through the gate; #2 merged, verified by GitHub."],
+      ["declared", "CC-3's merge is claimed, not verified by GitHub"],
+    ]);
+    expect(page.not_yet).toEqual({ rows: [], left_out: 0 });
+    expect(page.revisions.rows.map((revision) => revision.rev)).toEqual([1]);
+  });
+
+  test("a summary is a closed plan's, and a check is a person and a time together", () => {
+    const answer = recorded("active");
+    answer.plan.summary = "Written before the close.";
+    answer.plan.phases[1].exit[1] = { text: "VoiceOver reads every row of every page", hash: "h", checked_by: null, checked_at: "2026-12-21T11:00:00.000Z" };
+    answer.plan.stage_gate = "something new";
+    const page = planPageFrom(answer, "P-1")!;
+    expect(page.summary).toBeUndefined();
+    expect(page.phases.rows[1]!.exit.rows[1]).toEqual({ text: "VoiceOver reads every row of every page" });
+    expect(page.stage_gate).toBe("advise");
+  });
+
+  test("each part is cut to the page's limits: the exit criteria and the not-yet of the whole plan in its phases' order, each phase saying what it left out", () => {
+    const answer = recorded("active");
+    const phase = (key: string, exits: number, notYet: number) => ({
+      key,
+      heading: `Phase ${key}`,
+      complete: false,
+      items: [],
+      exit: Array.from({ length: exits }, (_, i) => ({ text: `${key} exit ${i}`, hash: `${i}`, checked_by: null, checked_at: null })),
+      not_yet: Array.from({ length: notYet }, (_, i) => `${key} later ${i}`),
+    });
+    answer.plan.phases = [phase("a", PLAN_PAGE_ROWS.exit - 2, 5), phase("b", 5, PLAN_PAGE_ROWS.phase_not_yet), phase("c", 1, 1)];
+    answer.plan.not_yet = Array.from({ length: PLAN_PAGE_ROWS.not_yet + 4 }, (_, i) => `later ${i}`);
+    answer.plan.holds = Array.from({ length: PLAN_PAGE_ROWS.holds + 3 }, (_, i) => ({ task_id: `CC-${i}`, title: "Held", state: "Todo", hold: `why ${i}` }));
+    answer.plan.proposals = Array.from({ length: 30 }, (_, i) => ({
+      plan_id: "P-1",
+      n: i + 1,
+      task_id: null,
+      item_key: "404",
+      kind: "note",
+      text: "€".repeat(PLAN_PAGE_TEXT.line + 10),
+      author: "agent",
+      at: "2026-12-23T10:00:00.000Z",
+      state: i % 2 === 0 ? "open" : "rejected",
+      decided_by: i % 2 === 0 ? null : "owner@example.com",
+      decided_at: null,
+      reason: i % 2 === 0 ? null : "No.",
+      rev: null,
+    }));
+    answer.revisions = Array.from({ length: PLAN_PAGE_ROWS.revisions + 2 }, (_, i) => ({
+      rev: i + 1,
+      author: "owner@example.com",
+      at: "2026-12-01T09:00:00.000Z",
+      note: null,
+      impact: Array.from({ length: PLAN_PAGE_ROWS.impact + 1 }, (_, k) => ({ task_id: `CC-${10 - k}`, why: "changed", default: "rebind", chosen: k === 0 ? "nonsense" : undefined })),
+    }));
+    const page = planPageFrom(answer, "P-1")!;
+    expect(page.phases.rows.map((row) => [row.exit.rows.length, row.exit.left_out])).toEqual([
+      [PLAN_PAGE_ROWS.exit - 2, 0],
+      [2, 3],
+      [0, 1],
+    ]);
+    expect(page.phases.rows.map((row) => [row.not_yet.rows.length, row.not_yet.left_out])).toEqual([
+      [5, 0],
+      [PLAN_PAGE_ROWS.phase_not_yet - 5, 5],
+      [0, 1],
+    ]);
+    expect(page.not_yet).toMatchObject({ left_out: 4 });
+    expect(page.not_yet.rows).toHaveLength(PLAN_PAGE_ROWS.not_yet);
+    expect(page.holds.left_out).toBe(3);
+    // Fifteen open and fifteen decided, each list newest first; an item the plan has not is named by none.
+    expect(page.proposals.rows.map((row) => row.n)).toEqual([29, 27, 25, 23, 21, 19, 17, 15, 13, 11]);
+    expect(page.proposals.left_out).toBe(5);
+    expect(page.proposals.rows[0]!.item_ref).toBeUndefined();
+    expect(page.proposals.rows[0]!.text).toHaveLength(PLAN_PAGE_TEXT.line);
+    expect(page.decided.rows.map((row) => row.n)).toEqual([30, 28, 26, 24, 22, 20, 18, 16, 14, 12]);
+    expect(page.revisions.rows.map((row) => row.rev)).toEqual([10, 9, 8, 7, 6, 5, 4, 3]);
+    expect(page.revisions.left_out).toBe(2);
+    // A consequence this app does not know is left out; the rest are by task.
+    expect(page.revisions.rows[0]!.impact).toEqual({
+      rows: ["CC-7", "CC-8", "CC-9"].map((task_id) => ({ task_id, consequence: "rebind", why: "changed" })),
+      left_out: 0,
+    });
+  });
+
+  test("the page reads the recorded answer through the core, and shows it whole", async () => {
+    const t = setup();
+    const answer = recorded("active");
+    t.facts.plans.push(stubPlan({ id: "P-1", title: "CC for Mac" }));
+    t.facts.planViews.set("P-1", answer.plan);
+    t.facts.planRevisions.set("P-1", answer.revisions);
+    await t.pair();
+    const plan = await t.open({ kind: "plan", id: "P-1" });
+    await t.clock.advance(0);
+    const view = await t.page(plan);
+    expect(view.state).toBe("content");
+    expect(view.plan).toEqual(planPageFrom(answer, "P-1"));
+    expect(t.reads().map((r) => r.path.slice(PREFIX.length))).toContain("plans/P-1");
+  });
+
+  test("the largest plan page this core can build, every part full and every text at its length in three-byte characters, stays under 512 KiB", () => {
+    const wide = (max: number) => "€".repeat(max);
+    const at = "2026-12-11T18:00:00.123Z";
+    const many = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+    const counts = Object.fromEntries(PLAN_COUNTS.map((key) => [key, Number.MAX_SAFE_INTEGER]));
+    const card = () => ({ task_id: wide(50), title: wide(PAGE_TEXT.title + 5), state: wide(PAGE_TEXT.name + 5), current: false, unbound: true, hold: wide(PLAN_PAGE_TEXT.line + 5) });
+    const big = Number.MAX_SAFE_INTEGER;
+    const plan = {
+      id: "P-1",
+      title: wide(PAGE_TEXT.title + 5),
+      state: "closed",
+      outcome: "abandoned",
+      rev: big,
+      stage_gate: "enforce",
+      goal: wide(PAGE_TEXT.long + 5),
+      owner: wide(PAGE_TEXT.person + 5),
+      current_phase: wide(PAGE_TEXT.title + 5),
+      summary: wide(PLAN_PAGE_TEXT.summary + 5),
+      counts,
+      not_yet: many(PLAN_PAGE_ROWS.not_yet + 1, () => wide(PLAN_PAGE_TEXT.line + 5)),
+      phases: many(PAGE_ROWS.phases + 1, () => ({
+        key: wide(50),
+        heading: wide(PAGE_TEXT.title + 5),
+        goal: wide(PAGE_TEXT.long + 5),
+        complete: false,
+        items: many(PAGE_ROWS.items + 1, () => ({ key: wide(50), ref: wide(50), text: wide(PAGE_TEXT.title + 5), state: "in_review", why: wide(PAGE_TEXT.line + 5), tasks: many(PAGE_ROWS.item_tasks + 1, card) })),
+        exit: many(PLAN_PAGE_ROWS.exit + 1, () => ({ text: wide(PLAN_PAGE_TEXT.line + 5), hash: "0123456789abcdef0123456789abcdef", checked_by: wide(PAGE_TEXT.person + 5), checked_at: at })),
+        not_yet: many(PLAN_PAGE_ROWS.phase_not_yet + 1, () => wide(PLAN_PAGE_TEXT.line + 5)),
+      })),
+      unplanned: many(PAGE_ROWS.unplanned + 1, card),
+      holds: many(PLAN_PAGE_ROWS.holds + 1, card),
+      proposals: many(PLAN_PAGE_ROWS.proposals + PLAN_PAGE_ROWS.decided + 2, (i) => ({
+        n: big - i,
+        task_id: wide(50),
+        item_key: "k",
+        kind: "different",
+        text: wide(PLAN_PAGE_TEXT.line + 5),
+        author: wide(PAGE_TEXT.person + 5),
+        state: i % 2 === 0 ? "open" : "rejected",
+        decided_by: wide(PAGE_TEXT.person + 5),
+        reason: wide(PLAN_PAGE_TEXT.line + 5),
+        rev: big,
+      })),
+    };
+    // Every item's key is the same: each proposal's item is one the plan has.
+    plan.phases[0]!.items[0]!.key = "k";
+    const revisions = many(PLAN_PAGE_ROWS.revisions + 1, (i) => ({
+      rev: big - i,
+      author: wide(PAGE_TEXT.person + 5),
+      at,
+      note: wide(PLAN_PAGE_TEXT.line + 5),
+      impact: many(PLAN_PAGE_ROWS.impact + 1, () => ({ task_id: wide(50), why: "removed", default: "follow_up", chosen: "follow_up", move_to: wide(50), follow_up: wide(50) })),
+    }));
+    const page = planPageFrom({ plan, revisions }, "P-1")!;
+    expect(page.proposals.rows.every((row) => row.item_ref !== undefined)).toBe(true);
+    for (const list of [page.not_yet, page.holds, page.proposals, page.decided, page.revisions, page.revisions.rows[0]!.impact]) {
+      expect(list.left_out).toBeGreaterThan(0);
+    }
+    const view = {
+      page: "page-999999999999999",
+      board: `${"a".repeat(63)}/${"b".repeat(63)}`,
+      place: { kind: "plan", id: "P-1" },
+      state: "unreachable",
+      updating: true,
+      message: wide(500),
+      last_ok_at: at,
+      plan: page,
+    };
+    const answer = { id: Number.MAX_SAFE_INTEGER, result: { page: view.page, revision: "0123456789abcdef", view } };
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
+    const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
+    expect(bytes).toBeLessThan(PAGE_MAX_BYTES);
+    // PROTOCOL.md states this figure; it moves only when the caps do.
+    expect(bytes).toBe(LARGEST_PLAN_PAGE_BYTES);
+  });
+
+  test("page.view's plan fixture is the page the core builds of the recorded active plan, and its revision is its view's", () => {
+    const fixture = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "protocol", "fixtures", "page.view", "plan.result.json"), "utf8"));
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, fixture)).toEqual([]);
+    expect(fixture.result.view.plan).toEqual(JSON.parse(JSON.stringify(planPageFrom(recorded("active"), "P-1"))));
+    const revision = createHash("sha256").update(JSON.stringify(fixture.result.view)).digest("hex").slice(0, 16);
+    expect(fixture.result.revision).toBe(revision);
   });
 });
 
@@ -664,7 +1011,8 @@ describe("when a page reads", () => {
     const second = await t.open({ kind: "task", id: "CC-7" });
     expect(second).toBe(first);
     await t.clock.advance(0);
-    expect(t.reads()).toHaveLength(4);
+    // Its four reads, its mentions (CC-42), and its related tasks once (CC-35).
+    expect(t.reads()).toHaveLength(6);
     expect(await t.call("page.close", { page: first })).toMatchObject({ result: { page: first, closed: true } });
     expect((await t.page(first)).state).toBe("content");
     expect(await t.call("page.close", { page: first })).toMatchObject({ result: { closed: true } });
@@ -720,10 +1068,13 @@ describe("when a page reads", () => {
     await t.clock.advance(10 * MINUTE);
     const firsts = t.reads().filter((r) => /tasks\/CC-\d+$/.test(r.path)).map((r) => r.path.slice(PREFIX.length));
     expect(firsts).toEqual(["tasks/CC-5", "tasks/CC-4", "tasks/CC-3", "tasks/CC-1"]);
-    // Each in one go: its four reads before the next page's first.
+    // Each in one go: its four reads before the next page's first. Their related tasks (CC-35),
+    // then their mentions (CC-42), once none is owed a read, the page opened last first.
     expect(t.reads().map((r) => r.path.slice(PREFIX.length).split("/")[1])).toEqual([
       ...Array(READER.perMinute).fill(undefined),
       ...["CC-5", "CC-4", "CC-3", "CC-1"].flatMap((id) => [id, id, id, id]),
+      ...Array(4).fill(undefined),
+      ...["CC-5", "CC-4", "CC-3", "CC-1"],
     ]);
   });
 
@@ -770,7 +1121,8 @@ describe("a new key", () => {
     await t.pair(FRESH);
     await t.clock.advance(0);
     expect(await t.page(id)).toMatchObject({ state: "content", task: { id: "CC-7" } });
-    expect(pageReads(t)).toBe(4);
+    // Its four reads and its mentions (CC-42).
+    expect(pageReads(t)).toBe(5);
   });
 
   test("a page that showed what it read when the key was refused is read again with the new key, not left as it was", async () => {
@@ -793,7 +1145,8 @@ describe("a new key", () => {
     const again = await t.page(id);
     expect(again.state).toBe("content");
     expect(again.task.files.rows).toHaveLength(3);
-    expect(pageReads(t)).toBe(8);
+    // Each read its four, then its mentions (CC-42).
+    expect(pageReads(t)).toBe(10);
   });
 
   test("a key that changes while a page waits for room between its reads: the rest go with the new key, and the board stays paired", async () => {
@@ -942,12 +1295,13 @@ describe("the budget", () => {
     // Ten pages a minute ask more than the budget has room for: the pages wait their turn,
     // the one on screen first. In the first two minutes the reader reads the 20 grants, ten a
     // minute, and few pages show; after them, pages show every minute. At a reader's pace,
-    // each page shows within the minute it is open.
+    // each page shows within the minute it is open. A task's page shown asks for its related
+    // tasks once, in the room beyond the pages' share (CC-35): one request more than its four.
     for (let minute = 2; minute < 5; minute++) {
       const shown = pages.filter((page) => page.content !== undefined && Math.floor(page.second / 60) === minute);
       expect({ minute, shown: shown.length >= 2 }).toEqual({ minute, shown: true });
     }
-    expect(pages.filter((page) => page.second < 300 && page.content !== undefined).length).toBeGreaterThanOrEqual(8);
+    expect(pages.filter((page) => page.second < 300 && page.content !== undefined).length).toBeGreaterThanOrEqual(7);
     const slow = pages.filter((page) => page.second >= 300);
     expect(slow).toHaveLength(5);
     for (const page of slow) expect({ page: page.second, shown: page.content !== undefined }).toEqual({ page: page.second, shown: true });
@@ -1252,6 +1606,17 @@ describe("the room's 'Show 30 more'", () => {
       zones: Array.from({ length: 100 }, () => ({ id: wide(VIEW_TEXT.id), name: wide(VIEW_TEXT.name), risk: "medium" as const, owner: wide(VIEW_TEXT.person), policy: "read-only" as const, paths: Number.MAX_SAFE_INTEGER })),
       plans: Array.from({ length: 100 }, () => ({ id: wide(VIEW_TEXT.id), title: wide(VIEW_TEXT.title), state: "active" as const, counts, phase: wide(VIEW_TEXT.title) })),
       grants: new Map(tasks.map((task) => [task.id, grant])),
+      // Every task with the most review signals the core gives one: merged, and attention (CC-35).
+      reviews: new Map(tasks.map((task) => [task.id, { prs: 1, merged: true, attention: true, stale: true }])),
+      // What happened (CC-32): every row of the list, each naming a task with the longest title.
+      events: Array.from({ length: VIEW_ROWS.events }, () => ({
+        t: new Date(time).toISOString(),
+        kind: "sent_back" as const,
+        task: tasks[0]!.id,
+        zone: wide(VIEW_TEXT.name),
+        mode: "write" as const,
+      })),
+      eventsLeftOut: Number.MAX_SAFE_INTEGER,
     };
     const bytes = (rows?: number) => {
       const view = buildView({ ...input, rows: { inProgress: rows, inReview: rows } });
@@ -1267,7 +1632,7 @@ describe("the room's 'Show 30 more'", () => {
 });
 
 /** The largest board.view answer at its most rows, in bytes, as PROTOCOL.md states it. */
-const LARGEST_VIEW_AT_MOST_BYTES = 505_630;
+const LARGEST_VIEW_AT_MOST_BYTES = 522_193;
 
 describe("size", () => {
   test("the largest task page this core can build, every text at its length in three-byte characters, stays under 512 KiB", () => {
@@ -1292,24 +1657,115 @@ describe("size", () => {
       affected_zones: many(PAGE_ROWS.task_zones + 3, () => ({ id: wide(50), mode: "write" })),
       created_at: at,
       updated_at: at,
+      // CC-35's parts, each at its length.
+      mode: "spike",
+      time_box: wide(TASK_PAGE_TEXT.time_box + 5),
+      expected_files: many(TASK_PAGE_ROWS.expected_files + 3, () => wide(PAGE_TEXT.glob + 5)),
+      triage_draft: JSON.stringify({ goal: "Draft." }),
+      plan_hold: wide(TASK_PAGE_TEXT.item + 5),
+    };
+    const planContext = {
+      plan: { id: "P-1", title: wide(TASK_PAGE_TEXT.plan + 5), goal: wide(3000), rev: Number.MAX_SAFE_INTEGER, state: wide(PAGE_TEXT.name + 5) },
+      phase: { title: wide(200), heading: wide(TASK_PAGE_TEXT.plan + 5), goal: null, not_yet: [] },
+      item: { ref: wide(50), text: wide(TASK_PAGE_TEXT.item + 5) },
+      bound_text_changed: true,
+      hold: wide(TASK_PAGE_TEXT.item + 5),
+      siblings: many(50, (i) => ({ ref: String(i), text: wide(300), state: "open", tasks: [] })),
     };
     const summary = Object.fromEntries(["done", "extra", "different", "verification", "review", "danger"].map((key) => [key, many(PAGE_ROWS.note_items + 3, () => wide(PAGE_TEXT.line + 5))]));
     const dossier = {
       hand_in: { kind: "hand_in", at, author: wide(PAGE_TEXT.person + 5), body: wide(20_000), summary, criteria: Object.fromEntries(many(PAGE_ROWS.criteria, (i) => [i, wide(PAGE_TEXT.line + 5)]) as [string, string][]) },
       reply: null,
       checks: many(PAGE_ROWS.criteria, (i) => ({ task_id: "CC-1", idx: i, checked_by: wide(PAGE_TEXT.person + 5), checked_at: at, text_hash: null })),
-      prs: many(PAGE_ROWS.prs + 3, (i) => ({ number: Number.MAX_SAFE_INTEGER - i, title: wide(PAGE_TEXT.title + 5), state: "MERGED" })),
+      prs: many(PAGE_ROWS.prs + 3, (i) => ({ number: Number.MAX_SAFE_INTEGER - i, title: wide(PAGE_TEXT.title + 5), state: "MERGED", verified: true })),
+      meta: { task_id: "CC-1", attention: wide(TASK_PAGE_TEXT.summary + 5), stale_since: at },
+      proof: {
+        task_id: "CC-1",
+        verdict: "unclear",
+        verifier: wide(PAGE_TEXT.person + 5),
+        by: wide(PAGE_TEXT.person + 5),
+        at,
+        summary: wide(TASK_PAGE_TEXT.summary + 5),
+        criteria: many(PAGE_ROWS.criteria + 3, (i) => ({ n: i + 1, verdict: "unclear", note: wide(TASK_PAGE_TEXT.proof_note + 5), evidence: many(999, () => "u") })),
+        evidence: many(999, () => "u"),
+      },
     };
     const files = { files: many(PAGE_ROWS.files + 3, (i) => ({ path: `${wide(PAGE_TEXT.path)}${i}`, status: wide(PAGE_TEXT.name + 5) })) };
     const events = {
       events: many(PAGE_ROWS.history, () => ({ t: at, type: "transition", reason: `${wide(PAGE_TEXT.line + 5)} — ${wide(PAGE_TEXT.line + 5)}`, actor: wide(PAGE_TEXT.person + 5) })),
       next: "more",
     };
-    const page = taskPageFrom("CC-1", { task: { task }, dossier, files, events }, null)!;
+    const page = taskPageFrom("CC-1", { task: { task, plan_context: planContext }, dossier, files, events }, null)!;
     page.grant = {
       state: "granted",
       expires: at,
       zones: { rows: Array.from({ length: 4 }, () => ({ id: wide(40), mode: "write" as const, expires: at })), left_out: Number.MAX_SAFE_INTEGER },
+    };
+    // What only a task in Triage, or In Progress, shows, and what only the core's later reads
+    // bring, each at its length on this one page all the same (CC-35).
+    const triage = taskPageFrom(
+      "CC-1",
+      {
+        task: {
+          task: {
+            ...task,
+            state: "Triage",
+            triage_draft: JSON.stringify({
+              goal: wide(TASK_PAGE_TEXT.suggestion + 5),
+              non_goals: wide(TASK_PAGE_TEXT.suggestion + 5),
+              acceptance_criteria: many(TASK_PAGE_ROWS.suggestion_criteria + 3, () => wide(TASK_PAGE_TEXT.suggestion + 5)),
+            }),
+          },
+        },
+        dossier: {},
+        files: {},
+        events: {},
+      },
+      null,
+    )!;
+    page.suggestion = triage.suggestion;
+    page.signals = [...SIGNALS];
+    page.grant_details = {
+      branch: wide(PAGE_TEXT.path),
+      holder: { path: wide(PAGE_TEXT.path), branch: wide(PAGE_TEXT.path) },
+      issued_by: wide(PAGE_TEXT.person),
+      issued_at: at,
+    };
+    page.related = relatedFrom(
+      {
+        related: many(TASK_PAGE_ROWS.related + 3, (i) => ({
+          task_id: `${wide(39)}${i}`,
+          title: wide(TASK_PAGE_TEXT.related + 5),
+          state: wide(TASK_PAGE_TEXT.state + 5),
+          score: 1,
+          shared: many(TASK_PAGE_ROWS.related_shared + 3, () => wide(TASK_PAGE_TEXT.related + 5)),
+          why: wide(TASK_PAGE_TEXT.related + 5),
+          via: ["meaning", "files", "words"],
+        })),
+      },
+      "CC-1",
+    )!;
+    expect(page.suggestion?.criteria.rows).toHaveLength(TASK_PAGE_ROWS.suggestion_criteria);
+    expect(page.related.state === "read" && page.related.rows.rows).toHaveLength(TASK_PAGE_ROWS.related);
+    expect(page.criteria.rows.every((row) => row.proof?.note?.length === TASK_PAGE_TEXT.proof_note)).toBe(true);
+    expect(page.plan?.hold?.length).toBe(TASK_PAGE_TEXT.item);
+    // CC-38: a task in Triage or Todo carries its scope, every part of its draft full, on this
+    // one page all the same. The draft is the last thing the page gives up to fit (below).
+    page.scope = {
+      mode: "standard",
+      cut: [...SCOPE_FIELDS],
+      draft: {
+        refusal: wide(DRAFT_TEXT.line),
+        goal: wide(DRAFT_TEXT.long),
+        non_goals: wide(DRAFT_TEXT.long),
+        acceptance_criteria: many(DRAFT_ROWS.criteria, () => wide(DRAFT_TEXT.line)) as string[],
+        affected_zones: Array.from({ length: DRAFT_ROWS.zones }, (_, i) => ({ id: `z${"0".repeat(38)}${i % 10}`, mode: "write" as const, why: wide(DRAFT_TEXT.line) })),
+        quality_gate: wide(PAGE_TEXT.name),
+        topics: many(DRAFT_ROWS.topics, () => wide(PAGE_TEXT.name)) as string[],
+        priority: "urgent",
+        unknowns: many(DRAFT_ROWS.unknowns, () => wide(DRAFT_TEXT.line)) as string[],
+        notice: wide(DRAFT_TEXT.notice),
+      },
     };
     const view = {
       page: "page-999999999999999",
@@ -1324,10 +1780,42 @@ describe("size", () => {
     const answer = { id: Number.MAX_SAFE_INTEGER, result: { page: view.page, revision: "0123456789abcdef", view } };
     expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
     expect(page.note?.parts.map((part) => part.part)).toEqual([...NOTE_PARTS]);
+    // With its scope's draft too, it would pass its line: the page drops the draft, and keeps
+    // the rest of its scope (CC-38, Pages.fit).
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeGreaterThan(PAGE_MAX_BYTES);
+    expect(dropDraftToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(true);
+    expect(page.scope).toEqual({ mode: "standard", cut: [...SCOPE_FIELDS] });
+    expect(dropDraftToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(false);
     const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
     expect(bytes).toBeLessThan(PAGE_MAX_BYTES);
     // PROTOCOL.md states this figure; it moves only when the caps do.
     expect(bytes).toBe(LARGEST_TASK_PAGE_BYTES);
+    // CC-42: and its mentions, each at its length, three more than it holds. They are the last
+    // thing it gives up, the oldest first: it keeps what fits, says it was cut, and counts the rest.
+    page.mentions = mentionsFrom(
+      {
+        mentions: many(TASK_MENTIONS.rows + 3, (i) => ({
+          t: `2026-12-11T18:00:${String(i).padStart(2, "0")}.000Z`,
+          to_task: "CC-1",
+          zone: null,
+          actor: wide(PAGE_TEXT.person + 5),
+          reason: `${"C".repeat(37)}-${String(i).padStart(2, "0")} → CC-1: ${wide(TASK_MENTIONS.words + 5)}`,
+        })),
+      },
+      "CC-1",
+      view.board,
+    );
+    expect(page.mentions.state === "read" && page.mentions.rows.rows).toHaveLength(TASK_MENTIONS.rows);
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeGreaterThan(PAGE_MAX_BYTES - 1_024);
+    expect(cutMentionsToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(true);
+    expect(page.cut).toBe(true);
+    const kept = page.mentions.state === "read" ? page.mentions.rows : undefined;
+    expect(kept?.rows.map((row) => row.from_task)).toEqual(["C".repeat(37) + "-12", "C".repeat(37) + "-11"].slice(0, LARGEST_TASK_PAGE_MENTIONS));
+    expect(kept?.left_out).toBe(TASK_MENTIONS.rows + 3 - LARGEST_TASK_PAGE_MENTIONS);
+    expect(cutMentionsToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(false);
+    expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeLessThanOrEqual(PAGE_MAX_BYTES - 1_024);
   });
 
   test("the largest plan page and the largest list of requests stay under 512 KiB", () => {
@@ -1396,5 +1884,344 @@ describe("size", () => {
   });
 });
 
+// --- The zones' owners and the board's settings (CC-34) ---------------------------------
+
+describe("the zones' owners and the board's settings", () => {
+  /** A board whose map has a member's zones, a stranger's, cycle init's placeholder's, and live work on them. */
+  function liveBoard(t: Setup) {
+    t.facts.memberEmails = ["owner@example.com", "Pat@Example.com", "sam@example.com"];
+    t.facts.zones.push(
+      stubZone({ zone_id: "core", name: "The core", risk: "high", owner: "owner@example.com", default_policy: "deny" }),
+      stubZone({ zone_id: "app", name: "The app", risk: "medium", owner: "owner@example.com" }),
+      stubZone({ zone_id: "brand", name: "Brand", risk: "low", owner: "pat@example.com", default_policy: "read-only" }),
+      stubZone({ zone_id: "infra", name: "Infra", risk: "high", owner: "lee@elsewhere.com" }),
+      stubZone({ zone_id: "new", name: "New", owner: "TODO@example.com" }),
+    );
+    t.facts.tasks.push(
+      stubTask(BOARD, { id: "CC-1", title: "Old work", state: "Done", affected_zones: [{ id: "core", mode: "write" }], quality_gate: "regression suite", created_at: t.at(-9e6) }),
+      stubTask(BOARD, { id: "CC-2", title: "Writes the core", state: "In Progress", affected_zones: [{ id: "core", mode: "write" }, { id: "app", mode: "read" }], quality_gate: "visual review", created_at: t.at(-8e6) }),
+      stubTask(BOARD, { id: "CC-3", title: "Asks for the core", state: "In Progress", affected_zones: [{ id: "core", mode: "write" }], quality_gate: "visual review", created_at: t.at(-7e6) }),
+      stubTask(BOARD, { id: "CC-4", title: "Asks for infra", state: "Todo", affected_zones: [{ id: "infra", mode: "write" }], created_at: t.at(-6e6) }),
+    );
+    // CC-2's grant names the core and the app; a Done task's old grant is no longer live.
+    t.facts.grants.set("CC-2", stubGrant(BOARD, { task_id: "CC-2", expires: t.at(3_600_000), zones: [{ id: "core", mode: "write" }, { id: "app", mode: "read" }] }));
+    t.facts.requests.push(
+      stubRequest({ id: "REQ-1", task_id: "CC-3", zone_id: "core", reason: "It writes the core.", created_at: t.at(-5_000) }),
+      stubRequest({ id: "REQ-2", task_id: "CC-4", zone_id: "infra", reason: "It writes infra.", created_at: t.at(-2_000) }),
+      stubRequest({ id: "REQ-3", task_id: "CC-2", zone_id: "app", reason: "Decided.", state: "approved", decided_by: "owner@example.com", decided_at: t.at(-1_000), created_at: t.at(-9_000) }),
+    );
+  }
+
+  test("the zone map: what is live on each zone, its owner's verdict and queue, and the tasks that declared it, two reads", async () => {
+    const t = setup();
+    liveBoard(t);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const id = await t.open({ kind: "zones" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(t.reads().filter((r) => r.path === `${PREFIX}zone-owners`)).toHaveLength(1);
+    expect(t.logged.filter((line) => line.startsWith(`page ${BOARD} zones: ok, 2 of 2 reads`))).toHaveLength(1);
+    expect(view.state).toBe("content");
+    expect(view.zone_owners).toEqual({ determined: true, seats: 3 });
+    expect(view.tasks_read).toBe(true);
+    const byId = Object.fromEntries(view.zones.rows.map((row: any) => [row.id, row]));
+    expect(view.zones.rows.map((row: any) => [row.id, row.resolution])).toEqual([
+      ["app", "member"],
+      ["brand", "member"],
+      ["core", "member"],
+      ["infra", "stranger"],
+      ["new", "unowned"],
+    ]);
+    expect(byId.core).toMatchObject({ open: 1, waiting: 1, owner_zones: 2, owner_waiting: 1 });
+    // Live first: the task holding the grant, then the one waiting, then the rest in the board's order.
+    expect(byId.core.declared).toEqual({
+      rows: [
+        { task_id: "CC-2", title: "Writes the core", state: "In Progress", mode: "write", granted: true, waiting: false },
+        { task_id: "CC-3", title: "Asks for the core", state: "In Progress", mode: "write", granted: false, waiting: true },
+        { task_id: "CC-1", title: "Old work", state: "Done", mode: "write", granted: false, waiting: false },
+      ],
+      left_out: 0,
+    });
+    expect(byId.app).toMatchObject({ open: 1, waiting: 0, owner_zones: 2, owner_waiting: 1 });
+    expect(byId.app.declared.rows).toEqual([{ task_id: "CC-2", title: "Writes the core", state: "In Progress", mode: "read", granted: true, waiting: false }]);
+    expect(byId.infra).toMatchObject({ owner: "lee@elsewhere.com", open: 0, waiting: 1, owner_zones: 1, owner_waiting: 1 });
+    expect(byId.new).toMatchObject({ owner: "TODO@example.com", open: 0, waiting: 0, declared: { rows: [], left_out: 0 } });
+  });
+
+  test("a zone declared by many tasks shows three, the live ones first, and says how many it left out", async () => {
+    const t = setup();
+    t.facts.zones.push(stubZone({ zone_id: "core", name: "The core" }));
+    for (let n = 1; n <= 9; n++) {
+      t.facts.tasks.push(stubTask(BOARD, { id: `CC-${n}`, title: `Task ${n}`, state: n === 9 ? "In Progress" : "Done", affected_zones: [{ id: "core", mode: "write" }], created_at: t.at(-1e6 + n) }));
+    }
+    t.facts.grants.set("CC-9", stubGrant(BOARD, { task_id: "CC-9", expires: t.at(3_600_000), zones: [{ id: "core", mode: "write" }] }));
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const id = await t.open({ kind: "zones" });
+    await t.clock.advance(0);
+    const declared = (await t.page(id)).zones.rows[0].declared;
+    expect(declared.rows.map((row: any) => row.task_id)).toEqual(["CC-9", "CC-1", "CC-2"]);
+    expect(declared.left_out).toBe(6);
+  });
+
+  test("until the reader has read the board's tasks, nothing is live and the page says so", async () => {
+    const t = setup();
+    liveBoard(t);
+    await t.pair();
+    const id = await t.open({ kind: "zones" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(view.tasks_read).toBe(false);
+    expect(view.zones.rows.every((row: any) => row.open === 0 && row.waiting === 0 && row.declared.rows.length === 0)).toBe(true);
+    // The reader's first read shows at the next page.view, with no read of the page's own.
+    const revision = view.revision;
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const later = await t.page(id);
+    expect(later.tasks_read).toBe(true);
+    expect(later.revision).not.toBe(revision);
+    expect(t.logged.filter((line) => line.startsWith(`page ${BOARD} zones:`))).toHaveLength(1);
+  });
+
+  test("whether owners are members, when the board cannot say: no identity service, no members, an older board, a refusal", async () => {
+    const cases: [string, (t: Setup) => void, string][] = [
+      ["no identity service", (t) => (t.facts.memberEmails = null), "This board has no identity service, so who belongs to it cannot be established from here."],
+      ["no members", (t) => (t.facts.memberEmails = []), "This board knows no members for this organization, so whether an owner is one of them cannot be established. An organization always has at least one member, so this is a board that cannot answer rather than an empty one."],
+      ["an older board", (t) => t.stub.next(`${PREFIX}zone-owners`, { status: 404, body: { error: "not found" } }), "This board did not answer whether its zone owners are members, so they are shown unchecked."],
+      ["a refusal", (t) => t.stub.next(`${PREFIX}zone-owners`, { status: 403, body: { error: "Not for this key." } }), "Whether these owners are members could not be established: Not for this key."],
+      ["another shape", (t) => t.stub.next(`${PREFIX}zone-owners`, { body: { determined: "yes" } }), "This board did not answer whether its zone owners are members, so they are shown unchecked."],
+    ];
+    for (const [name, arrange, reason] of cases) {
+      const t = setup();
+      liveBoard(t);
+      arrange(t);
+      await t.pair();
+      const id = await t.open({ kind: "zones" });
+      await t.clock.advance(0);
+      const view = await t.page(id);
+      expect({ name, state: view.state, owners: view.zone_owners }).toEqual({ name, state: "content", owners: { determined: false, reason } });
+      // Every owner unchecked, the placeholder's too, as the console shows them (zone-owners.ts, resolutionOf).
+      expect({ name, resolutions: view.zones.rows.map((row: any) => row.resolution) }).toEqual({ name, resolutions: Array(5).fill("unknown") });
+      t.stub.stop();
+    }
+  });
+
+  test("owners: one row per person, and one for the zones nobody owns, the most waiting first, with their zones and what waits on them", async () => {
+    const t = setup();
+    liveBoard(t);
+    t.facts.zones.push(stubZone({ zone_id: "blank", name: "Blank", owner: "" }));
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const id = await t.open({ kind: "owners" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(t.logged.filter((line) => line.startsWith(`page ${BOARD} owners: ok, 2 of 2 reads`))).toHaveLength(1);
+    expect(view.zone_owners).toEqual({ determined: true, seats: 3 });
+    expect(view.owners.rows.map((row: any) => [row.owner, row.resolution, row.high_risk, row.zones.rows.length, row.waiting.rows.length])).toEqual([
+      ["owner@example.com", "member", 1, 2, 1],
+      ["lee@elsewhere.com", "stranger", 1, 1, 1],
+      ["TODO@example.com", "unowned", 0, 1, 0],
+      ["pat@example.com", "member", 0, 1, 0],
+      ["", "unowned", 0, 1, 0],
+    ]);
+    expect(view.owners.rows[0].zones.rows).toEqual([
+      { id: "app", name: "The app", risk: "medium", default_policy: "open", declared: 1, waiting: 0 },
+      { id: "core", name: "The core", risk: "high", default_policy: "deny", declared: 3, waiting: 1 },
+    ]);
+    expect(view.owners.rows[0].waiting.rows).toEqual([
+      { id: "REQ-1", task_id: "CC-3", task_title: "Asks for the core", zone_id: "core", zone_name: "The core", mode: "write", created_at: t.at(-5_000) },
+    ]);
+    expect(view.owners.left_out).toBe(0);
+  });
+
+  test("settings: the repository's mode, the failure policy, the PR policy and where a verifier looks, four reads, and the gates the tasks carry", async () => {
+    const t = setup();
+    liveBoard(t);
+    t.facts.config = {
+      mode: null,
+      failure_policy: "reads",
+      pr_policy: "on",
+      pr_repo: "pow/cc-app",
+      pr_credential: null,
+      proof_config: { urls: [{ label: "Preview", url: "https://preview.example.com" }], notes: "Open the preview.\nThen the logs.", ci_required: ["build", "test"] },
+    };
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const id = await t.open({ kind: "settings" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(t.logged.filter((line) => line.startsWith(`page ${BOARD} settings: ok, 4 of 4 reads`))).toHaveLength(1);
+    expect(view.settings).toEqual({
+      // Nobody chose: a board with zones is in governance.
+      mode: { state: "read", mode: "governance", chosen: false },
+      failure_policy: { state: "read", policy: "reads" },
+      pr_policy: {
+        state: "read",
+        pr_open: true,
+        github_repo: "pow/cc-app",
+        credential: "CC_GITHUB_TOKEN",
+        never: { rows: ["pr.merge", "pr.automerge", "trunk-push"], left_out: 0 },
+      },
+      // Where a verifier looks, by its label: the page carries no address.
+      proof: { state: "read", url_labels: { rows: ["Preview"], left_out: 0 }, notes: "Open the preview.\nThen the logs.", ci_required: { rows: ["build", "test"], left_out: 0 } },
+      gates: {
+        state: "read",
+        tasks: 4,
+        counts: {
+          rows: [
+            { gate: "none", tasks: 1 },
+            { gate: "visual review", tasks: 2 },
+            { gate: "regression suite", tasks: 1 },
+          ].sort((a, b) => b.tasks - a.tasks || a.gate.localeCompare(b.gate)),
+          left_out: 0,
+        },
+      },
+    });
+    expect(JSON.stringify(view)).not.toContain("preview.example.com");
+  });
+
+  test("settings: a part the board refuses or has no route for says why, and the rest show; a board that cannot be read fails the page", async () => {
+    const t = setup();
+    t.stub.next(`${PREFIX}failure-policy`, { status: 403, body: { error: "The failure policy is for owners." } });
+    t.stub.next(`${PREFIX}pr-policy`, { status: 404, body: { error: "not found" } });
+    t.stub.next(`${PREFIX}proof-config`, { body: { urls: "none" } });
+    await t.pair();
+    const id = await t.open({ kind: "settings" });
+    await t.clock.advance(0);
+    const view = await t.page(id);
+    expect(view.state).toBe("content");
+    expect(view.settings).toEqual({
+      mode: { state: "read", mode: "memory", chosen: false },
+      failure_policy: { state: "unread", message: "The failure policy is for owners." },
+      pr_policy: { state: "unread", message: `${BOARD} has no pr-policy route to read.` },
+      proof: { state: "unread", message: `${BOARD} answered in a shape this app cannot read.` },
+      gates: { state: "unread", message: "The board's tasks have not been read yet, so how many carry each gate is unknown rather than zero." },
+    });
+
+    const down = setup();
+    for (let i = 0; i < 3; i++) down.stub.next(`${PREFIX}mode`, { status: 503, body: { error: "down" } });
+    await down.pair();
+    const other = await down.open({ kind: "settings" });
+    await down.clock.advance(MINUTE);
+    expect((await down.page(other)).state).toBe("unreachable");
+    down.stub.stop();
+  });
+
+  test("the zone map, its owners' page and the settings read again when the reader's read of the zones changes, and not otherwise", async () => {
+    const t = setup();
+    liveBoard(t);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.call("reader.follow", { follow: true });
+    const zones = await t.open({ kind: "zones" });
+    const owners = await t.open({ kind: "owners" });
+    const settings = await t.open({ kind: "settings" });
+    const pageReads = (kind: string) => t.logged.filter((message) => message.startsWith(`page ${BOARD} ${kind}:`)).length;
+    for (let minute = 0; minute < 10; minute++) {
+      if (minute === 2) t.facts.requests.push(stubRequest({ id: "REQ-9", task_id: "CC-4", zone_id: "infra", reason: "More." }));
+      if (minute === 7) t.facts.zones.push(stubZone({ zone_id: "docs", name: "Docs" }));
+      await t.clock.advance(MINUTE);
+    }
+    expect([pageReads("zones"), pageReads("owners"), pageReads("settings")]).toEqual([2, 2, 2]);
+    // A request the reader read shows on the map and the owners' page with no read of theirs.
+    const infra = (await t.page(zones)).zones.rows.find((row: any) => row.id === "infra");
+    expect(infra.waiting).toBe(2);
+    expect((await t.page(owners)).owners.rows[0].owner).toBe("lee@elsewhere.com");
+    expect((await t.page(settings)).settings.mode).toEqual({ state: "read", mode: "governance", chosen: false });
+    expect((await t.page(zones)).zones.rows).toHaveLength(6);
+  });
+
+  test("the fixtures of the zone map, its owners and the settings are page.view answers the core could write", () => {
+    for (const name of ["zones", "owners", "settings"]) {
+      const fixture = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "protocol", "fixtures", "page.view", `${name}.result.json`), "utf8"));
+      expect({ name, problems: problems(MESSAGE_TYPES["page.view.result"]!, fixture) }).toEqual({ name, problems: [] });
+      expect(fixture.result.view.place).toEqual({ kind: name });
+      const revision = createHash("sha256").update(JSON.stringify(fixture.result.view)).digest("hex").slice(0, 16);
+      expect({ name, revision: fixture.result.revision }).toEqual({ name, revision });
+    }
+  });
+
+  test("the largest zone map, owners' page and settings page stay under 512 KiB", () => {
+    const wide = (max: number) => "€".repeat(max);
+    const many = (n: number, make: (i: number) => unknown) => Array.from({ length: n }, (_, i) => make(i));
+    const at = "2026-12-11T18:00:00.123Z";
+    const zone = () => ({
+      id: wide(VIEW_TEXT.id),
+      name: wide(PAGE_TEXT.name),
+      risk: "high",
+      owner: wide(PAGE_TEXT.person),
+      default_policy: "deny",
+      paths: { rows: many(PAGE_ROWS.zone_paths, () => wide(PAGE_TEXT.glob)), left_out: Number.MAX_SAFE_INTEGER },
+      resolution: "stranger",
+      open: Number.MAX_SAFE_INTEGER,
+      waiting: Number.MAX_SAFE_INTEGER,
+      owner_zones: Number.MAX_SAFE_INTEGER,
+      owner_waiting: Number.MAX_SAFE_INTEGER,
+      declared: {
+        rows: many(PAGE_ROWS.zone_tasks, () => ({ task_id: wide(VIEW_TEXT.id), title: wide(VIEW_TEXT.title), state: wide(PAGE_TEXT.name), mode: "write", granted: true, waiting: true })),
+        left_out: Number.MAX_SAFE_INTEGER,
+      },
+    });
+    const owner = () => ({
+      owner: wide(PAGE_TEXT.person),
+      resolution: "stranger",
+      high_risk: Number.MAX_SAFE_INTEGER,
+      zones: { rows: many(PAGE_ROWS.owner_zones, () => ({ id: wide(VIEW_TEXT.id), name: wide(PAGE_TEXT.name), risk: "high", default_policy: "deny", declared: Number.MAX_SAFE_INTEGER, waiting: Number.MAX_SAFE_INTEGER })), left_out: 0 },
+      waiting: { rows: many(PAGE_ROWS.owner_waiting, () => ({ id: wide(VIEW_TEXT.id), task_id: wide(VIEW_TEXT.id), task_title: wide(VIEW_TEXT.title), zone_id: wide(VIEW_TEXT.id), zone_name: wide(PAGE_TEXT.name), mode: "write", created_at: at })), left_out: 0 },
+    });
+    const owners = many(PAGE_ROWS.owners, owner);
+    // The zones and the requests are capped across the page: the first owner takes them all.
+    for (const row of owners.slice(1) as any[]) {
+      row.zones.rows = [];
+      row.waiting.rows = [];
+    }
+    const names = (n: number) => ({ rows: many(n, () => wide(PAGE_TEXT.name)), left_out: Number.MAX_SAFE_INTEGER });
+    const settings = {
+      mode: { state: "read", mode: "governance", chosen: true },
+      failure_policy: { state: "unread", message: wide(500) },
+      pr_policy: { state: "read", pr_open: true, github_repo: wide(PAGE_TEXT.name), credential: wide(PAGE_TEXT.name), never: names(PAGE_ROWS.never) },
+      proof: { state: "read", url_labels: names(PAGE_ROWS.proof_urls), notes: wide(PAGE_TEXT.long), ci_required: names(PAGE_ROWS.ci_required) },
+      gates: { state: "read", tasks: Number.MAX_SAFE_INTEGER, counts: { rows: many(PAGE_ROWS.gates, () => ({ gate: wide(PAGE_TEXT.name), tasks: Number.MAX_SAFE_INTEGER })), left_out: Number.MAX_SAFE_INTEGER } },
+    };
+    const zoneOwners = { determined: false, reason: wide(500), seats: Number.MAX_SAFE_INTEGER };
+    for (const [kind, facts] of [
+      ["zones", { zones: { rows: many(PAGE_ROWS.zones, zone), left_out: Number.MAX_SAFE_INTEGER }, zone_owners: zoneOwners, tasks_read: true }],
+      ["owners", { owners: { rows: owners, left_out: Number.MAX_SAFE_INTEGER }, zone_owners: zoneOwners, tasks_read: true }],
+      ["settings", { settings }],
+    ] as const) {
+      const view = {
+        page: "page-999999999999999",
+        board: `${"a".repeat(63)}/${"b".repeat(63)}`,
+        place: { kind },
+        state: "unreachable",
+        updating: true,
+        message: wide(500),
+        last_ok_at: at,
+        ...facts,
+      };
+      const answer = { id: Number.MAX_SAFE_INTEGER, result: { page: view.page, revision: "0123456789abcdef", view } };
+      expect({ kind, problems: problems(MESSAGE_TYPES["page.view.result"]!, answer) }).toEqual({ kind, problems: [] });
+      const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
+      expect({ kind, under: bytes < PAGE_MAX_BYTES }).toEqual({ kind, under: true });
+      // PROTOCOL.md states these figures; they move only when the caps do.
+      expect({ kind, bytes }).toEqual({ kind, bytes: LARGEST_CC34_PAGES_BYTES[kind] });
+    }
+  });
+});
+
+/** The largest page.view answers of CC-34's pages, in bytes, as PROTOCOL.md states them. */
+const LARGEST_CC34_PAGES_BYTES: Record<"zones" | "owners" | "settings", number> = { zones: 481_544, owners: 130_064, settings: 27_788 };
+
 /** The largest page.view answer of a task, in bytes, as PROTOCOL.md states it. */
-const LARGEST_TASK_PAGE_BYTES = 474_316;
+const LARGEST_TASK_PAGE_BYTES = 513_657;
+
+/** How many of its mentions, each at its length, the largest task page keeps, as PROTOCOL.md states it (CC-42). */
+const LARGEST_TASK_PAGE_MENTIONS = 2;
+
+/** The largest page.view answer of a plan, every part full, in bytes, as PROTOCOL.md states it (CC-30). */
+const LARGEST_PLAN_PAGE_BYTES = 508_895;

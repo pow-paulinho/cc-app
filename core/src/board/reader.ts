@@ -20,11 +20,14 @@
 // positions, a head a minute behind the board's clock and a trail 15 minutes behind it,
 // reads again only what the board's own events name, keeping each such read owed until
 // it works, and trying one the board keeps failing less and less often, and reads every
-// task again every 15 minutes.
+// task again every 15 minutes. Of the board's own events it reads there, it keeps what
+// they say happened that the app's notifications announce, the newest few, for the view
+// (CC-32).
 
 import { abortError, type Runtime } from "../runtime/index.ts";
-import type { REFRESH_OUTCOMES } from "../protocol/messages.ts";
+import { type REFRESH_OUTCOMES, VIEW_ROWS } from "../protocol/messages.ts";
 import type { BoardClient, BoardCredential, GetResult, Meter } from "./client.ts";
+import { type BoardList, buildList, type ListFilters, listRevision } from "./list.ts";
 import type { Registry } from "./registry.ts";
 import {
   boardTime,
@@ -39,12 +42,16 @@ import {
 import {
   type BoardView,
   buildView,
+  type EventFacts,
   type GrantFacts,
   grantFrom,
+  naturalCompare,
   type PlanFacts,
   plansFrom,
   type RequestFacts,
   requestsFrom,
+  type ReviewFacts,
+  reviewsFrom,
   revisionOf,
   shownInProgress,
   type TaskFacts,
@@ -61,7 +68,10 @@ export const READER = {
   everyMs: 60_000,
   /** Two full reads of one board never start this close together, whatever asks for them. */
   floorMs: 20_000,
-  /** Zones and plans ride with a full read once they are this old... */
+  /**
+   * Zones and plans ride with a full read once they are this old, and so do the task facts,
+   * with a full read that reads neither (CC-35)...
+   */
   configEveryMs: 5 * 60_000,
   /** ...or, when the app asked for a refresh, older than this. */
   configRefreshMs: 60_000,
@@ -73,8 +83,8 @@ export const READER = {
   requestTimeoutMs: 10_000,
   /**
    * Requests one board may have had from this Mac in any 60 seconds, retries included:
-   * under 20. The reads above need at most 18 (three full reads, zones, plans and ten
-   * grants), so this waits only when retries took the room.
+   * under 20. The reads above need at most 19 (three full reads, zones, plans, the task
+   * facts and ten grants), so this waits only when retries took the room.
    */
   perMinute: 19,
   /**
@@ -160,6 +170,12 @@ type BoardRead = {
   /** When zones and plans were last read, as the start of the full read that read them. */
   zonesAt?: number;
   plansAt?: number;
+  /**
+   * What GET task-facts said of each task, for the review signals of the tasks In Review
+   * (CC-35), and when it was last asked, as the start of the full read that asked it.
+   */
+  reviews?: Map<string, ReviewFacts>;
+  reviewsAt?: number;
   /** Whether the last read of tasks and requests worked: grants are read only then. */
   healthy: boolean;
   /** The next full read is due as soon as the floor allows: the app asked, or the key changed. */
@@ -203,9 +219,18 @@ type BoardRead = {
   owed: Owed;
   /** Each owed read that failed, by its path: when it is tried again, and why. */
   failing: Map<string, Failing>;
+  /**
+   * What happened on the board, from its own events the refreshes kept (CC-32): newest first,
+   * at most VIEW_ROWS.events. Undefined until a refresh from the feed has kept what it read.
+   */
+  events?: EventFacts[];
+  /** How many such events the refreshes kept and the list holds no more, older than its rows. */
+  eventsLeftOut: number;
   /** Bumped whenever anything the view shows changes. */
   version: number;
   memo?: { key: string; view: BoardView; revision: string };
+  /** The board's lists last asked for, with the filters they were asked with (CC-31). */
+  listMemo?: { key: string; list: BoardList; revision: string };
   /** Wakes the board's loop from its sleep. */
   wake: (() => void) | null;
 };
@@ -349,6 +374,17 @@ export class Reader {
   }
 
   /**
+   * A write the board did (board.write): its next full read comes as soon as the floor
+   * allows, which shows it, whatever the window. Nothing is read now.
+   */
+  wrote(id: string): void {
+    const state = this.stateOf(id);
+    if (!state) return;
+    state.soon = true;
+    state.wake?.();
+  }
+
+  /**
    * The board's view and its revision; undefined when the core holds no such board. `rows`:
    * how many rows its list of tasks In Progress, and its list of tasks In Review, hold at
    * most, each 30 unless the room asked for more of that list.
@@ -375,11 +411,45 @@ export class Reader {
         zones: state.zones,
         plans: state.plans,
         grants: new Map([...state.grants].map(([task, memo]) => [task, memo.grant])),
+        reviews: state.reviews,
+        events: state.events,
+        eventsLeftOut: state.eventsLeftOut,
         rows,
       });
       state.memo = { key, view, revision: revisionOf(view) };
     }
     return { view: state.memo.view, revision: state.memo.revision };
+  }
+
+  /**
+   * The board's lists narrowed to `filters` and their revision (CC-31), made from what the
+   * reader holds of the board, as its view is: nothing is read for them. Undefined when the
+   * core holds no such board. The lists last asked for are kept until what the reader holds,
+   * the board's status or the filters change.
+   */
+  boardList(id: string, filters: ListFilters): { list: BoardList; revision: string } | undefined {
+    const held = this.registry.state(id);
+    const state = this.stateOf(id);
+    if (!held || !state) return undefined;
+    const status = state.reading !== null ? "updating" : held.status;
+    const key = JSON.stringify([state.version, status, state.lastOkAt, filters]);
+    if (state.listMemo?.key !== key) {
+      const list = buildList(
+        {
+          board: id,
+          status,
+          lastOkAt: state.lastOkAt,
+          tasks: state.tasks,
+          requests: state.requests,
+          zones: state.zones,
+          plans: state.plans,
+          grant: (task) => state.grants.get(task)?.grant,
+        },
+        filters,
+      );
+      state.listMemo = { key, list, revision: listRevision(list) };
+    }
+    return { list: state.listMemo.list, revision: state.listMemo.revision };
   }
 
   /**
@@ -469,6 +539,7 @@ export class Reader {
       dated: false,
       owed: { tasks: new Set(), requests: false, grants: new Set() },
       failing: new Map(),
+      eventsLeftOut: 0,
       version: 0,
       wake: null,
     };
@@ -761,6 +832,11 @@ export class Reader {
         state.version += 1;
         if (plansChanged) this.changed(id, { kind: "plans" });
       }
+      // The task facts: as zones and plans, but never with them, so that no full read sends
+      // more than four (CC-35).
+      if (!readZones && !readPlans && dueAt(state.reviewsAt, start, refresh)) {
+        await this.readReviews(id, state, credential, start, meter, signal);
+      }
       state.lastOkAt = this.runtime.now();
       this.changed(id, { kind: "read" });
       // The feed takes over from this read, a refresh 30 seconds after it started. The tasks
@@ -792,6 +868,28 @@ export class Reader {
         );
       }
     }
+  }
+
+  /**
+   * The task facts, for the review signals of the tasks In Review (CC-35): ridden with a
+   * full read that reads no zones nor plans, following or not, as the menu shows them too.
+   * What fails of it fails nothing else: the signals the last good answer gave stay, and it
+   * is asked again once it is due.
+   */
+  private async readReviews(
+    id: string,
+    state: BoardRead,
+    credential: BoardCredential,
+    start: number,
+    meter: Meter,
+    signal: AbortSignal,
+  ): Promise<void> {
+    state.reviewsAt = start;
+    const answer = await this.list(id, credential, "task-facts", reviewsFrom, meter, signal, { hold: true });
+    if ("failed" in answer) return;
+    if (state.reviews !== undefined && sameJson([...state.reviews], [...answer.list])) return;
+    state.reviews = answer.list;
+    state.version += 1;
   }
 
   /** The board's clock was at least `boardMs` when the monotonic clock read `at`. */
@@ -868,6 +966,8 @@ export class Reader {
     let events = 0;
     /** The board-written rows this refresh found that no earlier one acted on. */
     const fresh = new Map<string, string>();
+    /** What those rows say happened, for the app's notifications (CC-32): kept with them. */
+    const happened: EventFacts[] = [];
     /** What this refresh owes: what earlier ones still owed, and what its new rows call for. */
     const tasks = new Set(state.owed.tasks);
     let requests = state.owed.requests;
@@ -883,6 +983,7 @@ export class Reader {
         if (state.seen.has(row.key) || fresh.has(row.key)) continue;
         fresh.set(row.key, row.t);
         events += 1;
+        if (row.happened && row.task) happened.push({ t: row.t, task: row.task, ...row.happened });
         if (row.task) tasks.add(row.task);
         if (REQUEST_EVENTS.has(row.board)) requests = true;
         if (row.task && GRANT_EVENTS.has(row.board)) grants.add(row.task);
@@ -1046,6 +1147,7 @@ export class Reader {
 
       // The rows found are acted on, or what they call for is owed: both positions move.
       for (const [key, t] of fresh) state.seen.set(key, t);
+      keepEvents(state, happened);
       state.head = head;
       state.trail = trail;
       this.prune(state);
@@ -1193,6 +1295,22 @@ function forgetPaid(state: BoardRead): void {
   for (const path of state.failing.keys()) if (!owed.has(path)) state.failing.delete(path);
 }
 
+/**
+ * Keeps what a refresh's new rows say happened (CC-32), with what earlier refreshes kept:
+ * newest first, by the time the board wrote, at most VIEW_ROWS.events, the rest counted as
+ * left out. The first refresh that keeps its rows makes the list, empty or not. A row is new
+ * only once (the rows seen), so no event is kept twice in one run of the core.
+ */
+function keepEvents(state: BoardRead, found: readonly EventFacts[]): void {
+  if (state.events !== undefined && found.length === 0) return;
+  const all = [...(state.events ?? []), ...found].sort(
+    (a, b) => (a.t === b.t ? 0 : a.t > b.t ? -1 : 1) || naturalCompare(a.task, b.task) || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0),
+  );
+  state.eventsLeftOut += Math.max(all.length - VIEW_ROWS.events, 0);
+  state.events = all.slice(0, VIEW_ROWS.events);
+  state.version += 1;
+}
+
 /** The later of two times in the board's own form; either when the other is undefined. */
 function later(a: string | undefined, b: string | undefined): string | undefined {
   if (a === undefined) return b;
@@ -1207,4 +1325,12 @@ function grantDueAt(memo: GrantMemo | undefined, task: TaskFacts): number {
   const expires = memo.expiresAt;
   if (expires !== undefined && memo.readAt < expires) at = Math.min(at, expires);
   return at;
+}
+
+/**
+ * Whether a read that rides with a full read is due (CC-35, the task facts): never read, read
+ * five minutes ago, or a minute ago when the app asked for a refresh.
+ */
+function dueAt(at: number | undefined, start: number, refresh: boolean): boolean {
+  return at === undefined || start - at >= READER.configEveryMs || (refresh && start - at > READER.configRefreshMs);
 }

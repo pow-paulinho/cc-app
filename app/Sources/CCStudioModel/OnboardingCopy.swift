@@ -29,7 +29,6 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     case welcomeCycleClose = "welcome.cycle.close"
     case welcomeNotYet = "welcome.notYet"
     case welcomeNotYetSessions = "welcome.notYet.sessions"
-    case welcomeNotYetDeciding = "welcome.notYet.deciding"
     case welcomeNotYetWorlds = "welcome.notYet.worlds"
 
     // Step 2: pair.
@@ -43,7 +42,8 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     case decisionsTitle = "decisions.title"
     case decisionsGrant = "decisions.grant"
     case decisionsAsk = "decisions.ask"
-    case decisionsConsole = "decisions.console"
+    /// Decisions are made in the app, behind Touch ID (CC-41): no console page opens for one.
+    case decisionsConfirm = "decisions.confirm"
     case decisionsNever = "decisions.never"
 
     // Step 4: appearance.
@@ -62,10 +62,11 @@ public enum OnboardingText: String, CaseIterable, Sendable {
     public static let cycle: [OnboardingText] = [
         .welcomeCycleTask, .welcomeCycleGate, .welcomeCycleGrant, .welcomeCycleHandIn, .welcomeCycleClose,
     ]
-    /// What this version does not do yet.
-    public static let notYet: [OnboardingText] = [.welcomeNotYetSessions, .welcomeNotYetDeciding, .welcomeNotYetWorlds]
+    /// What this version does not do yet. Deciding from the Mac left the list once the app made
+    /// its decisions itself (CC-41).
+    public static let notYet: [OnboardingText] = [.welcomeNotYetSessions, .welcomeNotYetWorlds]
     /// How decisions work, in order.
-    public static let decisions: [OnboardingText] = [.decisionsGrant, .decisionsAsk, .decisionsConsole, .decisionsNever]
+    public static let decisions: [OnboardingText] = [.decisionsGrant, .decisionsAsk, .decisionsConfirm, .decisionsNever]
 
     /// An appearance's name, as the onboarding and CC's menu show it.
     public static func label(of appearance: Appearance) -> OnboardingText {

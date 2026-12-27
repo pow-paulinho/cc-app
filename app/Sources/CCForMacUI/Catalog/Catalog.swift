@@ -1,3 +1,4 @@
+import CCTokens
 import CoreGraphics
 import SwiftUI
 
@@ -12,7 +13,23 @@ public enum CCCatalog {
     /// Every entry, in the order RenderScreens draws them. Their ids are unique.
     public static let entries: [CCCatalogEntry] =
         [CCSpecimen.entry, CCCanary.entry, CCPairingPage.entry, CCStudioPage.entry]
-        + CCStudioPages.entries + [CCOnboardingPage.entry, CCNotificationsPage.entry, CCFindPage.entry]
+        + CCStudioPages.entries + [CCOnboardingPage.entry, CCNotificationsPage.entry, CCFindPage.entry, CCIslandPage.entry]
+        // The Board page (CC-31), filters off and on.
+        + [CCStudioBoardPage.entry]
+        // The confirmation sheet (CC-29).
+        + [CCWriteSheetPage.entry]
+        // CC-33: a Done task's audit record and earlier events, below the fold of its page.
+        + [CCStudioHistoryPage.entry]
+        // New task, scoping and asking for access: the forms, and the pages that open them (CC-38).
+        + [CCTaskFormPage.entry, CCTaskFormPage.pages]
+        // CC-40: the confirmation sheet of each move of a task.
+        + [CCMoveSheetPage.entry]
+        // A plan's forms and editor, and the confirmation of each of its writes (CC-39).
+        + [CCPlanSheetPage.entry, CCPlanSheetPage.writes]
+        // Signing in (CC-37): the Account window.
+        + [CCAccountPage.entry]
+        // CC-41: an owner's administration, its pages and the sheet of each change.
+        + [CCAdminPages.entry, CCAdminSheetPage.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.
@@ -34,13 +51,26 @@ public struct CCCatalogEntry: Sendable, Identifiable {
     /// selection, which an app draws as a person sees them only in its key window while it
     /// is the active app: RenderScreens fails a picture of it drawn any other way.
     public let showsFocus: Bool
+    /// What the screen is drawn on, which RenderScreens finds in the band at the top of each
+    /// picture and in the page's margin: the canvas, but for a sheet, whose view is drawn on
+    /// bg-solid, as the sheet the app opens over a window is (CC-44).
+    public let ground: CCColorToken
+    /// The page's margin, halfway down, shows the ground: not where what the screen draws
+    /// spreads across it, as the find panel's card's shadow does across the room round the
+    /// card that holds it. RenderScreens looks for the ground in the band alone there.
+    public let marginShowsGround: Bool
 
     public var id: String { screen.id }
 
-    public init(screen: CCScreen, states: [CCCatalogState], showsFocus: Bool = false) {
+    public init(
+        screen: CCScreen, states: [CCCatalogState], showsFocus: Bool = false, ground: CCColorToken = .canvas,
+        marginShowsGround: Bool = true
+    ) {
         self.screen = screen
         self.states = states
         self.showsFocus = showsFocus
+        self.ground = ground
+        self.marginShowsGround = marginShowsGround
     }
 
     /// The state of this name.

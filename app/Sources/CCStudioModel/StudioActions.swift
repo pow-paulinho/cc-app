@@ -1,9 +1,14 @@
 import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
-/// open the pairing window, set the appearance, and open the Notifications window. The
-/// Studio's views get one of these from their model, and every control calls one of its five
-/// members: the window decides nothing on the board, and every decision is the console's.
+/// open the pairing window, set the appearance, open the Notifications window, propose a
+/// decision, read more of a task's page (CC-33), copy a task's prompt or branch (CC-35), and
+/// save a board's export (CC-36), and open a form that writes a task before the gate or asks
+/// for access (CC-38). The Studio's views get one of these from their model, and every control
+/// calls one of its ten members. The window sends nothing to a board itself: a decision it
+/// proposes, and a form's write, open the confirmation sheet, which sends it only once the
+/// person confirmed it behind Touch ID or the Mac's password (CC-29), and every other decision
+/// is the console's.
 public struct StudioActions: Sendable {
     /// Opens a place: a page inside the app, or, for what writes, the console in the default
     /// browser. The one route every row and button of the Studio, the menu and the pages
@@ -17,19 +22,50 @@ public struct StudioActions: Sendable {
     public var setAppearance: @MainActor @Sendable (Appearance) -> Void
     /// Opens the Notifications window, as This Mac's Notifications… does (CC-7).
     public var showNotifications: @MainActor @Sendable () -> Void
+    /// Proposes one decision, as a page's Approve and Deny do (CC-29): it opens the
+    /// confirmation sheet, and sends nothing itself.
+    public var decide: @MainActor @Sendable (ProposedWrite) -> Void
+    /// Asks the core to read more of a task's page: its earlier events, or a Done task's
+    /// audit record (CC-33). Nothing on the board changes.
+    public var showMore: @MainActor @Sendable (Place, MoreOfPage) -> Void
+    /// Puts text on the pasteboard, as a task's Copy prompt and Copy branch do (CC-35): the
+    /// app's ``Pasteboard``, the Mac's general one.
+    public var copy: @MainActor @Sendable (String) -> Void
+    /// Reads a board's export through the core and saves it to a file the person chooses, as
+    /// the room's Export does (CC-36). The one file the app writes from a board.
+    public var exportBoard: @MainActor @Sendable (BoardName) -> Void
+    /// Opens a form that writes a task before the gate, or asks for access, as New task…,
+    /// Scope it… and Ask for access… do (CC-38): what it proposes goes through the same
+    /// confirmation sheet, and it sends nothing itself.
+    public var compose: @MainActor @Sendable (TaskFormKind) -> Void
+    /// Opens one of a plan's steps, as the plans' and a plan's pages offer them (CC-39): a form
+    /// or the plan's editor, or straight the confirmation sheet. It sends nothing itself.
+    public var plan: @MainActor @Sendable (PlanStep) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
         readAgain: @escaping @MainActor @Sendable (BoardName) -> Void,
         showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
-        showNotifications: @escaping @MainActor @Sendable () -> Void = {}
+        showNotifications: @escaping @MainActor @Sendable () -> Void = {},
+        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
+        showMore: @escaping @MainActor @Sendable (Place, MoreOfPage) -> Void = { _, _ in },
+        copy: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in },
+        compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in },
+        plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
         self.showPairing = showPairing
         self.setAppearance = setAppearance
         self.showNotifications = showNotifications
+        self.decide = decide
+        self.showMore = showMore
+        self.copy = copy
+        self.exportBoard = exportBoard
+        self.compose = compose
+        self.plan = plan
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -43,17 +79,73 @@ public struct StudioActions: Sendable {
         case .showPairing: showPairing()
         case .setAppearance(let appearance): setAppearance(appearance)
         case .showNotifications: showNotifications()
+        case .decide(let write): decide(write)
+        case .showMore(let place, let part): showMore(place, part)
+        case .copy(let text): copy(text)
+        case .exportBoard(let board): exportBoard(board)
+        case .compose(let kind): compose(kind)
+        case .plan(let step): plan(step)
         }
     }
 }
 
-/// What one control of the Studio does: one of the five members of ``StudioActions``.
+/// What one control of the Studio does: one of the eleven members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
     case showPairing
     case setAppearance(Appearance)
     case showNotifications
+    case decide(ProposedWrite)
+    /// More of a task's page: its earlier events, or its audit record (CC-33).
+    case showMore(Place, MoreOfPage)
+    /// Puts the text on the pasteboard (CC-35).
+    case copy(String)
+    /// Export: the board's export, saved to a file the person chooses (CC-36).
+    case exportBoard(BoardName)
+    /// A form of CC-38's: New task…, File a task…, Scope it…, Ask for access…
+    case compose(TaskFormKind)
+    /// One of a plan's steps (CC-39).
+    case plan(PlanStep)
+}
+
+/// Where a task's Copy prompt and Copy branch put their text (CC-35): the Mac's general
+/// pasteboard in the app, whose macOS layer alone touches it, and one that keeps what was
+/// copied in tests. The Studio's actions copy through one of these.
+@MainActor
+public protocol Pasteboard: AnyObject, Sendable {
+    /// Puts `text` on the pasteboard, in place of what it held.
+    func copy(_ text: String)
+    /// Puts a secret on the pasteboard, as one that clipboard histories are asked not to keep:
+    /// a credential the board made (CC-41).
+    func copySecret(_ text: String)
+}
+
+extension Pasteboard {
+    public func copySecret(_ text: String) {
+        copy(text)
+    }
+}
+
+/// A pasteboard that keeps what was copied, in memory, and touches no other: tests'.
+@MainActor
+public final class HeldPasteboard: Pasteboard {
+    /// What was copied, oldest first.
+    public private(set) var copied: [String] = []
+
+    public init() {}
+
+    public func copy(_ text: String) {
+        copied.append(text)
+    }
+
+    /// How many of what was copied were secrets (CC-41).
+    public private(set) var secrets = 0
+
+    public func copySecret(_ text: String) {
+        copied.append(text)
+        secrets += 1
+    }
 }
 
 /// How the app looks: as the Mac does, or always light, or always dark.
@@ -79,8 +171,11 @@ public enum AppDefaults {
     /// The kinds of notification a person turned off, by board (CC-7): every kind is on
     /// until then, and the key is written only once one is off.
     public static let notifications = "notifications"
+    /// Whether the Island shows (CC-28): it does until a person turns it off, and the key is
+    /// written only while it is off.
+    public static let showIsland = "showIsland"
     /// Every key the app owns.
-    public static let owned: Set<String> = [appearance, onboardingFinished, notifications]
+    public static let owned: Set<String> = [appearance, onboardingFinished, notifications, showIsland]
 }
 
 /// The appearance a person chose, kept in the app's defaults under one key, `appearance`.

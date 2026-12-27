@@ -53,7 +53,7 @@ public struct PairingScreen: Equatable, Sendable {
         public let enabled: Bool
         /// Its work is under way: it keeps its look, shows a spinner and does nothing.
         public let busy: Bool
-        /// Where it goes, when it leaves the app: Open Connect a machine's console link.
+        /// Where it goes, when it opens a place: Open Machines, in the Studio (CC-41).
         public var place: Place? = nil
         /// What it does before it does it, under the buttons: 'Opens dash.commitcycle.com
         /// in your browser', for a button that leaves the app.
@@ -82,8 +82,8 @@ public struct PairingScreen: Equatable, Sendable {
     }
 }
 
-/// Turns a pairing's phase into its screen, and makes the console's address. Foundation
-/// only, so that the words of every state are tested on Linux.
+/// Turns a pairing's phase into its screen. Foundation only, so that the words of every
+/// state are tested on Linux.
 public enum PairingPresenter {
     public static let pairTitle = "Pair a board"
     /// A page's lede is one sentence of at most 78 characters, the design system's measure:
@@ -92,9 +92,12 @@ public enum PairingPresenter {
     static let pairLede = "This Mac reads a board with a key of its own, which CC keeps in the Keychain."
 
     /// The screen for a phase, with what the person typed, whether a core runs, and the time
-    /// now, for the minutes the code has left.
+    /// now, for the minutes the code has left. `signedIn`: whether a person is signed in to CC
+    /// on this Mac, who can confirm the code in the app (CC-41); `console`: the console, which
+    /// the words name where the person types the code without signing in.
     public static func screen(
-        phase: PairingPhase, boardText: String, core: CoreAvailability, now: Date, console: StudioLinks? = nil
+        phase: PairingPhase, boardText: String, core: CoreAvailability, now: Date, console: StudioLinks? = nil,
+        signedIn: Bool = false
     ) -> PairingScreen {
         var notices: [PairingScreen.Notice] = []
         let coreRuns = core == .running
@@ -106,20 +109,32 @@ public enum PairingPresenter {
         }
         let typed = boardText.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        /// Ask for a code, or, for a one-time link pasted in the field, Pair with the link (CC-36).
         func ask(_ label: String, busy: Bool = false, role: PairingScreen.Role = .primary) -> PairingScreen.Action {
-            .init(operation: .askForCode, label: label, role: role, enabled: coreRuns && !typed.isEmpty, busy: busy)
+            if !busy, InviteTicket.looksLikeOne(typed) {
+                return .init(operation: .pairWithLink, label: pairWithLink, role: role, enabled: coreRuns, busy: false)
+            }
+            return .init(operation: .askForCode, label: label, role: role, enabled: coreRuns && !typed.isEmpty, busy: busy)
         }
-        /// Open Connect a machine: the console, for the board, with the line that says so.
-        func openConsole(_ board: BoardName) -> PairingScreen.Action {
+        /// Confirm the code: the person signed in confirms it in the app, through the
+        /// confirmation sheet, behind Touch ID (CC-41).
+        func confirmCode() -> PairingScreen.Action {
             .init(
-                operation: .openConsole, label: ConsoleLink.connectMachine(board).label, role: .primary, enabled: true,
-                busy: false, place: .console(.connectMachine(board)),
-                hint: console.map(ConsoleLink.opens) ?? "Opens the console in your browser")
+                operation: .confirmCode, label: "Confirm the code", role: .primary, enabled: coreRuns, busy: false,
+                hint: confirmHint)
         }
+        /// Open Machines: the board's machines in the Studio, where an owner revokes one (CC-41).
+        func openMachines(_ board: BoardName) -> PairingScreen.Action {
+            .init(
+                operation: .openMachines, label: "Open Machines", role: .primary, enabled: true, busy: false,
+                place: .machines(board), hint: "Opens the board's machines in the Studio")
+        }
+        let consoleName = console.map { "the console at \($0.host)" } ?? "the console"
         func field(error: String? = nil, enabled: Bool = true) -> PairingScreen.Field {
             .init(
                 label: "Board", placeholder: "tenant/repo",
-                hint: "Its tenant and repository, with a slash between them, as the console shows the board.",
+                hint: "Its tenant and repository, with a slash between them, as the console shows the board, "
+                    + "or the one-time link From the board gives.",
                 error: error, isEnabled: enabled)
         }
         func pairing(
@@ -182,21 +197,35 @@ public enum PairingPresenter {
                 actions: [ask("Ask for a code")])
 
         case .waiting(let board, let code, let expiresAt, _, _):
+            // CC-41: the person signed in confirms the code here; signed out, nothing here can.
+            let cancel = PairingScreen.Action(operation: .cancelPairing, label: "Cancel", role: .cancel, enabled: true, busy: false)
+            let time = timeLeft(until: expiresAt, now: now)
+            guard signedIn else {
+                return pairing(
+                    lede: "Sign in to confirm this code, and \(board) hands this Mac a key.",
+                    code: .init(
+                        code: code, spoken: spoken(code), timeLeft: time,
+                        steps: [
+                            "Sign in to CC on this Mac, from \(AccountPresenter.menuSignIn) in CC's menu, to confirm the code here.",
+                            "Or, in \(consoleName), open Settings › Connect a machine for \(board), choose From an editor, type the code, and press Connect.",
+                            "This Mac says Paired as soon as the key is in its Keychain.",
+                        ]),
+                    progress: "Asking \(board) every 2 seconds whether the code was confirmed.",
+                    actions: [cancel],
+                    announcement: "\(board) gave the code \(spoken(code)). Sign in to confirm it.")
+            }
             return pairing(
-                lede: "Type this code in the console, and \(board) hands this Mac a key.",
+                lede: "Confirm this code, and \(board) hands this Mac a key.",
                 code: .init(
-                    code: code, spoken: spoken(code), timeLeft: timeLeft(until: expiresAt, now: now),
+                    code: code, spoken: spoken(code), timeLeft: time,
                     steps: [
-                        "For \(board), open Settings › Connect a machine in the console.",
-                        "Choose From an editor, type the code, and press Connect.",
+                        "Press Confirm the code: CC shows what it sends to \(board).",
+                        "Confirm it with Touch ID or your password, and CC sends it once, as you.",
                         "This Mac says Paired as soon as the key is in its Keychain.",
                     ]),
-                progress: "Asking \(board) every 2 seconds whether the code was typed.",
-                actions: [
-                    openConsole(board),
-                    .init(operation: .cancelPairing, label: "Cancel", role: .cancel, enabled: true, busy: false),
-                ],
-                announcement: "\(board) gave the code \(spoken(code)). Type it in the console.")
+                progress: "Asking \(board) every 2 seconds whether the code was confirmed.",
+                actions: [confirmCode(), cancel],
+                announcement: "\(board) gave the code \(spoken(code)). Confirm it.")
 
         case .canceling:
             // The code is taken back. A poll on its way may still bring the key, which is
@@ -241,10 +270,10 @@ public enum PairingPresenter {
                     "The new key is in this Mac's Keychain, but CC does not read the board with it yet: \(sentence(unread)) "
                         + "The board did not revoke the key this Mac held before. \(sentence(message)) "
                         + "The Keychain keeps both until the board revokes the older one: revoke it again, which hands CC the new key first, "
-                        + "or revoke the older machine in the console."
+                        + "or revoke the older machine under Machines."
                 } else {
                     "This Mac reads the board with its new key, and the board did not revoke the one this Mac held before. \(sentence(message)) "
-                        + "The Keychain keeps both until the board revokes the older one: revoke it again, or revoke the older machine in the console."
+                        + "The Keychain keeps both until the board revokes the older one: revoke it again, or revoke the older machine under Machines."
                 }
             return pairing(
                 notice: .init(tone: .warning, title: "The older key still opens \(board).", detail: detail),
@@ -260,7 +289,7 @@ public enum PairingPresenter {
                 actions: [ask("Ask for a new code")])
 
         case .lost(let board, let loss, let label):
-            let revoke = "in the console, open Settings › Connect a machine for \(board) and revoke “\(label)”, then ask for a new code."
+            let revoke = "open Machines for \(board) and revoke “\(label)”, then ask for a new code."
             let detail: String =
                 switch loss {
                 case .answerLost(let message):
@@ -269,11 +298,11 @@ public enum PairingPresenter {
                         + " That key still opens the board: \(revoke)"
                 case .coreStopped:
                     "CC's core stopped while it waited for the key, and anything the board handed it went with it. "
-                        + "If the console lists “\(label)” for \(board), revoke it there, then ask for a new code."
+                        + "If Machines lists “\(label)” for \(board), revoke it there, then ask for a new code."
                 case .notStored(let message):
                     "\(sentence(message)) The key still opens \(board): \(revoke)"
                 case .unconfirmed(let message):
-                    "\(sentence(message)) If the console lists “\(label)” for \(board), revoke it there, then ask for a new code."
+                    "\(sentence(message)) If Machines lists “\(label)” for \(board), revoke it there, then ask for a new code."
                 }
             let title =
                 switch loss {
@@ -284,7 +313,7 @@ public enum PairingPresenter {
             return pairing(
                 notice: .init(tone: .danger, title: title, detail: detail),
                 actions: [
-                    openConsole(board),
+                    openMachines(board),
                     ask("Ask for a new code", role: .secondary),
                     .init(operation: .pairAnother, label: "Pair another board", role: .secondary, enabled: true, busy: false),
                 ])
@@ -309,8 +338,54 @@ public enum PairingPresenter {
 
         case .unpaired(let board):
             return unpairing(board, done: true)
+
+        case .collecting:
+            return pairing(
+                lede: "CC collects the key the one-time link holds, and keeps it in the Keychain.",
+                progress: "Collecting the key the link holds…",
+                actions: [.init(operation: .close, label: "Close", role: .primary, enabled: true, busy: false)],
+                announcement: "Collecting the key the link holds.")
+
+        case .ticketRefused(let message, let used):
+            let title = used ? "That link can no longer be used." : "The link gave no key."
+            return pairing(
+                notice: .init(tone: used ? .info : .danger, title: title, detail: "\(sentence(message)) \(newLink)"),
+                field: field(), actions: [ask("Ask for a code")])
+
+        case .ticketLost(let loss):
+            // CC-41: no console link any more; the board's Machines, in the Studio or the console, say it.
+            let revoke =
+                "If the board the link was for lists “\(PairingPhase.linkedMachine)” under Machines, in the Studio or in the "
+                + "console's Settings › Connect a machine, revoke it there, then get a new link."
+            let detail: String =
+                switch loss {
+                case .answerLost(let message):
+                    "The board made a key for this Mac, and the answer carrying it was lost."
+                        + (message.isEmpty ? "" : " The board says: “\(sentence(message))”") + " That key still opens the board. \(revoke)"
+                case .coreStopped:
+                    "CC's core stopped while it collected the key, and anything the board handed it went with it. \(revoke)"
+                case .notStored(let message):
+                    "\(sentence(message)) The key still opens the board. \(revoke)"
+                case .unconfirmed(let message):
+                    "\(sentence(message)) \(revoke)"
+                }
+            let title =
+                switch loss {
+                case .answerLost, .coreStopped: "The key never reached this Mac."
+                case .notStored: "This Mac did not keep the key."
+                case .unconfirmed: "The key may never have reached this Mac."
+                }
+            return pairing(
+                notice: .init(tone: .danger, title: title, detail: detail),
+                actions: [.init(operation: .pairAnother, label: "Pair a board", role: .primary, enabled: true, busy: false)])
         }
     }
+
+    /// The button that pairs with a one-time link pasted in the field (CC-36).
+    static let pairWithLink = "Pair with the link"
+
+    /// Where a new one-time link comes from, in the console's words.
+    static let newLink = "Get a new link in the console: Settings › Connect a machine, From the board."
 
     /// Where a paired board's key is: in the Keychain, and with the core, unless the core did
     /// not take the boards again, as its words say.
@@ -320,12 +395,8 @@ public enum PairingPresenter {
             + "Quit CC and open it again."
     }
 
-    /// The console's Connect a machine, for a board: `<base>/settings?board=<tenant>/<repo>#connect`.
-    /// Without a board, Settings opens on the board the console last showed.
-    /// The console link makes it, as it makes every URL of the app.
-    public static func consoleURL(base: String, board: BoardName?) -> URL? {
-        StudioLinks(base: base)?.url(.connectMachine(board))
-    }
+    /// What Confirm the code does before it does it (CC-41).
+    static let confirmHint = "Shows what CC sends, then asks for Touch ID or your password"
 
     /// The time an ISO 8601 answer names, with or without fractions of a second.
     public static func date(_ text: String) -> Date? {
@@ -348,9 +419,13 @@ public enum PairingPresenter {
         }
     }
 
-    /// What is wrong with a name that is not a board's, and how to write one.
+    /// What is wrong with a name that is not a board's, and how to write one. A one-time link
+    /// that is not whole is never shown back: it opens the board for ten minutes.
     static func invalidBoard(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if InviteTicket.looksLikeOne(trimmed) {
+            return "That is not the whole one-time link. Copy the line the console gives again: cycle connect, then the link."
+        }
         let fix = "Type its tenant and repository with a slash between them, as in pow/cc-app."
         guard !trimmed.isEmpty else { return "Name the board first. \(fix)" }
         let shown = trimmed.count > 40 ? "\(trimmed.prefix(40))…" : trimmed

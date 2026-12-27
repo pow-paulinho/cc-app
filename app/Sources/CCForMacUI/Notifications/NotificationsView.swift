@@ -4,7 +4,8 @@ import CCStudioModel
 import SwiftUI
 
 /// The Notifications window (CC-7): CC's menu, Notifications…, and the Studio's This Mac
-/// card open it. Per paired board, a switch for each kind of notification, every one on
+/// card open it. Per paired board, a switch for each kind of notification, in two groups
+/// (CC-32), every one on
 /// until a person turns it off; while System Settings has notifications off for CC, one line
 /// that says so, and a button that opens System Settings at Notifications.
 public enum CCNotificationsPage {
@@ -69,6 +70,13 @@ final class NotificationsObserver: ObservableObject {
 /// The window's content: a ``NotificationsScreen`` as the person sees it. The words, the
 /// switches and the button are the screen's; this lays them out and hands each flip and
 /// press to `perform`. Tab moves through the button and the switches, Space flips a switch.
+///
+/// Open System Settings and the list of boards are each a focus section (CC-46), as the
+/// Studio's sidebar and room are (CC-14). SwiftUI orders Tab by where each control is in the
+/// window at that moment, a control scrolled out of sight included. In one section, a list
+/// scrolled down puts its first switches above the button, so after the last switch Tab went
+/// to the first switch, and never to Open System Settings again. Each section's controls now
+/// come together, and Tab goes from the last switch to the next section, the button's.
 public struct CCNotificationsContent: View {
     let screen: NotificationsScreen
     let perform: @MainActor (NotificationsAction) -> Void
@@ -88,6 +96,7 @@ public struct CCNotificationsContent: View {
                             .buttonStyle(.cc(.outline))
                             .fixedSize()
                     }
+                    .focusSection()
                 }
                 if let empty = screen.empty {
                     Text(empty)
@@ -103,6 +112,7 @@ public struct CCNotificationsContent: View {
                         }
                     }
                     .ccScrollsToFocus()
+                    .focusSection()
                 }
             }
             .frame(maxWidth: CCNotificationsPage.column, alignment: .leading)
@@ -134,7 +144,8 @@ struct NotificationsDeniedLine: View {
     }
 }
 
-/// A board's card: its name, and a row for each kind of notification with its switch.
+/// A board's card: its name, and a row for each kind of notification with its switch, under
+/// the heading of its group: what needs you, and what happened (CC-32).
 struct NotificationsBoardCard: View {
     let board: NotificationsBoard
     let perform: @MainActor (NotificationsAction) -> Void
@@ -147,9 +158,14 @@ struct NotificationsBoardCard: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: CCSpace.space4) {
-                ForEach(board.switches) { item in
-                    NotificationsSwitchRow(item: item, perform: perform)
+            ForEach(board.groups) { group in
+                VStack(alignment: .leading, spacing: CCSpace.space4) {
+                    Text(group.title)
+                        .ccTextStyle(.micro, color: CCColor.textSecondary)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(group.switches) { item in
+                        NotificationsSwitchRow(item: item, perform: perform)
+                    }
                 }
             }
         }
@@ -162,9 +178,9 @@ struct NotificationsBoardCard: View {
     }
 }
 
-/// A kind of notification on a board: its name and what turns it on, and the system's
-/// switch, in the brand's colour while on. VoiceOver reads the switch by the kind and the
-/// board, 'Hand-ins on pow/cc-app', and what turns it on as its hint.
+/// A kind of notification on a board: its name and what turns it on, and its switch, in the
+/// brand's colour while on. VoiceOver reads the switch by the kind and the board, 'Hand-ins
+/// on pow/cc-app', and what turns it on as its hint.
 struct NotificationsSwitchRow: View {
     let item: NotificationSwitch
     let perform: @MainActor (NotificationsAction) -> Void
@@ -188,13 +204,7 @@ struct NotificationsSwitchRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             // The switch carries the words for VoiceOver.
             .accessibilityHidden(true)
-            Toggle(item.voiceOver, isOn: $isOn)
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .tint(CCColor.primary)
-                .ccFocusRing(cornerRadius: CCRadius.radiusPill)
-                .accessibilityLabel(item.voiceOver)
-                .accessibilityHint(item.detail)
+            NotificationsSwitch(isOn: $isOn, label: item.voiceOver, hint: item.detail)
         }
         // A flip hands the screen's action on; a change of the screen's brings the switch along.
         .onChange(of: isOn) { on in
@@ -202,6 +212,52 @@ struct NotificationsSwitchRow: View {
         }
         .onChange(of: item.isOn) { on in
             isOn = on
+        }
+    }
+}
+
+/// The window's switch (CC-45): a SwiftUI button drawn as a switch, which Tab and Space reach
+/// as they reach every other control of the app's windows. CC-45 drew it in the place of the
+/// system's switch, an AppKit view, taking that switch for why Tab never came back out of the
+/// list. Tab went round this switch the same way, and the cause was the list's place in the
+/// Tab order (CC-46, ``CCNotificationsContent``). The track is primary while on and ink-500
+/// while off, each at 3:1 or more on the board's card in both themes; the knob is ink-50, as a
+/// primary button's label is, at the trailing end while on and at the leading end while off.
+/// VoiceOver reads it as the system's switch, by `label`, with `hint`, and flips it as it flips
+/// that one.
+struct NotificationsSwitch: View {
+    @Binding var isOn: Bool
+    let label: String
+    let hint: String
+
+    /// The track: space-10 by space-6, the space tokens nearest the system's switch.
+    static let width = CCSpace.space10
+    static let height = CCSpace.space6
+    /// The knob: space-5 across, as far from the track's end as from its top and bottom.
+    static let knob = CCSpace.space5
+    static var inset: CGFloat { (height - knob) / 2 }
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            Capsule()
+                .fill(isOn ? CCColor.primary : CCColor.ink500)
+                .frame(width: Self.width, height: Self.height)
+                .overlay(alignment: isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(CCColor.ink50)
+                        .frame(width: Self.knob, height: Self.knob)
+                        .padding(.horizontal, Self.inset)
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .ccFocusRing(cornerRadius: CCRadius.radiusPill)
+        .accessibilityRepresentation {
+            Toggle(label, isOn: $isOn)
+                .toggleStyle(.switch)
+                .accessibilityHint(hint)
         }
     }
 }

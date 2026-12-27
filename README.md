@@ -9,15 +9,31 @@ shows the answer in the menu, "cc-core 0.1.0". The menu bar item is the CC mark
 M working' and the requests and tasks that wait or are under way, each opening its
 page in the Studio (CC-6, CC-21, [The menu](#the-menu)); Pair a board… pairs another, and
 Unpair… unpairs one (CC-5, [Pair a board](#pair-a-board)). Open CC, the menu's first
-item, opens the Studio: a room for each paired board, read-only, where every row opens
-its page inside the app, read-only too: a task, the access requests, the zone map, the
-plans and a plan (CC-14, CC-21, [The Studio](#the-studio)). Only deciding, Connect a
-machine and New task still open the console, and each says so before it does.
+item, opens the Studio: a room for each paired board, where every row opens its page
+inside the app: a task, the access requests, the zone map, the plans and a plan (CC-14,
+CC-21, [The Studio](#the-studio)). The app makes the decisions its tasks name itself, each
+confirmed behind Touch ID or the Mac's password before it is sent: it approves or denies an
+access request, as the paired Mac on a board with one member (CC-29), or as the zone's
+owner, signed in on the Mac with a code CC mails them, on any board of their organizations
+(CC-37, [Decisions from the Mac](#decisions-from-the-mac)). From a page it also files a new
+task, files one on a plan's item, answers a task's four questions before the gate, moves a
+task from Triage to Todo, and asks for access, each through the same sheet (CC-38). It moves
+a task on: starts it, pauses it, cancels it, hands it in, renews its grant and sends it back,
+each through the same sheet, and, as the person signed in, checks its criteria and closes
+it, with an override when the closing gate asks for one (CC-40). On the plans, it makes a
+new plan from Markdown, a draft, changes a plan with what the change does shown first,
+proposes a change and links or takes out a task, and, as the person signed in, activates and
+closes a plan, checks its exit criteria, decides proposals, confirms finished work and
+settles holds, each through the same sheet (CC-39). An owner also changes a board's settings
+and its copy of the zone map, its organization's members and the machines paired with it,
+confirms a pairing code, and makes an invite ticket or a connector, each as the person
+signed in and through the same sheet (CC-41). The app opens no console page for a decision.
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
-(CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in and a
-grant about to end post a macOS notification, whose click opens its page in the Studio
-(CC-7, [Notifications](#notifications)). Everything else is on the board `pow/cc-app`, in the
+(CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
+grant about to end, and what happened on the board (a request decided, a task closed,
+sent back, paused or canceled, a grant expired) post a macOS notification, whose click
+opens its page in the Studio (CC-7, CC-32, [Notifications](#notifications)). Everything else is on the board `pow/cc-app`, in the
 plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**
@@ -220,6 +236,16 @@ written in, not every way a value can travel.
 bun tools/guards/no-raw-values/guard.ts app/Sources
 ```
 
+Nothing on Linux compiles the targets the manifest declares on macOS only, so
+`tools/guards/imports/` reads every Swift file in every target for a type it names whose
+module it does not import, directly or through an `@_exported` import (CC-27). It reads
+the code as text: it knows the package's own modules and their top-level types, not
+Apple's.
+
+```bash
+bun tools/guards/imports/guard.ts app
+```
+
 ## Run
 
 The core on its own answers one JSON request per line, and exits when its stdin
@@ -294,8 +320,9 @@ Every screen opens in a window one way, and becomes a picture to review one way 
   few points taller than its size's name says, and `index.json` gives the window's size
   and the band's. It fails when a face of Plus Jakarta Sans does not resolve, when macOS
   will not make that display, and when a picture is missing, one flat colour, not 2x, not
-  the canvas colour in its margin, not the canvas in the band anywhere but the window's
-  buttons, or without those buttons inside the band, or, for a screen that shows focus
+  its ground in its margin, not its ground in the band anywhere but the window's buttons
+  (the canvas, or bg-solid for a sheet; the find panel's margin holds its card's shadow,
+  so the band alone shows its ground there), or without those buttons inside the band, or, for a screen that shows focus
   such as the canary, taken while it was not the active app with the window key. It never
   starts the core, and it is never part of the app.
 
@@ -370,10 +397,12 @@ In the pairing view, with the app's own flow and a core that records what it is
 asked, ⌘V pastes a board's name, Return asks for a code, Escape takes the code back,
 and Tab moves through the view in order. In the Studio, in each of its catalog states,
 Tab reaches every control in reading order, and Space or Return on each calls one of
-its five actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
+its ten actions, with the presenters' URL; ⌘R reads the board again; ⌘W closes the
 window through the main menu's Close, and the menu bar item and the core carry on; and
 a session with its fixtures leaves only the app's own defaults, and no task title in
-the app's Application Support or Caches. On its pages, Return on a row opens the row's
+the app's Application Support or Caches. That session starts with no appearance kept in
+the test process's defaults, which outlive a run on a person's Mac, so that its own
+write shows (CC-47). On its pages, Return on a row opens the row's
 page with focus on its title, ⌘[ and Escape go back, and back in the room focus is on
 the row that opened the page, while a Tab pressed at once after Return or Escape stays
 where it put focus; Tab reaches every control of each kind of page in reading order
@@ -383,8 +412,8 @@ through the accessibility API, and a session of pages writes nothing it showed t
 (CC-21).
 SwiftUI keeps a proxy view of its own over
 each button it draws, which AppKit cannot name, so the test tells each stop by where
-it lies and names it by what Space does there: asks for a code, opens the console's
-page, or takes the code back. Tab reaches buttons only with keyboard navigation on
+it lies and names it by what Space does there: asks for a code, confirms the code
+(CC-41), or takes the code back. Tab reaches buttons only with keyboard navigation on
 (System Settings › Keyboard), which CI turns on, with
 `defaults write -g AppleKeyboardUIMode -int 2`, and requires, with
 `CC_FULL_KEYBOARD_ACCESS=1`; without it, the test says the Tab order was not checked.
@@ -394,6 +423,12 @@ step, ⌘V into the board's field, Return there asking for a code and, once the 
 stored, pressing Continue, and Space picking each appearance, which the window draws at
 once. In its window the proxy does not always lie over the button that has focus, so
 its test tells each stop by what Space does there alone, from no control focused.
+The key helper holds a window key in the active app for a second before a test goes on,
+and brings the app forward again before a key where it went to the back: the controller
+makes the app an accessory as its last window closes, and the system sends the app to
+the back a moment later, after the next test's window, opened at once, took the keys.
+Every other window of a run lost its keys so, until the helper waited (CC-45). The log
+says each time a key needed the app brought forward again.
 The first window test waits until the test process's main run loop is held before it
 makes the shared application, so that no stop AppKit makes can end that loop. A test
 process whose run loop ends while a window test runs fails, naming the test, and one
@@ -432,6 +467,19 @@ an outline, never `shadow-glow`.
   takes `.ccScrollsToFocus()`, as the Studio's do, scrolls as little as brings the control
   that takes focus into sight with the outline's reach clear of its edge, so that Tab never
   takes focus below the fold unseen, nor cuts its outline there.
+- The Notifications window's switches are the app's own (CC-45): a button drawn as a switch,
+  its track `primary` while on and `ink-500` while off, its knob `ink-50`, which Tab and
+  Space reach as they reach the app's other buttons, and which VoiceOver reads and flips as
+  the system's switch.
+- SwiftUI orders Tab by where each control is in the window at that moment, a control
+  scrolled out of sight included. A control above a scroll view, in the same focus section,
+  comes after the controls scrolled up past it. Once the list has scrolled, Tab never
+  reaches that control again: after the last row it goes to the first row, scrolled up above
+  it. So a control and a scroll view below it are each a focus section, as the
+  Notifications window's Open System Settings and list of boards are (CC-46); CC-45 had
+  taken the system's AppKit switch for the cause. The Studio's sidebar and room are each a
+  section (CC-14), and a board of the sidebar taking focus scrolls the page to its top, so
+  that Tab comes into the page at Back (CC-21).
 - `tools/tokens/pairs.json` measures the outline on every ground it is drawn on, at 3:1 in
   both themes. On the Studio's warning and danger lines `primary` measures 2.29:1 and 2.58:1
   in dark, so their button draws it in `primary-hover` (`.ccFocusRingColor`), the purple
@@ -445,14 +493,16 @@ person pairs this Mac with it (CC-5). Choose **Pair a board…** in the menu and
 the board, `tenant/repo`:
 
 1. The core asks the board for a code, with `POST /v1/pair`. The label it sends, which
-   the console's Connect a machine table shows, names this Mac by its model and the
-   day only, as in `CC for Mac · Mac15,6 · 2026-12-12`: never its name or its user's.
-2. The view shows the code, `XXXX-XXXX`, the minutes it has left, and **Open Connect a
-   machine**, which opens the console at
-   `https://dash.commitcycle.com/settings?board=<tenant>/<repo>#connect`.
-3. In the console, under Settings › Connect a machine › From an editor, type the code
-   and press Connect.
-4. The core asks the board every 2 seconds whether the code was typed. Once it was,
+   the board's machines list shows, in the Studio's Machines and in the console, names
+   this Mac by its model and the day only, as in `CC for Mac · Mac15,6 · 2026-12-12`:
+   never its name or its user's.
+2. The view shows the code, `XXXX-XXXX`, and the minutes it has left. Signed in (CC-37),
+   it offers **Confirm the code**, which opens the Studio's confirmation sheet; behind
+   Touch ID or the Mac's password, the core sends `pair.approve` once, with the person's
+   session (CC-41). Signed out, it says to sign in from **Sign in…** in CC's menu, or, in
+   words, to type the code in the console under Settings › Connect a machine › From an
+   editor: the app opens no console page for it.
+3. The core asks the board every 2 seconds whether the code was confirmed. Once it was,
    the core collects the key, once, and hands it to the app in its answer to
    `pair.wait`, then forgets it. The app stores it in the Keychain, hands the core
    every board again, and only then says Paired.
@@ -478,7 +528,8 @@ found, the connection refused, reset or timed out, or the secure connection fail
 When the board answers 410 for a code, expired or unknown, the view shows the board's words
 and offers a new code. When its 410 says the pairing was already collected, the board
 made a key whose answer never reached this Mac: the view says so, names the machine to
-revoke in the console, and offers a new code.
+revoke, offers **Open Machines**, the board's machines in the Studio, where an owner signed
+in revokes it (CC-41), and offers a new code.
 
 **Cancel** takes the code back. If a poll is on its way, whose answer may carry the key,
 Cancel stays busy until that answer comes: a key it brings is stored and shown, and a key
@@ -517,8 +568,8 @@ a macOS runner, CI plants each kind in each place and checks that it names each 
 
 ## The Studio
 
-The Studio is the app's window: a room for each paired board, as the board holds it,
-read-only (CC-14). **Open CC**, the menu's first item, opens it, and so do opening the
+The Studio is the app's window: a room for each paired board, as the board holds it
+(CC-14). **Open CC**, the menu's first item, opens it, and so do opening the
 app again from Finder or the Dock and a launch, each while a board is paired: each through
 `AppStudio.show()`, the one call the onboarding's Open CC makes too. Opened again while no
 board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#the-onboarding)).
@@ -526,8 +577,8 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
 - The sidebar holds the CC logo, the boards this Mac holds a key in use for (a board
   left with only an older key stays in the menu, to unpair), each its repo over its
   tenant, with **N waiting** when it has access requests pending or tasks In Review,
-  and the This Mac card: whether the core runs and which, that this Mac's keys only
-  read, **Pair a board…** and **Notifications…** ([Notifications](#notifications)). The appearance control at its foot, System, Light or
+  and the This Mac card: whether the core runs and which, that this Mac's keys read and
+  send a decision only once the person confirms it with Touch ID, **Pair a board…** and **Notifications…** ([Notifications](#notifications)). The appearance control at its foot, System, Light or
   Dark, is kept under the one defaults key the Studio writes, `appearance`, and applies
   to every window at once.
 - A board's room shows its last read, its counts (Triage, Todo, In Progress, In Review
@@ -542,7 +593,10 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   after it starts again until it says how the board's read went, the rows are marked as
   not updating, or as stale.
 - Every row opens its page inside the Studio, over the board's room (CC-21): a task, the
-  board's access requests, its zone map, its plans and a plan. A page is read-only: a
+  board's access requests, its zone map, its plans and a plan. A page shows what the
+  board holds; a pending access request carries **Approve** and **Deny**, and a task the
+  moves its state allows (CC-40) ([Decisions from the Mac](#decisions-from-the-mac));
+  nothing else on a page writes: a
   task shows its spec, details, criteria with who checked them, its grant and declared
   zones, the files it touched, its hand-in or last reply, its pull requests and its 25
   newest events; the requests show those waiting on a decision, then the decided; the
@@ -555,18 +609,37 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   does; a page of a board nothing reads, or not paired any more, shows nothing of what was
   read, and no time. A task's goal and non-goals are prose on the page's ground, the rest
   of each page's parts in cards.
-- Only three things open the console, each for something that writes, until the board
-  has a way for this app to do it (`ConsoleLink`, a closed list the link test pins):
-  **Decide in the console** on a task In Review or In Progress (close, send back or
-  renew) and beside each request waiting on a decision (approve or deny), at
-  `<base>/board?board=<t>/<r>#<id>` and `<base>/requests?board=<t>/<r>`; **New task in
-  the console**, at `<base>/board?board=<t>/<r>#new`; and the pairing view's **Open
-  Connect a machine**, at `<base>/settings?board=<t>/<r>#connect`, which its flow hands
-  the app as a console link too. Only `ConsolePage` opens the browser, and only for a
-  console link. Each button says on its line what it does before it does it:
-  'Opens dash.commitcycle.com in your browser'. The window decides nothing: its other
-  controls open a page in the app, read a board again, list more rows, open the pairing
-  window, set the appearance or open the Notifications window.
+- The app opens no console page for a decision (CC-41), and `Place` has no case for the
+  console: **Decide in the console** went with CC-40, as a task in review is closed or
+  sent back in the app, and the pairing view's **Open Connect a machine** went once the app
+  confirms a pairing code itself. The link test walks every presenter and pins that no
+  place opens the console and no console link's words come back. No access request is
+  decided in the console: where the app cannot decide one (its core is not running, or its
+  board refused a decision from this Mac and nobody who may decide it is signed in), the
+  page says why, and how to sign in (CC-37). The one web address the app opens in the
+  browser is a pull request or a commit of the board's repository on github.com, through
+  `GitHubPage` (CC-36), whose button says on its line what it does before it does it:
+  'Opens github.com in your browser'. The window's decisions are a pending request's
+  **Approve** or **Deny**, which open the confirmation sheet ([Decisions from the
+  Mac](#decisions-from-the-mac)), and, since CC-38, its forms' writes, which open it too:
+  **New task…**, **Scope it…**, **Edit the spec…**, **Move to Todo**, **Ask for access…**
+  and **File a task…**; and, since CC-40, a task's moves, which open it too: **Start
+  work**, **Pause**, **Cancel task**, **Hand in for review**, **Renew grant** and **Send
+  back**, and a reviewer's **Check**, **Uncheck** and **Close the task**, as the person
+  signed in; its other controls open a page in the app, read a board again, list more rows,
+  show a task's earlier events or its audit record (CC-33), copy a task's prompt for Claude
+  Code or its branch (CC-35), open the pairing window, set the appearance, open the
+  Notifications window or save the board's
+  export, to the file the person chooses in a save panel (CC-36).
+- A task's page shows the mentions waiting on it (CC-42): what another task's agent told it
+  through the board and nobody acknowledged, newest first, each from which task, when, by
+  whom and the board's words, the checkout it names marked as claimed, not checked. Each opens
+  the sending task's page; the page says when none waits. The app sends no mention and
+  acknowledges none. The Settings page shows the organization's plan while a person is
+  signed in: Solo mode, the Team plan or a lapsed one, what the Team plan opens, what is free
+  on every plan, and the board's notice on a lapse. Signed out, it says to choose **Sign
+  in…** in CC's menu, and the core asks the board nothing: the board shows the plan to a
+  person, never to a Mac's key.
 - Keys: Tab moves a column at a time (with keyboard navigation on): down the sidebar,
   its boards, the This Mac card's two buttons and the appearance control, then through the room's
   rows from the top. The window opens with focus on the first board. Return opens the
@@ -626,11 +699,42 @@ from its last good read'. The order is in
 [Find](core/PROTOCOL.md#find); `FindPresenter` and `FindModel` (CCStudioModel) make every
 row and decide every key, and are tested on Linux.
 
+## The Island
+
+A small panel at the top of the screen that has the menu bar (CC-28). Where the Mac has a
+notch it hangs from it, centred and at least as wide; without one it hangs at the top
+centre, just under the menu bar. It sits under the menu bar, so it never covers a menu or
+an item of it, and the menus the menu bar opens draw over it; it moves with the menu bar
+when displays change.
+
+- Collapsed, it shows the CC mark and, while something waits, 'N waiting' across the
+  paired boards, counted as the menu counts: pending access requests and tasks In Review.
+  VoiceOver reads 'CC, 7 waiting', 'CC, nothing waiting', 'CC, not read yet' or 'CC, no
+  board is paired'.
+- Opened, each board the Studio lists: its name and 'N waiting · M working', the menu's
+  line when its counts may not be current, and its newest pending access request and its
+  newest task In Review, newest first, each with how long ago. A board's row opens its
+  room, a request the board's access requests, a hand-in its task's page, inside the app
+  through `StudioActions.open`, and the Island closes. It decides nothing.
+- The pointer resting on it opens it, and leaving it closes it; a click opens it with the
+  keyboard, and so do Control-Option-Command-I anywhere and **Open the Island** in CC's
+  menu, the first row chosen. Up and Down, Tab and Shift-Tab choose, Return opens, and
+  Escape or a click elsewhere closes it. VoiceOver reads each row. It grows and shrinks
+  with the motion tokens, at once under Reduce Motion or for a key.
+- **Show the Island**, in CC's menu, is on until turned off, kept in the app's defaults
+  under `showIsland`, written only while it is off; turned off, the panel goes at once and
+  the shortcut is let go.
+
+It reads nothing of its own: `IslandPresenter` (CCStudioModel) makes it from the Studio's
+state with `MenuPresenter`'s counts, `IslandModel` decides what each pointer move and key
+does, and `IslandPlacement` places it; all three are tested on Linux. `CCIslandPanel`
+(CCForMacUI) lays it out and hands it the events.
+
 ## The menu
 
 The menu bar item's menu shows the same state as the Studio, from the same reader
-(CC-6): **Open CC** first, **Find…** (see [Find](#find)), then a section for each board
-the Studio lists.
+(CC-6): **Open CC** first, **Find…** (see [Find](#find)), **Open the Island** while it
+shows (see [The Island](#the-island)), then a section for each board the Studio lists.
 
 - The board's row, '<tenant>/<repo> · N waiting · M working', opens the board at
   `<base>/board?board=<t>/<r>`: N is its pending access requests and its tasks In Review,
@@ -648,17 +752,16 @@ the Studio lists.
   page in the Studio and read by VoiceOver as '<id>, <title>, <state>'; then **N more in
   the Studio**, which opens the board's room. Five keeps two boards' sections
   under ten rows each, so the whole menu opens without scrolling on a 13-inch Mac.
-- **Pair a board…**, **Unpair**, the core's state, **Set up CC for Mac…**,
+- **Pair a board…**, **Unpair**, the core's state, **Sign in…** (**Signed in as
+  <address>…** once somebody is, [Signing in](#signing-in)), **Set up CC for Mac…**,
   **Notifications…** (with 'Notifications are off · Open System Settings…' under it while
-  System Settings has them off for CC), **Appearance** and **Quit CC** open no console
-  page. The menu decides nothing on the board.
+  System Settings has them off for CC), **Show the Island**, **Appearance** and **Quit CC**
+  open no console page. The menu decides nothing on the board.
 
 Every row the menu opens goes through the Studio's own action, `StudioActions.open`,
-which brings the Studio forward at the row's page; only a `ConsoleLink` goes on to
-`ConsolePage`, the one place that decides how a page of the console opens: today, in
-the default browser. `MenuPresenter` (CCStudioModel) makes every row's words, VoiceOver
-label and action, and is tested on Linux with each link checked exactly; macOS draws the
-menu. With no window open, the board reader polls the core every 5 seconds and the core
+which brings the Studio forward at the row's page; no row opens the console (CC-41).
+`MenuPresenter` (CCStudioModel) makes every row's words, VoiceOver label and action, and
+is tested on Linux with each link checked exactly; macOS draws the menu. With no window open, the board reader polls the core every 5 seconds and the core
 follows each board's events feed every 30 seconds, so the menu is current within a
 refresh of a change on the board. What the board itself writes late, dated up to 15
 minutes before it lands, its scheduled work's and its queue's, is read by the feed's
@@ -671,7 +774,8 @@ the `screens` artifact under `menu/`.
 
 ## Notifications
 
-CC posts a macOS notification for three things on each paired board (CC-7):
+CC posts a macOS notification for nine things on each paired board, in two groups: what
+needs you (CC-7) and what happened (CC-32):
 
 - **Access requests**: a new pending access request, 'Access request on pow/cc-app ·
   REQ-12: write to schema'. A click opens the board's access requests in the Studio.
@@ -685,6 +789,20 @@ CC posts a macOS notification for three things on each paired board (CC-7):
   moves it; once a zone's end has passed, the grant's own end has a notification of its
   own; a task that leaves In Progress or holds no grant any more takes it back. A click
   opens the task's page.
+- **Access decisions**: 'Access approved on pow/cc-app · CC-12: write on The core', or
+  denied. A click opens the board's access requests.
+- **Tasks closed, sent back, paused, canceled**: 'CC-12 was closed · <its title>', under the
+  board's name. A click opens the task's page.
+- **Grants expired**: 'Grant expired · CC-12 · <its title>', scheduled on this Mac at the
+  grant's own end, because the board writes no event when a grant ends. A renewal moves it;
+  a task that leaves In Progress takes it back.
+
+What happened comes from the board's own events, which the reader reads only while it
+follows the feed with no window open. Each is announced once, across restarts, and never if
+the board wrote it before CC first read the board (its pairing) or more than 30 minutes ago.
+Events count with requests and hand-ins in the five a refresh notifies; grants expired are
+not counted. A kind turned off records what it sees as seen and takes back what it
+scheduled, so turning it on again announces nothing from meanwhile.
 
 Each notifies once, across restarts. What is pending or In Review at a board's first read
 is seen, and notifies nothing. A hand-in is a stay In Review, keyed by the task and the
@@ -707,7 +825,7 @@ events feed and reads a task's grant only when an event names it, as the gate is
 or an approval renews it: a grant issued before CC started is read once the Studio has
 been opened.
 
-- **Where it is kept**: what CC notified, by id and time only, never a title or a note, in
+- **Where it is kept**: what CC notified, by id and time only (for events: the kind, task and time the board wrote), never a title or a note, in
   one file, `~/Library/Application Support/com.commitcycle.mac/notifications.json`; the
   kinds turned off, per board, in the app's defaults under `notifications`, written only
   once one is off. The core writes nothing.
@@ -840,7 +958,7 @@ decode every fixture, encode it again, and fail on a field they do not know.
   request each core gets, and again after every restart. The core keeps keys in memory
   only, and never logs or echoes one.
 - The core reads a board with GETs only, sends `cc-protocol: 1`, follows no redirect,
-  and makes at most 60 calls a minute to each board. A 401 marks the board not paired,
+  and makes at most 60 calls a minute to each board, its writes included. A 401 marks the board not paired,
   a 429 pauses it for at least a minute, and an HTML page, a redirect or an answer
   without the `cc-protocol` header means something stands in front of the board.
   The first time `boards.set` brings a service, the core reads its `/health` once,
@@ -849,10 +967,28 @@ decode every fixture, encode it again, and fail on a field they do not know.
 - `CoreSupervisor` keeps the core running. A core that dies is started again, at most
   three times a minute; after that the app stops trying and shows why.
 - Pairing is four requests, `pair.start`, `pair.wait`, `pair.cancel` and
-  `pair.revoke`, and the only ones that have the core send a board anything but a
-  read: `POST` and `DELETE /v1/pair`, each sent once, and `GET /v1/pair/<token>`
+  `pair.revoke`: `POST` and `DELETE /v1/pair`, each sent once, and `GET /v1/pair/<token>`
   every 2 seconds while a code waits. `pair.wait`'s answer and `pair.revoke`'s
   request carry a key, and are secret: neither side logs them.
+- `board.write` is the one other request that has the core send a board anything but a
+  read: one action of a closed list, with its fields, which a person confirmed in the app
+  behind Touch ID, sent once and never again ([Decisions from the Mac](#decisions-from-the-mac)).
+- `board.preview` asks the board what a change to a plan would do (CC-39): the same request
+  as the change, with `"preview": true`, which the board answers with the change's lines and
+  the tasks it touches, each with its choices, and writes nothing for. It goes as a write
+  does, once, within the budget, with the change's credential; it is not confirmed behind
+  Touch ID, because it changes nothing: the change is, when the person sends it.
+  `plan.body` reads a plan's body whole, every text as the board holds it, with one `GET`,
+  for the person to change it: a page cuts its texts.
+- Signing in is six requests, `auth.code`, `auth.verify`, `session.set`, `session.list`,
+  `session.revoke` and `auth.logout`, each sent once, and only to the service's own
+  `/v1/auth/*` routes. `auth.verify`'s answer and `session.set`'s request carry the
+  person's session, and are secret: neither side logs them ([Signing in](#signing-in)).
+- A task's page asks the board for the task's mentions with the board's key, after each read
+  of the page, beyond the pages' share of the budget; and `admin.read` reads the
+  organization's plan, `entitlement`, with the person's session alone, which the board
+  refuses a machine's key on purpose: signed out, the core sends nothing (CC-42,
+  [A task's mentions and the organization's plan](core/PROTOCOL.md#a-tasks-mentions-and-the-organizations-plan-cc-42)).
 
 To ask CC's service, through the core, what it says of itself (the core answers once
 the board has, so its input stays open a moment):
@@ -875,10 +1011,12 @@ the board has, so its input stays open a moment):
   environment filter is what keeps other code out. The core, for its part, writes
   nothing that answers no request: a line it cannot answer (not JSON, or without a
   usable id) gets no answer, only a note on stderr.
-- The app reaches CC only through its core, and opens console pages with
-  `NSWorkspace`. CI fails if any source under `app/Sources`, in any target, imports
-  `Network` or uses `URLSession`, `NSURLConnection` or CFNetwork:
-  `tools/guards/no-network-in-app/check.sh`.
+- The app reaches CC only through its core, and opens with `NSWorkspace`, of github.com,
+  only a pull request or a commit of the repository a board names (CC-36): no console page
+  (CC-41). The one file it writes from a board is the export, where the person chooses in
+  a save panel; the core writes nothing to disk. CI fails if any source under
+  `app/Sources`, in any target, imports `Network` or uses `URLSession`,
+  `NSURLConnection` or CFNetwork: `tools/guards/no-network-in-app/check.sh`.
 - Nothing under `app/` or `core/` types into a session: `tools/guards/no-typing/check.sh`
   fails on herdr-core's input methods and their hc subcommands, the Herdr app's paste and
   send_key, CGEventPost, AppleScript and osascript, TIOCSTI, tmux and screen send-keys, and
@@ -887,13 +1025,141 @@ the board has, so its input stays open a moment):
 - Never strip or patch the core: bun keeps the program inside the executable, in a
   section of its own, and any rewrite of the binary voids its signature. Sign from
   the inside out, the core and then the app, and never with `--deep`.
-- Keys live in the Keychain, never in files, logs or the environment: one item per
-  board, read only by the app, and handed to the core in memory. Nothing else in the
-  app reads or writes a key.
+- Keys and the person's session live in the Keychain, never in files, logs or the
+  environment: one item per board, and one per service for the session, read only by the
+  app, and handed to the core in memory. Nothing else in the app reads or writes a key or
+  a session.
 - Every colour, font, size, spacing, radius, shadow and duration comes from a token
   of the design system, and every animation goes through `CCMotion`, which plays
   none with Reduce Motion on or for a change made from the keyboard. The CC mark and
   logo are drawn only from their official path data, never redrawn or recoloured.
+
+## Decisions from the Mac
+
+The app reads, and makes the decisions its tasks name, each confirmed by the person
+behind Touch ID or the Mac's password (CC-29): approve or deny an access request, as the
+paired Mac on a board with one member (CC-29), or as the zone's owner, signed in, on any
+board of their organizations (CC-37, [Signing in](#signing-in)); and, since CC-38, a task's
+writes before the gate and an access request; since CC-40, the moves of a task, a
+reviewer's check and close as the person signed in; since CC-39, a plan's writes, its
+person steps as the person signed in; and, since CC-41, an owner's changes to a board's
+settings, members and machines, a pairing code confirmed, and an invite ticket or a
+connector made, each as the person signed in. None of them opens the console.
+
+- On the board's access requests' page, a pending request carries **Approve** and
+  **Deny**. Each opens one confirmation sheet over the Studio, `WriteConfirmation`: the
+  board, the action, the request (its task, zone and mode), how long an approval lasts
+  (until the task closes), the request's reason, and the name the board will record,
+  which is whoever paired this Mac with the board, "via mac". The board's pairing does not
+  say who that is, so until a first decision comes back the sheet says the app does not
+  know their address, and after it, names them.
+- The sheet's button asks for Touch ID, or the Mac's password, through LocalAuthentication
+  (`.deviceOwnerAuthentication`), with a reason that names the action and the board. Only
+  once that passes is the decision sent, once. **Cancel**, Escape, and a cancelled or
+  failed Touch ID send nothing. While it is on its way, the sheet cannot be cancelled: it
+  says it is sending, then what the board answered.
+- One at a time: one sheet holds one request; there is no bulk, no "always", no queue
+  and no retry. Nothing else in the app can reach the core's write: it takes a
+  `ConfirmedWrite`, which only the confirmation makes, after Touch ID passed, and
+  CCPairing's `CoreWriter` is its one caller. A test reads every source file of the app to
+  hold it so.
+- The core sends it: `board.write` names the board, the action from a closed list
+  (`access.decide`) and its fields, never a method or a path, and the core maps it to its
+  one request, `POST /v1/<tenant>/<repo>/access-requests/<id>/resolve` with channel `mac`,
+  sent once with the board's key, counted against its budget, never to `/v1/mcp`
+  (`core/PROTOCOL.md`, "Writes"). Done, the board's next read shows the decision on the
+  page.
+- On a board with more than one member, the board refuses it from the paired Mac: its key
+  is one an agent holds too. The sheet shows the board's refusal word for word, and the
+  page puts its words over the pending requests, with how to decide them, signed in as the
+  zone's owner, until the app quits or the board is paired again.
+- Since CC-38, a task before the gate and an access request go through the same sheet:
+  **New task…** (the room, ⌘N, and CC's menu), **File a task…** on an active plan's item,
+  **Scope it…** / **Edit the spec…** (the four answers, the board's draft offered as
+  choices, and **Draft it**, the board's interview), **Move to Todo**, and **Ask for
+  access…** on a task Todo or In Progress. The core's actions are `task.create`,
+  `task.file`, `task.scope`, `task.todo`, `task.interview` and `access.request`, each sent
+  once. The board's refusal is shown in its words, under the field it is about. A new task
+  carries the pairer's address only once a write has told the app what it is; until then
+  the board records "unknown", and the sheet says so.
+- Since CC-40, a task's page offers the moves its state allows, after its details:
+  **Cancel task** from Triage; **Start work** and **Cancel task** from Todo; **Hand in for
+  review**, **Renew grant**, **Pause** and **Cancel task** from In Progress; and from In
+  Review, the review, **Close the task** and **Send back**, with **Check** or **Uncheck**
+  on each criterion. Each opens the same sheet, with the fields the board requires: the
+  branch the session will use, the task's own or the one the gate derives, and the folder it
+  works in if the person names one (start); why (pause, cancel, send back); the final report
+  as the note (hand in); the evidence's links (close). Starting a task moves it and shows the
+  branch and when its grant ends: CC starts no session and types into nothing. The core's
+  actions are `task.start`, `task.pause`, `task.cancel`, `task.hand_in`, `task.renew` and
+  `task.send_back`, sent once with the board's key; the board's refusal, an illegal move
+  included, is shown word for word. A check (`task.check`) and a close (`task.close`) are a
+  reviewer's acts, which the board refuses to a paired Mac's key: they go as the person
+  signed in on this Mac (CC-37), with their session, and the sheet says the board records
+  them; while nobody of the board's organization is signed in, their sheets say **Sign in
+  to …** and the core sends nothing. A close the closing gate refuses because files of the
+  diff avoided the hook comes back to the same sheet, with the board's words and an
+  override's field: the person says why in at least four words and confirms again behind
+  Touch ID, and the board records the override signed with their address, never as a pass.
+  There is no queue and no start next.
+- Since CC-39, the plans go through the same sheet. The plans' page offers **New plan from
+  Markdown…**: the person's Markdown, sent as they wrote it, makes a draft, which changes
+  nothing until a person activates it, and its page opens. A plan's page offers the steps
+  its state allows: on a draft, **Activate…**, **Change the plan…**, **Propose a change…** and
+  **Link a task…**; on an active plan, **Change the plan…**, **Close…**, **Propose a change…**
+  and **Link a task…**. Beside its rows: **Check…** or **Uncheck…** on each exit criterion,
+  **Accept as is** and **Reject…** on each open proposal, **Already satisfies it** on
+  finished work bound to an earlier text of its item, **Keep as unplanned**, **Move…** or
+  **Take out of the plan** on a held task, and **Move…** or **Take out of the plan** on
+  unplanned work. A closed plan offers none. **Change the plan…** reads the plan's body whole and edits it in place; before
+  anything is sent, the board's preview shows each line the change makes and each task it
+  touches, with the board's choices for it and its default, and the person chooses. A new
+  plan, a draft's change, a proposal, and linking or taking out a task go with the board's
+  machine key (`plan.create`, `plan.change`, `plan.propose`, `plan.link`, `plan.unlink`);
+  an active plan's change, activating, closing, an exit criterion, a proposal's decision,
+  confirming finished work and settling a hold are a person's steps, which the board
+  refuses to a machine key, and go as the person signed in on this Mac, with their session
+  (`plan.change.person`, `plan.activate`, `plan.close`, `plan.exit`, `plan.decide`,
+  `plan.confirm`, `plan.link.person`, `plan.unlink.person`). While nobody of the board's
+  organization is signed in, the page says so once, and their sheets say **Sign in to …**
+  and send nothing. Every text is the person's: the app writes nothing into a plan for
+  them, and a plan never starts a task. Each row that names a task still opens its page.
+- The app never types into a terminal or sends to a Claude Code session, and it makes
+  no decision a task has not named.
+
+### Signing in
+
+The person signs in on the Mac with a code CC mails them, and decides on any board of
+their organizations as the zone's owner (CC-37). There is no password, and no other way in.
+
+- **Sign in…** in CC's menu opens the Account window. The person types their address, CC
+  mails them a six-digit code, and the code, typed within its 10 minutes, signs this Mac in
+  at that service with the label `mac`: `POST /v1/auth/request-code`, then
+  `POST /v1/auth/verify`, both sent by the core.
+- The session is a secret like a board key. The app keeps it in the login keychain, in an
+  item of its own for the service, apart from the machine keys, never synchronized: the
+  item's data holds the session and who signed in, their address and organizations, as one
+  value behind the item's access list, and no attribute names anything of the person but
+  the service's address. The app hands it to the core in memory, as it hands the keys
+  (`session.set`); nothing else holds it, no file, log, environment or error text.
+- The window lists the person's sessions at the service, this Mac's marked, and
+  **Revoke** ends another (`GET` and `DELETE /v1/auth/sessions`); **Sign out** ends this
+  Mac's (`POST /v1/auth/logout`) and deletes its item. A session the service no longer
+  takes, revoked elsewhere or past its 30 days, signs this Mac out, and the window says so.
+- Signed in as a member of a board's organization, the person decides its access requests
+  themselves: the sheet names them as the one the board records, "via mac", with their own
+  session, not the board's machine key. Before anything is sent it shows what the board
+  will check: that they own the request's zone, or, where the zone's owner is still
+  `cycle init`'s placeholder (an address that starts with `todo@`), that they own the
+  organization. A check that fails holds the button and says why. An approval lasts the
+  time box they pick, 1, 4 or 8 hours or until the task closes, 1 hour to begin with.
+- Each action names its credential: `access.decide` and CC-38's six the board's machine
+  key, `access.decide.person` the person's session, which the core sends with channel `mac`
+  (`core/PROTOCOL.md`, "Writes" and "Signing in"). One at a time still: one sheet, one
+  request, behind Touch ID, no bulk and no "always".
+- A decision this Mac sent is not announced back: the notification ledger keeps it, by
+  its kind, its task and the time, and the board's event for it within five minutes posts
+  nothing ([Notifications](#notifications)).
 
 ## Working on it
 

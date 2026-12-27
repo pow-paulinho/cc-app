@@ -11,11 +11,16 @@
 import { createHash } from "node:crypto";
 import {
   ACCESS_MODES,
+  type EVENT_KINDS,
+  PAGE_ROWS,
+  PAGE_TEXT,
   PLAN_COUNTS,
   PLAN_STATES,
   POLICIES,
   PRIORITIES,
   RISKS,
+  SIGNALS,
+  SPEC_FIELDS,
   type STATE_COUNTS,
   VIEW_LEFT_OUT_IDS,
   VIEW_ROWS as ROWS,
@@ -40,6 +45,8 @@ type Mode = (typeof ACCESS_MODES)[number];
 type Risk = (typeof RISKS)[number];
 type Policy = (typeof POLICIES)[number];
 type PlanState = (typeof PLAN_STATES)[number];
+export type SpecField = (typeof SPEC_FIELDS)[number];
+export type EventKind = (typeof EVENT_KINDS)[number];
 
 /**
  * At most so many rows, and how many were left out. The lists notifications read (the tasks
@@ -53,7 +60,7 @@ export type GrantView =
   | { state: "none" }
   | { state: "granted"; expires?: string; zones: Rows<GrantZone> };
 export type InProgressRow = { id: string; title: string; plan_id?: string; plan_item?: string; grant: GrantView };
-export type InReviewRow = { id: string; title: string; updated_at?: string };
+export type InReviewRow = { id: string; title: string; updated_at?: string; signals?: Signal[] };
 export type TodoRow = { id: string; title: string; priority: Priority; created_at?: string };
 export type RequestRow = {
   id: string;
@@ -77,6 +84,8 @@ export type PlanRow = {
   current_phase?: string;
 };
 export type StateCounts = Record<(typeof STATE_COUNTS)[number], number>;
+/** What happened on the board, from one of its own events (CC-32). */
+export type EventRow = { t: string; kind: EventKind; task_id: string; task_title?: string; zone_name?: string; mode?: Mode };
 
 /** One board's view, as board.view answers it. A list is absent until it has been read once. */
 export type BoardView = {
@@ -92,6 +101,7 @@ export type BoardView = {
   requests?: Rows<RequestRow>;
   zones?: Rows<ZoneRow>;
   plans?: Rows<PlanRow>;
+  events?: Rows<EventRow>;
 };
 
 // --- Facts: the board's answers, cut down as they arrive -------------------------------
@@ -110,6 +120,23 @@ export type TaskFacts = {
   updatedRaw: string;
   planId?: string;
   planItem?: string;
+  // What the board's lists filter by and count as stuck (CC-31): each taken from the task as
+  // it arrives, so the reader holds no more of a task than the lists can use.
+  /** The zones it declares, at most PAGE_ROWS.task_zones of them, and whether each is declared for writing. */
+  zones?: { id: string; write: boolean }[];
+  /**
+   * Who has it, as the console names a person on the board: the part of its owner's address
+   * before the @, else of whoever asked for it; `unassigned` when the board names neither
+   * (pow/commitcycle apps/dashboard/src/lib/use-board.ts, `person`).
+   */
+  owner?: string;
+  /** Its declared topics, at most PAGE_ROWS.topics of them. */
+  topics?: string[];
+  /** The spec's answers the gate would ask for, in the gate's order (pow/commitcycle apps/api/src/rules.ts, validateSpec). */
+  missing?: SpecField[];
+  // The zone map and its owners' page read `zones` too, for what is live against each zone (CC-34).
+  /** Its quality gate, for the gates the board's settings say are in use (CC-34). */
+  gate?: string;
 };
 export type RequestFacts = {
   id: string;
@@ -125,11 +152,26 @@ export type RequestFacts = {
 };
 export type ZoneFacts = { id: string; name: string; risk: Risk; owner: string; policy: Policy; paths: number };
 export type PlanFacts = { id: string; title: string; state: PlanState; counts: PlanRow["counts"]; phase?: string };
+/**
+ * One of the board's own events the reader read in its feed that says what happened (CC-32):
+ * its time as the board wrote it, in the board's own form, what happened, the task it names,
+ * and for a decision the zone's name and the mode, as the event's reason words them. Nothing
+ * else of the event is kept: not its reason, not who did it.
+ */
+export type EventFacts = { t: string; kind: EventKind; task: string; zone?: string; mode?: Mode };
 export type GrantFacts = {
   expires?: number;
   /** The zones the view can show, soonest to expire first. */
   zones: { id: string; mode: Mode; expires?: number }[];
   zonesLeftOut: number;
+  /** What a task's page shows of the grant besides (CC-35): no view shows it. */
+  details?: GrantDetails;
+  /**
+   * Every zone the grant names, at most PAGE_ROWS.zones, whatever the view shows: the zone
+   * map says which tasks hold write access on each (CC-34). Undefined in a grant made by
+   * hand, whose `zones` are then all of them.
+   */
+  named?: string[];
 };
 
 /** An id that can be a path segment under the board: no dot segment, nothing to escape. */
@@ -205,9 +247,45 @@ export function tasksFrom(body: unknown): TaskFacts[] | null {
       updatedRaw: typeof item.updated_at === "string" ? item.updated_at : "",
       planId: line(item.plan_id, TEXT.id) || undefined,
       planItem: line(item.plan_item, TEXT.id) || undefined,
+      ...listFacts(item),
+      ...gateOf(item),
     });
   }
   return tasks;
+}
+
+/** Text the gate counts as an answer: a string with more than spaces in it. */
+const answered = (value: unknown) => typeof value === "string" && value.trim() !== "";
+
+/**
+ * What the board's lists read of a task besides what a view does (CC-31): its zones, who has
+ * it, its topics, and the spec's answers the gate would ask for, as validateSpec asks them.
+ */
+function listFacts(item: Record<string, unknown>): Pick<TaskFacts, "zones" | "owner" | "topics" | "missing"> {
+  const declared = Array.isArray(item.affected_zones) ? item.affected_zones : null;
+  const zones = (declared ?? [])
+    .filter((zone): zone is Record<string, unknown> => isObject(zone) && typeof zone.id === "string")
+    .slice(0, PAGE_ROWS.task_zones)
+    .map((zone) => ({ id: line(zone.id, TEXT.id) ?? "", write: zone.mode === "write" }));
+  // The console's `person(t.owner ?? t.requested_by)`: an empty name reads as unassigned too.
+  const who = typeof item.owner === "string" ? item.owner : typeof item.requested_by === "string" ? item.requested_by : "";
+  const owner = line(who.split("@")[0], TEXT.person) || "unassigned";
+  const topics = (Array.isArray(item.topics) ? item.topics : [])
+    .map((topic) => line(topic, TEXT.id) ?? "")
+    .filter((topic) => topic !== "")
+    .slice(0, PAGE_ROWS.topics);
+  const missing: SpecField[] = [];
+  if (!answered(item.goal)) missing.push("goal");
+  if (!answered(item.non_goals)) missing.push("non_goals");
+  if (!Array.isArray(item.acceptance_criteria) || item.acceptance_criteria.length === 0) missing.push("acceptance_criteria");
+  if (!declared) missing.push("affected_zones");
+  return { zones, owner, topics, missing };
+}
+
+/** A task's quality gate, as the board's task carries it (CC-34). */
+function gateOf(item: Record<string, unknown>): Pick<TaskFacts, "gate"> {
+  const gate = line(item.quality_gate, PAGE_TEXT.name) || undefined;
+  return gate ? { gate } : {};
 }
 
 /**
@@ -306,6 +384,8 @@ export function grantFrom(body: unknown): GrantFacts | null | undefined {
     expires: timeOf(body.grant.expires),
     zones: zones.slice(0, ROWS.grant_zones),
     zonesLeftOut: Math.max(zones.length - ROWS.grant_zones, 0),
+    details: grantDetailsFrom(body.grant),
+    named: zones.slice(0, PAGE_ROWS.zones).map((zone) => zone.id),
   };
 }
 
@@ -394,6 +474,15 @@ export type ViewInput = {
   plans?: readonly PlanFacts[];
   /** The grant read for each task, by its id: none, or one. A task not here was not read yet. */
   grants: ReadonlyMap<string, GrantFacts | null>;
+  /** What GET task-facts said of each task it named, by its id (CC-35): undefined until it was read. */
+  reviews?: ReadonlyMap<string, ReviewFacts>;
+  /**
+   * What happened, from the board's own events the reader read in its feed, newest first and
+   * at most VIEW_ROWS.events, and how many older ones it read and no longer holds (CC-32).
+   * Undefined until the reader has followed the feed once.
+   */
+  events?: readonly EventFacts[];
+  eventsLeftOut?: number;
   /**
    * How many rows the list of tasks In Progress, and the list of tasks In Review, hold at
    * most: the view's 30 each, or up to VIEW_ROWS_MOST when the room asked for more of one.
@@ -442,7 +531,12 @@ export function buildView(input: ViewInput): BoardView {
     const inReview = input.tasks
       .filter((task) => task.state === "In Review")
       .sort((a, b) => newestFirst(a.updated, b.updated) || naturalCompare(a.id, b.id));
-    view.in_review = cappedWithIds(inReview, input.rows?.inReview ?? ROWS.in_review, (task) => ({ id: task.id, title: task.title, updated_at: iso(task.updated) }));
+    view.in_review = cappedWithIds(inReview, input.rows?.inReview ?? ROWS.in_review, (task) => ({
+      id: task.id,
+      title: task.title,
+      updated_at: iso(task.updated),
+      signals: someSignals(signalsOf(input.reviews?.get(task.id))),
+    }));
     const todo = input.tasks
       .filter((task) => task.state === "Todo")
       .sort(
@@ -501,6 +595,21 @@ export function buildView(input: ViewInput): BoardView {
       current_phase: plan.phase,
     }));
   }
+
+  if (input.events) {
+    const tasks = new Map((input.tasks ?? []).map((task) => [task.id, task]));
+    view.events = {
+      rows: input.events.slice(0, ROWS.events).map((event) => ({
+        t: event.t,
+        kind: event.kind,
+        task_id: event.task,
+        task_title: tasks.get(event.task)?.title,
+        zone_name: event.zone,
+        mode: event.mode,
+      })),
+      left_out: (input.eventsLeftOut ?? 0) + Math.max(input.events.length - ROWS.events, 0),
+    };
+  }
   return withoutUndefined(view);
 }
 
@@ -518,3 +627,93 @@ export function encodeView(view: BoardView): string {
 export function revisionOf(view: BoardView): string {
   return createHash("sha256").update(encodeView(view)).digest("hex").slice(0, 16);
 }
+
+// --- Review signals and the grant's details (CC-35) -------------------------------------
+
+export type Signal = (typeof SIGNALS)[number];
+
+/**
+ * What GET task-facts says of one task, as the reader keeps it: how many pull requests it
+ * has, whether GitHub said every one merged, whether the closing gate refused a merge the
+ * board saw (meta.attention), and whether it has been in review with no pull request for
+ * 14 days (meta.stale_since). Nothing else of the answer is kept.
+ */
+export type ReviewFacts = { prs: number; merged: boolean; attention: boolean; stale: boolean };
+
+/**
+ * GET task-facts: `{prs, meta}`, every pull request and every record of the board
+ * (pow/commitcycle apps/api/src/routes/board-reads.ts, store.ts TaskPr and TaskMeta). What
+ * each task's review signals need, by its id; null when the answer is not that.
+ */
+export function reviewsFrom(body: unknown): Map<string, ReviewFacts> | null {
+  if (!isObject(body) || !Array.isArray(body.prs) || !Array.isArray(body.meta)) return null;
+  const byTask = new Map<string, { prs: unknown[]; meta: unknown[] }>();
+  const of = (row: unknown) => {
+    if (!isObject(row) || typeof row.task_id !== "string") return undefined;
+    let rows = byTask.get(row.task_id);
+    if (!rows) {
+      rows = { prs: [], meta: [] };
+      byTask.set(row.task_id, rows);
+    }
+    return rows;
+  };
+  for (const pr of body.prs) of(pr)?.prs.push(pr);
+  for (const meta of body.meta) of(meta)?.meta.push(meta);
+  return new Map([...byTask].map(([task, rows]) => [task, reviewOf(rows.prs, rows.meta)]));
+}
+
+/** What one task's pull requests and records say of its review: a task's page reads them in its dossier. */
+export function reviewOf(prs: readonly unknown[], meta: readonly unknown[]): ReviewFacts {
+  const rows = prs.filter(isObject);
+  const records = meta.filter(isObject);
+  return {
+    prs: rows.length,
+    // Only GitHub's word counts as a merge (pow/commitcycle lib/task-panel.ts, prSummaryOf).
+    merged: rows.every((pr) => pr.state === "MERGED" && pr.verified === true),
+    attention: records.some((record) => hasText(record.attention)),
+    stale: records.some((record) => hasText(record.stale_since)),
+  };
+}
+
+/**
+ * A task In Review's signals, in the console's order and on its terms (pow/commitcycle
+ * apps/dashboard/src/lib/use-board.ts, flagsFor): every pull request merged, a merge the
+ * closing gate refused, and no pull request 14 days into review.
+ */
+export function signalsOf(facts: ReviewFacts | undefined): Signal[] {
+  if (!facts) return [];
+  const signals: Signal[] = [];
+  if (facts.prs > 0 && facts.merged) signals.push("merged");
+  if (facts.attention) signals.push("attention");
+  if (facts.stale && facts.prs === 0) signals.push("no_pr");
+  return signals;
+}
+
+/** The signals, or undefined when there are none: a row without any leaves the field out. */
+export function someSignals(signals: Signal[]): Signal[] | undefined {
+  return signals.length > 0 ? signals : undefined;
+}
+
+/**
+ * What a task's page shows of a grant besides its time and its zones: the branch it binds,
+ * the worktree that holds it, who issued it and when (pow/commitcycle store.ts, GrantRecord).
+ */
+export type GrantDetails = {
+  branch?: string;
+  holder?: { path: string; branch?: string };
+  issuedBy?: string;
+  issued?: number;
+};
+
+function grantDetailsFrom(grant: Record<string, unknown>): GrantDetails {
+  const holder = isObject(grant.holder) ? grant.holder : undefined;
+  const path = holder ? line(holder.path, PAGE_TEXT.path) : undefined;
+  return {
+    branch: line(grant.branch, PAGE_TEXT.path),
+    holder: path ? { path, branch: line(holder?.branch, PAGE_TEXT.path) } : undefined,
+    issuedBy: line(grant.issued_by, PAGE_TEXT.person),
+    issued: timeOf(grant.issued_at),
+  };
+}
+
+const hasText = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
