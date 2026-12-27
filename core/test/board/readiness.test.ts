@@ -290,3 +290,27 @@ describe("what the core has not read is not counted for or against a task", () =
     });
   });
 });
+
+describe("ids as the reader holds them", () => {
+  test("a zone whose id runs past the reader's cut is still the zone the task declares, and its request still waits for it", () => {
+    const long = `schema-${"x".repeat(45)}`;
+    const zones = [stubZone({ zone_id: long, name: "Database schema", risk: "high", owner: "paulo@commitcycle.com" })];
+    const task = scoped("CC-1", { affected_zones: [{ id: long, mode: "write" }] });
+    const answers = answersFrom(task);
+    const held = zonesFrom({ zones }) ?? [];
+    // The reader cuts the id: the zone map holds it shorter than the task declares it.
+    expect(held[0]?.id).not.toBe(long);
+    const requests = requestRecordsFrom({ requests: [request("CC-1", { zone_id: long })] }, "CC-1") ?? [];
+    const said = readinessOf({ board: BOARD, task: "CC-1", answers, zones: held, requests, now: NOW });
+    expect(said.zones?.map((zone) => [zone.why, zone.request])).toEqual([["approval", "REQ-7"]]);
+    expect(said.zones?.[0]?.message).toStartWith('"Database schema" is high risk and needs paulo@commitcycle.com to approve write access');
+    // Approved, it is not listed at all.
+    const approvals = requestRecordsFrom({ requests: [approved("REQ-8", "CC-1", { zone_id: long })] }, "CC-1") ?? [];
+    expect(readinessOf({ board: BOARD, task: "CC-1", answers, zones: held, requests: approvals, now: NOW })).toEqual({
+      score: 5,
+      spec: [],
+      zones: [],
+      ready: true,
+    });
+  });
+});

@@ -8,7 +8,9 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { BoardClient } from "../../src/board/client.ts";
-import { type BoardList, buildList, encodeList, type ListFilters, type ListInput, type ListRow } from "../../src/board/list.ts";
+import { answersFrom, pendingRecordsOf } from "../../src/board/gate-rules.ts";
+import { type BoardList, buildList, encodeList, type ListFilters, type ListInput, type ListRow, type Stuck } from "../../src/board/list.ts";
+import { readinessOf } from "../../src/board/readiness.ts";
 import { Reader } from "../../src/board/reader.ts";
 import { Registry } from "../../src/board/registry.ts";
 import {
@@ -401,6 +403,39 @@ describe("stuck", () => {
     expect(stuckOf(input(read, { zones: ZONES, requests: pending("CC-5", "keys") }), "CC-5")).toBeUndefined();
     const low = zonesFrom({ zones: [stubZone({ zone_id: "keys", name: "Keys", risk: "low" })] })!;
     expect(stuckOf(input(tasks, { zones: low, requests: pending("CC-32", "keys") }), "CC-32")).toBeUndefined();
+  });
+
+  // CC-85: the Board page's stuck rows, a task's page and the scope form ask one copy of the board's rules.
+  test("a stuck Todo is stuck for what the same copy of the board's rules says of it on its page and in the scope form", () => {
+    const tasks = [
+      recorded({ id: "CC-1", title: "Nothing answered", state: "Todo", affected_zones: null as never }),
+      recorded({ id: "CC-2", title: "Spaces for a goal", state: "Todo", ...SCOPED, goal: "   " }),
+      recorded({ id: "CC-3", title: "An empty criterion", state: "Todo", ...SCOPED, acceptance_criteria: ["  "] }),
+      recorded({ id: "CC-4", title: "Old zone", state: "Todo", ...SCOPED, affected_zones: [{ id: "gone", mode: "read" }] }),
+      recorded({ id: "CC-5", title: "Writes keys", state: "Todo", ...SCOPED, affected_zones: [{ id: "keys", mode: "write" }] }),
+      recorded({ id: "CC-6", title: "Reads keys", state: "Todo", ...SCOPED, affected_zones: [{ id: "keys", mode: "read" }] }),
+      recorded({ id: "CC-7", title: "Answered", state: "Todo", ...SCOPED }),
+    ];
+    const requests = pending("CC-5", "keys");
+    const from = input(tasks, { zones: ZONES, requests });
+    const said = tasks.map((task) => {
+      const readiness = readinessOf({
+        board: BOARD,
+        task: task.id,
+        answers: answersFrom(task),
+        zones: ZONES,
+        requests: pendingRecordsOf(requests),
+        now: new Date(NOW),
+      });
+      const first = readiness.zones?.[0];
+      const stuck: Stuck | undefined =
+        readiness.spec.length > 0 ? { why: "spec", missing: readiness.spec.map((gap) => gap.field) } : first && { why: first.why, zone: first.zone };
+      return [task.id, stuck] as const;
+    });
+    expect(tasks.map((task) => [task.id, stuckOf(from, task.id)] as const)).toEqual(said);
+    expect(said.filter(([, stuck]) => stuck).map(([id]) => id)).toEqual(["CC-1", "CC-2", "CC-4", "CC-5"]);
+    // The board's gate takes a list of criteria that has one, blank or not; no rule of the core's says otherwise.
+    expect(stuckOf(from, "CC-3")).toBeUndefined();
   });
 
   test("a task In Progress is stuck when its grant was read and found none, and not while it is unread", () => {

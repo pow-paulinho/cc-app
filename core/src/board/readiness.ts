@@ -64,21 +64,25 @@ export function readinessOf(input: {
   if (failures.length > 0) return { score, spec, ready: false };
   if (!input.zones) return { score, spec, unread: "zones", ready: false };
 
+  // The reader holds each zone's id as it cuts ids (view.ts, VIEW_TEXT.id): the ids the task
+  // declares, and its requests', are asked of the copy cut the same way, so that an id past the
+  // cut is still the zone it names, and never said not to be one.
+  const id = (value: string) => line(value, VIEW_TEXT.id) ?? "";
   const zones = zoneRecordsOf(input.zones);
   const held = new Set(zones.map((zone) => zone.zone_id));
-  const requests = [...(input.requests ?? [])];
+  const requests = (input.requests ?? []).map((request) => ({ ...request, task_id: id(request.task_id), zone_id: id(request.zone_id) }));
   const checks: ZoneCheck[] = [];
   let unread = false;
-  for (const declared of task.affected_zones) {
-    const refused = zoneRefusal(input.board, task.id, declared, zones, requests, input.now);
+  for (const { id: declaredId, mode } of task.affected_zones) {
+    const zone = id(declaredId);
+    const refused = zoneRefusal(input.board, id(task.id), { id: zone, mode }, zones, requests, input.now);
     if (!refused) continue;
-    const zone = line(declared.id, VIEW_TEXT.id) ?? "";
-    if (!held.has(declared.id)) {
+    if (!held.has(zone)) {
       checks.push({ zone, why: "zone", message: said(refused.message) });
     } else if (!input.requests) {
       unread = true;
     } else {
-      const waiting = pendingRequest(requests, task.id, declared.id);
+      const waiting = pendingRequest(requests, id(task.id), zone);
       const request = waiting ? { request: line(waiting.id, VIEW_TEXT.id) ?? "" } : {};
       checks.push({ zone, why: "approval", ...request, message: said(refused.message) });
     }
