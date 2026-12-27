@@ -40,6 +40,8 @@ public enum CCCatalog {
         + [CCSessionsPages.entry]
         // CC-60: a session's start through the gate, its sheet; a task's offer, and the session's place.
         + [CCSessionStartPages.sheets, CCSessionStartPages.entry]
+        // CC-61: a session's terminal on its place, in each of its words.
+        + [CCSessionTerminalPages.entry]
 
     /// The second size every state of a resizable window is drawn at, after the screen's
     /// minimum: 1440×960 points.

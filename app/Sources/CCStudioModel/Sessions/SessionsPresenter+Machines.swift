@@ -82,7 +82,7 @@ extension SessionsPresenter {
         } else {
             lines.append("\(session.branch.map { "On \($0)" } ?? "On no branch") · \(engine)")
         }
-        lines.append(PairingPresenter.date(session.since).map { "Running for \(lasted($0, context: context))" } ?? "Running")
+        lines.append(runningWords(session, context: context))
         if let task = session.task, let grant = boardView?.inProgress?.rows.first(where: { $0.id == task })?.grant {
             lines.append(StudioPresenter.grant(grant, now: context.now).text)
         }
@@ -100,6 +100,12 @@ extension SessionsPresenter {
             voiceOver: "\(heard). \(said)\(voiceOverMore). In \(session.cwd)", place: session.task.map { .task(board, $0) })
         row.tag = tag
         return row
+    }
+
+    /// Since when a host's session runs: 'Running for 9 min'; 'Running' when the core gave no
+    /// time the app can read. ⌘K says it too (CC-69).
+    static func runningWords(_ session: HostsView.Session, context: StudioContext) -> String {
+        PairingPresenter.date(session.since).map { "Running for \(lasted($0, context: context))" } ?? "Running"
     }
 
     /// A host's other sessions, counted: on another board, whose page lists them, or in no

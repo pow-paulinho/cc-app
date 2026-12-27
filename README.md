@@ -39,6 +39,8 @@ offers Start again (CC-60).
 The page's Machines lists the SSH hosts the person names, 10 at most, with each one's claude and
 codex sessions. The core reads them through `/usr/bin/ssh`, with one fixed command, and binds
 them to a board and a task as it binds this Mac's. They are shown, never driven (CC-64).
+⌘K finds this Mac's sessions and the hosts' beside the tasks, by name, task, folder or branch,
+and opens each where the app shows it (CC-69).
 From a task In Review, Close and Send back run as cycle in the task's own worktree when this
 Mac can: the core finds the worktree of the board's checkout that has the task's branch checked
 out, and runs `cycle verify --close` or `cycle start <task> --reason` there, once, behind Touch
@@ -77,7 +79,10 @@ plan P-1 "CC for Mac".
   `/usr/bin/git`, `/bin/ps`, the cycle the app names, for a session's start (CC-60) and for
   a close or a send-back (CC-62), `/usr/bin/ssh`, for the hosts the person names (CC-64),
   and the app's own herdr-core, hc 0.1.23. The core lists herdr-core's terminals, starts claude
-  in one for a session's start (CC-60), and never types into them. Each program runs by its
+  in one for a session's start (CC-60), and names the attach the app's terminal view runs for a
+  session's terminal (CC-61), in which the person types: only their keys and paste reach the
+  session, with a terminal's standard answers to what the attach asks of it. Neither the core
+  nor the app types into a terminal on its own. Each program runs by its
   absolute path, in an environment the core builds whole. That herdr-core keeps its own state and data in
   `~/Library/Application Support/CC for Mac/herdr/` and its socket in the core's folder,
   and starts itself through launchd, so its terminals outlive the app; the person's own
@@ -106,6 +111,16 @@ plan P-1 "CC for Mac".
 - `CCForMacUI`, on macOS, opens the app's screens in windows, and keeps the catalog of
   screens that `RenderScreens` draws to PNGs in CI. See
   [Windows and pictures](#windows-and-pictures).
+- `CCTerminal`, on macOS, is a session's terminal (CC-61), on the session's page while the
+  core lists a session in it: SwiftTerm's view, and in a pseudo-terminal the attach the core
+  names for the session's herdr-core terminal, run exactly as named, with the environment the
+  core built whole (the app's herdr-core's, and `TERM`) and none of the app's descriptors. Only
+  the person's keys and paste reach the session, with a terminal's standard answers to what
+  the attach asks of it, such as device attributes, the cursor's position, its colours and
+  focus reports: it sends no mouse report and no arrow key for the wheel, answers no OSC 52 or
+  kitty clipboard read, and opens no link. SwiftTerm 1.99.6 is a dependency on every
+  platform, so that `app/Package.resolved` is one file; only `CCTerminal` uses it, and Linux
+  builds none of its library.
 - `tools/term-harness/` is CC-4's terminal harness, a Swift package of its own that no
   part of the app links: it replays a Claude Code session recorded with `script -r` into
   SwiftTerm's view and measures it, and runs a program in that view for CC-8.
@@ -771,6 +786,21 @@ from its last good read'. The order is in
 [Find](core/PROTOCOL.md#find); `FindPresenter` and `FindModel` (CCStudioModel) make every
 row and decide every key, and are tested on Linux.
 
+It finds sessions too (CC-69): this Mac's and those of the SSH hosts named in Machines, as
+the Studio holds them, on the paired boards, by name, task id, task title while the board's
+view holds the task, folder or branch. The app matches them itself, for the query the core's
+answer is for, and asks the core nothing for them. A session ranks as the core ranks a task,
+and comes after the core's matches that rank as well or better and before the first that
+ranks worse: for 'CC-61', the task, then its session, then the tasks whose titles start with
+it; within a rank, this Mac's sessions come first, then each host's in Machines' order. The
+panel holds 50 matches at most, sessions counted, and 'and N more' counts what it left out
+too. A session's row says who it is (its name, else 'CC-61's session', else its folder), its
+task or No task, its state in the sessions page's words, and what runs it where: 'Claude
+Code on this Mac', 'Codex on build-box'. Return opens this Mac's session at its place, a
+host's at its task's page, and a Lead, which has no task, at the board's Agent sessions;
+nothing in the panel starts, stops or answers a session. An empty field lists no session,
+and while the core is not running the panel shows none, as the sessions page does.
+
 ## The Island
 
 A small panel at the top of the screen that has the menu bar (CC-28). Where the Mac has a
@@ -1176,8 +1206,11 @@ the board has, so its input stays open a moment):
 - Nothing under `app/` or `core/` types into a session: `tools/guards/no-typing/check.sh`
   fails on herdr-core's input methods and their hc subcommands, the Herdr app's paste and
   send_key, CGEventPost, AppleScript and osascript, TIOCSTI, tmux and screen send-keys, and
-  input frames outside the terminal view, `app/Sources/CCTerminal/`, which is not written
-  yet. It reads text, so it is a tripwire, not a proof.
+  input frames outside the terminal view, `app/Sources/CCTerminal/` (CC-61). Inside it, the
+  one way to the attach passes on what SwiftTerm hands it for the person; the guard fails on
+  any other send, a paste, typed text or a command of the view's own, a write or a feed, a
+  clipboard read or SwiftTerm's view that answers one, a key event the view builds, and a
+  program started there. It reads text, so it is a tripwire, not a proof.
 - A world reads the Studio's state and emits intents, a place to open or a world to show,
   and nothing else (CC-50). `bun tools/guards/worlds/guard.ts app` reads every Swift file in
   a folder named `Worlds` under `app/Sources`, and no other, and fails on an import of any

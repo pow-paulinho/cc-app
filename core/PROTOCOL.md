@@ -130,6 +130,8 @@ The message is plain English, fit to show a person.
 | `cycle.run.result` | core → app | no | `running`, with the `run` it is; or `failed`, `ran: false`, with the `message`: cycle was not set going. |
 | `cycle.wait.request` | app → core | no | How a `run` of cycle ended, within `timeout_ms` (CC-62). |
 | `cycle.wait.result` | core → app | no | How cycle ended: `done` or `refused`, with its `exit`, each with the `stdout` and `stderr` it printed, whole, and `cut` when it printed more than an answer carries; `failed`, with the `message`, whether it `ran`, and what it printed when it did; or `unknown`, for a run this core does not hold. |
+| `terminal.attach.request` | app → core | no | The attach the app's terminal view runs to show a session's herdr-core `terminal` in the session place (CC-61). |
+| `terminal.attach.result` | core → app | no | `ok`, with the `program`, its whole `argv`, the `cwd` and the `env` the core builds whole, and the terminal's `cols` and `rows`; or `refused`, with the `reason`. The core runs none of it. |
 | `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; its `audit` trail, its recently changed `files`, or one `file`'s history; or its `github` page. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
 | `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
@@ -2027,3 +2029,43 @@ A failure keeps `read_at`, when the host was last read, and drops the sessions.
 `core/protocol/fixtures/hosts.view/` holds the first answer, with every host still being read;
 one that is unchanged; one with a host refused in each way but the fixture's; and a request
 that names no host.
+
+## A session's terminal in the app
+
+`terminal.attach` (CC-61) answers what the app's terminal view runs to show, in the session
+place, the herdr-core terminal a session runs in: the app's own herdr-core, attached to that
+terminal as a viewer that types. The core names it and runs none of it, and the board is
+asked nothing. The view, `app/Sources/CCTerminal/`, runs exactly what the answer says, in a
+pseudo-terminal with SwiftTerm's local process: never through a shell, with the answer's
+environment and nothing of the app's. Only the person's own keys and paste reach it, with a
+terminal's standard answers to what the attach asks of it, such as device attributes, the
+cursor's position, its colours and focus reports; it sends no mouse report and no arrow key
+for the wheel, answers no OSC 52 or kitty clipboard read, and opens no link
+(`tools/guards/no-typing`). The app shows it on the session's page while its sessions view
+lists a session in the terminal, until the session ends.
+
+The core answers `ok` only for a terminal a session of its sessions view runs in now: it
+reads herdr-core's list again, and makes the view again from it, before it answers. Before
+the app's first `sessions.view` it starts nothing, and refuses.
+
+| Answer | When |
+| --- | --- |
+| `ok` | A session of the view runs in the terminal, and herdr-core lists it live. |
+| `refused`, `reason: "herdr_not_running"` | The app's herdr-core is not running, or has not listed its terminals since it started. |
+| `refused`, `reason: "terminal_ended"` | herdr-core lists no live terminal of that address: it ended, or never was. |
+| `refused`, `reason: "not_listed"` | No session of the view runs in it: the session ended and its terminal runs on, or no sessions view has listed it. |
+
+With `ok` the answer carries:
+
+| Field | What it is |
+| --- | --- |
+| `program` | The app's herdr-core, by its absolute path: `herdr-core` beside the core in `Contents/MacOS`. |
+| `argv` | The whole argv, `[program, "attach", "--", terminal]`: hc 0.1.23's attach, which types, and gives the session the viewer's size while it is attached; `--` ends the options. |
+| `cwd` | `/`: the attach reads and writes nothing where it starts. |
+| `env` | The whole environment, as `NAME=value`, by name: the one the core starts herdr-core with ("This Mac's sessions"), and `TERM=xterm-256color`, which SwiftTerm emulates. An attach that finds no core on `HC_SOCKET` starts one with its own environment, and with any less that core would keep its state with the person's own hc. |
+| `cols?`, `rows?` | The terminal's size in cells, as herdr-core lists it: the view opens at that size where its place holds it, so the attach does not resize the session, and follows its place once the place changes size. Where the place does not hold it, as for a terminal at herdr-core's own size of 200 by 120, the view fills the place, and the session takes its size while it is attached. |
+
+Closing the view ends the attach with `SIGTERM`, and quitting the app closes its
+pseudo-terminal, which ends it too: the session runs on in herdr-core, and the next
+`terminal.attach` attaches again. A `terminal` that is not one line of 40 at most is
+`invalid_params`. `core/protocol/fixtures/terminal.attach/` holds a refusal of each kind.

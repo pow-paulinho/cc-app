@@ -3,7 +3,9 @@
 # each directory under fixtures/planted holds one, beside the file `expect` that names
 # the rule it breaks, and is laid over fixtures/clean, which passes alone. Then all of
 # them at once, the repository's own app/ and core/, a symbolic link, a NUL byte, the
-# exception guard.conf keeps, and the method table against the schema's own list.
+# exceptions guard.conf keeps, and the method table against the schema's own list. Inside
+# the terminal view (CC-61), a planted call of each kind that sends bytes the person did
+# not type: fixtures/clean's view holds only SwiftTerm's own pass-through.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -116,6 +118,28 @@ mkdir -p "$root/app/Sources/Later"
 printf '%s\n' 'let menu = Process(); menu.arguments = ["osascript", "-e", "tell application \"System Events\" to key code 53"]' \
   >"$root/app/Sources/Later/Menu.swift"
 "$check" "$root" >/dev/null 2>&1 && fail "allowed osascript outside app/scripts"
+
+# CC-61: the core may name the attach the terminal view runs in the files guard.conf allows
+# it in, and send nothing there; nowhere else may name it.
+root="$(tree attach-automatic)"
+printf '%s\n' 'export const frame = { automatic_input: true };' >>"$root/core/src/sessions/attach.ts"
+"$check" "$root" >/dev/null 2>&1 && fail "core/src/sessions/attach.ts may name hc attach, but not send automatic input"
+root="$(tree attach-elsewhere)"
+printf '%s\n' 'const hc = "herdr-core";' 'export const argv = [hc, "attach", "--", "t1"];' >"$root/core/src/sessions/other.ts"
+"$check" "$root" >/dev/null 2>&1 && fail "allowed hc attach in a file guard.conf does not name"
+
+# CC's own terminal.attach is named in the files guard.conf lists, and refused in any other.
+root="$(tree cc-method-elsewhere)"
+printf '%s\n' 'export const method = "terminal.attach";' >"$root/core/src/sessions/method.ts"
+"$check" "$root" >/dev/null 2>&1 && fail "allowed CC's terminal.attach in a file guard.conf does not list"
+
+# A cc-method line names a method and one file.
+root="$(tree cc-method-line)"
+cp "$here/guard.conf" "$work/guard-bad.conf"
+printf '%s\n' 'cc-method terminal.attach core/src/a.ts core/src/b.ts' >>"$work/guard-bad.conf"
+status=0
+CC_NO_TYPING_CONFIG="$work/guard-bad.conf" "$check" "$root" >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || fail "a cc-method line with two files: status $status, not 2"
 
 # A file that holds a NUL byte is still read as text.
 root="$(tree nul)"
