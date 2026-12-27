@@ -153,22 +153,14 @@ enum TerminalAnswers {
             model.onChange = { [weak self] in self?.changes += 1 }
         }
 
-        func until(
-            within limit: Duration = .seconds(5), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
-        ) async throws {
-            let deadline = ContinuousClock.now + limit
-            while !condition() {
-                try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-                try await Task.sleep(for: .milliseconds(1))
-            }
-        }
-
         /// Answers the oldest question, and waits until the screen changes.
-        func answer(_ result: Result<TerminalAttach.Result, any Error>) async throws {
-            try await until { core.waitingCount > 0 }
+        func answer(
+            _ result: Result<TerminalAttach.Result, any Error>, sourceLocation: SourceLocation = #_sourceLocation
+        ) async throws {
+            try await until(sourceLocation: sourceLocation) { core.waitingCount > 0 }
             let before = model.screen
             core.answer(result)
-            try await until { model.screen != before }
+            try await until(sourceLocation: sourceLocation) { model.screen != before }
         }
     }
 
@@ -177,12 +169,13 @@ enum TerminalAnswers {
         #expect(rig.model.screen == .asking(.opening))
         rig.model.open()
         rig.model.open()
-        try await rig.until { rig.core.waitingCount == 1 }
+        try await until { rig.core.waitingCount == 1 }
         #expect(rig.core.asked == ["t4"])
         try await rig.answer(.success(Self.ok()))
         #expect(rig.model.screen == .attached(try #require(TerminalLaunch(Self.ok(), for: "t4"))))
         // Opened again while the attach runs: nothing is asked.
         rig.model.open()
+        // A fixed wait, for nothing to happen in it: no second question.
         try await Task.sleep(for: .milliseconds(20))
         #expect(rig.core.asked == ["t4"])
         #expect(rig.changes == 1)
@@ -217,6 +210,7 @@ enum TerminalAnswers {
         #expect(rig.model.screen == .asking(.closing))
         try await rig.answer(.success(Self.ok()))
         #expect(rig.model.screen == .closed(.detached))
+        // A fixed wait, for nothing to happen in it: the place waits for the person, and asks nothing.
         try await Task.sleep(for: .milliseconds(20))
         #expect(rig.core.asked.count == 2)
         // Opened again: attached again.
@@ -245,9 +239,10 @@ enum TerminalAnswers {
     @Test func aClosedPlaceDropsTheAnswerAndAsksAgainWhenOpenedAgain() async throws {
         let rig = Rig()
         rig.model.open()
-        try await rig.until { rig.core.waitingCount == 1 }
+        try await until { rig.core.waitingCount == 1 }
         rig.model.close()
         rig.core.answer(.success(Self.ok()))
+        // A fixed wait, for nothing to happen in it: the answer reaches no screen.
         try await Task.sleep(for: .milliseconds(20))
         #expect(rig.model.screen == .asking(.opening))
         #expect(rig.changes == 0)
@@ -262,6 +257,7 @@ enum TerminalAnswers {
         #expect(rig.model.screen == .asking(.opening))
         rig.model.ended(status: 0)
         rig.model.failedToStart()
+        // A fixed wait, for nothing to happen in it: no question, and no words.
         try await Task.sleep(for: .milliseconds(20))
         #expect(rig.model.screen == .asking(.opening))
         #expect(rig.core.asked.count == 2)
