@@ -105,9 +105,4 @@ public struct OrbitEllipse: Equatable, Sendable {
     public var frame: OrbitRect {
         OrbitRect(x: centre.x - radiusX, y: centre.y - radiusY, width: 2 * radiusX, height: 2 * radiusY)
     }
-
-    /// The ellipse `share` of its size, round the same centre.
-    func scaled(_ share: Double) -> OrbitEllipse {
-        OrbitEllipse(centre: centre, radiusX: radiusX * share, radiusY: radiusY * share)
-    }
 }
