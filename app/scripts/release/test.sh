@@ -1,0 +1,575 @@
+#!/usr/bin/env bash
+# The checks this test gives to eval expand when they run, and its patterns hold the backticks of
+# the reports they read.
+# shellcheck disable=SC2016
+#
+# The test of app/scripts/release.sh, on Linux (CC-53). It makes releases in checkouts of their
+# own (app/scripts/release/fixture.sh), with CC-3's stand-ins for codesign, notarytool, stapler,
+# spctl and the rest of what sign-and-notarize.sh runs, and app/scripts/release/standin.sh for bun,
+# swift, plutil, ditto -x, shasum, git and every command that could upload.
+#
+# It checks that a dry run prints the whole release in order and runs nothing; that each missing
+# prerequisite stops the release as blocked, with exit code 3, the prerequisite named and nothing
+# built; that a release refuses, with exit code 64 and nothing written, a Mac check report that is
+# not a passing --app-steps run at HEAD, and versions that disagree once built; that a failed step
+# ends it with exit code 1 and no zip; and that a full release builds the core, makes the app,
+# signs the core before the app, both with --timestamp and -o runtime and never --deep, never
+# strips the core, uploads nothing but the one submission to Apple's notary service, keeps no
+# secret shape in what it writes or prints, and leaves the zip, its SHA-256 and report.md in
+# build/release/<version>/. Then the checks bite: each runs against a planted copy that breaks its
+# rule, and must catch it.
+#
+#   app/scripts/release/test.sh
+#
+# RELEASE_TEST_BASH names the bash every script of the release runs in, bash on PATH by default:
+# macOS runs them in its own bash 3.2, and RELEASE_TEST_BASH=<a bash 3.2> checks them there. The
+# test and the stand-ins keep the bash they run in.
+#
+# RELEASE_TEST_PLANT=<deep | app-first | no-timestamp | no-runtime | strip | upload | secret | env>
+# makes the full release run on a planted copy that breaks one rule, and the test must then fail:
+# a way to see that it does.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd -P)"
+repo="$(cd "$here/../../.." && pwd -P)"
+# A folder of the test's own, marked, and removed at the end only if it holds the mark: a mktemp
+# that failed must never leave another folder to remove.
+work="$(mktemp -d)" || exit 1
+if [ -z "$work" ] || [ ! -d "$work" ]; then
+  echo "not ok - mktemp made no folder"
+  exit 1
+fi
+work="$(cd "$work" && pwd -P)" || exit 1
+mark=".release-test"
+: >"$work/$mark" || exit 1
+out="$work/out"
+python="$(command -v python3 || true)"
+script_bash="$(command -v "${RELEASE_TEST_BASH:-bash}" || true)"
+if [ -z "$script_bash" ]; then
+  echo "not ok - no bash at ${RELEASE_TEST_BASH:-bash}"
+  exit 1
+fi
+if [ -z "$python" ]; then
+  echo "not ok - python3 is needed, for the stand-in plutil"
+  exit 1
+fi
+PLANT="${RELEASE_TEST_PLANT:-}"
+case "$PLANT" in
+  "" | deep | app-first | no-timestamp | no-runtime | strip | upload | secret | env) ;;
+  *)
+    echo "not ok - no such plant: $PLANT"
+    exit 1
+    ;;
+esac
+# The version the scripts will see, from that bash itself.
+echo "# The release runs in bash $("$script_bash" -c 'echo "$BASH_VERSION"')"
+failures=0
+
+cleanup() { if [ -f "$work/$mark" ]; then rm -rf "$work"; fi; }
+trap cleanup EXIT
+
+ok() { echo "ok - $*"; }
+not_ok() {
+  echo "not ok - $*"
+  failures=$((failures + 1))
+}
+check() {
+  local label="$1"
+  shift
+  if "$@"; then ok "$label"; else not_ok "$label"; fi
+}
+has() { grep -qF -- "$2" "$1"; }
+lacks() { ! grep -qF -- "$2" "$1"; }
+
+# --- A checkout to release from ---
+
+# The secrets a release must never write or print: in its environment, in what the stand-in tools
+# print on their way, and in the Mac check's report.
+ENV_SECRETS=(CC_NOTARY_PASSWORD=wxyz-wxyz-wxyz-wxyz APPLE_ID=owner@example.com CC_SIGNING_TOKEN=Q7x9Lm2Np4Rs8Vw1Shapeless)
+SECRETS=(wxyz-wxyz-wxyz-wxyz owner@example.com Q7x9Lm2Np4Rs8Vw1Shapeless abcd-efgh-ijkl-mnop
+  ccm_live_9f8e7d6c5b4a3210zz s3cr3tPassw0rd "BEGIN PRIVATE KEY" pair_7Hk2Lm9Np4Qr8St1)
+
+case_number=0
+fresh() {
+  [ -f "$work/$mark" ] || exit 1
+  case_number=$((case_number + 1))
+  fixture="$work/case-$case_number"
+  "$here/fixture.sh" "$fixture" "$script_bash" || exit 1
+  tree="$fixture/home/cc-app" home="$fixture/home" bin="$fixture/bin" state="$fixture/state"
+  rel="$tree/build/release/0.1.0"
+}
+# release <VAR=value…> [-- arguments]: release.sh in the checkout, in an environment of its own,
+# its output in $out and its status in $status.
+release() {
+  local vars=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    vars+=("$1")
+    shift
+  done
+  [ $# -eq 0 ] || shift
+  (cd "$tree" && env -i PATH="$bin:/usr/bin:/bin" HOME="$home" STANDIN_STATE="$state" STANDIN_PYTHON="$python" \
+    ${vars[@]+"${vars[@]}"} "$script_bash" app/scripts/release.sh "$@") >"$out" 2>&1
+  status=$?
+}
+fixture_git() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HOME="$home" git -C "$tree" -c user.name=test -c user.email=test@example.com "$@"; }
+# commit_and_push <subject>: what changed in the checkout, on main as origin holds it.
+commit_and_push() {
+  fixture_git add -A && fixture_git commit -q -m "$1" && fixture_git push -q origin main 2>/dev/null
+}
+# replace <file> <old> <new>: in the checkout's copy, the old text once, or the test fails.
+replace() {
+  "$python" -I -c '
+import sys
+path, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
+text = open(path).read()
+if text.count(old) != 1:
+    sys.exit("the text to replace is in %s %d times" % (path, text.count(old)))
+open(path, "w").write(text.replace(old, new))
+' "$tree/$1" "$2" "$3"
+}
+# mac_check <fixture> [another]: a recorded report of tools/mac-check.sh, at the checkout's HEAD
+# unless another is given, with a secret-shaped line planted; its path in $report.
+mac_check() {
+  local recorded commit head
+  report="$fixture/$1.md"
+  recorded="$repo/tools/release/fixtures/mac-check/$1.md"
+  commit="$(sed -n 's/^- Commit: \([0-9a-f]\{40\}\) on .*/\1/p' "$recorded")"
+  head="$(fixture_git rev-parse HEAD)"
+  if [ "${2:-}" = another ]; then head="$commit"; fi
+  sed -e "s/$commit/$head/g" -e "s/$(printf '%s' "$commit" | cut -c1-7)/$(printf '%s' "$head" | cut -c1-7)/g" "$recorded" >"$report"
+  echo "- A stray line: pair_7Hk2Lm9Np4Qr8St1" >>"$report"
+}
+show_on_failure() {
+  if [ "$failures" -gt "$1" ]; then
+    echo "--- the release printed:"
+    cat "$out"
+    echo "--- the calls:"
+    cat "$state/calls.log"
+  fi
+}
+
+# The rules, read from the calls the stand-ins wrote down, or from any file of calls.
+calls() { cat "${CALLS:-$state/calls.log}"; }
+signings() { calls | grep -E '^codesign .* --sign '; }
+called() { calls | grep -qE -- "$1"; }
+not_called() { ! called "$1"; }
+line_of() { calls | grep -nE -m1 -- "$1" | cut -d: -f1; }
+# The core is signed before its app: for each app signed, its core was signed before the app's
+# first signing, never after it, and nothing inside the app is signed after the app's last.
+core_before_app() {
+  signings | awk '
+    { n++; p = $0; sub(/.* \//, "/", p); sig[n] = p }
+    END {
+      bad = 0; apps = 0
+      for (i = 1; i <= n; i++) {
+        p = sig[i]
+        if (p !~ /CC for Mac\.app$/ || (p in seen)) continue
+        seen[p] = 1; apps++; first = 0; last = 0; core = 0
+        for (j = 1; j <= n; j++) {
+          if (sig[j] == p) { if (!first) first = j; last = j }
+          if (sig[j] == p "/Contents/MacOS/cc-core") core = j
+        }
+        if (!core || core > first) bad = 1
+        for (j = last + 1; j <= n; j++) if (index(sig[j], p "/") == 1) bad = 1
+      }
+      exit (bad || !apps)
+    }'
+}
+never_deep() { ! calls | grep -E '^codesign ' | grep -qE -- '(^| )--deep( |$)'; }
+# Every signing with the Developer ID, the ad hoc ones make-app.sh makes aside.
+every_signing_hardened() {
+  local line seen=0
+  while IFS= read -r line; do
+    case "$line" in *" --sign - "*) continue ;; esac
+    seen=1
+    case "$line" in *" --timestamp "*) ;; *) return 1 ;; esac
+    case "$line" in *" -o runtime "*) ;; *) return 1 ;; esac
+  done < <(signings)
+  [ "$seen" = 1 ]
+}
+cores_have_own_identifier() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in *" --identifier com.commitcycle.mac.core "*) ;; *) return 1 ;; esac
+  done < <(signings | grep -E '/cc-core$')
+}
+# Nothing rewrites the core: no strip, lipo or patch, and the core in the signed app is the one bun
+# built, byte for byte.
+never_strips() {
+  local core="$rel/signing/CC for Mac.app/Contents/MacOS/cc-core"
+  not_called '^(strip|lipo|install_name_tool|codesign_allocate|bitcode_strip) ' &&
+    [ -f "$core" ] && [ "$("$python" -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$core")" = "$(cat "$state/core-built.sha256")" ]
+}
+# Nothing leaves the Mac but the one submission to Apple's notary service.
+nothing_uploaded() {
+  not_called '^(curl|wget|scp|sftp|rsync|ssh|ftp|nc|gh|aws|gsutil|rclone|az|s3cmd)( |$)' &&
+    not_called '^git push' && [ "$(calls | grep -cE '^xcrun notarytool submit ')" -le 1 ]
+}
+names_only() {
+  calls | grep -E '^xcrun notarytool (submit|log|history|info|wait)' | grep -qv -e '--keychain-profile' && return 1
+  ! calls | grep -E '^xcrun notarytool' | grep -qE -- '--password|--apple-id|--team-id|--key |--key-id|--issuer|(^| )-p '
+}
+# No planted secret reaches what the release writes or prints.
+no_secrets() {
+  local file secret
+  for file in "$out" "$rel/report.md" "$rel/release.log" "$rel/mac-check.md" "$rel/signing/report.md" "$rel/signing/signing.log"; do
+    [ -f "$file" ] || continue
+    for secret in "${SECRETS[@]}"; do
+      if grep -qF -- "$secret" "$file"; then
+        echo "# $secret is in ${file#"$work"/}"
+        return 1
+      fi
+    done
+  done
+}
+# The core starts with the app's environment, and nothing of the release's: HOME, PATH and TMPDIR,
+# and BUN_JSC_useJIT=0 for sign-and-notarize.sh's reference without the JIT.
+core_env_bare() {
+  [ -s "$state/core-env.log" ] &&
+    ! grep -vxE '(BUN_JSC_useJIT|HOME|PATH|TMPDIR)( (BUN_JSC_useJIT|HOME|PATH|TMPDIR))*' "$state/core-env.log" | grep -q .
+}
+nothing_built() { not_called '^bun run build' && not_called '^swift build' && [ -z "$(signings)" ]; }
+nothing_written() { [ ! -e "$tree/build/release" ]; }
+no_zip() { [ ! -e "$rel/CC-for-Mac-0.1.0.zip" ]; }
+says() { grep -qF -- "$1" "$out"; }
+last_line_is() { tail -n 1 "$out" | grep -qE -- "$1"; }
+
+# plant <kind>: the checkout's copy of the release breaks one rule, committed and pushed as main, so
+# the release goes ahead with it.
+plant() {
+  case "$1" in
+    deep)
+      replace app/scripts/sign-and-notarize.sh 'run codesign --force --sign "$SIGN_AS" --timestamp -o runtime "$APP" ||' \
+        'run codesign --force --deep --sign "$SIGN_AS" --timestamp -o runtime "$APP" ||'
+      ;;
+    app-first)
+      replace app/scripts/sign-and-notarize.sh '  run codesign --force --sign "$SIGN_AS" --timestamp -o runtime "$APP" || failed "codesign did not sign the app"
+' '' &&
+        replace app/scripts/sign-and-notarize.sh '  sign_core "$CORE_SET" "$APP_CORE" || failed "codesign did not sign the core"
+' '  run codesign --force --sign "$SIGN_AS" --timestamp -o runtime "$APP" || failed "codesign did not sign the app"
+  sign_core "$CORE_SET" "$APP_CORE" || failed "codesign did not sign the core"
+'
+      ;;
+    no-timestamp)
+      replace app/scripts/sign-and-notarize.sh 'run codesign --force --sign "$SIGN_AS" --timestamp -o runtime "$APP" ||' \
+        'run codesign --force --sign "$SIGN_AS" -o runtime "$APP" ||'
+      ;;
+    no-runtime)
+      replace app/scripts/sign-and-notarize.sh '--identifier "$CORE_ID" --timestamp -o runtime ${ent' '--identifier "$CORE_ID" --timestamp ${ent'
+      ;;
+    strip)
+      replace app/scripts/release.sh '  run_in core bun run build:darwin-arm64 || failed "bun did not build the core for darwin-arm64"
+' '  run_in core bun run build:darwin-arm64 || failed "bun did not build the core for darwin-arm64"
+  run strip "$CORE"
+'
+      ;;
+    upload)
+      replace app/scripts/release.sh 'the_release
+finish 0' 'the_release
+run curl -fsS -T "$REL/$ZIP" https://downloads.example.com/cc-for-mac/
+finish 0'
+      ;;
+    secret)
+      replace app/scripts/release.sh 'tidy() {
+' 'tidy() {
+  cat
+  return
+'
+      ;;
+    env)
+      replace app/scripts/release.sh '  LOG="$REL/release.log"
+' '  LOG="$REL/release.log"
+  env >>"$LOG"
+'
+      ;;
+  esac || return 1
+  commit_and_push "a planted copy: $1"
+}
+
+# --- A dry run ---
+
+echo "# A dry run, on Linux, with no Mac command at all"
+mkdir -p "$work/shell" "$work/dry-home"
+ln -s "$script_bash" "$work/shell/bash"
+dry() { (cd "$repo" && env -i PATH="$work/shell:/usr/bin:/bin" HOME="$work/dry-home" "$script_bash" app/scripts/release.sh --dry-run "$@") >"$out" 2>&1; }
+dry --no-mac-check
+status=$?
+check "it exits 0" [ "$status" = 0 ]
+dry_line() { grep -n -m1 -F -- "$1" "$out" | cut -d: -f1; }
+# after <line> <text>: the first line after that one holding the text.
+after() { grep -n -F -- "$2" "$out" | awk -F: -v p="$1" '$1 > p { print $1; exit }'; }
+dry_in_order() {
+  local at=0 text next
+  for text in "app/entitlements/core.set" "git status --porcelain" "git fetch origin main" "git rev-parse refs/remotes/origin/main" \
+    "app/scripts/version.sh" "uname -m" "xcode-select -p" "bun --version" "sign-and-notarize.sh --prerequisites" \
+    "bun install --frozen-lockfile" "bun run build:darwin-arm64" "core/dist/cc-core-darwin-arm64" \
+    "app/scripts/make-app.sh core/dist/cc-core-darwin-arm64 build/release/0.1.0/app" "plutil -extract CFBundleShortVersionString" \
+    "app/scripts/sign-and-notarize.sh --profile CC-for-Mac --entitlements allow-jit --out build/release/0.1.0/signing" \
+    "--identifier com.commitcycle.mac.core --timestamp -o runtime --entitlements" "--timestamp -o runtime '<run folder>/CC for Mac.app'" \
+    "notarytool submit" "stapler staple" "spctl -a -vvv" "shasum -a 256 build/release/0.1.0/signing/CC-for-Mac.zip" \
+    "ditto -x -k build/release/0.1.0/signing/CC-for-Mac.zip" "codesign --verify --strict --verbose=2 '<a folder of its own>/CC for Mac.app'" \
+    "xcrun stapler validate '<a folder of its own>" "spctl -a -vvv -t execute '<a folder of its own>" \
+    "mv build/release/0.1.0/signing/CC-for-Mac.zip build/release/0.1.0/CC-for-Mac-0.1.0.zip" "shasum -a 256 -c CC-for-Mac-0.1.0.zip.sha256"; do
+    next="$(after "$at" "$text")"
+    if [ -z "$next" ]; then
+      echo "# not found in order: $text"
+      return 1
+    fi
+    at="$next"
+  done
+}
+check "it prints the whole release, in order: the refusals, the prerequisites, the core, the app, sign-and-notarize.sh's own commands, the zip checked, the zip moved" dry_in_order
+dry_commands() { grep -E '^ *\$ ' "$out"; }
+dry_never_deep() { ! dry_commands | grep -qE -- '(^| )--deep( |$)'; }
+check "no command it prints has --deep" dry_never_deep
+dry_core_first() { [ "$(dry_line "--identifier com.commitcycle.mac.core --timestamp -o runtime")" -lt "$(dry_line "--timestamp -o runtime '<run folder>/CC for Mac.app'")" ]; }
+check "it signs the core before the app, both with --timestamp and -o runtime" dry_core_first
+dry_no_upload() { ! dry_commands | grep -qE -- '(^|[ (])(curl|wget|scp|sftp|rsync|ssh|ftp|gh|aws|gsutil|rclone|az|s3cmd) |git push'; }
+check "it prints no upload" dry_no_upload
+dry_no_strip() { ! dry_commands | grep -qE -- '(^|[ (])(strip|lipo|install_name_tool|bitcode_strip) '; }
+check "it prints no strip" dry_no_strip
+dry_writes_nothing() { [ ! -d "$repo/build/release" ] || [ -z "$(find "$repo/build/release" -newer "$out" -print -quit)" ]; }
+check "it writes nothing" dry_writes_nothing
+dry
+status=$?
+check "without --mac-check or --no-mac-check: exit 0, and it says a release would refuse" \
+  eval '[ "$status" = 0 ] && says "a release refuses without --mac-check <report.md> or --no-mac-check"'
+fresh
+release -- --dry-run --no-mac-check
+dry_calls_nothing() { [ "$status" = 0 ] && ! grep -vE '^git (-C [^ ]+ )?(rev-parse|status --porcelain)( |$)' "$state/calls.log" | grep -q .; }
+check "with every stand-in on PATH, a dry run calls none but the git rev-parse and status sign-and-notarize.sh --dry-run reads" dry_calls_nothing
+check "  and writes nothing" nothing_written
+release -- --dry-run --no-mac-check --identity "abcd-efgh-ijkl-mnop"
+check "a dry run refuses an identity with the shape of a password too: exit 64, and the value is not shown" \
+  eval '[ "$status" = 64 ] && lacks "$out" "abcd-efgh-ijkl-mnop"'
+
+# --- Refusals ---
+
+echo "# Refusals before anything is built: exit 64, nothing built, nothing written"
+refused_case() {
+  local label="$1" expect="$2" before="$failures"
+  shift 2
+  release "$@"
+  check "$label: exit 64" [ "$status" = 64 ]
+  check "$label: it says refused: … $expect" eval 'grep -E "^(release: |refused: )" "$out" | grep -qF -- "$expect"'
+  check "$label: nothing is built or signed" nothing_built
+  check "$label: nothing is written" nothing_written
+  show_on_failure "$before"
+}
+fresh
+refused_case "no --mac-check and no --no-mac-check" "the release has no Mac check: give --mac-check <report.md>"
+refused_case "both" "give one of them" -- --no-mac-check --mac-check "$fixture/none.md"
+refused_case "an identity with the shape of a password" "give names, never a secret" -- --no-mac-check --identity "abcd-efgh-ijkl-mnop"
+check "  and the value is not shown" lacks "$out" "abcd-efgh-ijkl-mnop"
+refused_case "a profile with the shape of a machine key" "give names, never a secret" -- --no-mac-check --profile "ccm_live_9f8e7d6c5b4a3210zz"
+check "  and the value is not shown" lacks "$out" "ccm_live_9f8e7d6c5b4a3210zz"
+refused_case "no such argument" "no such argument: --password" -- --no-mac-check --password hunter2
+echo "a change" >>"$tree/core/package.json"
+refused_case "a change not committed" "the tree has changes that are not committed" -- --no-mac-check
+fixture_git checkout -q -- core/package.json
+echo "a file" >"$tree/notes.txt"
+refused_case "an untracked file" "the tree has changes that are not committed" -- --no-mac-check
+rm -f "$tree/notes.txt"
+echo "# a commit main does not have" >>"$tree/app/entitlements/core.set"
+fixture_git commit -q -am "a commit main does not have"
+refused_case "a HEAD that is not origin/main" "and origin/main is" -- --no-mac-check
+fixture_git reset -q --hard origin/main
+replace app/entitlements/core.set $'\ncore-allow-jit\n' $'\ncore-risk-library-validation\n' && commit_and_push "core.set names a risk"
+refused_case "core.set names a core-risk-* set" "a release never signs the core with a risk" -- --no-mac-check
+fresh
+replace app/entitlements/core.set $'\ncore-allow-jit\n' $'\ncore-no-such-set\n' && commit_and_push "core.set names no file"
+refused_case "core.set names a set with no file" "there is no app/entitlements/core-no-such-set.plist" -- --no-mac-check
+fresh
+fixture_git clone -q --depth 1 "file://$fixture/origin.git" "$fixture/shallow" 2>/dev/null
+(cd "$fixture/shallow" && env -i PATH="$bin:/usr/bin:/bin" HOME="$home" STANDIN_STATE="$state" STANDIN_PYTHON="$python" \
+  "$script_bash" app/scripts/release.sh --no-mac-check) >"$out" 2>&1
+status=$?
+check "a shallow clone: exit 64, as its count of commits is short" eval '[ "$status" = 64 ] && says "this is a shallow clone"'
+
+echo "# The Mac check: only a passing run of tools/mac-check.sh --app-steps at HEAD"
+fresh
+for case in "failed|the Mac check failed a step: check-no-keys, and skipped zip" \
+  "skipped|the Mac check skipped a step, and a skip is not a pass: zip" \
+  "no-app-steps|the Mac check is a run without --app-steps" \
+  "dirty|the Mac check ran on a tree with changes not committed"; do
+  mac_check "${case%%|*}"
+  refused_case "a report that ${case%%|*}" "${case#*|}" -- --mac-check "$report"
+done
+mac_check passing another
+refused_case "a passing report that names another commit" "the Mac check names another commit" -- --mac-check "$report"
+refused_case "no report there" "there is no report to read" -- --mac-check "$fixture/nowhere/report.md"
+printf '%s\n' "# Notes" "- Commit: $(fixture_git rev-parse HEAD) on main" >"$fixture/notes.md"
+refused_case "a file that is no report of tools/mac-check.sh" "is not a report of tools/mac-check.sh" -- --mac-check "$fixture/notes.md"
+mac_check passing
+grep -v '`zip`' "$report" >"$fixture/short.md"
+refused_case "a report that lacks a step" "lacks the row of a step tools/mac-check.sh runs at HEAD: zip" -- --mac-check "$fixture/short.md"
+sed 's/| `zip`: Zip the app | passed |/| `zip`: Zip the app | skipped |/' "$report" >"$fixture/edited.md"
+refused_case "a report edited to skip a step it passed" "a skip is not a pass: zip" -- --mac-check "$fixture/edited.md"
+sed 's/ · 24 passed, 0 failed, 0 skipped · exit 0`/ · 23 passed, 0 failed, 1 skipped · exit 2`/' "$report" >"$fixture/summary.md"
+refused_case "a report whose summary is not its rows'" "the Mac check's rows and its summary disagree" -- --mac-check "$fixture/summary.md"
+
+# --- Blocked ---
+
+echo "# What only the owner can supply: blocked, exit 3, the prerequisite named, nothing built"
+blocked_says() { grep -E '^blocked: ' "$out" | grep -qF -- "$1"; }
+blocked_case() {
+  local label="$1" expect="$2" before="$failures"
+  shift 2
+  fresh
+  if [ "${NO_BUN:-0}" = 1 ]; then rm -f "$bin/bun"; fi
+  release "$@"
+  check "$label: exit 3" [ "$status" = 3 ]
+  check "$label: it says blocked: … $expect" blocked_says "$expect"
+  check "$label: nothing is built or signed" nothing_built
+  check "$label: the report says blocked" eval 'has "$rel/report.md" "Blocked, not failed: " && no_zip'
+  show_on_failure "$before"
+}
+blocked_case "not a Mac" "this is not an Apple silicon Mac (Linux arm64)" STANDIN_OS=Linux -- --no-mac-check
+blocked_case "under Rosetta" "this is not an Apple silicon Mac (Darwin x86_64)" STANDIN_ARCH=x86_64 -- --no-mac-check
+blocked_case "no Xcode command-line tools" "Xcode's command-line tools are not installed" STANDIN_NO_XCODE=1 -- --no-mac-check
+blocked_case "no swift" "xcrun cannot find swift" STANDIN_NO_TOOL=swift -- --no-mac-check
+NO_BUN=1 blocked_case "no bun" "bun 1.4.4 is not installed, or not on PATH" -- --no-mac-check
+blocked_case "another bun" "core/package.json pins bun 1.4.4, and this Mac has bun 1.3.9" STANDIN_BUN=1.3.9 -- --no-mac-check
+blocked_case "no Developer ID identity" "no Developer ID Application identity" STANDIN_IDENTITIES=none -- --no-mac-check
+blocked_case "no notary profile" "notarytool cannot use the keychain profile \"CC-for-Mac\"" STANDIN_PROFILE=Another -- --no-mac-check
+blocked_case "the profile named is not there" "notarytool cannot use the keychain profile \"Mine\"" -- --no-mac-check --profile Mine
+blocked_case "no notarytool" "xcrun cannot find notarytool" STANDIN_NO_TOOL=notarytool -- --no-mac-check
+
+# --- A full release ---
+
+echo "# A full release: the core, the app, signed inside out, notarized, stapled, zipped, checked"
+fresh
+before="$failures"
+if [ -n "$PLANT" ]; then
+  echo "# on a planted copy that breaks a rule: $PLANT"
+  plant "$PLANT" || not_ok "the plant $PLANT did not take"
+fi
+mac_check passing
+build="$(fixture_git rev-list --count HEAD)"
+release "${ENV_SECRETS[@]}" -- --mac-check "$report"
+check "it exits 0" [ "$status" = 0 ]
+check "it signs the core before the app, and nothing inside the app after it" core_before_app
+check "it never signs with --deep" never_deep
+check "every Developer ID signing has --timestamp and -o runtime" every_signing_hardened
+check "every core is signed with its own identifier, com.commitcycle.mac.core" cores_have_own_identifier
+check "it never strips the core: the signed app's core is the one bun built, byte for byte" never_strips
+check "nothing leaves the Mac but the one submission to Apple's notary service" nothing_uploaded
+check "notarytool is given the profile's name, and never a password, an Apple ID or a key" names_only
+check "no secret shape it was given or shown reaches what it writes or prints" no_secrets
+check "the core starts with HOME, PATH and TMPDIR alone, and nothing of the release's environment" core_env_bare
+in_order() {
+  local at=0 pattern line
+  for pattern in '^git fetch origin main' '^bun --version' '^security find-identity' '^xcrun notarytool history' \
+    '^bun install --frozen-lockfile' '^bun run build:darwin-arm64' '^swift build .* --product CCForMac' \
+    '^codesign --force --sign - --identifier com.commitcycle.mac.core .*/build/release/0.1.0/app/CC for Mac.app/Contents/MacOS/cc-core$' \
+    '^codesign --force --sign - .*/build/release/0.1.0/app/CC for Mac.app$' \
+    '^codesign --force --sign 2222222222222222222222222222222222222222 --identifier com.commitcycle.mac.core .*core-allow-jit.plist .*/signing/CC for Mac.app/Contents/MacOS/cc-core$' \
+    '^codesign --force --sign 2222222222222222222222222222222222222222 --timestamp -o runtime .*/signing/CC for Mac.app$' \
+    '^xcrun notarytool submit ' '^xcrun stapler staple ' '^spctl -a -vvv -t execute .*/signing/CC for Mac.app$' \
+    '^ditto -c -k --keepParent .*/signing/CC-for-Mac.zip$' '^shasum -a 256 .*/signing/CC-for-Mac.zip$' '^ditto -x -k ' \
+    '^codesign --verify --strict --verbose=2 .*/unpacked/CC for Mac.app$' '^xcrun stapler validate .*/unpacked/' \
+    '^spctl -a -vvv -t execute .*/unpacked/CC for Mac.app$' '^shasum -a 256 -c CC-for-Mac-0.1.0.zip.sha256$'; do
+    line="$(calls | sed -n "$((at + 1)),\$p" | grep -nE -m1 -- "$pattern" | cut -d: -f1)"
+    if [ -z "$line" ]; then
+      echo "# not called in order: $pattern"
+      return 1
+    fi
+    at=$((at + line))
+  done
+}
+check "the calls come in order: fetch, prerequisites, core, app, the core signed, then the app, notarytool, stapler, spctl, the zip, the zip unpacked and checked" in_order
+writes_all() {
+  [ -s "$rel/CC-for-Mac-0.1.0.zip" ] && [ -s "$rel/CC-for-Mac-0.1.0.zip.sha256" ] && [ -s "$rel/report.md" ] &&
+    [ -s "$rel/release.log" ] && [ -s "$rel/mac-check.md" ] && [ -s "$rel/signing/report.md" ]
+}
+check "build/release/0.1.0/ holds the zip, its SHA-256, report.md, release.log, mac-check.md and sign-and-notarize.sh's run" writes_all
+sums_check() { (cd "$rel" && sha256sum -c CC-for-Mac-0.1.0.zip.sha256 >/dev/null 2>&1) && grep -qE '^[0-9a-f]{64}  CC-for-Mac-0\.1\.0\.zip$' "$rel/CC-for-Mac-0.1.0.zip.sha256"; }
+check "the SHA-256 file reads back with sha256sum -c" sums_check
+zip_is_stapled() {
+  local app
+  app="$(sed -n 's/^a zip of //p' "$rel/CC-for-Mac-0.1.0.zip")"
+  [ "$app" = "$rel/signing/CC for Mac.app" ] && [ -f "$state/stapled-$(printf '%s' "$app" | sed 's|/|%|g')" ]
+}
+check "the zip is the stapled app sign-and-notarize.sh checked" zip_is_stapled
+versions_written() {
+  [ "$("$python" -I -c 'import plistlib, sys; p = plistlib.load(open(sys.argv[1], "rb")); print(p["CFBundleShortVersionString"], p["CFBundleVersion"])' "$rel/signing/CC for Mac.app/Contents/Info.plist")" = "0.1.0 $build" ]
+}
+check "the app carries core/package.json's version, 0.1.0, and the count of commits at HEAD" versions_written
+report_says() {
+  has "$rel/report.md" "- Version: 0.1.0, build $build " && has "$rel/report.md" "- The core's entitlements: core-allow-jit, from app/entitlements/core.set" &&
+    has "$rel/report.md" "- The Mac check: tools/mac-check.sh --app-steps at $(fixture_git rev-parse HEAD), 24 steps, each passed" &&
+    has "$rel/report.md" "- The submission: 5e1f0c2a-0000-4000-8000-00000000cc03, Accepted" &&
+    has "$rel/report.md" "- The app's CDHash: c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00" &&
+    grep -qE '^\| [0-9]+ \| `app/scripts/sign-and-notarize.sh --profile CC-for-Mac --entitlements allow-jit --out build/release/0.1.0/signing .*` \| 0 \|$' "$rel/report.md" &&
+    grep -qE '^\| [0-9]+ \| `\(cd core && bun run build:darwin-arm64\)` \| 0 \|$' "$rel/report.md"
+}
+check "report.md names the version, the set, the Mac check, the submission and the CDHash, and every command with its exit status" report_says
+check "it prints the line to send back, last" last_line_is '^release 0\.1\.0 \(build '"$build"'\) · [0-9a-f]{7} · macOS 27\.1 · Xcode 27\.3 · Mac check 24 passed · core: core-allow-jit · notarized, stapled, Notarized Developer ID, hello answered · sha256 [0-9a-f]{64} · exit 0$'
+show_on_failure "$before"
+release -- --no-mac-check
+check "the same version again: exit 64, as a version is released once" eval '[ "$status" = 64 ] && says "already holds CC-for-Mac-0.1.0.zip"'
+
+# --- Failed steps ---
+
+echo "# A step that fails: exit 1, and no zip"
+failed_case() {
+  local label="$1" expect="$2" before="$failures"
+  shift 2
+  fresh
+  if [ -n "${NEEDS:-}" ]; then echo "$NEEDS" >"$state/core-needs"; fi
+  release "$@"
+  check "$label: exit 1" [ "$status" = 1 ]
+  check "$label: it says failed: … $expect" eval 'grep -E "^failed: " "$out" | grep -qF -- "$expect"'
+  check "$label: no zip" no_zip
+  show_on_failure "$before"
+}
+failed_case "git fetch fails" "git fetch origin main failed" STANDIN_FAIL=git-fetch -- --no-mac-check
+check "  and nothing is written" nothing_written
+failed_case "bun cannot build the core" "bun did not build the core for darwin-arm64" STANDIN_FAIL=bun-build -- --no-mac-check
+check "  and the report says where" has "$rel/report.md" "| 6. Build the core for darwin-arm64 | failed: bun did not build the core for darwin-arm64 |"
+failed_case "swift cannot build the app" "make-app.sh did not make the app" STANDIN_FAIL=swift -- --no-mac-check
+failed_case "Apple finds the app Invalid" "sign-and-notarize.sh failed" STANDIN_NOTARY=Invalid -- --no-mac-check
+failed_case "Gatekeeper rejects the app" "sign-and-notarize.sh failed" STANDIN_SPCTL=reject -- --no-mac-check
+failed_case "the zip does not unpack" "ditto could not unpack the zip" STANDIN_FAIL=ditto-x -- --no-mac-check
+NEEDS="allow-jit allow-unsigned-executable-memory" failed_case "the core needs more than core.set's set gives it" \
+  "sign-and-notarize.sh failed" -- --no-mac-check
+
+echo "# Versions that disagree once built: exit 64, and no zip"
+fresh
+release STANDIN_CORE_VERSION=0.2.0 -- --no-mac-check
+check "a core that answers another version: exit 64" eval '[ "$status" = 64 ] && says "versions that disagree: core/package.json says 0.1.0, and the core built from it answers hello with 0.2.0" && no_zip'
+fresh
+replace app/scripts/make-app.sh '"$package/scripts/version.sh" --write "$app/Contents/Info.plist"' ':' && commit_and_push "make-app.sh writes no version"
+release -- --no-mac-check
+check "an app that carries no version: exit 64" eval '[ "$status" = 64 ] && says "versions that disagree: the app make-app.sh made carries CFBundleShortVersionString none and CFBundleVersion none" && no_zip'
+
+# --- The checks bite ---
+
+if [ -z "$PLANT" ]; then
+  echo "# The checks bite: each catches a planted copy that breaks its rule"
+  bites() {
+    local kind="$1" rule="$2" label="$3"
+    fresh
+    if ! plant "$kind"; then
+      not_ok "the plant $kind did not take"
+      return
+    fi
+    release "${ENV_SECRETS[@]}" -- --no-mac-check
+    if "$rule"; then not_ok "$label"; else ok "$label"; fi
+  }
+  bites deep never_deep "a copy that signs the app with --deep is caught"
+  bites app-first core_before_app "a copy that signs the app before the core is caught"
+  bites no-timestamp every_signing_hardened "a copy that drops --timestamp is caught"
+  bites no-runtime every_signing_hardened "a copy that drops -o runtime is caught"
+  bites strip never_strips "a copy that strips the core is caught"
+  bites upload nothing_uploaded "a copy that uploads the zip is caught"
+  bites secret no_secrets "a copy that logs what it was shown unredacted is caught"
+  bites env no_secrets "a copy that logs its environment is caught"
+fi
+
+echo
+if [ "$failures" -gt 0 ]; then
+  echo "# $failures check(s) failed"
+  exit 1
+fi
+echo "# every check passed"
