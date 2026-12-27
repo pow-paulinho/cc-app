@@ -1,1 +1,1 @@
-{"id":52,"result":{"board":"pow/cc-app","action":"task.close","status":"failed","task":"CC-14","worktree":"/Users/someone/code/cc-14-wt","ran":false,"message":"cycle could not be started: ENOENT: no such file or directory, posix_spawn '/opt/homebrew/bin/cycle'."}}
+{"id":52,"result":{"board":"pow/cc-app","action":"task.close","status":"failed","task":"CC-14","worktree":"/Users/someone/code/cc-14-wt","ran":false,"message":"/Users/someone/code/cc-14-wt is no longer the worktree with task/CC-14-the-studio-window checked out in it, so cycle was not run."}}

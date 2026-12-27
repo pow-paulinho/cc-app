@@ -21,7 +21,7 @@ import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
 import { bundledHerdr, LocalSessions } from "../sessions/sessions.ts";
-import type { CycleRequest } from "../sessions/cycle.ts";
+import { type CycleAnswer, type CycleRequest, CycleRuns } from "../sessions/cycle.ts";
 import { taskIdFromBranch } from "../sessions/binding.ts";
 import pkg from "../../package.json" with { type: "json" };
 import {
@@ -73,6 +73,8 @@ export class Core {
   private readonly servicesChecked = new Set<string>();
   /** A board.write under way: the core sends one write at a time, to any board. */
   private writing = false;
+  /** CC-62: the one run of cycle the core holds, until cycle.wait answers its end. */
+  private readonly cycleRuns = new CycleRuns();
 
   constructor(
     private readonly runtime: Runtime,
@@ -117,6 +119,7 @@ export class Core {
       "worktree.find": (params) =>
         this.localSessions.worktree(params.board as string, params.checkout as string, params.branch as string),
       "cycle.run": (params) => this.runCycle(params),
+      "cycle.wait": (params, signal) => this.waitCycle(params.run as string, signal),
       "page.open": (params) => this.openPage(params),
       "page.view": (params) => this.pageView(params),
       "page.close": (params) => this.closePage(params),
@@ -474,11 +477,11 @@ export class Core {
   }
 
   /**
-   * CC-62: a close or a send-back a person confirmed in the app, run once as cycle in the
+   * CC-62: a close or a send-back a person confirmed in the app, set going once as cycle in the
    * task's own worktree, on the person's own cycle login: the core holds no key for it, and
-   * needs none. One at a time with the board's writes, as each is a decision. Done, or ended
-   * without saying, the board's next read comes soon and the task's page reads again, when
-   * the core holds the board.
+   * needs none. One at a time with the board's writes, as each is a decision, until cycle ends.
+   * Done, or ended without saying, the board's next read comes soon and the task's page reads
+   * again, when the core holds the board. cycle.wait answers its end.
    */
   private async runCycle(params: Record<string, unknown>) {
     const request = params as unknown as CycleRequest;
@@ -487,33 +490,42 @@ export class Core {
       throw new Refusal("invalid_params", "$.params.branch does not bind $.params.fields.task.");
     }
     if (this.writing) {
-      return {
-        board,
-        action,
-        status: "failed",
-        task: fields.task,
-        worktree,
-        ran: false,
-        message: "Another decision is on its way to a board, so cycle was not run.",
-      };
+      const message = "Another decision is on its way to a board, so cycle was not run.";
+      return { board, action, status: "failed", task: fields.task, worktree, ran: false, message };
     }
     this.writing = true;
-    const started = this.runtime.monotonic();
+    const startedAt = this.runtime.monotonic();
+    let start: Awaited<ReturnType<LocalSessions["cycle"]>>;
     try {
-      const answer = await this.localSessions.cycle(request);
-      const changed = answer.status === "done" || (answer.status === "failed" && answer.ran);
-      if (changed && this.registry.credential(board)) {
-        this.reader.wrote(board);
-        this.pages.wrote(board, fields.task, undefined, action);
-      }
-      this.runtime.log(`cycle ${board}: ${action}, ${answer.status}, ${Math.round(this.runtime.monotonic() - started)} ms`);
-      return answer;
+      start = await this.localSessions.cycle(request);
     } catch (error) {
+      this.writing = false;
       // A request the schema lets through and cycle.ts does not take: nothing was run.
       throw new Refusal("invalid_params", cut(`${(error as Error).message}.`, 500));
-    } finally {
-      this.writing = false;
     }
+    if (start.status !== "running") {
+      this.writing = false;
+      return start;
+    }
+    const ended = start.ended
+      .then((answer: CycleAnswer) => {
+        const changed = answer.status === "done" || (answer.status === "failed" && answer.ran);
+        if (changed && this.registry.credential(board)) {
+          this.reader.wrote(board);
+          this.pages.wrote(board, fields.task, undefined, action);
+        }
+        this.runtime.log(`cycle ${board}: ${action}, ${answer.status}, ${Math.round(this.runtime.monotonic() - startedAt)} ms`);
+        return answer;
+      })
+      .finally(() => {
+        this.writing = false;
+      });
+    return { board, action, status: "running", task: fields.task, worktree, run: this.cycleRuns.hold(ended) };
+  }
+
+  /** CC-62: how the run of cycle ended, once it has; `unknown` for a run this core does not hold. */
+  private async waitCycle(run: string, signal: AbortSignal) {
+    return (await this.cycleRuns.wait(run, signal)) ?? { run, status: "unknown" };
   }
 
   // --- Signing a person in (CC-37) ---------------------------------------------------------

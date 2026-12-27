@@ -2021,6 +2021,10 @@ const printed = str({ max: CYCLE_TEXT.printed });
 const cycleSaid = (max: number) => str({ max, pattern: /\S/ });
 /** Where cycle runs: the board, the cycle, the board's checkout, the task's branch and the worktree that has it. */
 const cyclePlace = { board: boardId, cycle: cyclePath, checkout: checkoutPath, branch: taskBranch, worktree: checkoutPath };
+/** A run of cycle the core set going, by the id it gave it. */
+const cycleRunId = str({ max: 64, pattern: /^[a-z0-9-]{1,64}$/ });
+/** What a run is of: the board, the move, the task and the worktree. */
+const cycleMove = { board: boardId, action: str({ values: CYCLE_ACTIONS }), task: plainId, worktree: checkoutPath };
 
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
@@ -2078,6 +2082,7 @@ export const params = {
     }),
     object({ ...cyclePlace, action: literal("task.send_back"), fields: object({ task: plainId, reason: cycleSaid(MOVE_TEXT.reason) }) }),
   ),
+  "cycle.wait": object({ run: cycleRunId }),
   "page.open": object({ board: boardId, place }),
   "page.view": object({ page: pageId, revision }, ["revision"]),
   "page.close": object({ page: pageId }),
@@ -2263,26 +2268,16 @@ export const results = {
     object({ board: boardId, checkout: checkoutPath, branch: taskBranch, status: literal("failed"), message }),
   ),
   "cycle.run": anyOf(
+    object({ ...cycleMove, status: literal("running"), run: cycleRunId }),
+    object({ ...cycleMove, status: literal("failed"), ran: literal(false), message }),
+  ),
+  "cycle.wait": anyOf(
+    object({ run: cycleRunId, ...cycleMove, status: literal("done"), stdout: printed, stderr: printed, cut: literal(true) }, ["cut"]),
     object(
       {
-        board: boardId,
-        action: str({ values: CYCLE_ACTIONS }),
-        status: literal("done"),
-        task: plainId,
-        worktree: checkoutPath,
-        stdout: printed,
-        stderr: printed,
-        cut: literal(true),
-      },
-      ["cut"],
-    ),
-    object(
-      {
-        board: boardId,
-        action: str({ values: CYCLE_ACTIONS }),
+        run: cycleRunId,
+        ...cycleMove,
         status: literal("refused"),
-        task: plainId,
-        worktree: checkoutPath,
         exit: int({ min: 1, max: 255 }),
         stdout: printed,
         stderr: printed,
@@ -2291,20 +2286,10 @@ export const results = {
       ["cut"],
     ),
     object(
-      {
-        board: boardId,
-        action: str({ values: CYCLE_ACTIONS }),
-        status: literal("failed"),
-        task: plainId,
-        worktree: checkoutPath,
-        ran: bool(),
-        message,
-        stdout: printed,
-        stderr: printed,
-        cut: literal(true),
-      },
+      { run: cycleRunId, ...cycleMove, status: literal("failed"), ran: bool(), message, stdout: printed, stderr: printed, cut: literal(true) },
       ["stdout", "stderr", "cut"],
     ),
+    object({ run: cycleRunId, status: literal("unknown") }),
   ),
   "page.open": object({ page: pageId }),
   "page.view": anyOf(

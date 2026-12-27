@@ -1,12 +1,14 @@
 // Close and send back in the task's own worktree (CC-62). The core finds the worktree of a
 // board's checkout that has a task's branch checked out, with one read-only git command,
 // `/usr/bin/git worktree list --porcelain`, in the environment of every git the core runs
-// (binding.ts); and, once a person confirmed it behind Touch ID or the Mac's password, it
-// runs there the one cycle command the move is: `cycle verify --close` for a close, with one
-// --evidence for each link and --override once when a reason is given; `cycle start <task>
-// --reason` for a send-back. cycle runs by the absolute path the app names, in an environment
-// the core builds whole, HOME and a fixed PATH, so it answers on the person's own login, as it
-// would in their terminal; and its words come back as it printed them, with how it ended.
+// (binding.ts), with no hook and no fsmonitor; and, once a person confirmed it behind Touch ID
+// or the Mac's password, it runs there the one cycle command the move is: `cycle verify
+// --close` for a close, with one --evidence for each link and --override once when a reason is
+// given; `cycle start <task> --reason` for a send-back. cycle runs by the absolute path the app
+// names, in an environment the core builds whole, HOME, a fixed PATH and LC_ALL, so it answers
+// on the person's own login, as it would in their terminal; and its words come back as it
+// printed them, with how it ended. A close can take minutes, more than a request may last, so
+// cycle.run sets it going and cycle.wait answers its end (CycleRuns).
 //
 // The core runs no other cycle command and no git command that writes. What cycle itself
 // writes in the worktree, the audit record and the task's record of a close, is cycle's, as
@@ -48,16 +50,19 @@ export type CycleAnswer =
   | ({ board: string; action: CycleAction; status: "refused"; task: string; worktree: string; exit: number } & Printed)
   | ({ board: string; action: CycleAction; status: "failed"; task: string; worktree: string; ran: boolean; message: string } & Partial<Printed>);
 
+/** cycle set going: how it ends comes with `ended`, which never rejects. */
+export type CycleStart = { status: "running"; ended: Promise<CycleAnswer> };
+
 /** How long git may take to list the worktrees, as for a session's folder. */
 export const WORKTREE_GIT_MS = 5000;
 /** The most bytes of git's list the core reads: a few hundred worktrees. */
 export const WORKTREE_LIST_MAX = 256 * 1024;
 /**
- * How long cycle may run before the core ends it. A close checks the diff, mirrors the task's
- * events and asks the board; with the worktree read again first, it stays inside the minute
- * a request may last.
+ * How long cycle may run before the core ends it: minutes, as a close checks the diff, can run
+ * the task's checks, mirrors the task's events and asks the board, each request of its own
+ * under its own limit.
  */
-export const CYCLE_RUN_MS = 50_000;
+export const CYCLE_RUN_MS = 10 * 60_000;
 /** The most bytes of each of cycle's streams the core keeps; past it, cycle runs on, and the rest is dropped. */
 export const CYCLE_READ_MAX = 64 * 1024;
 /** An answer's message: the protocol's 500 characters. */
@@ -69,14 +74,14 @@ export function isCyclePath(path: string): boolean {
 }
 
 /**
- * cycle's environment, built whole: HOME, where cycle keeps the person's login, and the
- * system's PATH after cycle's own folder, where an install of it keeps the node its first line
- * names (`#!/usr/bin/env node`), and git. Nothing else of the core's, or of the app's.
+ * cycle's environment, built whole: HOME, where cycle keeps the person's login; the system's
+ * PATH after cycle's own folder, where an install of it keeps the node its first line names
+ * (`#!/usr/bin/env node`), and git; and the C locale. Nothing else of the core's, or of the app's.
  */
 export function cycleEnv(cycle: string, home: string): Record<string, string> {
   const own = dirname(cycle);
   const path = [own, ...SYSTEM_PATH.split(":").filter((folder) => folder !== own)].join(":");
-  return { HOME: home, PATH: path };
+  return { HOME: home, PATH: path, LC_ALL: "C" };
 }
 
 /**
@@ -148,13 +153,10 @@ export async function findWorktree(programs: Programs, board: string, checkout: 
   const failed = (message: string): WorktreeAnswer => ({ board, checkout, branch, status: "failed", message: cut(message, MESSAGE_MAX) });
 
   if (!isFolder(checkout)) return missed("not_a_checkout");
-  // Read-only, with no fsmonitor whatever the checkout's own config says, as every git the core runs.
-  const ran = await programs.run([GIT, "-c", "core.fsmonitor=false", "-C", checkout, "worktree", "list", "--porcelain", "-z"], {
-    env: gitEnv(),
-    cwd: "/",
-    timeoutMs: WORKTREE_GIT_MS,
-    maxBytes: WORKTREE_LIST_MAX,
-  });
+  // Read-only, with no fsmonitor and no hook whatever the checkout's own config says, and the
+  // person's settings ignored, as every git the core runs.
+  const argv = [GIT, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", checkout, "worktree", "list", "--porcelain", "-z"];
+  const ran = await programs.run(argv, { env: gitEnv(), cwd: "/", timeoutMs: WORKTREE_GIT_MS, maxBytes: WORKTREE_LIST_MAX });
   if (ran.timedOut) return failed(`git did not list the worktrees within ${WORKTREE_GIT_MS / 1000} s.`);
   if (ran.tooLong) return failed("git listed more worktrees than the core reads.");
   // git ends with 128 when it finds no repository there.
@@ -165,6 +167,8 @@ export async function findWorktree(programs: Programs, board: string, checkout: 
   }
   const worktrees = readWorktrees(ran.stdout);
   if (worktrees === null) return failed("git listed the worktrees in a form the core does not read.");
+  // The task's branch, exactly as git's branch line names it: a worktree on a detached HEAD has
+  // none, and never matches, whatever commit it is at.
   const holding = worktrees.filter((worktree) => worktree.branch === `refs/heads/${branch}`);
   const [one] = holding;
   if (one === undefined) return missed("no_worktree");
@@ -190,19 +194,20 @@ function kept(text: string): { text: string; cut: boolean } {
 }
 
 /**
- * Runs the move's one cycle command in the task's worktree, once, and answers how it ended:
- * `done` when cycle ended with 0, `refused` with its exit otherwise, each with what it printed;
- * `failed` when it did not run, `ran: false`, or did not end on its own, `ran: true`, as it may
- * then have done the move. The worktree is found again first: cycle runs only in the one the
- * person confirmed, while it still has the task's branch and names the board. Throws when the
+ * Sets the move's one cycle command going in the task's worktree, once: `running`, with its end
+ * to come, or `failed`, `ran: false`, when it was not set going. The worktree is found again
+ * first: cycle runs only in the one the person confirmed, while it still has the task's branch
+ * and names the board. Its end is `done` when cycle ended with 0, `refused` with its exit
+ * otherwise, each with what it printed; `failed` when it could not be started, `ran: false`, or
+ * did not end on its own, `ran: true`, as it may then have done the move. Throws when the
  * branch does not bind the task: the request is not one the core takes.
  */
-export async function runCycle(
+export async function startCycle(
   programs: Programs,
   request: CycleRequest,
   home: string | undefined,
   limits: { timeoutMs?: number } = {},
-): Promise<CycleAnswer> {
+): Promise<CycleStart | CycleAnswer> {
   const { board, cycle, checkout, branch, worktree, action, fields } = request;
   const task = fields.task;
   if (!isCyclePath(cycle)) throw new Error("cycle must be an absolute path to a program named cycle");
@@ -225,7 +230,9 @@ export async function runCycle(
   }
 
   const timeoutMs = limits.timeoutMs ?? CYCLE_RUN_MS;
-  const ran = await programs.run(cycleArgv(cycle, action, fields), {
+  const limit = timeoutMs % 60_000 === 0 ? `${timeoutMs / 60_000} minutes` : `${timeoutMs / 1000} s`;
+  // Started now, before the first await inside run(): its end comes later.
+  const running = programs.run(cycleArgv(cycle, action, fields), {
     env: cycleEnv(cycle, home),
     cwd: worktree,
     timeoutMs,
@@ -233,17 +240,89 @@ export async function runCycle(
     maxErrorBytes: CYCLE_READ_MAX,
     readsOn: true,
   });
-  const stdout = kept(ran.stdout);
-  const stderr = kept(ran.stderr);
-  const printed: Printed = { stdout: stdout.text, stderr: stderr.text };
-  if (ran.cut || stdout.cut || stderr.cut) printed.cut = true;
+  const ended = running.then((ran): CycleAnswer => {
+    const stdout = kept(ran.stdout);
+    const stderr = kept(ran.stderr);
+    const printed: Printed = { stdout: stdout.text, stderr: stderr.text };
+    if (ran.cut || stdout.cut || stderr.cut) printed.cut = true;
+    if (ran.timedOut) return failed(`cycle did not end within ${limit}, so the core stopped it. It may have done it first.`, true, printed);
+    if (ran.stopped) return failed("The core stopped as cycle ran, and ended it. It may have done it first.", true, printed);
+    if (ran.signal) return failed(`cycle was ended by ${ran.signal} before it finished. It may have done it first.`, true, printed);
+    // Not started: the program is not there or not to be run, or the core is stopping.
+    if (ran.status === null) return failed(`cycle could not be started: ${ran.stderr.trim() || "the core did not run it"}.`, false);
+    if (ran.status === 0) return { board, action, status: "done", task, worktree, ...printed };
+    return { board, action, status: "refused", task, worktree, exit: Math.min(Math.max(ran.status, 1), 255), ...printed };
+  });
+  return {
+    status: "running",
+    ended: ended.catch(() => failed("cycle ended in a way the core could not read. It may have done it.", true)),
+  };
+}
 
-  if (ran.timedOut) {
-    return failed(`cycle did not end within ${timeoutMs / 1000} s, so the core stopped it. It may have done it first.`, true, printed);
+/** Sets cycle going, and waits for its end: startCycle's answer, whole. */
+export async function runCycle(
+  programs: Programs,
+  request: CycleRequest,
+  home: string | undefined,
+  limits: { timeoutMs?: number } = {},
+): Promise<CycleAnswer> {
+  const start = await startCycle(programs, request, home, limits);
+  return start.status === "running" ? start.ended : start;
+}
+
+/**
+ * The one run of cycle the core holds: under way, or ended and not answered yet. cycle.run
+ * holds it, by an id of its own; cycle.wait answers its end, and the answer that carries it
+ * takes it, so the core forgets the run. A wait whose time runs out takes nothing.
+ */
+export class CycleRuns {
+  private held: { id: string; ended: Promise<CycleAnswer> } | undefined;
+
+  /** Holds a run set going, in place of any the app did not ask about; its id. */
+  hold(ended: Promise<CycleAnswer>): string {
+    const id = crypto.randomUUID();
+    this.held = { id, ended };
+    return id;
   }
-  if (ran.signal) return failed(`cycle was ended by ${ran.signal} before it finished. It may have done it first.`, true, printed);
-  // Not started: the program is not there or not to be run, or the core is stopping.
-  if (ran.status === null) return failed(`cycle could not be started: ${ran.stderr.trim() || "the core did not run it"}.`, false);
-  if (ran.status === 0) return { board, action, status: "done", task, worktree, ...printed };
-  return { board, action, status: "refused", task, worktree, exit: Math.min(Math.max(ran.status, 1), 255), ...printed };
+
+  /**
+   * The run's end, once it has ended. Rejects with an AbortError when `signal` aborts first,
+   * and takes nothing. Null when the core holds no such run.
+   */
+  async wait(id: string, signal: AbortSignal): Promise<({ run: string } & CycleAnswer) | null> {
+    const run = this.held;
+    if (!run || run.id !== id) return null;
+    const answer = await untilAborted(run.ended, signal);
+    // The request's time ran out as cycle ended: its answer is a timeout, so it takes
+    // nothing, and the next cycle.wait gets the end.
+    if (signal.aborted) throw abortError();
+    if (this.held !== run) return null;
+    this.held = undefined;
+    return { run: id, ...answer };
+  }
+}
+
+function abortError(): Error {
+  const error = new Error("The request was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
+/** `promise`, or an AbortError as soon as `signal` aborts. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((resolve, reject) => {
+    const aborted = () => reject(abortError());
+    signal.addEventListener("abort", aborted, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", aborted);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", aborted);
+        reject(error);
+      },
+    );
+  });
 }

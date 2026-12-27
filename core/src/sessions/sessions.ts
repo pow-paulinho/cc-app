@@ -33,7 +33,7 @@ import type { Runtime } from "../runtime/index.ts";
 import { AGENTS_EVERY_MS, isClaudePath, listAgents, type Agent } from "./agents.ts";
 import { type Binding, bindingOf } from "./binding.ts";
 import { type CheckoutAnswer, checkCheckout } from "./checkout.ts";
-import { type CycleAnswer, type CycleRequest, findWorktree, runCycle, type WorktreeAnswer } from "./cycle.ts";
+import { type CycleAnswer, type CycleRequest, type CycleStart, findWorktree, startCycle, type WorktreeAnswer } from "./cycle.ts";
 import {
   CC_LABEL,
   type CoreEnvironment,
@@ -237,11 +237,12 @@ export class LocalSessions {
   }
 
   /**
-   * CC-62: a close or a send-back a person confirmed, run as cycle in the task's worktree, on
-   * the login cycle keeps under the core's HOME. Ended with the rest when the core stops.
+   * CC-62: a close or a send-back a person confirmed, set going as cycle in the task's
+   * worktree, on the login cycle keeps under the core's HOME. Ended with the rest when the core
+   * stops.
    */
-  cycle(request: CycleRequest): Promise<CycleAnswer> {
-    return runCycle(this.programs, request, this.options.env.HOME);
+  cycle(request: CycleRequest): Promise<CycleStart | CycleAnswer> {
+    return startCycle(this.programs, request, this.options.env.HOME);
   }
 
   /** Stops listening, removes the socket and ends every program it started. herdr-core runs on. */

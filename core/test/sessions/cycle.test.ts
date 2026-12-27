@@ -1,9 +1,10 @@
 // Close and send back in the task's own worktree (CC-62): the core finds the worktree that has
 // the task's branch checked out, with one read-only git command, and runs there the one cycle
 // command a close or a send-back is, by the cycle the app names, in an environment it builds
-// whole, answering with cycle's words as it printed them. Real worktrees, made with
-// /usr/bin/git, and a stand-in cycle that notes its arguments, its folder and its environment,
-// and answers as cycle does: a pass, a refusal before the board is asked, and one of the board's.
+// whole, answering with cycle's words as it printed them: cycle.run sets it going, and
+// cycle.wait answers its end. Real worktrees, made with /usr/bin/git, and a stand-in cycle that
+// notes its arguments, its folder and its environment, and answers as cycle does: a pass, a
+// refusal before the board is asked, and one of the board's.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,8 +15,9 @@ import { Core } from "../../src/protocol/dispatch.ts";
 import { CYCLE_TEXT, MESSAGE_TYPES } from "../../src/protocol/messages.ts";
 import { problems, rebuild } from "../../src/protocol/schema.ts";
 import type { Runtime } from "../../src/runtime/index.ts";
+import { gitEnv } from "../../src/sessions/binding.ts";
 import { type CycleRequest, cycleArgv, cycleEnv, findWorktree, readWorktrees, runCycle } from "../../src/sessions/cycle.ts";
-import { Programs } from "../../src/sessions/programs.ts";
+import { GIT, Programs, type RunOptions } from "../../src/sessions/programs.ts";
 import { LocalSessions } from "../../src/sessions/sessions.ts";
 import { git, makeCheckouts } from "./git-fixtures.ts";
 
@@ -37,6 +39,7 @@ afterAll(() => {
 const fixture = (name: string) => JSON.parse(readFileSync(join(FIXTURES, name), "utf8"));
 /** What cycle printed in a fixture's answer: the words the stand-in prints. */
 const said = (name: string) => fixture(name).result as { stdout: string; stderr: string; exit?: number };
+const PASS = "cycle.wait.result.json";
 
 /** A worktree of the board's checkout on a new branch, `change` run in it and committed. */
 function worktree(name: string, branch: string, change?: (folder: string) => void): string {
@@ -57,8 +60,8 @@ type StandIn = {
   record: string;
   /** What the next run prints and how it ends. */
   answers(stdout: string, stderr: string, exit: number): void;
-  /** Or what else it does: sleep, print more than the core keeps, or end by a signal. */
-  acts(mode: "sleep" | "loud" | "signal"): void;
+  /** Or what else it does: sleep, end after a second, print more than the core keeps, or end by a signal. */
+  acts(mode: "sleep" | "slow" | "loud" | "signal"): void;
   /** What the last run was handed, or null when it did not run. */
   last(): { argv: string[]; cwd: string; env: Record<string, string> } | null;
 };
@@ -84,6 +87,7 @@ function standIn(): StandIn {
     'mode=$(cat "$record/mode")',
     'case "$mode" in',
     "  sleep) exec sleep 30 ;;",
+    '  slow) sleep 1; echo "slow, and done"; exit 0 ;;',
     '  loud) i=0; while [ $i -lt 2000 ]; do echo "line $i of what cycle printed, past what the core keeps"; i=$((i+1)); done; touch "$record/finished"; exit 0 ;;',
     "  signal) kill -TERM $$ ;;",
     'esac',
@@ -143,8 +147,8 @@ const sendBack = (reason: string, more: Partial<CycleRequest> = {}): CycleReques
 
 // --- The fixtures ----------------------------------------------------------------------------
 
-describe("the worktree.find and cycle.run fixtures", () => {
-  for (const method of ["worktree.find", "cycle.run"]) {
+describe("the worktree.find, cycle.run and cycle.wait fixtures", () => {
+  for (const method of ["worktree.find", "cycle.run", "cycle.wait"]) {
     const files = readdirSync(join(FIXTURES, method)).filter((file) => file.endsWith(".json"));
     test.each(files)(`${method}/%s decodes, and encodes again to the same JSON`, (file) => {
       const value = fixture(join(method, file));
@@ -166,15 +170,20 @@ describe("the worktree.find and cycle.run fixtures", () => {
     ]);
   });
 
-  test("cycle.run's folder holds each request and each way cycle ends", () => {
+  test("cycle.run's folder holds each request and cycle not set going; cycle.wait's each way cycle ends", () => {
     expect(readdirSync(join(FIXTURES, "cycle.run")).sort()).toEqual([
-      "board-refusal.result.json",
+      "busy.result.json",
       "close.request.json",
-      "local-refusal.result.json",
       "not-run.result.json",
-      "send-back-done.result.json",
       "send-back.request.json",
+    ]);
+    expect(readdirSync(join(FIXTURES, "cycle.wait")).sort()).toEqual([
+      "board-refusal.result.json",
+      "local-refusal.result.json",
+      "not-started.result.json",
+      "send-back-done.result.json",
       "stopped.result.json",
+      "unknown.result.json",
     ]);
   });
 });
@@ -231,6 +240,33 @@ describe("the task's worktree is the one that has its branch checked out", () =>
     });
     // A prefix of a branch's name is not the branch.
     expect(await findWorktree(programs, "pow/cc-app", checkouts.main, "task/CC-52")).toMatchObject({ reason: "no_worktree" });
+  });
+
+  test("a worktree on a detached HEAD never has the branch, even at its very commit", async () => {
+    const at = git(checkouts.task, "rev-parse", "HEAD").trim();
+    git(checkouts.main, "branch", "-q", "task/CC-65-detached", at);
+    const detached = join(root, "code", "cc-65-wt");
+    git(checkouts.main, "worktree", "add", "-q", "--detach", detached, "task/CC-65-detached");
+    expect(await findWorktree(programs, "pow/cc-app", checkouts.main, "task/CC-65-detached")).toMatchObject({
+      status: "not_found",
+      reason: "no_worktree",
+    });
+    git(checkouts.main, "worktree", "remove", "--force", detached);
+  });
+
+  test("git is /usr/bin/git, from the root, in git's environment, with no fsmonitor and no hook, listing in NUL-separated form", async () => {
+    const asked: Array<{ argv: string[]; options: RunOptions }> = [];
+    const recording = {
+      run: (argv: string[], options: RunOptions) => {
+        asked.push({ argv, options });
+        return programs.run(argv, options);
+      },
+    } as unknown as Programs;
+    expect(await findWorktree(recording, "pow/cc-app", checkouts.main, BRANCH)).toMatchObject({ status: "found" });
+    expect(asked.map(({ argv }) => argv)).toEqual([
+      [GIT, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", checkouts.main, "worktree", "list", "--porcelain", "-z"],
+    ]);
+    expect(asked[0]?.options).toMatchObject({ env: gitEnv(), cwd: "/", timeoutMs: 5000 });
   });
 
   test("a worktree whose folder is gone, one naming another board or none, and two with the branch: not found, saying why", async () => {
@@ -303,7 +339,7 @@ describe("the task's worktree is the one that has its branch checked out", () =>
 // --- cycle -----------------------------------------------------------------------------------
 
 describe("cycle runs once in the worktree, with exactly the move's arguments", () => {
-  beforeEach(() => stand.answers(said("cycle.run.result.json").stdout, "", 0));
+  beforeEach(() => stand.answers(said(PASS).stdout, "", 0));
 
   test("a close: verify --close, one --evidence for each link in order, and --override once", async () => {
     const answer = await runCycle(
@@ -331,7 +367,7 @@ describe("cycle runs once in the worktree, with exactly the move's arguments", (
   });
 
   test("a send-back: start, the task, and --reason with what the person typed", async () => {
-    stand.answers(said("cycle.run/send-back-done.result.json").stdout, "", 0);
+    stand.answers(said("cycle.wait/send-back-done.result.json").stdout, "", 0);
     const answer = await runCycle(programs, sendBack("  The banner does not dismiss on mobile. "), home);
     expect(answer.status).toBe("done");
     expect(stand.last()?.argv).toEqual(["start", "CC-52", "--reason", "The banner does not dismiss on mobile."]);
@@ -344,20 +380,20 @@ describe("cycle runs once in the worktree, with exactly the move's arguments", (
     expect(existsSync("/tmp/cc-62-pwned")).toBe(false);
   });
 
-  test("it starts in the worktree, with HOME and a PATH that starts with cycle's own folder, and nothing else", async () => {
+  test("it starts in the worktree, with HOME, a PATH that starts with cycle's own folder, and the C locale, and nothing else", async () => {
     const answer = await runCycle(programs, close(), home);
     expect(answer.status).toBe("done");
     const ran = stand.last();
     expect(ran?.cwd).toBe(checkouts.task);
     // The stand-in's first line found cycle-node beside it through that PATH.
-    expect(ran?.env).toEqual({ HOME: home, PATH: `${dirname(stand.cycle)}:/usr/bin:/bin:/usr/sbin:/sbin` });
-    expect(cycleEnv("/usr/bin/cycle", "/Users/someone")).toEqual({ HOME: "/Users/someone", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" });
+    expect(ran?.env).toEqual({ HOME: home, PATH: `${dirname(stand.cycle)}:/usr/bin:/bin:/usr/sbin:/sbin`, LC_ALL: "C" });
+    expect(cycleEnv("/usr/bin/cycle", "/Users/someone")).toEqual({ HOME: "/Users/someone", PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL: "C" });
   });
 });
 
 describe("cycle's words come back as it printed them, with how it ended", () => {
   test("a pass: done, its words whole", async () => {
-    const pass = said("cycle.run.result.json");
+    const pass = said(PASS);
     stand.answers(pass.stdout, pass.stderr, 0);
     expect(await runCycle(programs, close({ evidence: ["https://github.com/pow/cc-app/pull/41"] }), home)).toEqual({
       board: "pow/cc-app",
@@ -371,7 +407,7 @@ describe("cycle's words come back as it printed them, with how it ended", () => 
   });
 
   test("a refusal before the board was asked, and one of the board's: refused, with cycle's exit and its words whole", async () => {
-    for (const name of ["cycle.run/local-refusal.result.json", "cycle.run/board-refusal.result.json"]) {
+    for (const name of ["cycle.wait/local-refusal.result.json", "cycle.wait/board-refusal.result.json"]) {
       const refusal = said(name);
       stand.answers(refusal.stdout, refusal.stderr, 1);
       expect(await runCycle(programs, close(), home)).toEqual({
@@ -517,16 +553,54 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
     expect(missed).toMatchObject({ result: { status: "not_found", reason: "no_worktree" } });
   });
 
-  test("cycle.run runs the move, and answers in the protocol's form", async () => {
-    const pass = said("cycle.run.result.json");
+  /** cycle.wait until it answers anything but a timeout. */
+  async function waitFor(run: string, id: number, timeoutMs = 10_000) {
+    for (;;) {
+      const answer = (await core.handle(JSON.stringify({ id, method: "cycle.wait", params: { run }, timeout_ms: timeoutMs }))) as Record<
+        string,
+        unknown
+      > | null;
+      if ((answer?.error as { code?: string } | undefined)?.code !== "timeout") return answer;
+    }
+  }
+
+  test("cycle.run sets the move going, and cycle.wait answers how it ended, in the protocol's form", async () => {
+    const pass = said(PASS);
     stand.answers(pass.stdout, "", 0);
-    const answer = await ask(3, "cycle.run", { ...close({ evidence: ["https://github.com/pow/cc-app/pull/41"] }) });
-    expect(answer).toEqual({
+    const started = await ask(3, "cycle.run", { ...close({ evidence: ["https://github.com/pow/cc-app/pull/41"] }) });
+    expect(started).toEqual({
       id: 3,
-      result: { board: "pow/cc-app", action: "task.close", status: "done", task: "CC-52", worktree: checkouts.task, stdout: pass.stdout, stderr: "" },
+      result: { board: "pow/cc-app", action: "task.close", status: "running", task: "CC-52", worktree: checkouts.task, run: expect.any(String) },
     });
-    expect(problems(MESSAGE_TYPES["cycle.run.result"]!, answer)).toEqual([]);
+    expect(problems(MESSAGE_TYPES["cycle.run.result"]!, started)).toEqual([]);
+    const run = (started as { result: { run: string } }).result.run;
+    const ended = await waitFor(run, 4);
+    expect(ended).toEqual({
+      id: 4,
+      result: { run, board: "pow/cc-app", action: "task.close", status: "done", task: "CC-52", worktree: checkouts.task, stdout: pass.stdout, stderr: "" },
+    });
+    expect(problems(MESSAGE_TYPES["cycle.wait.result"]!, ended)).toEqual([]);
     expect(stand.last()?.argv).toEqual(["verify", "--close", "--evidence", "https://github.com/pow/cc-app/pull/41"]);
+    // The answer that carried the end took it.
+    expect(await waitFor(run, 5)).toEqual({ id: 5, result: { run, status: "unknown" } });
+  });
+
+  test("a wait whose time runs out takes nothing: cycle runs on, and the next wait gets its end", async () => {
+    stand.acts("slow");
+    const started = (await ask(6, "cycle.run", close())) as { result: { run: string } };
+    const run = started.result.run;
+    expect(await core.handle(JSON.stringify({ id: 7, method: "cycle.wait", params: { run }, timeout_ms: 200 }))).toEqual({
+      id: 7,
+      error: { code: "timeout", message: "cycle.wait did not finish within 200 ms." },
+    });
+    expect(await waitFor(run, 8)).toMatchObject({ id: 8, result: { run, status: "done", stdout: "slow, and done\n" } });
+  });
+
+  test("a run the core does not hold is unknown", async () => {
+    const run = "0f6c7a52-2b2b-4c52-9a52-0000000000aa";
+    const answer = await ask(9, "cycle.wait", { run });
+    expect(answer).toEqual({ id: 9, result: { run, status: "unknown" } });
+    expect(problems(MESSAGE_TYPES["cycle.wait.result"]!, answer)).toEqual([]);
   });
 
   test("refuses, running nothing, what is not a close or a send-back of the task its branch binds", async () => {
@@ -551,8 +625,8 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
   test("one decision at a time: while cycle runs, neither another run nor a board's write goes", async () => {
     registry.set([{ tenant: "pow", repo: "cc-app", base: "https://dash.commitcycle.com", key: "ccm_0123456789abcdef0123456789abcdef" }]);
     stand.acts("sleep");
-    const running = ask(5, "cycle.run", close());
-    await Bun.sleep(300);
+    const started = (await ask(5, "cycle.run", close())) as { result: { status: string; run: string } };
+    expect(started.result.status).toBe("running");
     expect(await ask(6, "cycle.run", sendBack("Again."))).toEqual({
       id: 6,
       result: {
@@ -570,7 +644,10 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
     ).toMatchObject({ result: { status: "failed", sent: false, message: "Another decision is on its way to a board, so nothing was sent." } });
     // The core stops it as it stops: it ran, and may have done it.
     sessions.stop();
-    expect(await running).toMatchObject({ id: 5, result: { status: "failed", ran: true } });
+    expect(await waitFor(started.result.run, 10)).toMatchObject({
+      id: 10,
+      result: { status: "failed", ran: true, message: "The core stopped as cycle ran, and ended it. It may have done it first." },
+    });
     registry.set([]);
   });
 
@@ -588,7 +665,7 @@ describe(COMPILED ? `cycle.run from the compiled core (${COMPILED})` : "cycle.ru
   test("finds the worktree and runs cycle there, with nothing of the core's own environment", async () => {
     const command = COMPILED ? [COMPILED] : [process.execPath, join(CORE_DIR, "src", "main.ts")];
     const tmp = mkdtempSync("/tmp/ccy-");
-    const pass = said("cycle.run.result.json");
+    const pass = said(PASS);
     stand.answers(pass.stdout, "", 0);
     const proc = Bun.spawn(command, {
       cwd: root,
@@ -597,26 +674,34 @@ describe(COMPILED ? `cycle.run from the compiled core (${COMPILED})` : "cycle.ru
       stdout: "pipe",
       stderr: "pipe",
     });
-    const lines = [
-      { id: 1, method: "worktree.find", params: { board: "pow/cc-app", checkout: checkouts.main, branch: BRANCH } },
-      { id: 2, method: "cycle.run", params: close({ evidence: ["https://github.com/pow/cc-app/pull/41"] }), timeout_ms: 60_000 },
-    ];
-    proc.stdin.write(`${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
-    await proc.stdin.flush();
     let stdout = "";
     const decoder = new TextDecoder();
     const reader = proc.stdout.getReader();
-    while (stdout.split("\n").filter((line) => line.trim() !== "").length < 2) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      stdout += decoder.decode(value, { stream: true });
-    }
+    /** Sends `line`, and reads the core's answers until one has its id. */
+    const asked = async (line: Record<string, unknown>) => {
+      proc.stdin.write(`${JSON.stringify(line)}\n`);
+      await proc.stdin.flush();
+      for (;;) {
+        const answer = stdout
+          .split("\n")
+          .filter((text) => text.trim() !== "")
+          .map((text) => JSON.parse(text))
+          .find((answer) => answer.id === line.id);
+        if (answer) return answer;
+        const { done, value } = await reader.read();
+        if (done) throw new Error("the core ended without answering");
+        stdout += decoder.decode(value, { stream: true });
+      }
+    };
+    const found = await asked({ id: 1, method: "worktree.find", params: { board: "pow/cc-app", checkout: checkouts.main, branch: BRANCH } });
+    expect(found.result).toMatchObject({ status: "found", worktree: checkouts.task });
+    const started = await asked({ id: 2, method: "cycle.run", params: close({ evidence: ["https://github.com/pow/cc-app/pull/41"] }), timeout_ms: 20_000 });
+    expect(started.result).toMatchObject({ status: "running" });
+    const ended = await asked({ id: 3, method: "cycle.wait", params: { run: started.result.run }, timeout_ms: 20_000 });
+    expect(ended.result).toMatchObject({ status: "done", stdout: pass.stdout });
     await proc.stdin.end();
     await proc.exited;
-    const answers = stdout.trim().split("\n").map((line) => JSON.parse(line));
-    expect(answers.find((answer) => answer.id === 1)?.result).toMatchObject({ status: "found", worktree: checkouts.task });
-    expect(answers.find((answer) => answer.id === 2)?.result).toMatchObject({ status: "done", stdout: pass.stdout });
-    expect(stand.last()?.env).toEqual({ HOME: home, PATH: `${dirname(stand.cycle)}:/usr/bin:/bin:/usr/sbin:/sbin` });
+    expect(stand.last()?.env).toEqual({ HOME: home, PATH: `${dirname(stand.cycle)}:/usr/bin:/bin:/usr/sbin:/sbin`, LC_ALL: "C" });
     rmSync(tmp, { recursive: true, force: true });
   }, 30_000);
 });

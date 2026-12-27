@@ -18,6 +18,8 @@ export type Ran = {
   cut?: boolean;
   /** CC-62: the signal that ended it, when one did that was not the core's own. */
   signal?: string;
+  /** CC-62: the core stopped, and ended it with the rest. */
+  stopped?: boolean;
 };
 
 export type RunOptions = {
@@ -85,8 +87,12 @@ export class Programs {
       const status = await child.exited;
       const ran: Ran = { status: timedOut || tooLong ? null : status, stdout, stderr, timedOut, tooLong };
       if (cut) ran.cut = true;
-      // CC-62: ended by a signal the core did not send, which an exit status alone would hide.
-      if (!timedOut && !tooLong && child.signalCode) ran.signal = String(child.signalCode);
+      // CC-62: ended by a signal the core did not send, which an exit status alone would hide;
+      // or by the core's own stop.
+      if (!timedOut && !tooLong && child.signalCode) {
+        if (this.stopped) ran.stopped = true;
+        else ran.signal = String(child.signalCode);
+      }
       return ran;
     } finally {
       clearTimeout(timer);
