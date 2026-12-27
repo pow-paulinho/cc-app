@@ -1,0 +1,1 @@
+{"id":41,"method":"worktree.find","params":{"board":"pow/cc-app","checkout":"/Users/someone/code/cc-app","branch":"task/CC-14-the-studio-window"},"timeout_ms":10000}

@@ -21,6 +21,8 @@ import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
 import { bundledHerdr, LocalSessions } from "../sessions/sessions.ts";
+import type { CycleRequest } from "../sessions/cycle.ts";
+import { taskIdFromBranch } from "../sessions/binding.ts";
 import pkg from "../../package.json" with { type: "json" };
 import {
   PLAN_BODY_MAX_BYTES,
@@ -111,6 +113,10 @@ export class Core {
       "sessions.view": (params) => this.sessionsView(params),
       // CC-57: a board's checkout on this Mac.
       "checkout.check": (params) => this.localSessions.checkout(params.board as string, params.path as string),
+      // CC-62: the task's own worktree, and a close or a send-back run there as cycle.
+      "worktree.find": (params) =>
+        this.localSessions.worktree(params.board as string, params.checkout as string, params.branch as string),
+      "cycle.run": (params) => this.runCycle(params),
       "page.open": (params) => this.openPage(params),
       "page.view": (params) => this.pageView(params),
       "page.close": (params) => this.closePage(params),
@@ -462,6 +468,49 @@ export class Core {
         case "failed":
           return { board: id, action, status: "failed", sent: outcome.sent, message: outcome.message };
       }
+    } finally {
+      this.writing = false;
+    }
+  }
+
+  /**
+   * CC-62: a close or a send-back a person confirmed in the app, run once as cycle in the
+   * task's own worktree, on the person's own cycle login: the core holds no key for it, and
+   * needs none. One at a time with the board's writes, as each is a decision. Done, or ended
+   * without saying, the board's next read comes soon and the task's page reads again, when
+   * the core holds the board.
+   */
+  private async runCycle(params: Record<string, unknown>) {
+    const request = params as unknown as CycleRequest;
+    const { board, action, worktree, fields } = request;
+    if (taskIdFromBranch(request.branch) !== fields.task) {
+      throw new Refusal("invalid_params", "$.params.branch does not bind $.params.fields.task.");
+    }
+    if (this.writing) {
+      return {
+        board,
+        action,
+        status: "failed",
+        task: fields.task,
+        worktree,
+        ran: false,
+        message: "Another decision is on its way to a board, so cycle was not run.",
+      };
+    }
+    this.writing = true;
+    const started = this.runtime.monotonic();
+    try {
+      const answer = await this.localSessions.cycle(request);
+      const changed = answer.status === "done" || (answer.status === "failed" && answer.ran);
+      if (changed && this.registry.credential(board)) {
+        this.reader.wrote(board);
+        this.pages.wrote(board, fields.task, undefined, action);
+      }
+      this.runtime.log(`cycle ${board}: ${action}, ${answer.status}, ${Math.round(this.runtime.monotonic() - started)} ms`);
+      return answer;
+    } catch (error) {
+      // A request the schema lets through and cycle.ts does not take: nothing was run.
+      throw new Refusal("invalid_params", cut(`${(error as Error).message}.`, 500));
     } finally {
       this.writing = false;
     }

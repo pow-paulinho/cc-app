@@ -1,0 +1,1 @@
+{"id":52,"result":{"board":"pow/cc-app","action":"task.close","status":"failed","task":"CC-14","worktree":"/Users/someone/code/cc-14-wt","ran":true,"message":"cycle did not end within 50 s, so the core stopped it. It may have done it first.","stdout":"  3 file(s) changed since 6d5df08c — the fork point with main\n","stderr":"","cut":true}}
