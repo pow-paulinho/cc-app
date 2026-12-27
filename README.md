@@ -55,6 +55,13 @@ Mac can: the core finds the worktree of the board's checkout that has the task's
 out, and runs `cycle verify --close` or `cycle start <task> --reason` there, once, behind Touch
 ID, on the person's own cycle login, and the sheet shows what cycle printed; otherwise they go
 to the board as before, and the sheet says why (CC-62).
+From a task In Progress, Hand in for review runs as cycle the same way: `cycle submit --note`,
+the note whole as its one argument, so that the board gets the files the branch changed with the
+note, as from the person's terminal. cycle writes what `cycle submit` writes there: it commits
+the task's record on the task's branch, unless the board keeps the records, removes the task's
+grant file and clears `CLAUDE.local.md`, and it pushes nothing and opens no pull request.
+Without a worktree on this Mac, the hand-in goes to the board as before, with the note alone,
+and the sheet says why (CC-83).
 While no board is paired, a launch opens the onboarding, six steps from opening the app
 to a board's room in the world picked, and so does opening the app again; Set up CC for
 Mac… opens it again (CC-15, CC-18, CC-68, [The onboarding](#the-onboarding)). A new
@@ -96,8 +103,9 @@ Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
   folder of this Mac user's own under `TMPDIR`, and removes the socket as it exits:
   that socket is all it writes to disk, and `.zones/board.json` all it reads. The
   programs it runs are the claude the app names, as `claude agents --json`,
-  `/usr/bin/git`, `/bin/ps`, the cycle the app names, for a session's start (CC-60) and for
-  a close or a send-back (CC-62), `/usr/bin/ssh`, for the hosts the person names (CC-64),
+  `/usr/bin/git`, `/bin/ps`, the cycle the app names, for a session's start (CC-60), for
+  a close or a send-back (CC-62) and for a hand-in (CC-83), `/usr/bin/ssh`, for the hosts the
+  person names (CC-64),
   the codex the app names, for a Codex session's start, and `/usr/sbin/lsof`, for the folder a
   codex the app did not start works in (CC-65),
   and the app's own herdr-core, hc 0.1.23. The core lists herdr-core's terminals, starts claude

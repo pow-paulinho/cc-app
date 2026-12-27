@@ -1,18 +1,19 @@
 import CCBoardView
 import Foundation
 
-// The sheet of a close or a send-back that goes as cycle in the task's own worktree (CC-62):
-// while the core looks for the worktree; what runs and where, before it runs, behind Touch ID or
-// the Mac's password; then how cycle ended and what it printed, which the sheet shows as cycle
-// printed it and does not judge. A close or a send-back that goes to the board keeps CC-40's
-// sheet (TaskMoveSheet.swift), with two facts more: that it goes to the board, and why.
+// The sheet of a close or a send-back (CC-62), or a hand-in (CC-83), that goes as cycle in the
+// task's own worktree: while the core looks for the worktree; what runs and where, before it
+// runs, behind Touch ID or the Mac's password, and for a hand-in what cycle sends and writes;
+// then how cycle ended and what it printed, which the sheet shows as cycle printed it and does
+// not judge. A move that goes to the board keeps CC-40's sheet (TaskMoveSheet.swift), with two
+// facts more: that it goes to the board, and why; a hand-in, a third: that no files go with it.
 
 extension WriteSheetPresenter {
     /// What the sheet says cycle printed above.
     public static let printedLabel = "What cycle printed"
 
-    /// The sheet of a close or a send-back while the core looks for the task's worktree, or once
-    /// it found it; nil on the board's way, and for any other move.
+    /// The sheet of a close, a send-back or a hand-in while the core looks for the task's
+    /// worktree, or once it found it; nil on the board's way, and for any other move.
     static func cycleSheet(_ write: ProposedWrite, move: TaskMove, recorder: String?, state: WriteConfirmationState) -> WriteSheet? {
         switch move.way {
         case .looking(let place)?: lookingSheet(write, move: move, place: place, state: state)
@@ -49,7 +50,10 @@ extension WriteSheetPresenter {
         facts += moveFacts(move)
         facts.append(PageFact(label: "Way", value: "cycle, in the task's own worktree on this Mac"))
         let runs = commandLine(move)
-        facts.append(PageFact(label: "Runs", value: runs, voiceOver: "Runs: \(runs), in \(worktree)"))
+        // A hand-in's note is the field below, whole: VoiceOver hears that it is one argument (CC-83).
+        let heard = move.step == .handIn ? "\(move.cycleCommand), with the note below as its one argument" : runs
+        facts.append(PageFact(label: "Runs", value: runs, voiceOver: "Runs: \(heard), in \(worktree)"))
+        if move.step == .handIn { facts += handInFacts(write.board) }
         facts.append(PageFact(label: "Worktree", value: worktree))
         facts.append(PageFact(label: "Branch", value: place.branch))
         facts.append(PageFact(label: "cycle", value: place.cycle))
@@ -75,9 +79,24 @@ extension WriteSheetPresenter {
 
     /// The command as the sheet shows it: cycle, then each argument as the core passes it, one
     /// with a space or a quote in double quotes. Only words: the core passes each argument
-    /// whole, and no shell reads them.
+    /// whole, and no shell reads them. A hand-in's note is named, not repeated: it is the field
+    /// below, whole, lines and all (CC-83).
     static func commandLine(_ move: TaskMove) -> String {
-        (["cycle"] + move.cycleArguments.map(shown)).joined(separator: " ")
+        if move.step == .handIn { return "\(move.cycleCommand) <the note below>" }
+        return (["cycle"] + move.cycleArguments.map(shown)).joined(separator: " ")
+    }
+
+    /// What a hand-in run as cycle sends, and what cycle writes in the worktree (CC-83): what
+    /// `cycle submit` does from the person's terminal, and no more.
+    static func handInFacts(_ board: BoardName) -> [PageFact] {
+        [
+            PageFact(
+                label: "Sends",
+                value: "To \(board): the note, the files the branch changed since main, and the task's events, as cycle submit sends them from your terminal."),
+            PageFact(
+                label: "Writes",
+                value: "In the worktree, what cycle submit writes from your terminal: the task's record moved to In Review and committed on its branch, unless the board keeps the records; the grant's file removed; CLAUDE.local.md cleared. It pushes nothing and opens no pull request."),
+        ]
     }
 
     static func shown(_ argument: String) -> String {
@@ -106,7 +125,11 @@ extension WriteSheetPresenter {
         case .reason:
             label = field.label
             hint = "One line. It goes to cycle as --reason, and is recorded with the send-back and the new grant."
-        case .note, .branch, .checkout:
+        case .note:
+            label = field.label
+            hint =
+                "The final report, under \"## Done\", \"## Verification\" and \"## Criteria\". It goes to cycle whole, as --note, and the board keeps it on the ticket. Control-Tab leaves the field."
+        case .branch, .checkout:
             return field
         }
         return WriteSheetField(
@@ -120,11 +143,14 @@ extension WriteSheetPresenter {
         let command = move.cycleCommand
         switch state {
         case .sending:
-            // A close checks the work first, and can run the task's checks; a send-back only asks.
+            // A close checks the work first, and can run the task's checks; a hand-in reads the
+            // branch's files; a send-back only asks.
             let detail =
-                move.step == .close
-                ? "cycle checks the work, then asks \(write.board). It can take a few minutes: the sheet waits until it ends."
-                : "cycle asks \(write.board) to send it back. The sheet waits until it ends."
+                switch move.step {
+                case .close: "cycle checks the work, then asks \(write.board). It can take a few minutes: the sheet waits until it ends."
+                case .handIn: "cycle reads the files the branch changed, then asks \(write.board) to take the hand-in. The sheet waits until it ends."
+                default: "cycle asks \(write.board) to send it back. The sheet waits until it ends."
+                }
             return WriteSheetStatus(tone: .busy, text: "Running \(command) in \(worktree)…", detail: detail)
         case .ran(let ran):
             let next = "The page shows it after the board's next read."
@@ -147,28 +173,35 @@ extension WriteSheetPresenter {
 
     // MARK: The board's way
 
-    /// A close or a send-back that goes to the board (CC-62): that it does, and why; none for a
-    /// move with no way, as every move went since CC-40.
+    /// A close, a send-back or a hand-in that goes to the board (CC-62, CC-83): that it does,
+    /// and why, and for a hand-in that the note goes alone; none for a move with no way, as every
+    /// move went since CC-40.
     static func boardWayFacts(_ move: TaskMove, board: BoardName) -> [PageFact] {
         guard case .board(let why)? = move.way else { return [] }
-        return [
+        var facts = [
             PageFact(label: "Way", value: "Sent to \(board) by CC, not run with cycle"),
             PageFact(label: "Why", value: whyWords(why, move: move, board: board)),
         ]
+        if move.step == .handIn { facts.append(PageFact(label: "Files", value: handInAlone)) }
+        return facts
     }
 
-    /// What VoiceOver hears of a close or a send-back that goes to the board while its sheet
-    /// says nothing else: that it does, and why.
+    /// What a hand-in sent to the board carries, and what it does not (CC-83).
+    static let handInAlone = "None: the note goes alone. Handed in with cycle in the task's own worktree, the files the branch changed would go with it."
+
+    /// What VoiceOver hears of a move that goes to the board while its sheet says nothing else:
+    /// that it does, and why, and for a hand-in that the note goes alone.
     static func boardWayVoiceOver(_ move: TaskMove, board: BoardName) -> String {
         guard case .board(let why)? = move.way else { return "" }
-        return "This goes to \(board), not to cycle: \(whyWords(why, move: move, board: board))"
+        let said = "This goes to \(board), not to cycle: \(whyWords(why, move: move, board: board))"
+        return move.step == .handIn ? "\(said) No files go with the note." : said
     }
 
-    /// Why a close or a send-back goes to the board, in a sentence or two.
+    /// Why a close, a send-back or a hand-in goes to the board, in a sentence or two.
     public static func whyWords(_ why: BoardWhy, move: TaskMove, board: BoardName) -> String {
         switch why {
         case .noCheckout:
-            return "No checkout of \(board) is chosen on this Mac. Choose one on its Agent sessions page to close and send back with cycle."
+            return "No checkout of \(board) is chosen on this Mac. Choose one on its Agent sessions page to hand in, close and send back with cycle."
         case .noCycle:
             return "CC names no cycle on this Mac: none is in the usual install places, and none is chosen on the Agent sessions page."
         case .noBranch:

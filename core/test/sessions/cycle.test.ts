@@ -1,10 +1,10 @@
-// Close and send back in the task's own worktree (CC-62): the core finds the worktree that has
-// the task's branch checked out, with one read-only git command, and runs there the one cycle
-// command a close or a send-back is, by the cycle the app names, in an environment it builds
-// whole, answering with cycle's words as it printed them: cycle.run sets it going, and
-// cycle.wait answers its end. Real worktrees, made with /usr/bin/git, and a stand-in cycle that
-// notes its arguments, its folder and its environment, and answers as cycle does: a pass, a
-// refusal before the board is asked, and one of the board's.
+// Hand in, close and send back in the task's own worktree (CC-62, CC-83): the core finds the
+// worktree that has the task's branch checked out, with one read-only git command, and runs
+// there the one cycle command a close, a send-back or a hand-in is, by the cycle the app names,
+// in an environment it builds whole, answering with cycle's words as it printed them: cycle.run
+// sets it going, and cycle.wait answers its end. Real worktrees, made with /usr/bin/git, and a
+// stand-in cycle that notes its arguments, its folder and its environment, and answers as cycle
+// does: a pass, a refusal before the board is asked, and one of the board's.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,11 +12,11 @@ import { dirname, join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
-import { CYCLE_TEXT, MESSAGE_TYPES } from "../../src/protocol/messages.ts";
+import { CYCLE_TEXT, MESSAGE_TYPES, MOVE_TEXT } from "../../src/protocol/messages.ts";
 import { problems, rebuild } from "../../src/protocol/schema.ts";
 import type { Runtime } from "../../src/runtime/index.ts";
 import { gitEnv } from "../../src/sessions/binding.ts";
-import { type CycleRequest, cycleArgv, cycleEnv, findWorktree, readWorktrees, runCycle } from "../../src/sessions/cycle.ts";
+import { type CycleRequest, cycleArgv, cycleEnv, findWorktree, isHandInNote, readWorktrees, runCycle } from "../../src/sessions/cycle.ts";
 import { GIT, Programs, type RunOptions } from "../../src/sessions/programs.ts";
 import { LocalSessions } from "../../src/sessions/sessions.ts";
 import { git, makeCheckouts } from "./git-fixtures.ts";
@@ -64,13 +64,16 @@ type StandIn = {
   acts(mode: "sleep" | "slow" | "loud" | "signal"): void;
   /** What the last run was handed, or null when it did not run. */
   last(): { argv: string[]; cwd: string; env: Record<string, string> } | null;
+  /** How many times it ran since it was last told how to answer. */
+  runs(): number;
 };
 
 /**
  * A stand-in cycle in a folder of its own. Its first line is `#!/usr/bin/env cycle-node`, and
  * cycle-node is beside it, as node is beside an install of cycle: it runs only when the PATH
  * the core gives it starts with cycle's own folder. It notes its arguments, a NUL after each,
- * its folder and the environment it was started with, then answers as it was told.
+ * its folder and the environment it was started with, and a line for each run, then answers as
+ * it was told.
  */
 function standIn(): StandIn {
   const bin = mkdtempSync(join(root, "bin-"));
@@ -80,6 +83,7 @@ function standIn(): StandIn {
   const script = [
     "#!/usr/bin/env cycle-node",
     `record='${record}'`,
+    'echo ran >> "$record/runs"',
     'printf \'%s\\0\' "$@" > "$record/argv"',
     'pwd -P > "$record/cwd"',
     // The environment this process was started with, as the core gave it: nothing a shell added.
@@ -98,7 +102,7 @@ function standIn(): StandIn {
   ].join("\n");
   writeFileSync(join(bin, "cycle"), script, { mode: 0o755 });
   const clear = () => {
-    for (const file of ["argv", "cwd", "env", "finished"]) rmSync(join(record, file), { force: true });
+    for (const file of ["argv", "cwd", "env", "finished", "runs"]) rmSync(join(record, file), { force: true });
   };
   return {
     cycle: join(bin, "cycle"),
@@ -125,6 +129,9 @@ function standIn(): StandIn {
       );
       return { argv, cwd: readFileSync(join(record, "cwd"), "utf8").trim(), env };
     },
+    runs() {
+      return existsSync(join(record, "runs")) ? readFileSync(join(record, "runs"), "utf8").split("\n").length - 1 : 0;
+    },
   };
 }
 
@@ -144,6 +151,23 @@ const sendBack = (reason: string, more: Partial<CycleRequest> = {}): CycleReques
   action: "task.send_back",
   fields: { task: "CC-52", reason },
 });
+/** CC-83: a hand-in of CC-52 with `note`. */
+const handIn = (note: string, more: Partial<CycleRequest> = {}): CycleRequest => ({
+  ...close({}, more),
+  action: "task.hand_in",
+  fields: { task: "CC-52", note },
+});
+/** A hand-in's note as the app's field takes it: the final report, under its three headings. */
+const NOTE = [
+  "## Done",
+  "The core runs cycle submit in the task's worktree.",
+  "",
+  "## Verification",
+  "bun test: 1,204 pass.",
+  "",
+  "## Criteria",
+  "1. Met: the note goes as one argument.",
+].join("\n");
 
 // --- The fixtures ----------------------------------------------------------------------------
 
@@ -174,11 +198,14 @@ describe("the worktree.find, cycle.run and cycle.wait fixtures", () => {
     expect(readdirSync(join(FIXTURES, "cycle.run")).sort()).toEqual([
       "busy.result.json",
       "close.request.json",
+      "hand-in.request.json",
       "not-run.result.json",
       "send-back.request.json",
     ]);
     expect(readdirSync(join(FIXTURES, "cycle.wait")).sort()).toEqual([
       "board-refusal.result.json",
+      "hand-in-done.result.json",
+      "hand-in-refused.result.json",
       "local-refusal.result.json",
       "not-started.result.json",
       "send-back-done.result.json",
@@ -380,6 +407,54 @@ describe("cycle runs once in the worktree, with exactly the move's arguments", (
     expect(existsSync("/tmp/cc-62-pwned")).toBe(false);
   });
 
+  test("a hand-in: submit, and the note after --note, trimmed, whole, its lines and all, once, in the worktree, in the environment built whole (CC-83)", async () => {
+    stand.answers(said("cycle.wait/hand-in-done.result.json").stdout, "", 0);
+    const answer = await runCycle(programs, handIn(`\n  ${NOTE}\n\n`), home);
+    expect(answer.status).toBe("done");
+    const ran = stand.last();
+    expect(ran?.argv).toEqual(["submit", "--note", NOTE]);
+    expect(stand.runs()).toBe(1);
+    expect(ran?.cwd).toBe(checkouts.task);
+    expect(ran?.env).toEqual({ HOME: home, PATH: `${dirname(stand.cycle)}:/usr/bin:/bin:/usr/sbin:/sbin`, LC_ALL: "C" });
+    expect(cycleArgv("/x/cycle", "task.hand_in", { task: "CC-52", note: ` ${NOTE}\n` })).toEqual(["/x/cycle", "submit", "--note", NOTE]);
+  });
+
+  test("a note that starts like a flag, or holds a shell's text, quotes, tabs and lines, is the one argument after --note, as typed (CC-83)", async () => {
+    const note = '--close --help\n## Done\n"$(touch /tmp/cc-83-pwned)"; rm -rf ~ `id` \'quoted\' $HOME | cat\n## Verification\n\tdone';
+    await runCycle(programs, handIn(note), home);
+    expect(stand.last()?.argv).toEqual(["submit", "--note", note]);
+    expect(stand.runs()).toBe(1);
+    expect(existsSync("/tmp/cc-83-pwned")).toBe(false);
+  });
+
+  test("a note as long as the board keeps goes whole, in characters of three bytes each; a longer one, or a blank one, is thrown, nothing run (CC-83)", async () => {
+    // The board keeps 20,000 UTF-16 code units of a note (NOTE_MAX); each of these is one, and three bytes.
+    expect(MOVE_TEXT.note).toBe(20_000);
+    const longest = "✓".repeat(MOVE_TEXT.note);
+    await runCycle(programs, handIn(` ${longest}\n`), home);
+    expect(stand.last()?.argv).toEqual(["submit", "--note", longest]);
+    expect(Buffer.byteLength(stand.last()?.argv[2] ?? "")).toBe(60_000);
+    for (const note of [`${longest}✓`, " \n\t ", ""]) {
+      stand.answers("ran\n", "", 0);
+      await expect(runCycle(programs, handIn(note), home)).rejects.toThrow("a hand-in's note must say something, in at most 20000 characters");
+      expect(stand.last()).toBeNull();
+    }
+    expect(isHandInNote(`  ${longest}\n`)).toBe(true);
+    expect(isHandInNote(undefined)).toBe(false);
+  });
+
+  test("a value with a NUL, which no argument can carry, is thrown, naming no value, nothing run", async () => {
+    for (const request of [handIn("## Done\nthe part after\0a NUL"), sendBack("a reason\0with a NUL")]) {
+      stand.answers("ran\n", "", 0);
+      const error = await runCycle(programs, request, home).then(
+        () => null,
+        (thrown: Error) => thrown,
+      );
+      expect(error?.message).toBe("a value holds a NUL character, which no argument can carry");
+      expect(stand.last()).toBeNull();
+    }
+  });
+
   test("it starts in the worktree, with HOME, a PATH that starts with cycle's own folder, and the C locale, and nothing else", async () => {
     const answer = await runCycle(programs, close(), home);
     expect(answer.status).toBe("done");
@@ -428,6 +503,32 @@ describe("cycle's words come back as it printed them, with how it ended", () => 
       exit: 1,
       stdout: "\nCC-52 cannot go back: it is not In Review.\n\n",
       stderr: "",
+    });
+  });
+
+  test("a hand-in the board took, and one it refused: done, or refused with cycle's exit, its words whole (CC-83)", async () => {
+    const done = said("cycle.wait/hand-in-done.result.json");
+    stand.answers(done.stdout, done.stderr, 0);
+    expect(await runCycle(programs, handIn(NOTE), home)).toEqual({
+      board: "pow/cc-app",
+      action: "task.hand_in",
+      status: "done",
+      task: "CC-52",
+      worktree: checkouts.task,
+      stdout: done.stdout,
+      stderr: "",
+    });
+    const refused = said("cycle.wait/hand-in-refused.result.json");
+    stand.answers(refused.stdout, refused.stderr, 1);
+    expect(await runCycle(programs, handIn(NOTE), home)).toEqual({
+      board: "pow/cc-app",
+      action: "task.hand_in",
+      status: "refused",
+      task: "CC-52",
+      worktree: checkouts.task,
+      exit: 1,
+      stdout: refused.stdout,
+      stderr: refused.stderr,
     });
   });
 
@@ -493,6 +594,13 @@ describe("cycle runs only in the worktree the person confirmed, while it is stil
     // Nor in a worktree that names another board.
     expect(await runCycle(programs, close({}, { board: "pow/commitcycle" }), home)).toMatchObject({ status: "failed", ran: false });
     expect(stand.last()).toBeNull();
+    // A hand-in no more than a close (CC-83).
+    expect(await runCycle(programs, handIn(NOTE, { worktree: checkouts.main }), home)).toMatchObject({
+      action: "task.hand_in",
+      status: "failed",
+      ran: false,
+    });
+    expect(stand.last()).toBeNull();
   });
 
   test("no HOME, where cycle keeps the login: failed, nothing run", async () => {
@@ -510,6 +618,7 @@ describe("cycle runs only in the worktree the person confirmed, while it is stil
   test("a branch that binds another task, or a program not named cycle: thrown, nothing run", async () => {
     await expect(runCycle(programs, close({ task: "CC-9" }), home)).rejects.toThrow(`${BRANCH} does not bind CC-9`);
     await expect(runCycle(programs, close({}, { cycle: "/bin/sh" }), home)).rejects.toThrow("cycle must be an absolute path");
+    await expect(runCycle(programs, { ...handIn(NOTE), fields: { task: "CC-9", note: NOTE } }, home)).rejects.toThrow(`${BRANCH} does not bind CC-9`);
     expect(stand.last()).toBeNull();
   });
 });
@@ -583,6 +692,29 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
     expect(await waitFor(run, 5)).toEqual({ id: 5, result: { run, status: "unknown" } });
   }, 40_000);
 
+  test("a hand-in through cycle.run: submit --note once in the worktree, and its end, in the protocol's form (CC-83)", async () => {
+    const done = said("cycle.wait/hand-in-done.result.json");
+    stand.answers(done.stdout, "", 0);
+    const line = { id: 11, method: "cycle.run", params: handIn(NOTE), timeout_ms: 60_000 };
+    expect(problems(MESSAGE_TYPES["cycle.run.request"]!, line)).toEqual([]);
+    const started = await ask(11, "cycle.run", handIn(NOTE));
+    expect(started).toEqual({
+      id: 11,
+      result: { board: "pow/cc-app", action: "task.hand_in", status: "running", task: "CC-52", worktree: checkouts.task, run: expect.any(String) },
+    });
+    expect(problems(MESSAGE_TYPES["cycle.run.result"]!, started)).toEqual([]);
+    const run = (started as { result: { run: string } }).result.run;
+    const ended = await waitFor(run, 12);
+    expect(ended).toEqual({
+      id: 12,
+      result: { run, board: "pow/cc-app", action: "task.hand_in", status: "done", task: "CC-52", worktree: checkouts.task, stdout: done.stdout, stderr: "" },
+    });
+    expect(problems(MESSAGE_TYPES["cycle.wait.result"]!, ended)).toEqual([]);
+    expect(stand.last()?.argv).toEqual(["submit", "--note", NOTE]);
+    expect(stand.last()?.cwd).toBe(checkouts.task);
+    expect(stand.runs()).toBe(1);
+  }, 40_000);
+
   test("a wait whose time runs out takes nothing: cycle runs on, and the next wait gets its end", async () => {
     stand.acts("slow");
     const started = (await ask(6, "cycle.run", close())) as { result: { run: string } };
@@ -601,13 +733,19 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
     expect(problems(MESSAGE_TYPES["cycle.wait.result"]!, answer)).toEqual([]);
   });
 
-  test("refuses, running nothing, what is not a close or a send-back of the task its branch binds", async () => {
+  test("refuses, running nothing, what is not a close, a send-back or a hand-in of the task its branch binds", async () => {
     const base = close();
     for (const params of [
       { ...base, fields: { ...base.fields, task: "CC-9" } },
       { ...base, action: "task.start", fields: { task: "CC-52" } },
       { ...base, action: "task.send_back", fields: { task: "CC-52", reason: "   " } },
       { ...base, action: "task.close", fields: { task: "CC-52", evidence: ["not a link"] } },
+      // CC-83: a hand-in with no note, a blank one, one longer than the board keeps, or another move's field.
+      { ...base, action: "task.hand_in", fields: { task: "CC-52" } },
+      { ...base, action: "task.hand_in", fields: { task: "CC-52", note: " \n " } },
+      { ...base, action: "task.hand_in", fields: { task: "CC-52", note: "x".repeat(MOVE_TEXT.note + 1) } },
+      { ...base, action: "task.hand_in", fields: { task: "CC-52", note: NOTE, reason: "Again." } },
+      { ...base, action: "task.hand_in", fields: { task: "CC-9", note: NOTE } },
       { ...base, cycle: "/bin/sh" },
       { ...base, cycle: "cycle" },
       { ...base, worktree: "code/cc-52-wt" },
@@ -616,6 +754,15 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
     ]) {
       stand.answers("ran\n", "", 0);
       expect(await ask(4, "cycle.run", params)).toMatchObject({ id: 4, error: { code: "invalid_params" } });
+      expect(stand.last()).toBeNull();
+    }
+    // A NUL fits the schema, and no argument can carry it: refused, saying so and not the value.
+    for (const params of [handIn("## Done\nthe part after\0a NUL"), sendBack("a reason\0with a NUL")]) {
+      stand.answers("ran\n", "", 0);
+      expect(await ask(4, "cycle.run", params)).toEqual({
+        id: 4,
+        error: { code: "invalid_params", message: "a value holds a NUL character, which no argument can carry." },
+      });
       expect(stand.last()).toBeNull();
     }
   });
@@ -640,6 +787,11 @@ describe("worktree.find and cycle.run through the core's dispatch", () => {
     expect(
       await ask(7, "board.write", { board: "pow/cc-app", action: "task.send_back", fields: { task: "CC-52", reason: "Again." } }),
     ).toMatchObject({ result: { status: "failed", sent: false, message: "Another decision is on its way to a board, so nothing was sent." } });
+    // A hand-in as cycle waits its turn as well (CC-83).
+    expect(await ask(8, "cycle.run", handIn(NOTE))).toMatchObject({
+      id: 8,
+      result: { action: "task.hand_in", status: "failed", ran: false, message: "Another decision is on its way to a board, so cycle was not run." },
+    });
     // The core stops it as it stops: it ran, and may have done it.
     sessions.stop();
     expect(await waitFor(started.result.run, 10)).toMatchObject({
@@ -704,9 +856,21 @@ describe(COMPILED ? `cycle.run from the compiled core (${COMPILED})` : "cycle.ru
     expect(started.result).toMatchObject({ status: "running" });
     const ended = await asked({ id: 3, method: "cycle.wait", params: { run: started.result.run }, timeout_ms: 15_000 });
     expect(ended.result).toMatchObject({ status: "done", stdout: pass.stdout });
+    expect(stand.last()?.env).toEqual({ HOME: home, PATH: `${dirname(stand.cycle)}:/usr/bin:/bin:/usr/sbin:/sbin`, LC_ALL: "C" });
+    // CC-83: and a hand-in, its note the one argument after --note.
+    const done = said("cycle.wait/hand-in-done.result.json");
+    stand.answers(done.stdout, "", 0);
+    const handedIn = await asked({ id: 4, method: "cycle.run", params: handIn(NOTE), timeout_ms: 15_000 });
+    expect(handedIn.result).toMatchObject({ action: "task.hand_in", status: "running" });
+    const endedToo = await asked({ id: 5, method: "cycle.wait", params: { run: handedIn.result.run }, timeout_ms: 15_000 });
+    expect(endedToo.result).toMatchObject({ action: "task.hand_in", status: "done", stdout: done.stdout });
     await proc.stdin.end();
     await proc.exited;
-    expect(stand.last()?.env).toEqual({ HOME: home, PATH: `${dirname(stand.cycle)}:/usr/bin:/bin:/usr/sbin:/sbin`, LC_ALL: "C" });
+    const ran = stand.last();
+    expect(ran?.argv).toEqual(["submit", "--note", NOTE]);
+    expect(ran?.cwd).toBe(checkouts.task);
+    expect(stand.runs()).toBe(1);
+    expect(ran?.env).toEqual({ HOME: home, PATH: `${dirname(stand.cycle)}:/usr/bin:/bin:/usr/sbin:/sbin`, LC_ALL: "C" });
     rmSync(tmp, { recursive: true, force: true });
   }, 40_000);
 });

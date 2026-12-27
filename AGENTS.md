@@ -84,7 +84,10 @@ These hold in every task, whatever it touches.
   checkout and what the checkout's `.git` keeps of it, and cycle what `cycle start` writes in
   that worktree and in the person's own cycle login; the core removes no worktree. The cycle
   it runs for a close or a send-back writes what cycle writes when the person runs it, in
-  the task's worktree (CC-62).
+  the task's worktree (CC-62), and so does the cycle it runs for a hand-in (CC-83): there
+  `cycle submit` commits the task's record on the task's branch, unless the board keeps the
+  records, removes the task's grant file and clears `CLAUDE.local.md`, and it pushes nothing
+  and opens no pull request.
   The ssh it runs for the hosts the person names (CC-64) reads the person's own ssh files, as
   it does in Terminal: their config, `known_hosts` and keys; the core and the app read none
   of them.
@@ -110,8 +113,8 @@ These hold in every task, whatever it touches.
   bun CLI, and `BUN_OPTIONS` runs code before it, both under the core's own signature.
   The core builds whole the environment of each program it starts, by its absolute path:
   herdr-core, `/usr/bin/git`, `/bin/ps`, the claude the app names (CC-52) and the cycle it
-  names, for a session's start (CC-60) and for a close or a send-back the person confirmed
-  (CC-62).
+  names, for a session's start (CC-60), for a close or a send-back the person confirmed
+  (CC-62) and for a hand-in the person confirmed (CC-83).
   `/usr/bin/ssh` is one of them too, for the hosts the person names (CC-64): it gets a fixed
   `PATH`, `HOME` and the agent's `SSH_AUTH_SOCK`, and runs one fixed command on each host.
   So too the codex the app names (CC-65), for a session's start, and `/usr/sbin/lsof`, which

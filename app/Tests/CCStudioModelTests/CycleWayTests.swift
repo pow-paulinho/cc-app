@@ -4,10 +4,10 @@ import CCStudioModel
 import Foundation
 import Testing
 
-/// Close and send back in the task's own worktree (CC-62): which way a close or a send-back
-/// goes, as cycle where this Mac can and to the board otherwise; what the sheet and VoiceOver
-/// say runs and where, or why it goes to the board; what Touch ID confirms, and what the core is
-/// asked to run, once; and how cycle's end is shown, in its own words.
+/// Hand in, close and send back in the task's own worktree (CC-62, CC-83): which way a close, a
+/// send-back or a hand-in goes, as cycle where this Mac can and to the board otherwise; what the
+/// sheet and VoiceOver say runs and where, or why it goes to the board; what Touch ID confirms,
+/// and what the core is asked to run, once; and how cycle's end is shown, in its own words.
 @Suite @MainActor struct CycleWayTests {
     let board = StudioFixtures.ccApp
     let place = MoveFixtures.place
@@ -15,9 +15,11 @@ import Testing
     typealias Authenticator = WriteConfirmationTests.Authenticator
     typealias Sender = WriteConfirmationTests.Sender
 
-    /// A close or a send-back of CC-14, In Review, on its branch, with what was typed.
+    /// A close or a send-back of CC-14, In Review, or a hand-in, In Progress (CC-83), on its
+    /// branch, with what was typed.
     func move(_ step: TaskMove.Step, typed: [TaskMove.Field: String] = [:], branch: String? = MoveFixtures.place.branch) -> TaskMove {
-        var move = TaskMove(step: step, task: "CC-14", title: "The Studio window", state: "In Review", context: TaskMove.Context(branch: branch))
+        let state = step == .handIn ? "In Progress" : "In Review"
+        var move = TaskMove(step: step, task: "CC-14", title: "The Studio window", state: state, context: TaskMove.Context(branch: branch))
         for (field, text) in typed { move.set(field, text) }
         return move
     }
@@ -57,8 +59,8 @@ import Testing
 
     // MARK: Which way
 
-    @Test func aCloseOrASendBackLooksForItsWorktreeWhenTheMacHasACheckoutACycleAndTheTaskABranch() {
-        for step in [TaskMove.Step.close, .sendBack] {
+    @Test func aCloseASendBackOrAHandInLooksForItsWorktreeWhenTheMacHasACheckoutACycleAndTheTaskABranch() {
+        for step in [TaskMove.Step.close, .sendBack, .handIn] {
             #expect(TaskMove.way(for: move(step), board: board, mac: mac) == .looking(place))
         }
         #expect(place.cycle == "/Users/someone/tools/cycle" && place.checkout == "/Users/someone/code/cc-app")
@@ -83,7 +85,7 @@ import Testing
     }
 
     @Test func noOtherMoveHasAWay() {
-        for step in [TaskMove.Step.start, .pause, .cancel, .handIn, .renew, .check(criterion: 1, checked: true)] {
+        for step in [TaskMove.Step.start, .pause, .cancel, .renew, .check(criterion: 1, checked: true)] {
             #expect(TaskMove.way(for: move(step), board: board, mac: mac) == nil)
         }
     }
@@ -325,6 +327,196 @@ import Testing
         for fixture in MoveFixtures.cycle {
             #expect(fixture.screen.facts.allSatisfy { $0.place == nil }, "\(fixture.name)")
         }
+    }
+
+    // MARK: A hand-in (CC-83)
+
+    let note = "## Done\nThe room, its rows and its notices.\n\n## Verification\nswift test: 107 pass.\n\n## Criteria\n1. Met."
+
+    @Test func aHandInWithNoCheckoutNoCycleOrNoBranchGoesToTheBoardAndSaysWhy() {
+        #expect(TaskMove.way(for: move(.handIn), board: board, mac: MacSetup()) == .board(.noCheckout))
+        var noCycle = mac
+        noCycle.programs[.cycle] = nil
+        #expect(TaskMove.way(for: move(.handIn), board: board, mac: noCycle) == .board(.noCycle))
+        #expect(TaskMove.way(for: move(.handIn, branch: "main"), board: board, mac: mac) == .board(.noBranch))
+        #expect(WriteSheetPresenter.whyWords(.noCheckout, move: move(.handIn), board: board).hasSuffix("to hand in, close and send back with cycle."))
+    }
+
+    @Test func aHandInRunsCycleSubmitWithTheNoteTrimmedAndWholeAsOneArgument() throws {
+        let typed = "\n  \(note)\n\n"
+        let handIn = onWay(move(.handIn, typed: [.note: typed]), .cycle(place, worktree: worktree))
+        let run = try #require(handIn.cycleRun)
+        #expect(run == CycleRun.Params(
+            board: "pow/cc-app", cycle: place.cycle, checkout: place.checkout, branch: place.branch, worktree: worktree, action: .handIn,
+            fields: .handIn(task: "CC-14", note: note)))
+        #expect(run.fields.evidence == nil && run.fields.override == nil && run.fields.reason == nil)
+        guard case .move(let handing) = handIn.kind else { return }
+        #expect(handing.cycleArguments == ["submit", "--note", note])
+        #expect(handing.cycleCommand == "cycle submit --note")
+        // A note that starts like a flag, or holds a shell's text, goes as typed: one argument.
+        let shell = "--close\n\"$(touch x)\"; rm -rf ~ `id`"
+        let odd = onWay(move(.handIn, typed: [.note: shell]), .cycle(place, worktree: worktree))
+        #expect(odd.cycleRun?.fields.note == shell)
+        guard case .move(let oddly) = odd.kind else { return }
+        #expect(oddly.cycleArguments == ["submit", "--note", shell])
+        // On any other way nothing runs as cycle.
+        for way: TaskMove.Way? in [nil, .looking(place), .board(.noCheckout)] {
+            #expect(onWay(move(.handIn, typed: [.note: note]), way).cycleRun == nil)
+        }
+    }
+
+    @Test func aHandInsNoteIsHeldToWhatTheBoardKeepsCountedAsTheCoreCountsIt() {
+        func handIn(_ note: String) -> TaskMove { move(.handIn, typed: [.note: note]) }
+        let most = "At most 20000 characters: the most the board keeps."
+        // The board keeps 20,000 UTF-16 code units of a note: so many goes, trimmed first.
+        #expect(handIn(String(repeating: "✓", count: 20_000)).problem(.note) == nil)
+        #expect(handIn("\n\n" + String(repeating: "a", count: 20_000) + "\n").problem(.note) == nil)
+        // One more does not, nor 10,001 characters of two units each, as an emoji is.
+        #expect(handIn(String(repeating: "a", count: 20_001)).problem(.note) == most)
+        let emoji = handIn(String(repeating: "🙂", count: 10_001))
+        #expect(emoji.problem(.note) == most && !emoji.isComplete)
+        #expect(!onWay(emoji, .cycle(place, worktree: worktree)).canConfirm)
+        // A blank note asks for one.
+        #expect(!onWay(move(.handIn, typed: [.note: " \n "]), .cycle(place, worktree: worktree)).canConfirm)
+        #expect(onWay(move(.handIn, typed: [.note: note]), .cycle(place, worktree: worktree)).canConfirm)
+        #expect(!onWay(move(.handIn, typed: [.note: note]), .looking(place)).canConfirm)
+    }
+
+    @Test func touchIDIsAskedToHandInByRunningCycleSubmitInTheWorktree() {
+        let handIn = onWay(move(.handIn, typed: [.note: note]), .cycle(place, worktree: worktree))
+        #expect(handIn.authenticationReason == "hand in CC-14 of pow/cc-app by running cycle submit --note in \(worktree)")
+        // To the board, as CC-40 asks.
+        #expect(onWay(move(.handIn, typed: [.note: note]), .board(.noCheckout)).authenticationReason == "hand in CC-14 on pow/cc-app")
+    }
+
+    @Test func aHandInsSheetSaysWhatRunsWhatGoesWithItAndWhatCycleWrites() throws {
+        let sheet = try #require(MoveFixtures.state(named: "hand-in-cycle")).screen
+        #expect(sheet.title == "Hand in CC-14?")
+        #expect(sheet.lede == "This runs cycle submit --note in \(worktree), once, after Touch ID or your Mac's password. Nothing runs before.")
+        #expect(sheet.facts.map(\.label) == [
+            "Board", "Task", "Move", "Grant", "Note", "Way", "Runs", "Sends", "Writes", "Worktree", "Branch", "cycle", "Recorded as",
+        ])
+        let facts = Dictionary(uniqueKeysWithValues: sheet.facts.map { ($0.label, $0) })
+        #expect(facts["Move"]?.value == "In Progress → In Review")
+        #expect(facts["Way"]?.value == "cycle, in the task's own worktree on this Mac")
+        // The note is the field below, whole: the line names it rather than repeat it.
+        #expect(facts["Runs"]?.value == "cycle submit --note <the note below>")
+        #expect(facts["Runs"]?.voiceOver == "Runs: cycle submit --note, with the note below as its one argument, in \(worktree)")
+        #expect(facts["Sends"]?.value == "To pow/cc-app: the note, the files the branch changed since main, and the task's events, as cycle submit sends them from your terminal.")
+        #expect(
+            facts["Writes"]?.value
+                == "In the worktree, what cycle submit writes from your terminal: the task's record moved to In Review and committed on its branch, unless the board keeps the records; the grant's file removed; CLAUDE.local.md cleared. It pushes nothing and opens no pull request."
+        )
+        #expect(facts["Recorded as"]?.value == "Whoever cycle is signed in as on this Mac: cycle's own login, not CC's sign-in")
+        #expect(sheet.voiceOver == sheet.lede)
+        #expect(sheet.confirm == "Hand in for review" && sheet.canConfirm && !sheet.isBusy)
+        #expect(sheet.fields.map(\.key) == [.note])
+        let field = try #require(sheet.fields.first)
+        #expect(field.label == "Hand-in note" && field.isRequired && field.isMultiline && field.voiceOver == "Hand-in note, required")
+        #expect(field.hint.contains("It goes to cycle whole, as --note") && field.hint.hasSuffix("Control-Tab leaves the field."))
+        #expect(field.text == MoveFixtures.state(named: "hand-in")?.screen.fields.first?.text)
+    }
+
+    @Test func handingInTheSheetWaitsAndSaysCycleReadsTheBranchsFiles() throws {
+        let sheet = try #require(MoveFixtures.state(named: "hand-in-cycle-running")).screen
+        #expect(sheet.isBusy && !sheet.canCancel)
+        #expect(sheet.status == WriteSheetStatus(
+            tone: .busy, text: "Running cycle submit --note in \(worktree)…",
+            detail: "cycle reads the files the branch changed, then asks pow/cc-app to take the hand-in. The sheet waits until it ends."))
+        #expect(sheet.fields.allSatisfy { !$0.isEnabled })
+    }
+
+    @Test func aHandInsEndIsShownInCyclesOwnWordsTheBoardsRefusalWhole() throws {
+        let done = try #require(MoveFixtures.state(named: "hand-in-cycle-done")).screen
+        #expect(done.status == WriteSheetStatus(tone: .success, text: "cycle submit --note ended done.", detail: "The page shows it after the board's next read."))
+        let printed = try #require(done.printed)
+        #expect(printed.text.hasPrefix("  mirrored 12 event(s)\n  CC-14 is now In Review\n  note   on the ticket"))
+        #expect(printed.text.hasSuffix("in In Review and leaves no trail."))
+        #expect(done.confirm == nil && done.cancel == "Close")
+
+        let refused = try #require(MoveFixtures.state(named: "hand-in-cycle-refused")).screen
+        #expect(refused.status == WriteSheetStatus(tone: .danger, text: "cycle submit --note refused, with exit 1.", detail: "What cycle printed says why."))
+        // Its stdout, then its stderr, as printed: the board's words whole.
+        #expect(refused.printed?.text == """
+              note: the board answering this call sees CC-14 in "In Review" (updated 2026-12-12T08:40:00.000Z) — if that is not the state you see elsewhere, you are looking at two different stores
+            Not submitted.
+
+              state — A task in "In Review" can only move to Done or In Progress — not In Review.
+            """)
+        #expect(refused.voiceOver.contains("can only move to Done or In Progress — not In Review."))
+    }
+
+    @Test func aHandInToTheBoardSaysWhyAndThatTheNoteGoesAlone() throws {
+        let sheet = try #require(MoveFixtures.state(named: "hand-in-board-no-worktree")).screen
+        #expect(sheet.lede == "CC sends this to pow/cc-app once, after Touch ID or your Mac's password. Nothing is sent before.")
+        #expect(sheet.facts.map(\.label) == ["Board", "Task", "Move", "Grant", "Note", "Way", "Why", "Files", "Recorded as"])
+        let facts = Dictionary(uniqueKeysWithValues: sheet.facts.map { ($0.label, $0.value) })
+        #expect(facts["Way"] == "Sent to pow/cc-app by CC, not run with cycle")
+        #expect(facts["Why"] == "No worktree of /Users/someone/code/cc-app has task/CC-14-the-studio-window checked out.")
+        #expect(facts["Files"] == "None: the note goes alone. Handed in with cycle in the task's own worktree, the files the branch changed would go with it.")
+        #expect(sheet.voiceOver == "This goes to pow/cc-app, not to cycle: No worktree of /Users/someone/code/cc-app has task/CC-14-the-studio-window checked out. No files go with the note.")
+        #expect(sheet.confirm == "Hand in for review" && sheet.canConfirm)
+        // The note's field is CC-40's.
+        #expect(sheet.fields == MoveFixtures.state(named: "hand-in")?.screen.fields)
+    }
+
+    @Test func theDeskHandsInAsCycleInTheWorktreeOnceTouchIDPassed() async throws {
+        let studio = StudioFixtures.model(StudioState())
+        studio.macChanged(mac)
+        let authenticator = Authenticator()
+        let sender = Sender(.ran(CycleRan(end: .done, stdout: MoveFixtures.handedIn)))
+        let finder = Finder(Self.found(worktree))
+        let desk = WriteDesk(authenticator: authenticator, sender: sender, studio: studio, finder: finder)
+        let confirmation = try #require(desk.propose(ProposedWrite(board: board, move: move(.handIn, typed: [.note: note]))))
+        guard case .move(let looking) = confirmation.write.kind else { return }
+        #expect(looking.way == .looking(place))
+        try await until { confirmation.screen.lede.hasPrefix("This runs") }
+        #expect(finder.asked == [place])
+        confirmation.confirm()
+        try await until { authenticator.asked.count == 1 }
+        #expect(authenticator.asked == ["hand in CC-14 of pow/cc-app by running cycle submit --note in \(worktree)"])
+        #expect(sender.sent.isEmpty)
+        authenticator.answer(.passed)
+        try await until { confirmation.state.isOver }
+        // Once, as cycle in the worktree, with the note: nothing to the board.
+        #expect(sender.sent.count == 1)
+        #expect(sender.sent.first?.cycle == CycleRun.Params(
+            board: "pow/cc-app", cycle: place.cycle, checkout: place.checkout, branch: place.branch, worktree: worktree, action: .handIn,
+            fields: .handIn(task: "CC-14", note: note)))
+        #expect(confirmation.state == .ran(CycleRan(end: .done, stdout: MoveFixtures.handedIn)))
+        #expect(confirmation.screen.printed?.text.contains("CC-14 is now In Review") == true)
+        confirmation.cancel()
+        #expect(desk.current == nil)
+    }
+
+    @Test func withNoWorktreeTheDeskHandsInThroughTheBoardAsBefore() async throws {
+        let studio = StudioFixtures.model(StudioState())
+        studio.macChanged(mac)
+        let finder = Finder { place in
+            WorktreeFind.Result(board: "pow/cc-app", checkout: place.checkout, branch: place.branch, status: .notFound, reason: .noWorktree)
+        }
+        let authenticator = Authenticator()
+        let sender = Sender(.done(recordedBy: "owner@example.com", made: WriteMade(task: "CC-14", noteKept: true)))
+        let desk = WriteDesk(authenticator: authenticator, sender: sender, studio: studio, finder: finder)
+        let confirmation = try #require(desk.propose(ProposedWrite(board: board, move: move(.handIn, typed: [.note: "  \(note)\n"]))))
+        try await until { confirmation.screen.facts.contains { $0.label == "Why" } }
+        #expect(confirmation.screen.facts.contains { $0.label == "Files" })
+        confirmation.confirm()
+        try await until { authenticator.asked.count == 1 }
+        #expect(authenticator.asked == ["hand in CC-14 on pow/cc-app"])
+        authenticator.answer(.passed)
+        try await until { confirmation.state.isOver }
+        // To the board, as CC-40 sends it: the note, trimmed, and nothing run as cycle.
+        #expect(sender.sent.count == 1 && sender.sent.first?.cycle == nil)
+        #expect(sender.sent.first?.params == BoardWrite.Params(board: "pow/cc-app", fields: .move(.handIn(task: "CC-14", note: note))))
+        #expect(confirmation.screen.status?.text == "pow/cc-app took the hand-in: CC-14 is In Review.")
+
+        // With no checkout chosen it does not even look.
+        let elsewhere = WriteDesk(authenticator: Authenticator(), sender: Sender(), studio: StudioFixtures.model(StudioState()), finder: finder)
+        let unlooked = try #require(elsewhere.propose(ProposedWrite(board: board, move: move(.handIn, typed: [.note: note]))))
+        guard case .move(let handIn) = unlooked.write.kind else { return }
+        #expect(handIn.way == .board(.noCheckout))
+        #expect(finder.asked.count == 1 && unlooked.write.cycleRun == nil)
     }
 
     @Test func aMoveWithNoWayKeepsCC40sSheet() throws {
