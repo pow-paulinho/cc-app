@@ -147,7 +147,7 @@ public enum MoveFixtures {
                 name: "close-done",
                 write: move(.close, state: "In Review", typed: [.evidence: "https://github.com/pow/cc-app/pull/41"], decider: person),
                 recorder: "owner@example.com", state: .done(recordedBy: nil, made: WriteMade(task: task))),
-        ]
+        ] + cycle  // CC-62: a close and a send-back on both ways (CycleFixtures.swift)
     }()
 
     /// A state by name.

@@ -66,6 +66,11 @@ public struct TaskMove: Hashable, Sendable {
     /// A close's override, once the closing gate asked for one.
     public var override = ""
 
+    /// CC-62: which way a close or a send-back goes: as cycle in the task's own worktree, to
+    /// the board and why, or not settled while the core looks (TaskMoveWay.swift). nil, to the
+    /// board, as every move went since CC-40.
+    public var way: Way?
+
     /// What the page read of the task, for the sheet's words.
     public struct Context: Hashable, Sendable {
         /// The branch the task is bound to, when it has one.
@@ -123,7 +128,8 @@ public struct TaskMove: Hashable, Sendable {
         case .pause, .cancel, .sendBack: [.reason]
         case .handIn: [.note]
         case .renew, .check: []
-        case .close: context.asksForOverride ? [.evidence, .override] : [.evidence]
+        // CC-62: run as cycle, a close may give an override from the start, for cycle to pass on.
+        case .close: context.asksForOverride || runsCycle ? [.evidence, .override] : [.evidence]
         }
     }
 

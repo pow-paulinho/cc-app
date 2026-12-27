@@ -117,6 +117,12 @@ The message is plain English, fit to show a person.
 | `sessions.view.result` | core → app | no | The sessions' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
 | `checkout.check.request` | app → core | no | Whether a folder the person chose, its absolute `path`, is the top folder of a checkout of `board` on this Mac (CC-57). |
 | `checkout.check.result` | core → app | no | `ok`, with the `checkout`, its top folder as git names it; `refused`, with the `reason`, the checkout's `top` folder when the folder is inside one, and the board its `.zones/board.json` `names` when it names another; or `failed`, with the `message`. |
+| `worktree.find.request` | app → core | no | The worktree of a board's `checkout` on this Mac that has a task's `branch` checked out (CC-62). |
+| `worktree.find.result` | core → app | no | `found`, with the `worktree`, its top folder as git names it; `not_found`, with the `reason`, the `worktree` git lists when it has one, and the board it `names` when it names another; or `failed`, with the `message`. |
+| `cycle.run.request` | app → core | no | Set a close or a send-back a person confirmed going as cycle, by the `cycle` the app names, in the task's `worktree`, found again in the board's `checkout` for its `branch`: the `action` and its `fields`, as a move of `board.write` carries them (CC-62). |
+| `cycle.run.result` | core → app | no | `running`, with the `run` it is; or `failed`, `ran: false`, with the `message`: cycle was not set going. |
+| `cycle.wait.request` | app → core | no | How a `run` of cycle ended, within `timeout_ms` (CC-62). |
+| `cycle.wait.result` | core → app | no | How cycle ended: `done` or `refused`, with its `exit`, each with the `stdout` and `stderr` it printed, whole, and `cut` when it printed more than an answer carries; `failed`, with the `message`, whether it `ran`, and what it printed when it did; or `unknown`, for a run this core does not hold. |
 | `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; its `audit` trail, its recently changed `files`, or one `file`'s history; or its `github` page. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
 | `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
@@ -1712,3 +1718,82 @@ So a checkout it accepts is one whose sessions it binds to that board. It writes
 
 A `path` that is not absolute, or holds a line break, is `invalid_params`.
 `core/protocol/fixtures/checkout.check/` holds a refusal of each kind and a failure.
+
+## Close and send back in the task's own worktree
+
+CC-62 runs a close or a send-back of a task In Review as cycle, in the task's own worktree on
+this Mac, the way the person would in their terminal: once, after Touch ID or the Mac's
+password, one at a time with the board's writes. The core finds the worktree with git, runs
+the one cycle command the move is there, and answers with what cycle printed. None of the
+three methods asks the board anything, so none needs a key: cycle answers on the person's own
+login.
+
+`worktree.find` answers which worktree of `checkout`, the board's checkout as `checkout.check`
+accepted it, has `branch`, the task's, checked out. `branch` is a task's branch as the board
+binds it (see "This Mac's sessions"), and a worktree has it when git's `branch` line for it
+names exactly `refs/heads/<branch>`: a worktree on a detached HEAD has it never, whatever
+commit it is at. The core reads it with one command, `/usr/bin/git -c core.fsmonitor=false -c
+core.hooksPath=/dev/null -C <checkout> worktree list --porcelain -z`, in the environment of
+"This Mac's sessions", the person's settings ignored, within 5 seconds and 256 KiB. It writes
+nothing, and runs no hook:
+
+| Answer | When |
+| --- | --- |
+| Found, `found`, with `worktree` | One worktree has the branch checked out, its folder is there, and its `.zones/board.json` names `board`. `worktree` is its top folder, as git names it. |
+| Not found, `reason: "no_worktree"` | No worktree of the checkout has the branch checked out. |
+| Not found, `reason: "several"` | More than one has: git allows it only when told to, and which is the task's own is not git's to say. |
+| Not found, `reason: "gone"`, with `worktree` | git lists the worktree, but its folder is not there. |
+| Not found, `reason: "no_board"` or `"other_board"`, with `worktree` | Its `.zones/board.json` names no board the core reads, or another, `names`: cycle there would not answer to `board`. |
+| Not found, `reason: "not_a_checkout"` | The checkout is not there, or git finds no repository in it (it ends with 128). |
+| Failed, `failed`, with `message` | git did not answer within 5 seconds, ended another way, or listed more than 256 KiB. |
+
+`cycle.run` sets one cycle command going in `worktree`, and `cycle.wait` answers how it
+ended. Its `action` is `task.close` or `task.send_back`, and its `fields` are those of the
+same move in `board.write`:
+
+| Action | The command |
+| --- | --- |
+| Close, `task.close`, with `evidence` and, when given, `override` | `<cycle> verify --close`, then `--evidence <link>` for each link, in order, then `--override <reason>` once when given. |
+| Send back, `task.send_back`, with `reason` | `<cycle> start <task> --reason <reason>`. |
+
+- **Which cycle, and where.** `cycle` is the absolute path of the cycle the app names, a
+  program named `cycle`. The core finds the worktree again first, in `checkout`, for
+  `branch`, and runs cycle only when it is still `worktree`; `branch` binds `fields.task`, or
+  the request is `invalid_params`. cycle starts in `worktree`, and its stdin is `/dev/null`:
+  it reads nothing.
+- **Its environment, built whole.** `HOME`, the core's, where cycle keeps the person's login;
+  `PATH`, cycle's own folder and then `/usr/bin:/bin:/usr/sbin:/sbin`, as an install of cycle
+  starts with `#!/usr/bin/env node` and keeps that node beside it; and `LC_ALL=C`. Nothing
+  else: no `CC_*` variable, no key and no session of the app's, nothing of the app's or the
+  core's own environment. cycle runs git itself, as it does in the person's terminal.
+- **Each value is an argument of its own**, never a shell's text, trimmed. cycle takes the
+  argument after a flag as that flag's value, whatever it looks like.
+- **Set going, then waited for.** A close can take minutes: it checks the diff, can run the
+  task's checks, mirrors the task's events and asks the board. `cycle.run` answers once cycle
+  is set going, `running`, with the `run` it is, an id of the core's; or `failed`, `ran:
+  false`, when it was not: the worktree changed, the core knows no `HOME`, or another decision
+  is on its way to a board. `cycle.wait` `{run}` answers how it ended once it has; until then
+  it waits, and when its `timeout_ms` runs out it is answered `timeout`, and cycle runs on: the
+  app asks again. The answer that carries the end takes it, and the core forgets the run. A
+  run the core does not hold, as after it started again, is `unknown`: cycle may have done it.
+  The core holds one run at a time, and no decision goes to a board while it runs.
+- **How it ends.** `done` when cycle ended with 0; `refused`, with its `exit`, when it ended
+  with another, whether it refused before asking the board or the board refused it: the core
+  does not tell them apart, and the app shows cycle's words, which do. Each carries `stdout`
+  and `stderr` as cycle printed them, but for anything shaped like a machine key or a poll
+  token, which is cut out as everywhere; at most 32,000 characters of each, with `cut: true`
+  when cycle printed more, past which it runs on and the core drops the rest. `failed`, `ran:
+  false`, when the program could not be started; `ran: true` when it did not end on its own,
+  as it may then have done the move: the core ends it after **10 minutes**, and as the core
+  stops.
+- **What the core writes: nothing.** cycle writes what it writes when the person runs it: a
+  close's audit record and the task's record in the worktree, which the person commits.
+- Done, or ended without saying, the board's next read comes soon and the task's page reads
+  again, when the core holds a key for the board.
+
+`core/protocol/fixtures/worktree.find/` holds an answer for each reason and a failure;
+`core/protocol/fixtures/cycle.run/` a close without evidence, a send-back, cycle not set going
+as the worktree changed, and as another decision was on its way; and
+`core/protocol/fixtures/cycle.wait/` a refusal before the board was asked, one of the board's,
+a send-back done, cycle not started, cycle stopped at its limit, and a run the core does not
+hold.

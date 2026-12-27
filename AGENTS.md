@@ -79,7 +79,9 @@ These hold in every task, whatever it touches.
   writes nothing to disk but its hooks' socket, in a 0700 folder of this Mac user's own,
   and reads no file but a checkout's `.zones/board.json` (CC-52). The herdr-core it starts
   keeps its own state in `~/Library/Application Support/CC for Mac/herdr/` and its socket
-  beside the core's, and never reads or touches the person's own hc.
+  beside the core's, and never reads or touches the person's own hc. The cycle it runs for
+  a close or a send-back writes what cycle writes when the person runs it, in the task's
+  worktree (CC-62).
 - **Never type into the owner's terminals, and never send to their Claude Code
   sessions.** The app watches and shows; it does not drive.
 - **Keys and the person's session live in the Keychain**: never in a file, a log, the
@@ -90,7 +92,8 @@ These hold in every task, whatever it touches.
   `CoreEnvironment` allowlists what the core gets: `BUN_BE_BUN` turns the core into the
   bun CLI, and `BUN_OPTIONS` runs code before it, both under the core's own signature.
   The core builds whole the environment of each program it starts, by its absolute path:
-  herdr-core, `/usr/bin/git`, `/bin/ps` and the claude the app names (CC-52).
+  herdr-core, `/usr/bin/git`, `/bin/ps`, the claude the app names (CC-52) and the cycle it
+  names, for a close or a send-back the person confirmed (CC-62).
 - **The app finds claude and cycle in fixed places**: `~/.local/bin`, `~/.claude/local`,
   `/opt/homebrew/bin`, `/usr/local/bin` and `~/.bun/bin`, or a file the person chooses in an
   open panel, told with a stat and never run to find out. It runs no shell and reads no profile

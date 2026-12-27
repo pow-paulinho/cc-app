@@ -29,3 +29,4 @@ What the core taught, learned one close at a time.
 - A capped list that anything diffs needs the ids it left out, or an item past the rows looks gone and comes back as new (core/src/board/view.ts, left_out_ids) (CC-7)
 - Terminals the app's herdr-core starts inherit hc's own environment (its XDG_* and HC_* variables, and the HC_RUNTIME=1 hc adds): a task that starts a session gives each terminal its own environment through terminal.run (core/src/sessions/herdr.ts). (CC-52)
 - macOS limits a Unix socket's path to 103 bytes, so the app's herdr-core sockets share the core's short 0700 folder under TMPDIR with the hooks' socket rather than living under Application Support (core/src/sessions/socket.ts). (CC-52)
+- A run past a request's 60 s cap is set going by one method and waited for by another, as pair.wait: a wait that runs out takes nothing, and the app asks again (core/src/sessions/cycle.ts) (CC-62)

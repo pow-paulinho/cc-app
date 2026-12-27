@@ -1,0 +1,1 @@
+{"id":53,"result":{"board":"pow/cc-app","action":"task.send_back","status":"failed","task":"CC-14","worktree":"/Users/someone/code/cc-14-wt","ran":false,"message":"Another decision is on its way to a board, so cycle was not run."}}
