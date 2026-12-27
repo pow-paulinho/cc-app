@@ -7,8 +7,8 @@ import Foundation
 /// waiting for Touch ID, starting, started, refused by the gate in cycle's words, refused because
 /// something is at the worktree, its fetch failed with the choice of the origin/main held,
 /// claude not run, and no answer; a start again; a task's page offering a start, with and without
-/// what it needs, and offering a start again; and the session's place, started, refused, ended
-/// and with the core stopped. What the catalog draws, and what the tests on Linux read.
+/// what it needs, and offering a start again; and the session's place, started, just started and
+/// not heard of yet, refused, ended and with the core stopped. What the catalog draws, and what the tests on Linux read.
 public enum SessionStartFixtures {
     public static let ccApp = StudioFixtures.ccApp
     public static let home = SessionsFixtures.home
@@ -118,6 +118,8 @@ public enum SessionStartFixtures {
         ("session-offer-needs", taskPage(state: "Todo", mac: SessionsFixtures.notFound)),
         ("session-offer-again", taskPage(state: "In Progress", sessions: ended)),
         ("session-place-started", place(state: "In Progress", sessions: working, ending: .answered(started))),
+        // Opened from the sheet once it started: the board not read again, nor the session heard of yet.
+        ("session-place-just-started", place(state: "Todo", sessions: SessionsFixtures.none, ending: .answered(started))),
         ("session-place-refused", place(state: "Todo", sessions: SessionsFixtures.none, ending: .answered(refusedGate))),
         ("session-place-ended", place(state: "In Progress", sessions: ended)),
         ("session-place-core-stopped", coreStopped()),

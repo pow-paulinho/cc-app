@@ -161,6 +161,8 @@ import Testing
             #expect(found.places.contains { $0.source.hasPrefix(source) }, "\(source) yielded no place")
         }
         // Find, the Island and a world open pages in the app: nothing in them decides or writes.
+        // Find's one offer, a session's start under a task in Todo (CC-60), opens the confirmation
+        // sheet, which decides (SessionStartPresenterTests).
         for (source, place) in found.places where ["find", "island", "world"].contains(where: { source.hasPrefix($0) }) {
             #expect(place.isInApp, "\(source): \(place)")
         }

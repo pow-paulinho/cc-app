@@ -48,6 +48,15 @@ public struct PageSessions: Sendable {
         if let worktree = worktree(board, task: task), let working = session(workingIn: worktree) { return working }
         return rows?.first { $0.board == board.description && $0.task == task }
     }
+
+    /// The last start of `task` on `board`, when it started since the app started and the core
+    /// reports no session in its worktree yet: claude is starting, and its hooks or `claude
+    /// agents` have not told the core of it. Nil otherwise.
+    public func startedUnheard(_ board: BoardName, task: String) -> SessionStart.Result? {
+        guard let answer = start(board, task: task)?.answer, answer.status == .started, let worktree = answer.worktree else { return nil }
+        guard rows?.contains(where: { $0.cwd == worktree || $0.cwd.hasPrefix(worktree + "/") }) != true else { return nil }
+        return answer
+    }
 }
 
 extension StudioState {
@@ -107,6 +116,7 @@ public enum SessionPlacePresenter {
         let worktree = sessions.worktree(board, task: task)
         let working = worktree.flatMap { sessions.session(workingIn: $0) }
         let ending = sessions.start(board, task: task)
+        let unheard = sessions.startedUnheard(board, task: task)
         let taskState = SessionsPresenter.boardState(task, in: view) ?? read?.state
 
         var notice: Notice?
@@ -123,8 +133,9 @@ public enum SessionPlacePresenter {
                     board, task: task, title: title, taskState: taskState, view: view, session: session, worktree: worktree,
                     ending: ending, running: running, read: sessions.rows != nil, context: context))
         ]
-        // Start again, or a start, while nothing works in the worktree: through the sheet.
-        if running, working == nil, let offer = SessionOfferPresenter.offer(taskState: taskState, worktree: worktree) {
+        // Start again, or a start, while nothing works in the worktree, and no start that
+        // started is still to be heard of: through the sheet.
+        if running, working == nil, unheard == nil, let offer = SessionOfferPresenter.offer(taskState: taskState, worktree: worktree) {
             blocks += SessionOfferPresenter.blocks(offer, board: board, task: task, title: title, mac: sessions.mac)
         }
         var sections = [PageSection(id: "session", title: "Session", blocks: blocks)]
@@ -152,17 +163,18 @@ public enum SessionPlacePresenter {
         return read?.title
     }
 
-    /// The grant's time left, from the board's lists: '3h 12m left', 'Expired', 'None'; nil
-    /// when the lists hold no grant of the task.
+    /// The grant's time left, from the board's lists, as a grant words it: '3h 12m left',
+    /// 'Expired', 'No expiry', 'None'; nil when the lists hold no grant of the task. Its zones'
+    /// grants count, the first to end first, as the room's row counts them.
     static func grant(_ task: String, view: BoardView.Snapshot?, context: StudioContext) -> String? {
         guard let grant = view?.inProgress?.rows.first(where: { $0.id == task })?.grant else { return nil }
         switch grant {
         case .unread: return "Not read yet"
         case .noGrant: return "None"
-        case .granted:
-            let held = StudioPresenter.grant(grant, now: context.now)
-            if held.tone == .warning { return "Expired" }
-            return held.text.replacingOccurrences(of: "Grant · ", with: "").uppercasedFirst
+        case .granted(let expires, let zones):
+            let ends = ([expires] + zones.rows.map(\.expires)).compactMap { $0.flatMap(PairingPresenter.date) }
+            guard let end = ends.min() else { return "No expiry" }
+            return StudioPresenter.left(until: end, now: context.now)?.uppercasedFirst ?? "Expired"
         }
     }
 
@@ -178,6 +190,8 @@ public enum SessionPlacePresenter {
             sessionWords = "Not read while CC's core is stopped"
         } else if let session {
             sessionWords = SessionsPresenter.stateWords(session, context: context)
+        } else if answer?.status == .started {
+            sessionWords = "Started: Agent sessions lists it once claude tells CC of it"
         } else {
             sessionWords = read ? "None works in the worktree now" : "Not read yet"
         }
@@ -321,6 +335,15 @@ public enum SessionOfferPresenter {
                 id: "session", title: SessionsPresenter.agentName(working), lines: [words], code: [working.cwd], chip: state,
                 voiceOver: "\(SessionsPresenter.agentName(working)), \(state.text). \(words). Opens \(task.id)'s session",
                 place: .session(board, task.id))
+            return PageSection(id: "session", title: "Session", blocks: [.rows([row])])
+        }
+        // Started since the app started, and not heard of yet: its place, and no second start.
+        if let started = sessions.startedUnheard(board, task: task.id) {
+            let terminal = started.terminal.map { " in herdr-core's terminal \($0)" } ?? ""
+            let line = "claude runs\(terminal). Agent sessions lists it once claude tells CC of it."
+            let row = PageRow(
+                id: "session", title: "Started through CC", lines: [line], code: [started.worktree].compactMap { $0 },
+                voiceOver: "Started through CC. \(line) Opens \(task.id)'s session", place: .session(board, task.id))
             return PageSection(id: "session", title: "Session", blocks: [.rows([row])])
         }
         guard let offer = offer(taskState: task.state, worktree: worktree) else { return nil }

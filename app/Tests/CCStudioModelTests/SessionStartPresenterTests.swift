@@ -414,6 +414,32 @@ import Testing
         #expect(places(page).allSatisfy { $0.isInApp })
     }
 
+    @Test func justStartedAndNotHeardOfYetThePagesSaySoAndOfferNoSecondStart() throws {
+        // The sheet's Open the session, before the board is read again or claude is heard of.
+        let place = try page(named: "session-place-just-started")
+        let part = try section(place, "session")
+        #expect(value("Session", in: facts(part)) == "Started: Agent sessions lists it once claude tells CC of it")
+        #expect(value("Terminal", in: facts(part)) == "t3, in CC's herdr-core")
+        #expect(value("Branch", in: facts(part)) == SessionStartFixtures.branch)
+        #expect(buttons(part).isEmpty && rows(part).isEmpty)
+        #expect(!place.sections.contains { $0.id == "last-start" })
+        #expect(place.terminal?.terminal == "t3")
+        // Its task's page: the session's place, and no second start.
+        let task = try page(SessionStartFixtures.taskPage(state: "Todo", ending: .answered(SessionStartFixtures.started)))
+        let session = try section(task, "session")
+        #expect(buttons(session).isEmpty)
+        let row = try #require(rows(session).first)
+        #expect(row.title == "Started through CC")
+        #expect(row.lines == ["claude runs in herdr-core's terminal t3. Agent sessions lists it once claude tells CC of it."])
+        #expect(row.code == [Self.worktree])
+        #expect(row.place == .session(Self.ccApp, Self.task))
+        #expect(row.voiceOver.hasSuffix("Opens CC-60's session"))
+        // Once the core reports it working, the row is the session's own.
+        let heard = try page(
+            SessionStartFixtures.taskPage(state: "Todo", sessions: SessionStartFixtures.working, ending: .answered(SessionStartFixtures.started)))
+        #expect(rows(try section(heard, "session")).first?.title == "cc-app-CC-60")
+    }
+
     @Test func theSessionsPlaceAfterARefusalShowsCyclesWordsAndOffersTheStartAgain() throws {
         let page = try page(named: "session-place-refused")
         #expect(page.chips.map(\.text) == ["Todo"])
