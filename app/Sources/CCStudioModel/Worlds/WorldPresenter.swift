@@ -11,7 +11,8 @@ public enum WorldPresenter {
     public static func screen(_ state: StudioState, context: StudioContext) -> WorldScreen {
         let boards = state.boards.map { board($0, state: state, context: context) }
         return WorldScreen(
-            world: state.world, boards: boards, focus: state.shown, waiting: waiting(boards, state: state, context: context))
+            world: state.world, boards: boards, focus: state.shown, waiting: waiting(boards, state: state, context: context),
+            locale: context.locale)
     }
 
     // MARK: - A board
@@ -51,9 +52,10 @@ public enum WorldPresenter {
     static func waiting(_ list: WaitingList, view: BoardView.Snapshot?, board: BoardName, context: StudioContext) -> WorldList {
         let requests = (view?.requests?.rows ?? []).map { request($0, board: board, context: context) }
         let review = list.review.map { task($0, kind: .review, board: board) }
+        let leftOut = view?.inReview?.leftOut ?? 0
         return WorldList(
             title: list.title, count: list.count, requests: list.requests, items: requests + review,
-            more: more(view?.inReview?.leftOut ?? 0, of: .inReview, board: board, context: context), empty: list.empty)
+            more: more(leftOut, of: .inReview, board: board, context: context), empty: list.empty, leftOut: leftOut)
     }
 
     /// What is working on the board: the room's In Progress list, each task with the room's row
@@ -64,9 +66,10 @@ public enum WorldPresenter {
             let asks = pending.filter { $0.taskId == row.id }.count
             return task(row, kind: .working, board: board, requests: StudioPresenter.requestsRow(asks, board: board, context: context))
         }
+        let leftOut = view?.inProgress?.leftOut ?? 0
         return WorldList(
             title: list.title, count: list.count, requests: nil, items: items,
-            more: more(view?.inProgress?.leftOut ?? 0, of: .inProgress, board: board, context: context), empty: list.empty)
+            more: more(leftOut, of: .inProgress, board: board, context: context), empty: list.empty, leftOut: leftOut)
     }
 
     /// A task's row in the room, as a world shows it: the row's words and place and, for a task
@@ -136,7 +139,7 @@ public enum WorldPresenter {
         let parts = MenuPresenter.parts(requests: asked, review: inReview, working: 0, context: context)
         return WorldWaiting(
             count: count, parts: parts, voiceOver: "\(count), \(parts.replacingOccurrences(of: " · ", with: ", "))",
-            requests: requests, review: review)
+            requests: requests, review: review, total: asked + inReview)
     }
 
     /// An item in a list of every board's, which VoiceOver reads with its board, as Find reads

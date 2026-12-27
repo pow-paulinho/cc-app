@@ -208,7 +208,8 @@ public enum AppDefaults {
     /// Whether the Island shows (CC-28): it does until a person turns it off, and the key is
     /// written only while it is off.
     public static let showIsland = "showIsland"
-    /// The world a person chose (CC-50): `rooms` for now. Written once a person chooses one.
+    /// The world a person chose (CC-50): `rooms` until they choose another. Written once a person
+    /// chooses one.
     public static let world = "world"
     // CC-57: the sessions page's choices (``MacSetupStore``), each written once a person chose it.
     /// Each board's checkout on this Mac, as the core accepted it: its top folder by `tenant/repo`.
