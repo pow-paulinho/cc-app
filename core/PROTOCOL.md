@@ -1730,7 +1730,8 @@ Codex's own files:
   its turn, and `heard_from` is `hooks`; a reading of herdr-core's that reports no state, or
   one from before that turn's end, does not take it back.
 - **`ps` and `lsof`**, for a Codex session the app did not start: `/bin/ps -A -o pid= -o
-  ppid= -o comm=` names each process whose program is named `codex`, and lsof
+  ppid= -o comm=` names each process whose program is named `codex`, or `codex-` and more as
+  npm's install has named it for each system, the names a host's are told by (CC-64), and lsof
   (`/usr/sbin/lsof` on the Mac, `/usr/bin/lsof` elsewhere) tells the folder it works in, run
   as `lsof -w -n -P -a -d cwd -F n -p <processes>` with `PATH=/usr/bin:/bin` and `LC_ALL=C`,
   within 5 seconds and 256 KiB, for 50 processes at most, and again 10 seconds later for one

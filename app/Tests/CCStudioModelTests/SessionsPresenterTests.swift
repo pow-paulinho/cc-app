@@ -9,8 +9,10 @@ import Testing
 /// task first, then the Leads, apart, marked No task; a session a Lead started says so, found
 /// through herdr-core's parent terminal or through the processes' parents; a session in no
 /// board's folder is on no board's list; herdr-core stopped is said in words; and the board's
-/// checkout, claude and cycle each have Choose…, a refused choice said in words. Every row that
-/// leads somewhere opens a page in the app: a task's, or another board's sessions.
+/// checkout, claude, codex (CC-65) and cycle each have Choose…, a refused choice said in words.
+/// Codex's sessions are listed beside Claude Code's, each with its engine, as a host's are
+/// (CC-64), and one nothing reports says so (CC-65). Every row that leads somewhere opens a page
+/// in the app: a task's, or another board's sessions.
 @Suite @MainActor struct SessionsPresenterTests {
     static let context = StudioFixtures.model(StudioState()).context
     static let ccApp = SessionsFixtures.ccApp
@@ -91,7 +93,7 @@ import Testing
                 "Hooks": "Listening for the sessions whose hooks tell CC of them",
                 "Claude Code's list": "Read every 30 s with /Users/someone/.local/bin/claude",
             ])
-        #expect(rows(mac).map(\.title) == ["Checkout on this Mac", "claude", "cycle"])
+        #expect(rows(mac).map(\.title) == ["Checkout on this Mac", "claude", "codex", "cycle"])
         #expect(rows(mac).allSatisfy { $0.place == nil && $0.actions.map(\.text) == ["Choose…"] })
         #expect(places(page).isEmpty)
 
@@ -258,7 +260,7 @@ import Testing
         let stopped = try page(named: "sessions-core-stopped")
         #expect(stopped.notice == Notice(tone: .warning, text: "CC's core is not running, so this Mac's sessions are not read until it runs.", button: nil))
         #expect(stopped.sections.map(\.id) == ["this-mac", "machines"])
-        #expect(rows(try section(stopped, "this-mac")).map(\.title) == ["Checkout on this Mac", "claude", "cycle"])
+        #expect(rows(try section(stopped, "this-mac")).map(\.title) == ["Checkout on this Mac", "claude", "codex", "cycle"])
         let studio = screen(try #require(SessionsFixtures.state(named: "sessions-core-stopped")))
         #expect(studio.thisMac.sessions == nil)
         #expect(studio.room == nil || studio.room?.sessions?.text == "Agent sessions")
@@ -278,8 +280,14 @@ import Testing
         #expect(setup[1].code == ["/Users/someone/.local/bin/claude"] && setup[1].lines == ["Found in a usual install place"])
         #expect(setup[1].voiceOver == "claude: /Users/someone/.local/bin/claude. Found in a usual install place")
         #expect(setup[1].actions.map(\.action) == [.choose(.program(.claude))])
-        #expect(setup[2].code == ["/Users/someone/tools/cycle"] && setup[2].lines == ["Chosen by you"])
-        #expect(setup[2].actions.map(\.action) == [.choose(.program(.cycle))])
+        // CC-65: codex, between them; not found, it says what is left without it.
+        #expect(setup[2].title == "codex" && setup[2].code.isEmpty && setup[2].chip == Chip(text: "Not found", tone: .neutral))
+        #expect(setup[2].lines.last == "Without it, CC starts no Codex session, and still lists those that run.")
+        #expect(
+            setup[2].actions
+                == [ActionButton(text: "Choose…", voiceOver: "Choose the codex CC starts Codex sessions with", action: .choose(.program(.codex)))])
+        #expect(setup[3].code == ["/Users/someone/tools/cycle"] && setup[3].lines == ["Chosen by you"])
+        #expect(setup[3].actions.map(\.action) == [.choose(.program(.cycle))])
 
         let checking = rows(try section(try self.page(named: "sessions-checking"), "this-mac"))[0]
         #expect(checking.lines == ["Checking /Users/someone/code/cc-app-wt/cc-14…"] && checking.chip == Chip(text: "Checking", tone: .info))
@@ -291,12 +299,97 @@ import Testing
         let places = "/Users/someone/.local/bin, /Users/someone/.claude/local, /opt/homebrew/bin, /usr/local/bin or /Users/someone/.bun/bin"
         #expect(none[1].lines == ["Not in \(places)", "Without it, CC lists only the sessions whose hooks tell it of them."])
         #expect(none[1].chip == Chip(text: "Not found", tone: .warning) && none[1].code.isEmpty)
+        #expect(none[2].lines == ["Not in \(places)", "Without it, CC starts no Codex session, and still lists those that run."])
         #expect(
-            none[2].lines == [
+            none[2].voiceOver
+                == "codex: Not in \(places). Without it, CC starts no Codex session, and still lists those that run.")
+        #expect(
+            none[3].lines == [
                 "Not in \(places)",
                 "Not taken: /Users/someone/Downloads/cycle-0.1.26.tar.gz is not named cycle. Choose the program named cycle.",
             ])
-        #expect(none[2].chip == Chip(text: "Refused", tone: .danger))
+        #expect(none[3].chip == Chip(text: "Refused", tone: .danger))
+    }
+
+    // MARK: - Codex (CC-65)
+
+    /// Codex's sessions beside Claude Code's: with a task, bound as Claude Code's are, and on main
+    /// among the Leads; each names Codex where Claude Code's name Claude Code, as a host's row does
+    /// (CC-64), in its state's words and VoiceOver; the one CC did not start says its state is not
+    /// reported, and guesses none.
+    @Test func codexsSessionsAreListedBesideClaudeCodesEachWithItsEngineAndState() throws {
+        let page = try page(named: "sessions-codex")
+        #expect(page.sections.map(\.id) == ["with-a-task", "leads", "elsewhere", "this-mac", "machines"])
+        let withTask = try section(page, "with-a-task")
+        #expect(withTask.count == "4")
+        let workers = rows(withTask)
+        #expect(workers.map(\.title) == ["cc-app-CC-66", "cc-15", "cc-14", "cc-app-CC-65"])
+        #expect(workers.map { $0.lines.first } == ["CC-66 · Codex", "CC-15 · In Progress · Claude Code", "CC-14 · In Progress · Claude Code", "CC-65 · Codex"])
+
+        // Started through CC, waiting for the person to sign in, as herdr-core's terminal reports it.
+        let signingIn = workers[0]
+        #expect(signingIn.lines == ["CC-66 · Codex", "Waiting 30\(Self.noBreak)s for you to sign in", "Started through CC"])
+        #expect(signingIn.chip == Chip(text: "Needs you", tone: .warning))
+        #expect(signingIn.place == .session(Self.ccApp, "CC-66"))
+        #expect(
+            signingIn.voiceOver
+                == "cc-app-CC-66, Needs you. CC-66, Codex. Waiting 30\(Self.noBreak)s for you to sign in. Started through CC. In /Users/someone/code/cc-app-CC-66")
+        // Its turn ended, as Codex's notify told cc-hook.
+        let turnEnded = workers[3]
+        #expect(turnEnded.lines == ["CC-65 · Codex", "Turn ended 3\(Self.noBreak)min ago", "Started through CC"])
+        #expect(turnEnded.chip == Chip(text: "Idle", tone: .neutral))
+        #expect(turnEnded.place == .session(Self.ccApp, "CC-65"))
+
+        // On main, started by the person: among the Leads, marked No task, its state not reported.
+        let leads = try section(page, "leads")
+        #expect(leads.count == "3" && rows(leads).map(\.title) == ["cc-app", "Lead for P-1", "cc-app"])
+        let unreported = rows(leads)[2]
+        #expect(unreported.id == "codex:50877")
+        #expect(unreported.lines == ["On main · Codex", "Running: its state is not reported, as CC did not start it"])
+        #expect(SessionsPresenter.notReported == "Running: its state is not reported, as CC did not start it")
+        #expect(unreported.chip == Chip(text: "Not reported", tone: .neutral))
+        #expect(unreported.tag == Chip(text: "No task", tone: .neutral) && unreported.place == nil)
+        #expect(
+            unreported.voiceOver
+                == "cc-app, Not reported, No task. On main, Codex. Running: its state is not reported, as CC did not start it. In /Users/someone/code/cc-app")
+        // No row guesses what nothing reports: no time, no wait.
+        #expect(!unreported.lines.contains { $0.contains("min") || $0.contains("Waiting") || $0.contains("Working") })
+
+        // This Mac names how many run of each, while Codex runs; and codex where the app found it.
+        let studio = screen(try #require(SessionsFixtures.state(named: "sessions-codex")))
+        #expect(studio.thisMac.sessions == "10 sessions: 7 Claude Code, 3 Codex · 6 terminals kept running when you close the window")
+        let mac = rows(try section(page, "this-mac"))
+        #expect(mac.map(\.title) == ["Checkout on this Mac", "claude", "codex", "cycle"])
+        #expect(mac[2].code == ["/opt/homebrew/bin/codex"] && mac[2].lines == ["Found in a usual install place"] && mac[2].chip == nil)
+        #expect(mac[2].voiceOver == "codex: /opt/homebrew/bin/codex. Found in a usual install place")
+    }
+
+    @Test func theEngineAndTheStatesAreWordedOnceForThisMacAndForAHost() throws {
+        // One vocabulary (CC-64, CC-65): a host's rows and this Mac's name the engine alike.
+        #expect(SessionsView.Engine.allCases.map(SessionsPresenter.engineName) == ["Claude Code", "Codex"])
+        #expect(HostsView.Engine.codex == SessionsView.Engine.codex)
+        #expect(SessionsView.Engine.allCases.map(SessionsPresenter.programName) == ["claude", "codex"])
+        // Every state in words and on its chip; a wait for a sign-in in Codex's.
+        #expect(
+            SessionsView.State.allCases.map { SessionsPresenter.stateChip($0).text } == [
+                "Started", "Working", "Needs you", "Idle", "Ended", "Not reported",
+            ])
+        #expect(SessionsPresenter.waitWords(.auth) == "for you to sign in")
+        // Only Codex's: This Mac's line names the engines.
+        var view = SessionsFixtures.none
+        view.sessions = SessionsView.Sessions(rows: [SessionsFixtures.codexNotReported])
+        var state = try #require(SessionsFixtures.state(named: "sessions-none"))
+        state.receiveSessions(view)
+        #expect(screen(state).thisMac.sessions == "1 Codex session · no terminals kept running")
+        view.sessions = SessionsView.Sessions(rows: [SessionsFixtures.codexNotReported, SessionsFixtures.codexTurnEnded])
+        state.receiveSessions(view)
+        #expect(screen(state).thisMac.sessions == "2 Codex sessions · no terminals kept running")
+        // Claude Code's alone: as CC-57 said it.
+        #expect(screen(try #require(SessionsFixtures.state(named: "sessions-room"))).thisMac.sessions == "7 sessions · 4 terminals kept running when you close the window")
+        // The open panel asks for codex by its name.
+        let panel = SessionsPresenter.panel(.program(.codex), mac: SessionsFixtures.macWithCodex)
+        #expect(panel.title == "codex" && panel.message == "Choose Codex's codex, the program named codex. CC looks at the file, and does not run it.")
+        #expect(panel.opensIn == "/opt/homebrew/bin" && !panel.choosesFolder)
     }
 
     @Test func theCheckoutRefusesInWordsAFolderThatIsNotItsTopAndACheckoutOfAnotherBoard() throws {

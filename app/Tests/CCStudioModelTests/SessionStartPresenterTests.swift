@@ -130,19 +130,31 @@ import Testing
         #expect(buttons(part).isEmpty)
         let row = try #require(rows(part).first { $0.id == "start-needs" })
         #expect(row.title == "Start a session…")
-        #expect(row.lines == ["First choose the checkout of pow/cc-app, claude and cycle on this Mac, on Agent sessions."])
+        // CC-65: claude or codex, either, between commas.
+        #expect(row.lines == ["First choose the checkout of pow/cc-app, claude or codex, and cycle on this Mac, on Agent sessions."])
         #expect(row.place == .sessions(Self.ccApp))
         #expect(
             row.voiceOver
-                == "Start a session for CC-60. First choose the checkout of pow/cc-app, claude and cycle on this Mac, on Agent sessions. Opens Agent sessions")
+                == "Start a session for CC-60. First choose the checkout of pow/cc-app, claude or codex, and cycle on this Mac, on Agent sessions. Opens Agent sessions")
         // No worktree is named while there is no checkout to cut it beside.
         #expect(value("Worktree", in: facts(part)) == nil)
 
-        // Each missing alone is named alone.
+        // Each missing alone is named alone: claude, while codex is not found either (CC-65).
         var claudeOnly = SessionStartFixtures.mac
         claudeOnly.programs[.claude] = .notFound(searched: [])
         var line = try #require(rows(try section(try self.page(SessionStartFixtures.taskPage(state: "Todo", mac: claudeOnly)), "session")).first)
-        #expect(line.lines == ["First choose claude on this Mac, on Agent sessions."])
+        #expect(line.lines == ["First choose claude or codex on this Mac, on Agent sessions."])
+        // With codex found, a start lacks nothing: it runs codex.
+        var codexOnly = claudeOnly
+        codexOnly.programs[.codex] = .found("/opt/homebrew/bin/codex")
+        #expect(codexOnly.startNeeds(Self.ccApp).isEmpty)
+        #expect(codexOnly.startParams(Self.ccApp, task: Self.task, kind: .start)?.engine == .codex)
+        var both = claudeOnly
+        both.programs[.cycle] = .notFound(searched: [])
+        both.checkouts = [:]
+        #expect(SessionOfferPresenter.needsWords(both.startNeeds(Self.ccApp), board: Self.ccApp) == "the checkout of pow/cc-app, claude or codex, and cycle")
+        both.checkouts = SessionStartFixtures.mac.checkouts
+        #expect(SessionOfferPresenter.needsWords(both.startNeeds(Self.ccApp), board: Self.ccApp) == "claude or codex, and cycle")
         var noCycle = SessionStartFixtures.mac
         noCycle.programs[.cycle] = .notFound(searched: [])
         line = try #require(rows(try section(try self.page(SessionStartFixtures.taskPage(state: "Todo", mac: noCycle)), "session")).first)
@@ -237,7 +249,7 @@ import Testing
         let lacking = FindPresenter.rows(answer, mac: SessionsFixtures.notFound)[1]
         #expect(lacking.offer == nil)
         #expect(lacking.place == .sessions(Self.ccApp))
-        #expect(lacking.detail == "First choose the checkout of pow/cc-app, claude and cycle")
+        #expect(lacking.detail == "First choose the checkout of pow/cc-app, claude or codex, and cycle")
         // Without the Mac's setup, as while the core is stopped, no offer.
         #expect(FindPresenter.rows(answer).count == 2)
     }
@@ -390,7 +402,9 @@ import Testing
         #expect(page.chips.map(\.text) == ["In Progress", "Working"])
         let part = try section(page, "session")
         let facts = facts(part)
-        #expect(facts.map(\.label) == ["Board", "Task", "Task state", "Grant", "Session", "Branch", "Worktree", "Terminal"])
+        // CC-65: and the session's engine.
+        #expect(facts.map(\.label) == ["Board", "Task", "Task state", "Grant", "Session", "Engine", "Branch", "Worktree", "Terminal"])
+        #expect(value("Engine", in: facts) == "Claude Code")
         #expect(value("Board", in: facts) == "pow/cc-app")
         #expect(value("Task", in: facts) == "CC-60 · \(SessionStartFixtures.title)")
         #expect(facts.first { $0.label == "Task" }?.place == .task(Self.ccApp, Self.task))
@@ -487,6 +501,154 @@ import Testing
     @Test func theHeaderBeforeTheTaskIsReadNamesTheTask() {
         let header = SessionPlacePresenter.header("CC-60", title: nil)
         #expect(header.eyebrow == "Session" && header.title == "CC-60" && header.what == "CC-60's session")
+    }
+
+    // MARK: - Codex (CC-65)
+
+    @Test func theSheetOffersTheEngineOnlyWhileTheAppNamesBothClaudeAndCodex() throws {
+        // claude alone named: no choice, as CC-60's sheet was.
+        #expect(SessionStartSheetPresenter.sheet(SessionStartFixtures.start, state: .ready(note: nil)).engines.isEmpty)
+        #expect(SessionStartSheetPresenter.sheet(SessionStartFixtures.again, state: .ready(note: nil)).engines.isEmpty)
+        // Both named: Claude Code, then Codex, the one the start runs chosen.
+        let sheet = SessionStartSheetPresenter.sheet(SessionStartFixtures.startEngines, state: .ready(note: nil))
+        #expect(SessionStartSheetPresenter.engineLabel == "Engine")
+        #expect(sheet.engines.map(\.engine) == [.claude, .codex] && sheet.engines.map(\.text) == ["Claude Code", "Codex"])
+        #expect(sheet.engines.map(\.isSelected) == [true, false] && sheet.engines.allSatisfy { $0.isEnabled })
+        #expect(
+            sheet.engines.map(\.voiceOver) == [
+                "Run Claude Code, with \(SessionStartFixtures.claude), chosen", "Run Codex, with \(SessionStartFixtures.codex)",
+            ])
+        let codex = SessionStartSheetPresenter.sheet(SessionStartFixtures.startCodex, state: .ready(note: nil))
+        #expect(codex.engines.map(\.isSelected) == [false, true])
+        // Not while Touch ID is asked or the start is on its way.
+        for state in [WriteConfirmationState.authenticating, .sending] {
+            #expect(SessionStartSheetPresenter.sheet(SessionStartFixtures.startEngines, state: state).engines.allSatisfy { !$0.isEnabled })
+        }
+        // Start again offers the same choice.
+        let again = SessionStartSheetPresenter.sheet(SessionStartFixtures.againCodex, state: .ready(note: nil))
+        #expect(again.engines.map(\.text) == ["Claude Code", "Codex"] && again.engines.map(\.isSelected) == [false, true])
+
+        // codex alone named: the start runs it, and offers no choice.
+        var codexOnly = SessionStartFixtures.mac
+        codexOnly.programs[.claude] = .notFound(searched: [])
+        codexOnly.programs[.codex] = .found(SessionStartFixtures.codex)
+        let write = try #require(SessionOfferPresenter.write(.start, board: Self.ccApp, task: Self.task, title: nil, mac: codexOnly))
+        guard case .session(let session) = write.kind else {
+            Issue.record("the offer proposes no start")
+            return
+        }
+        #expect(session.params.engine == .codex && session.params.program == SessionStartFixtures.codex && !session.choosesEngine)
+        #expect(SessionStartSheetPresenter.sheet(write, state: .ready(note: nil)).engines.isEmpty)
+        // The write offers no program but the two the app named.
+        #expect(session.running(.claude) == nil)
+        guard case .session(let both) = SessionStartFixtures.startEngines.kind else {
+            Issue.record("the fixture proposes no start")
+            return
+        }
+        #expect(both.running(.codex)?.params.program == SessionStartFixtures.codex)
+    }
+
+    @Test func aCodexStartsSheetNamesCodexWhatItsCommandLineSetsAndNoPrompt() throws {
+        let sheet = SessionStartSheetPresenter.sheet(SessionStartFixtures.startCodex, state: .ready(note: nil))
+        #expect(sheet.title == "Start a session for CC-60?" && sheet.confirm == "Start")
+        #expect(
+            sheet.facts.map(\.label) == ["Board", "Task", "Worktree", "Checkout", "Runs", "codex", "cycle", "Prompt", "Settings", "The worktree"])
+        #expect(
+            value("Runs", in: sheet.facts)
+                == "git fetch origin main and git worktree add in the checkout; cycle start CC-60 in the worktree, where the gate decides; then codex there, in a terminal of CC's herdr-core")
+        #expect(value("codex", in: sheet.facts) == SessionStartFixtures.codex)
+        #expect(value("Prompt", in: sheet.facts) == "None: codex starts waiting for you, and CC never types into it")
+        #expect(
+            value("Settings", in: sheet.facts)
+                == "Set on codex's command line, for this session alone: notify runs CC's cc-hook, history.persistence is none, and it looks for no update. CC writes nothing to ~/.codex, where Codex keeps its own records, and your own settings apply.")
+        #expect(SessionStartFixtures.startCodex.authenticationReason == "start a Codex session for CC-60 on pow/cc-app")
+        #expect(SessionStartFixtures.againCodex.authenticationReason == "start CC-60's session again, with Codex, on pow/cc-app")
+        // Claude Code's sheet says what CC-60's said.
+        #expect(SessionStartFixtures.startEngines.authenticationReason == "start a session for CC-60 on pow/cc-app")
+        #expect(!SessionStartSheetPresenter.sheet(SessionStartFixtures.startEngines, state: .ready(note: nil)).facts.contains { $0.label == "Settings" })
+
+        let again = SessionStartSheetPresenter.sheet(SessionStartFixtures.againCodex, state: .ready(note: nil))
+        #expect(again.facts.map(\.label) == ["Board", "Task", "Worktree", "Runs", "codex", "Prompt", "Settings", "The worktree"])
+        #expect(value("Runs", in: again.facts) == "codex in the worktree, in a terminal of CC's herdr-core")
+        #expect(
+            SessionStartSheetPresenter.sheet(SessionStartFixtures.startCodex, state: .sending).status?.text
+                == "Starting CC-60's session on this Mac: git, then the gate, then codex…")
+        #expect(SessionStartSheetPresenter.sheet(SessionStartFixtures.againCodex, state: .sending).status?.text == "Starting codex in CC-60's worktree…")
+
+        // How it ended: started, in codex's words; herdr-core not running codex.
+        let started = SessionStartSheetPresenter.ended(SessionStartFixtures.startedCodex)
+        #expect(started.tone == .success && started.text == "CC-60's session started.")
+        #expect(started.detail == "codex runs in herdr-core's terminal t5, on \(SessionStartFixtures.branch). You can type here; CC for Mac never does.")
+        var failed = SessionStartFixtures.claudeFailed
+        failed.step = .codex
+        #expect(
+            SessionStartSheetPresenter.ended(failed).text
+                == "The gate started CC-60, but herdr-core did not run codex. The worktree is kept at \(Self.worktree). Start again runs codex there.")
+    }
+
+    @Test func aTaskWhoseMacNamesBothOffersEitherAndStartsAgainWithWhatRanLast() throws {
+        let page = try page(named: "session-offer-engines")
+        let part = try section(page, "session")
+        #expect(
+            texts(part) == [
+                "Start claude or codex for CC-60 in a worktree of its own, cut from origin/main beside the board's checkout. cycle start runs there first, and the gate decides."
+            ])
+        let offered = try start(try #require(buttons(part).first))
+        #expect(offered.params.engine == .claude && offered.engines == SessionStartFixtures.engines && offered.choosesEngine)
+
+        // In Progress, its last session Codex's: Start again runs codex, and offers claude too.
+        var ended = SessionStartFixtures.codexSession
+        ended.state = .ended
+        var view = SessionsFixtures.none
+        view.sessions = SessionsView.Sessions(rows: [ended])
+        let again = try section(try self.page(SessionStartFixtures.taskPage(state: "In Progress", sessions: view, mac: SessionStartFixtures.macWithCodex)), "session")
+        #expect(
+            texts(again) == [
+                "No session works in CC-60's worktree now. Start again runs claude or codex alone there: nothing is fetched, cut or asked of the gate again."
+            ])
+        let button = try #require(buttons(again).first)
+        #expect(button.text == "Start again…")
+        #expect(button.voiceOver == "Start CC-60's session again: claude or codex alone, in its worktree, after Touch ID or your Mac's password")
+        let write = try start(button)
+        #expect(write.params.kind == .again && write.params.engine == .codex && write.choosesEngine)
+        // Its last session Claude Code's: claude, as before.
+        let claude = try section(try self.page(SessionStartFixtures.taskPage(state: "In Progress", sessions: SessionStartFixtures.ended, mac: SessionStartFixtures.macWithCodex)), "session")
+        #expect(try start(try #require(buttons(claude).first)).params.engine == .claude)
+    }
+
+    @Test func aCodexSessionsPlaceNamesItsEngineItsStateAndTheTerminalCodexRunsIn() throws {
+        let page = try page(named: "session-place-codex")
+        #expect(page.chips.map(\.text) == ["In Progress", "Needs you"])
+        #expect(page.chips.map(\.voiceOver) == ["Task: In Progress", "Session: Needs you"])
+        let placeFacts = facts(try section(page, "session"))
+        #expect(placeFacts.map(\.label) == ["Board", "Task", "Task state", "Grant", "Session", "Engine", "Branch", "Worktree", "Terminal"])
+        #expect(value("Engine", in: placeFacts) == "Codex")
+        #expect(value("Session", in: placeFacts) == "Waiting 1\u{00A0}min for you to sign in")
+        #expect(value("Terminal", in: placeFacts) == "t5, in CC's herdr-core")
+        let slot = try #require(page.terminal)
+        #expect(
+            slot.text
+                == "The session's terminal will be here, in a later version of CC for Mac. Until then codex runs in herdr-core's terminal t5, which CC started for it.")
+
+        // Started and not heard of yet: herdr-core lists its terminal, not claude's hooks.
+        let unheard = try self.page(
+            SessionStartFixtures.place(
+                state: "In Progress", sessions: SessionsFixtures.none, mac: SessionStartFixtures.macWithCodex,
+                ending: .answered(SessionStartFixtures.startedCodex)))
+        let unheardFacts = facts(try section(unheard, "session"))
+        #expect(value("Session", in: unheardFacts) == "Started: Agent sessions lists it once herdr-core lists its terminal")
+        #expect(value("Engine", in: unheardFacts) == "Codex")
+        let task = try self.page(
+            SessionStartFixtures.taskPage(
+                state: "In Progress", sessions: SessionsFixtures.none, mac: SessionStartFixtures.macWithCodex,
+                ending: .answered(SessionStartFixtures.startedCodex)))
+        let row = try #require(rows(try section(task, "session")).first)
+        #expect(row.lines == ["codex runs in herdr-core's terminal t5. Agent sessions lists it once herdr-core lists its terminal."])
+        // On the task's page, working, it reads as on the sessions page.
+        let working = try self.page(
+            SessionStartFixtures.taskPage(state: "In Progress", sessions: SessionStartFixtures.workingCodex, mac: SessionStartFixtures.macWithCodex))
+        let session = try #require(rows(try section(working, "session")).first)
+        #expect(session.lines == ["Waiting 1\u{00A0}min for you to sign in"] && session.chip?.text == "Needs you")
     }
 
     /// No place any of them leads to is the console's: each is a page in the app, a task's, the

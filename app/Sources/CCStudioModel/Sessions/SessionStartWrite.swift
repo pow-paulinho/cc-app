@@ -7,6 +7,9 @@ import Foundation
 // each start ended. Nothing here starts anything: the sheet sends a start only once the person
 // confirmed it behind Touch ID or the Mac's password, one at a time, and no start leads to
 // another. Nothing is typed into a session, and no worktree is ever removed.
+//
+// CC-65: a start runs Claude Code's claude or Codex's codex, the one the app names; when it names
+// both, the sheet lets the person choose, before Touch ID, between the two it names and no other.
 
 /// A session's start, as the confirmation sheet shows it and the core is asked it.
 public struct SessionStartWrite: Hashable, Sendable {
@@ -40,11 +43,30 @@ public struct SessionStartWrite: Hashable, Sendable {
     /// Set once the fetch failed and the sheet waits again: the person may start from the
     /// origin/main the checkout already has, behind Touch ID again.
     public var fetchFailure: FetchFailure?
+    /// CC-65: what the sheet lets the person choose to run, the claude and the codex the app names,
+    /// when it names both; empty when it names one, which runs.
+    public var engines: [SessionsView.Engine: String]
 
-    public init(params: SessionStart.Params, title: String? = nil, fetchFailure: FetchFailure? = nil) {
+    public init(
+        params: SessionStart.Params, title: String? = nil, fetchFailure: FetchFailure? = nil, engines: [SessionsView.Engine: String] = [:]
+    ) {
         self.params = params
         self.title = title
         self.fetchFailure = fetchFailure
+        self.engines = engines.count > 1 ? engines : [:]
+    }
+
+    /// CC-65: whether the sheet offers the engine: while the app names both claude and codex.
+    public var choosesEngine: Bool { engines.count > 1 }
+
+    /// CC-65: the start, to run `engine`'s program instead, as the app names it: nil unless the
+    /// sheet offers that engine.
+    public func running(_ engine: SessionsView.Engine) -> SessionStartWrite? {
+        guard choosesEngine, let program = engines[engine] else { return nil }
+        var write = self
+        write.params.engine = engine
+        write.params.program = program
+        return write
     }
 
     public var task: String { params.task }
@@ -52,12 +74,14 @@ public struct SessionStartWrite: Hashable, Sendable {
     /// The worktree the core cuts for the task, or starts again in.
     public var worktree: String { params.worktree }
 
-    /// What the system's Touch ID prompt says CC is trying to do.
+    /// What the system's Touch ID prompt says CC is trying to do: a Codex session's start says so (CC-65).
     func authenticationReason(board: BoardName) -> String {
-        switch params.kind {
-        case .start: "start a session for \(task) on \(board)"
-        case .fromHeldMain: "start a session for \(task) on \(board) from the origin/main this checkout already has"
-        case .again: "start \(task)'s session again on \(board)"
+        let session = params.engine == .codex ? "a Codex session" : "a session"
+        let again = params.engine == .codex ? "\(task)'s session again, with Codex," : "\(task)'s session again"
+        return switch params.kind {
+        case .start: "start \(session) for \(task) on \(board)"
+        case .fromHeldMain: "start \(session) for \(task) on \(board) from the origin/main this checkout already has"
+        case .again: "start \(again) on \(board)"
         }
     }
 }
@@ -67,8 +91,8 @@ public struct SessionStartWrite: Hashable, Sendable {
 public enum SessionStartNeed: Hashable, Sendable, CaseIterable {
     /// The board's checkout on this Mac, as the core accepted it.
     case checkout
-    /// The claude the app names, which runs in the worktree.
-    case claude
+    /// What runs in the worktree: the claude the app names, or since CC-65 the codex, either.
+    case agent
     /// The cycle the app names, which asks the gate.
     case cycle
 }
@@ -78,17 +102,33 @@ extension MacSetup {
     public func startNeeds(_ board: BoardName) -> [SessionStartNeed] {
         var needs: [SessionStartNeed] = []
         if checkouts[board] == nil { needs.append(.checkout) }
-        if programs[.claude]?.path == nil { needs.append(.claude) }
+        if startEngines.isEmpty { needs.append(.agent) }
         if programs[.cycle]?.path == nil { needs.append(.cycle) }
         return needs
     }
 
-    /// What the core is asked to start `task` on `board`: nil while the app lacks any of it.
-    public func startParams(_ board: BoardName, task: String, kind: SessionStart.Params.Kind) -> SessionStart.Params? {
-        guard let checkout = checkouts[board], let claude = programs[.claude]?.path, let cycle = programs[.cycle]?.path else {
-            return nil
-        }
-        return SessionStart.Params(board: board.description, task: task, checkout: checkout, claude: claude, cycle: cycle, kind: kind)
+    /// CC-65: what a start may run, each engine's program as the app names it: the claude, the
+    /// codex, or both.
+    public var startEngines: [SessionsView.Engine: String] {
+        var engines: [SessionsView.Engine: String] = [:]
+        if let claude = programs[.claude]?.path { engines[.claude] = claude }
+        if let codex = programs[.codex]?.path { engines[.codex] = codex }
+        return engines
+    }
+
+    /// What the core is asked to start `task` on `board`: nil while the app lacks any of it. It
+    /// runs `engine` when the app names its program (CC-65), else Claude Code's claude, else
+    /// Codex's codex.
+    public func startParams(
+        _ board: BoardName, task: String, kind: SessionStart.Params.Kind, engine: SessionsView.Engine? = nil
+    ) -> SessionStart.Params? {
+        let engines = startEngines
+        let order: [SessionsView.Engine] = (engine.map { [$0] } ?? []) + [.claude, .codex]
+        guard let checkout = checkouts[board], let cycle = programs[.cycle]?.path,
+            let chosen = order.first(where: { engines[$0] != nil }), let program = engines[chosen]
+        else { return nil }
+        return SessionStart.Params(
+            board: board.description, task: task, checkout: checkout, engine: chosen, program: program, cycle: cycle, kind: kind)
     }
 }
 

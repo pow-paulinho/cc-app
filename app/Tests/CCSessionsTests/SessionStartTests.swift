@@ -57,6 +57,43 @@ import Testing
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(SessionStart.Params.self, from: Data(line.utf8)) }
     }
 
+    /// CC-65: a Codex session's start names the codex the app names in claude's place, the one or
+    /// the other, and says nothing of claude.
+    @Test func aCodexStartNamesCodexInClaudesPlace() throws {
+        let start = try JSONDecoder().decode(Request.self, from: CoreFiles.fixture("session.start/codex.request.json")).params
+        #expect(start.engine == .codex && start.program == "/opt/homebrew/bin/codex" && start.kind == .start)
+        #expect(start.codex == "/opt/homebrew/bin/codex" && start.claude == nil)
+        let again = try JSONDecoder().decode(Request.self, from: CoreFiles.fixture("session.start/codex-again.request.json")).params
+        #expect(again.engine == .codex && again.kind == .again)
+        let claude = try JSONDecoder().decode(Request.self, from: CoreFiles.fixture("session.start.request.json")).params
+        #expect(claude.engine == .claude && claude.claude == claude.program && claude.codex == nil)
+
+        let params = SessionStart.Params(
+            board: "pow/cc-app", task: "CC-65", checkout: "/c", engine: .codex, program: "/b/codex", cycle: "/b/cycle", kind: .fromHeldMain)
+        let object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any])
+        #expect(object["codex"] as? String == "/b/codex" && object["claude"] == nil && object["skip_fetch"] as? Bool == true)
+        #expect(Set(object.keys) == ["board", "task", "checkout", "codex", "cycle", "skip_fetch"])
+    }
+
+    @Test(arguments: [
+        #""claude":"/b/claude","codex":"/b/codex""#, #""cycle2":"/b/cycle""#,
+    ])
+    func aStartNamesClaudeOrCodexTheOneOrTheOther(_ programs: String) {
+        let line = #"{"board":"pow/cc-app","task":"CC-60","checkout":"/c",\#(programs),"cycle":"/b/cycle"}"#
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(SessionStart.Params.self, from: Data(line.utf8)) }
+    }
+
+    @Test func aCodexStartThatStartedSaysSoAndClaudeCodesSaysNothingOfItsEngine() throws {
+        let codex = try JSONDecoder().decode(Answer.self, from: CoreFiles.fixture("session.start/started-codex.result.json")).result
+        #expect(codex.status == .started && codex.engine == .codex && codex.terminal == "t5")
+        let claude = try JSONDecoder().decode(Answer.self, from: CoreFiles.fixture("session.start.result.json")).result
+        #expect(claude.status == .started && claude.engine == nil)
+        let failed = try JSONDecoder().decode(Answer.self, from: CoreFiles.fixture("session.start/failed-codex.result.json")).result
+        #expect(failed.step == .codex && failed.engine == nil)
+        let refused = try JSONDecoder().decode(Answer.self, from: CoreFiles.fixture("session.start/refused-codex-path.result.json")).result
+        #expect(refused.step == .check && refused.reason == .codexPath)
+    }
+
     @Test(arguments: try fixtures(".result.json"))
     func eachAnswerDecodesAndEncodesAgainToTheSameJSON(_ name: String) throws {
         let fixture = try CoreFiles.fixture(name)

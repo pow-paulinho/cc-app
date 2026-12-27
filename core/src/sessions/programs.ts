@@ -158,9 +158,20 @@ async function readCapped(stream: ReadableStream<Uint8Array>, max: number, over:
 export const CODEX_NAME = "codex";
 
 /**
+ * CC-65: whether ps's comm names Codex's own program: `codex`, or `codex-` and more, as npm's
+ * install has named it for each system (`codex-aarch64-apple-darwin`) and as a host's sessions
+ * are told (CC-64). comm is the program's path on macOS, and its name on Linux, cut to 15
+ * characters there.
+ */
+export function isCodexProgram(comm: string): boolean {
+  const name = comm.slice(comm.lastIndexOf("/") + 1);
+  return name === CODEX_NAME || name.startsWith(`${CODEX_NAME}-`);
+}
+
+/**
  * Each process's parent, from one run of ps: what tells which session started which. Since
- * CC-65, also the processes whose program is named codex: ps's comm, the program's path on
- * macOS and its name on Linux, read for that and kept for nothing else.
+ * CC-65, also the processes whose program is Codex's (isCodexProgram): ps's comm, read for that
+ * and kept for nothing else.
  */
 export async function processParents(programs: Programs): Promise<{ parents: Map<number, number>; codex: Set<number> } | null> {
   const ran = await programs.run([PS, "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="], {
@@ -177,7 +188,7 @@ export async function processParents(programs: Programs): Promise<{ parents: Map
     const pid = Number(match[1]);
     parents.set(pid, Number(match[2]));
     const program = (match[3] ?? "").trimEnd();
-    if (program === CODEX_NAME || program.endsWith(`/${CODEX_NAME}`)) codex.add(pid);
+    if (isCodexProgram(program)) codex.add(pid);
   }
   return { parents, codex };
 }

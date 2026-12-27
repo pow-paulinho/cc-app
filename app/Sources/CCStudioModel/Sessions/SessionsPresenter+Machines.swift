@@ -135,13 +135,6 @@ extension SessionsPresenter {
         return found
     }
 
-    static func engineName(_ engine: HostsView.Engine) -> String {
-        switch engine {
-        case .claude: "Claude Code"
-        case .codex: "Codex"
-        }
-    }
-
     /// A folder's last part, or the whole path for the root.
     static func folderName(_ path: String) -> String {
         let folder = URL(fileURLWithPath: path).lastPathComponent

@@ -8,7 +8,9 @@ import Foundation
 /// Choose…, an open panel. A session's row opens its task's page. Nothing on the page starts,
 /// stops or types into a session, and no place of it is the console's: the sessions are the
 /// Mac's, not a page of the board's. It says nothing of what a session may write: the app cannot
-/// see whether a hook guards it.
+/// see whether a hook guards it. Since CC-65 it lists Codex's sessions beside Claude Code's, each
+/// with its engine in the words a host's sessions have (CC-64), and holds the codex the app names
+/// beside claude and cycle; a Codex session nothing reports says so: not reported.
 public enum SessionsPresenter {
     /// The page's title, and the room's row's: 'Agent sessions'.
     public static let title = "Agent sessions"
@@ -64,11 +66,22 @@ public enum SessionsPresenter {
 
     /// This Mac card's line: how many sessions run on this Mac, and how many terminals the app's
     /// herdr-core keeps running when the window closes. Nil while the core is not running or
-    /// has not reported them.
+    /// has not reported them. Once Codex's run (CC-65), it names the engines: '3 sessions: 2
+    /// Claude Code, 1 Codex', or '1 Codex session'.
     public static func thisMacLine(_ state: StudioState, context: StudioContext) -> String? {
         guard state.core.isRunning, let view = state.sessions else { return nil }
-        let running = view.sessions.rows.filter { $0.state != .ended }.count
-        return "\(sessionsWords(running, context).capitalizedFirst) · \(terminalsWords(view.herdr, context))"
+        let running = view.sessions.rows.filter { $0.state != .ended }
+        let codex = running.filter { $0.engine == .codex }.count
+        let count: String
+        if codex == 0 {
+            count = sessionsWords(running.count, context)
+        } else if codex == running.count {
+            count = codex == 1 ? "1 Codex session" : "\(StudioPresenter.number(codex, context)) Codex sessions"
+        } else {
+            let claude = StudioPresenter.number(running.count - codex, context)
+            count = "\(sessionsWords(running.count, context)): \(claude) Claude Code, \(StudioPresenter.number(codex, context)) Codex"
+        }
+        return "\(count.capitalizedFirst) · \(terminalsWords(view.herdr, context))"
     }
 
     /// '1 session', '3 sessions', 'no sessions'.
@@ -198,9 +211,19 @@ public enum SessionsPresenter {
         return folder.isEmpty || folder == "/" ? session.cwd : folder
     }
 
+    /// The engine's name, on this Mac and on a host alike (CC-64, CC-65): 'Claude Code', 'Codex'.
     static func engineName(_ engine: SessionsView.Engine) -> String {
         switch engine {
         case .claude: "Claude Code"
+        case .codex: "Codex"
+        }
+    }
+
+    /// The engine's program, as the core runs it and the sessions page names it: 'claude', 'codex'.
+    static func programName(_ engine: SessionsView.Engine) -> String {
+        switch engine {
+        case .claude: MacProgram.claude.fileName
+        case .codex: MacProgram.codex.fileName
         }
     }
 
@@ -215,7 +238,8 @@ public enum SessionsPresenter {
     }
 
     /// The session's state and since when: 'Working for 4 min', 'Waiting 2 min for your
-    /// permission', 'Turn ended 12 min ago'.
+    /// permission', 'Turn ended 12 min ago'; for a Codex session nothing reports (CC-65), that it
+    /// runs and that its state is not reported.
     static func stateWords(_ session: SessionsView.Session, context: StudioContext) -> String {
         let since = PairingPresenter.date(session.since)
         let lasted = since.map { " for \(Self.lasted($0, context: context))" } ?? ""
@@ -228,8 +252,13 @@ public enum SessionsPresenter {
             return "Waiting\(waited) \(waitWords(session.waitingFor))"
         case .turnEnded: return "Turn ended\(ago)"
         case .ended: return "Ended\(ago)"
+        case .notReported: return notReported
         }
     }
+
+    /// What a Codex session the app did not start says of its state (CC-65): Codex reports it only
+    /// in a terminal of CC's, and its notify only to the cc-hook a start of CC's gives it.
+    public static let notReported = "Running: its state is not reported, as CC did not start it"
 
     static func waitWords(_ wait: SessionsView.Wait?) -> String {
         switch wait {
@@ -237,6 +266,8 @@ public enum SessionsPresenter {
         case .question: "for your answer"
         case .plan: "for you to approve its plan"
         case .form: "for you to fill in a form"
+        // CC-65: Codex's, as herdr-core's terminal reports it.
+        case .auth: "for you to sign in"
         case nil: "for you"
         }
     }
@@ -248,6 +279,7 @@ public enum SessionsPresenter {
         case .waiting: Chip(text: "Needs you", tone: .warning)
         case .turnEnded: Chip(text: "Idle", tone: .neutral)
         case .ended: Chip(text: "Ended", tone: .neutral)
+        case .notReported: Chip(text: "Not reported", tone: .neutral)
         }
     }
 
@@ -298,10 +330,10 @@ public enum SessionsPresenter {
         return PageSection(id: "elsewhere", title: "Elsewhere on this Mac", blocks: [.rows(rows)])
     }
 
-    // MARK: - This Mac: the checkout, claude and cycle
+    // MARK: - This Mac: the checkout, claude, codex and cycle
 
-    /// What the core reads the sessions from, and the board's checkout on this Mac, claude and
-    /// cycle, each with Choose….
+    /// What the core reads the sessions from, and the board's checkout on this Mac, claude, codex
+    /// (CC-65) and cycle, each with Choose….
     static func macSection(_ board: BoardName, view: SessionsView.Snapshot?, mac: MacSetup) -> PageSection {
         var blocks: [PageBlock] = []
         if let view {
@@ -368,8 +400,8 @@ public enum SessionsPresenter {
         return row
     }
 
-    /// claude or cycle: where it is, found in a usual install place or chosen, or where it was
-    /// looked for; why the last file chosen was refused; and Choose….
+    /// claude, codex or cycle: where it is, found in a usual install place or chosen, or where it
+    /// was looked for; why the last file chosen was refused; and Choose….
     static func programRow(_ program: MacProgram, mac: MacSetup) -> PageRow {
         let choice = MacChoice.program(program)
         let place = mac.programs[program]
@@ -381,6 +413,8 @@ public enum SessionsPresenter {
         case .notFound(let searched)?:
             lines.append(searched.isEmpty ? "Not found" : "Not in \(listed(searched, or: true))")
             if program == .claude { lines.append("Without it, CC lists only the sessions whose hooks tell it of them.") }
+            // CC-65: Codex's sessions are listed all the same; a start needs claude or codex.
+            if program == .codex { lines.append("Without it, CC starts no Codex session, and still lists those that run.") }
             chip = Chip(text: "Not found", tone: program == .claude ? .warning : .neutral)
         case nil: lines.append("Not looked for yet")
         }
@@ -392,11 +426,13 @@ public enum SessionsPresenter {
         var row = PageRow(
             id: program.rawValue, title: program.fileName, lines: lines, code: path.map { [$0] } ?? [], chip: chip,
             voiceOver: "\(program.fileName): \(([path].compactMap { $0 } + lines).joined(separator: ". "))")
-        row.actions = [
-            ActionButton(
-                text: choose, voiceOver: program == .claude ? "Choose the claude CC names to the core" : "Choose the cycle CC names",
-                action: .choose(choice))
-        ]
+        let voiceOver =
+            switch program {
+            case .claude: "Choose the claude CC names to the core"
+            case .codex: "Choose the codex CC starts Codex sessions with"
+            case .cycle: "Choose the cycle CC names"
+            }
+        row.actions = [ActionButton(text: choose, voiceOver: voiceOver, action: .choose(choice))]
         return row
     }
 
@@ -427,7 +463,12 @@ public enum SessionsPresenter {
                 prompt: "Choose", choosesFolder: true, showsHidden: false, opensIn: kept)
         case .program(let program):
             let kept = mac.programs[program]?.path.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
-            let what = program == .claude ? "Claude Code's claude" : "CC's cycle"
+            let what =
+                switch program {
+                case .claude: "Claude Code's claude"
+                case .codex: "Codex's codex"
+                case .cycle: "CC's cycle"
+                }
             return Panel(
                 title: program.fileName,
                 message: "Choose \(what), the program named \(program.fileName). CC looks at the file, and does not run it.",

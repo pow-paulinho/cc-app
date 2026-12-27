@@ -1,4 +1,5 @@
 import CCBoardView
+import CCSessions
 import Foundation
 
 /// The confirmation sheet's content (CC-29): what the write is, where it goes, and the name
@@ -39,6 +40,30 @@ public struct WriteSheet: Equatable, Sendable {
     /// The place the sheet closes onto once the write ended (CC-60): the session a start
     /// started. Nil on every other sheet.
     public var opens: WriteSheetOpen? = nil
+    /// CC-65: what a session's start runs, Claude Code or Codex, one chosen, while the app names
+    /// both. Empty on every other sheet.
+    public var engines: [WriteSheetEngine] = []
+}
+
+/// One engine a session's start may run (CC-65): the claude or the codex the app names.
+public struct WriteSheetEngine: Equatable, Sendable, Identifiable {
+    public let engine: SessionsView.Engine
+    /// 'Claude Code', 'Codex'.
+    public let text: String
+    public let isSelected: Bool
+    /// Whether it can be chosen now: while the sheet waits for the person.
+    public let isEnabled: Bool
+    public let voiceOver: String
+
+    public init(engine: SessionsView.Engine, text: String, isSelected: Bool, isEnabled: Bool, voiceOver: String) {
+        self.engine = engine
+        self.text = text
+        self.isSelected = isSelected
+        self.isEnabled = isEnabled
+        self.voiceOver = voiceOver
+    }
+
+    public var id: String { engine.rawValue }
 }
 
 /// A button of a sheet whose write ended, which closes it and opens a place inside the app

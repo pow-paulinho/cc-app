@@ -104,6 +104,10 @@ struct Answer: Codable, Equatable {
         let herdr = try CoreFiles.coreList("HERDR_STATUSES")
         let hooks = try CoreFiles.coreList("HOOKS_STATUSES")
         let agents = try CoreFiles.coreList("AGENTS_STATUSES")
+        // CC-65: Codex beside Claude Code, the same engines a host's sessions name (CC-64).
+        let engines = try CoreFiles.coreList("SESSION_ENGINES")
+        #expect(SessionsView.Engine.allCases.map(\.rawValue) == engines)
+        #expect(try CoreFiles.coreList("HOST_ENGINES") == engines)
         #expect(SessionsView.State.allCases.map(\.rawValue) == states)
         #expect(SessionsView.Wait.allCases.map(\.rawValue) == waits)
         #expect(SessionsView.Starter.allCases.map(\.rawValue) == starters)
@@ -111,11 +115,11 @@ struct Answer: Codable, Equatable {
         #expect(SessionsView.Herdr.Status.allCases.map(\.rawValue) == herdr)
         #expect(SessionsView.Hooks.Status.allCases.map(\.rawValue) == hooks)
         #expect(SessionsView.Agents.Status.allCases.map(\.rawValue) == agents)
-        #expect(states.count == 5 && herdr.count == 4)
+        #expect(states.count == 6 && herdr.count == 4 && engines == ["claude", "codex"])
     }
 
     @Test(arguments: [
-        ("state", "paused"), ("started_by", "someone"), ("waiting_for", "coffee"), ("heard_from", "rumour"), ("engine", "codex"),
+        ("state", "paused"), ("started_by", "someone"), ("waiting_for", "coffee"), ("heard_from", "rumour"), ("engine", "typewriter"),
     ])
     func aValueThisAppDoesNotKnowFailsTheView(_ field: String, _ value: String) throws {
         var answer = try #require(try JSONSerialization.jsonObject(with: try CoreFiles.fixture("sessions.view.result.json")) as? [String: Any])
@@ -130,6 +134,21 @@ struct Answer: Codable, Equatable {
         answer["result"] = result
         let data = try JSONSerialization.data(withJSONObject: answer)
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(Answer.self, from: data) }
+    }
+
+    /// CC-65: Codex's sessions beside Claude Code's: one CC started, waiting for a sign-in as
+    /// herdr-core's terminal reports it; one whose turn ended, as notify told; and one the app did
+    /// not start, which nothing reports.
+    @Test func theCodexFixtureNamesEachCodexSessionsEngineStateAndSource() throws {
+        let answer = try JSONDecoder().decode(Answer.self, from: try CoreFiles.fixture("sessions.view/codex.result.json"))
+        let rows = try #require(answer.result.view?.sessions.rows)
+        #expect(rows.map(\.engine) == [.codex, .codex, .claude, .codex])
+        #expect(rows.map(\.id) == ["codex:52390", "codex:52114", "0f6c7a52-2b2b-4c52-9a52-6d1e8b3f0c52", "codex:50877"])
+        #expect(rows[0].state == .waiting && rows[0].waitingFor == .auth && rows[0].heardFrom == .herdr && rows[0].startedBy == .cc)
+        #expect(rows[0].terminal == "t6" && rows[0].task == "CC-66" && rows[0].board == "pow/cc-app")
+        #expect(rows[1].state == .turnEnded && rows[1].heardFrom == .hooks && rows[1].startedBy == .cc && rows[1].task == "CC-65")
+        #expect(rows[3].state == .notReported && rows[3].heardFrom == .processes && rows[3].startedBy == .you)
+        #expect(rows[3].task == nil && rows[3].branch == "main" && rows[3].terminal == nil && rows[3].pid == 50877)
     }
 
     @Test func aSessionWithoutItsStateFailsTheView() throws {

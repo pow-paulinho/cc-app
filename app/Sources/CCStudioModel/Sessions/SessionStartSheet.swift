@@ -7,10 +7,18 @@ import Foundation
 /// it ended. A gate's refusal is shown in cycle's words as it printed them, and names the
 /// worktree, which is kept; a fetch that failed shows git's words, and offers the origin/main
 /// the checkout already has, confirmed again. Nothing runs before Touch ID or the Mac's password
-/// passes, and nothing is typed into the session.
+/// passes, and nothing is typed into the session. Since CC-65 the start runs claude or codex, and
+/// while the app names both the sheet lets the person choose which, before Touch ID.
 public enum SessionStartSheetPresenter {
     /// What claude is given to begin with: nothing, so that it waits for the person.
     static let noPrompt = "None: claude starts waiting for you, and CC never types into it"
+    /// CC-65: what codex is given to begin with: nothing either, and no setting of the person's.
+    static let codexNoPrompt = "None: codex starts waiting for you, and CC never types into it"
+    /// CC-65: how codex runs: with its settings on its command line alone, for this session.
+    static let codexSettings =
+        "Set on codex's command line, for this session alone: notify runs CC's cc-hook, history.persistence is none, and it looks for no update. CC writes nothing to ~/.codex, where Codex keeps its own records, and your own settings apply."
+    /// CC-65: what the engine choice is called.
+    public static let engineLabel = "Engine"
     /// What becomes of the worktree whatever happens: it stays.
     static let kept = "Kept whatever happens: CC never removes a worktree"
     /// The words of the place a start that started opens.
@@ -50,14 +58,26 @@ public enum SessionStartSheetPresenter {
         if case .done(_, let made?) = state, made.session?.status == .started {
             sheet.opens = WriteSheetOpen(text: openSession, voiceOver: "Open \(task)'s session", place: .session(board, task))
         }
+        // CC-65: Claude Code or Codex, while the app names both, in that order.
+        if session.choosesEngine {
+            let ready = state.kind == .ready
+            sheet.engines = SessionsView.Engine.allCases.filter { session.engines[$0] != nil }.map { engine in
+                let name = SessionsPresenter.engineName(engine)
+                let chosen = engine == params.engine
+                return WriteSheetEngine(
+                    engine: engine, text: name, isSelected: chosen, isEnabled: ready,
+                    voiceOver: "Run \(name), with \(session.engines[engine] ?? SessionsPresenter.programName(engine))\(chosen ? ", chosen" : "")")
+            }
+        }
         return sheet
     }
 
     /// The board, the task, the worktree and what it is cut from, the checkout, what runs, the
-    /// two programs, and that nothing is typed in.
+    /// two programs, and that nothing is typed in; for Codex (CC-65), what its command line sets.
     static func facts(_ session: SessionStartWrite, board: BoardName) -> [PageFact] {
         let params = session.params
         let task = session.task
+        let program = SessionsPresenter.programName(params.engine)
         var facts = [
             PageFact(label: "Board", value: board.description),
             PageFact(label: "Task", value: session.title.map { "\(task) · \($0)" } ?? task),
@@ -69,7 +89,7 @@ public enum SessionStartSheetPresenter {
                 PageFact(label: "Checkout", value: params.checkout),
                 PageFact(
                     label: "Runs",
-                    value: "git fetch origin main and git worktree add in the checkout; cycle start \(task) in the worktree, where the gate decides; then claude there, in a terminal of CC's herdr-core"),
+                    value: "git fetch origin main and git worktree add in the checkout; cycle start \(task) in the worktree, where the gate decides; then \(program) there, in a terminal of CC's herdr-core"),
             ]
         case .fromHeldMain:
             let main = session.fetchFailure.map { " (\(short($0.originMain)))" } ?? ""
@@ -79,17 +99,18 @@ public enum SessionStartSheetPresenter {
                 PageFact(label: "Checkout", value: params.checkout),
                 PageFact(
                     label: "Runs",
-                    value: "git worktree add in the checkout; cycle start \(task) in the worktree, where the gate decides; then claude there, in a terminal of CC's herdr-core"),
+                    value: "git worktree add in the checkout; cycle start \(task) in the worktree, where the gate decides; then \(program) there, in a terminal of CC's herdr-core"),
             ]
         case .again:
             facts += [
                 PageFact(label: "Worktree", value: "\(session.worktree), which CC cut for \(task): nothing is fetched, cut or asked of the gate"),
-                PageFact(label: "Runs", value: "claude in the worktree, in a terminal of CC's herdr-core"),
+                PageFact(label: "Runs", value: "\(program) in the worktree, in a terminal of CC's herdr-core"),
             ]
         }
-        facts.append(PageFact(label: "claude", value: params.claude))
+        facts.append(PageFact(label: program, value: params.program))
         if params.kind != .again { facts.append(PageFact(label: "cycle", value: params.cycle)) }
-        facts.append(PageFact(label: "Prompt", value: noPrompt))
+        facts.append(PageFact(label: "Prompt", value: params.engine == .codex ? codexNoPrompt : noPrompt))
+        if params.engine == .codex { facts.append(PageFact(label: "Settings", value: codexSettings)) }
         facts.append(PageFact(label: "The worktree", value: kept))
         return facts
     }
@@ -124,9 +145,10 @@ public enum SessionStartSheetPresenter {
         case .authenticating:
             return WriteSheetStatus(tone: .busy, text: "Waiting for \(WriteSheetPresenter.confirmation)…", detail: nil)
         case .sending:
+            let program = SessionsPresenter.programName(session.params.engine)
             let text =
                 session.params.kind == .again
-                ? "Starting claude in \(task)'s worktree…" : "Starting \(task)'s session on this Mac: git, then the gate, then claude…"
+                ? "Starting \(program) in \(task)'s worktree…" : "Starting \(task)'s session on this Mac: git, then the gate, then \(program)…"
             return WriteSheetStatus(tone: .busy, text: text, detail: nil)
         case .done(_, let made):
             guard let answer = made?.session else {
@@ -158,9 +180,10 @@ public enum SessionStartSheetPresenter {
         case (.started, _):
             let terminal = answer.terminal.map { " in herdr-core's terminal \($0)" } ?? ""
             let branch = answer.branch.map { ", on \($0)" } ?? ""
+            let program = SessionsPresenter.programName(answer.engine ?? .claude)
             return WriteSheetStatus(
                 tone: .success, text: "\(task)'s session started.",
-                detail: "claude runs\(terminal)\(branch). \(SessionPlacePresenter.typing)")
+                detail: "\(program) runs\(terminal)\(branch). \(SessionPlacePresenter.typing)")
         case (.refused, .gate?):
             return WriteSheetStatus(tone: .danger, text: "The gate did not start \(task).\(kept) In cycle's words:", detail: words ?? message)
         case (.refused, _):
@@ -179,6 +202,10 @@ public enum SessionStartSheetPresenter {
         case (.failed, .claude?):
             return WriteSheetStatus(
                 tone: .danger, text: "The gate started \(task), but herdr-core did not run claude.\(kept) Start again runs claude there.",
+                detail: words ?? message)
+        case (.failed, .codex?):
+            return WriteSheetStatus(
+                tone: .danger, text: "The gate started \(task), but herdr-core did not run codex.\(kept) Start again runs codex there.",
                 detail: words ?? message)
         case (.failed, _):
             return WriteSheetStatus(tone: .danger, text: "CC started nothing.", detail: message)

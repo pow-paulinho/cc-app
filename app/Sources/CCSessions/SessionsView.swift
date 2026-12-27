@@ -3,6 +3,10 @@ import Foundation
 // This Mac's Claude Code sessions, as core/PROTOCOL.md describes them under "This Mac's
 // sessions" (CC-52): the data only, with no core. CCCoreLink asks the core for it
 // (`sessions.view`); the screens that show it link no core, and draw it from here.
+//
+// CC-65: and its Codex sessions beside them, each with its engine: those the app started in
+// its herdr-core, with the state Codex reports there; the turn's end Codex's notify tells
+// through cc-hook; and any other codex, which reports nothing but that it runs.
 
 /// This Mac's Claude Code sessions, as the core learned them from cc-hook, from
 /// `claude agents --json` and from the app's own herdr-core, with a revision that changes when
@@ -43,7 +47,7 @@ public enum SessionsView: Sendable {
     /// and its state since when.
     public struct Session: Codable, Sendable, Equatable, Identifiable {
         /// Claude Code's session id; for a session `claude agents --json` gave without one,
-        /// `pid:<its process>` or `agent:<its short id>`.
+        /// `pid:<its process>` or `agent:<its short id>`; for Codex's, `codex:<its process>`.
         public var id: String
         public var engine: Engine
         /// The session's folder.
@@ -102,6 +106,8 @@ public enum SessionsView: Sendable {
     /// The program the session runs.
     public enum Engine: String, Codable, Sendable, CaseIterable {
         case claude
+        /// CC-65.
+        case codex
     }
 
     /// Who started a session.
@@ -122,6 +128,9 @@ public enum SessionsView: Sendable {
         case waiting
         case turnEnded = "turn_ended"
         case ended
+        /// CC-65: a Codex session nothing reports, as one the app did not start: it runs, and
+        /// nothing says more.
+        case notReported = "not_reported"
     }
 
     /// What a waiting session waits for.
@@ -131,12 +140,18 @@ public enum SessionsView: Sendable {
         case question
         case plan
         case form
+        /// CC-65: Codex's, for the person to sign in.
+        case auth
     }
 
     /// What told the core of a session: a hook, or only Claude Code's list.
     public enum Source: String, Codable, Sendable, CaseIterable {
         case hooks
         case agents
+        /// CC-65: only the app's herdr-core, in whose terminal the app started a Codex session.
+        case herdr
+        /// CC-65: only ps, which named a codex the app did not start.
+        case processes
     }
 
     /// The app's own herdr-core.

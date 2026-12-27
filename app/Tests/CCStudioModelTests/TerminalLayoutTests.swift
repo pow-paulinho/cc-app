@@ -116,6 +116,39 @@ private let nb = "\u{00A0}"
         #expect(screen(state).sessions.line == nil)
     }
 
+    /// CC-65: Codex's sessions in the table beside Claude Code's, each with its engine, in the
+    /// sessions page's words; one nothing reports says so, and no time.
+    @Test func codexsSessionsAreTabledWithTheirEngineAndOneNothingReportsSaysSo() throws {
+        let state = TerminalFixtures.terminal([TerminalFixtures.ccAppView()], sessions: SessionsFixtures.withCodex, showing: ccApp)
+        let rows = screen(state).sessions.rows
+        #expect(
+            rows.map(\.key.id) == [
+                "codex:52390", SessionsFixtures.byProcess.id, SessionsFixtures.byTerminal.id, "codex:52114", "agent:bg7",
+                SessionsFixtures.ccAppLead.id, "codex:50877",
+            ])
+        #expect(rows.map(\.engine) == ["Codex", "Claude Code", "Claude Code", "Codex", "Claude Code", "Claude Code", "Codex"])
+        #expect(rows.map(\.state.text) == ["Needs you", "Working", "Needs you", "Idle", "Ended", "Working", "Not reported"])
+        #expect(rows.map(\.lasted) == ["30\(nb)s", "40\(nb)s", "2\(nb)min", "3\(nb)min", "7\(nb)min", "12\(nb)min", nil])
+        #expect(rows[0].waitingFor == "you to sign in" && rows[0].waitsOnPerson)
+        #expect(rows[6].task == nil && rows[6].isRunning && !rows[6].waitsOnPerson)
+        // Those CC started open their own place; the one the person started, the sessions page.
+        #expect(rows[0].place == .session(ccApp, "CC-66") && rows[3].place == .session(ccApp, "CC-65"))
+        #expect(rows[6].place == .sessions(ccApp))
+        // Each reads as its row on the sessions page.
+        let page = try pageRows(state, ccApp)
+        for row in rows {
+            let pageRow = try #require(page.first { $0.id == row.key.id }, "\(row.key.id)")
+            #expect(row.voiceOver == pageRow.voiceOver && row.state == pageRow.chip, "\(row.key.id)")
+        }
+        #expect(rows[6].voiceOver.contains("On main, Codex. \(SessionsPresenter.notReported)."))
+        // The table's columns name the engine, and its cells say Codex.
+        let grid = TerminalLayout(screen(state), cells: Self.wide)
+        #expect(grid.columns.map(\.column).contains(.engine) && grid.sessions.lines.count == 7)
+        #expect(grid.sessions.lines[6].help.contains("Codex") && grid.sessions.lines[6].help.contains("Not reported"))
+        #expect(TerminalLayout.text(of: rows[6], in: .state) == "Not reported" && TerminalLayout.text(of: rows[6], in: .engine) == "Codex")
+        #expect(TerminalLayout.text(of: rows[0], in: .state) == "Needs you 30\(nb)s")
+    }
+
     @Test func eachSessionsWordsAreItsRowsOnItsBoardsSessionsPage() throws {
         var compared = 0
         for name in ["one-board", "three-boards", "read-failed", "many-sessions"] {

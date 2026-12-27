@@ -7,6 +7,7 @@ import Foundation
 /// is written once a person chose it, and nothing else of this Mac is kept: the sessions are
 /// held in memory only, and a program in a usual install place is looked for again at each
 /// start. It holds choices and nothing else: CCPairing checks them before they are kept.
+/// CC-65 adds a fourth, `codexPath`, the codex a person chose, kept the same way.
 @MainActor
 public final class MacSetupStore {
     private let defaults: UserDefaults?
@@ -37,10 +38,11 @@ public final class MacSetupStore {
         heldPrograms = programs
     }
 
-    /// The defaults key of a program's choice: `claudePath` or `cyclePath`.
+    /// The defaults key of a program's choice: `claudePath`, `codexPath` or `cyclePath`.
     public static func key(for program: MacProgram) -> String {
         switch program {
         case .claude: AppDefaults.claudePath
+        case .codex: AppDefaults.codexPath
         case .cycle: AppDefaults.cyclePath
         }
     }

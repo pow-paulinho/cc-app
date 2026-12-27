@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { type CodexMessage, type HookMessage, hookMessage } from "../../src/hook/message.ts";
 import type { Runtime } from "../../src/runtime/index.ts";
 import { HERDR_CALLS, herdrEnv, herdrHome, readTerminals, RUN_METHOD } from "../../src/sessions/herdr.ts";
-import { lsofName, lsofPath } from "../../src/sessions/programs.ts";
+import { isCodexProgram, lsofName, lsofPath, processParents, type Programs, type Ran } from "../../src/sessions/programs.ts";
 import { LocalSessions, type SessionRow, type SessionsView } from "../../src/sessions/sessions.ts";
 import { makeCheckouts } from "./git-fixtures.ts";
 import { EXPECTED, recordedPayloads } from "./payloads.ts";
@@ -776,6 +776,28 @@ describe("Codex's sessions beside Claude Code's (CC-65)", () => {
     expect(lsofName("/tmp/lsof-\\xc3\\xa9 x")).toBe("/tmp/lsof-é x");
     expect(lsofName("/tmp/\\xff")).toBeUndefined();
     expect(lsofName("/tmp/\\xzz")).toBe("/tmp/\\xzz");
+  });
+
+  test("ps's programs: codex, or codex- and more, by name or by path, are Codex's, as a host's are (CC-64); no other is", async () => {
+    for (const comm of ["codex", "/opt/homebrew/bin/codex", "codex-aarch64-apple-darwin", "codex-x86_64-un", "/x/vendor/codex-aarch64-apple-darwin"]) {
+      expect(isCodexProgram(comm)).toBe(true);
+    }
+    for (const comm of ["node", "Codex", "/Applications/Codex.app/Contents/MacOS/Codex", "codexx", "my-codex", "/x/codex/node", "", "claude"]) {
+      expect(isCodexProgram(comm)).toBe(false);
+    }
+    const ran: Ran = {
+      status: 0,
+      stdout: ["    1     0 launchd", "  410     1 /usr/local/bin/node", "  411   410 codex-aarch64-apple-darwin", "  512   300 /opt/homebrew/bin/codex", "  600   512 /bin/zsh", ""].join("\n"),
+      stderr: "",
+      timedOut: false,
+      tooLong: false,
+    };
+    const asked: string[][] = [];
+    const programs = { run: async (argv: string[]) => (asked.push(argv), ran) } as unknown as Programs;
+    const table = await processParents(programs);
+    expect(asked).toEqual([["/bin/ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="]]);
+    expect([...(table?.codex ?? [])].sort()).toEqual([411, 512]);
+    expect(table?.parents.get(600)).toBe(512);
   });
 });
 
