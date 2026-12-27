@@ -33,8 +33,7 @@ public enum StudioPresenter {
 
     /// The window with `worlds` in the switcher, and every world but those in `rooms` drawn from
     /// its ``WorldScreen``: the app's are this build's worlds, Rooms drawn one room at a time.
-    /// Tests only pass others. This build has one world, so they show the switcher with Rooms
-    /// listed twice, and a world drawn from its screen with no world drawn as rooms.
+    /// Tests only pass others: a world drawn from its screen with no world drawn as rooms.
     static func screen(
         _ state: StudioState, appearance: Appearance, context: StudioContext, worlds: [World], rooms: Set<World> = [.rooms]
     ) -> StudioScreen {
