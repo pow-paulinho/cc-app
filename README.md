@@ -138,8 +138,9 @@ bun test ./tools/release
 `test.sh` makes releases on stand-ins for Apple's tools, in bash 5, and in bash 3.2 with
 `RELEASE_TEST_BASH=<a bash 3.2>`, and checks that its checks catch planted copies that
 break the signing rules, strip the core, upload or log a secret. `tools/release` checks
-the version and each refusal, against real Mac check reports; when `tools/mac-check.sh`
-changes its steps, record them again with `tools/release/record-fixtures.sh`.
+the version and each refusal, against reports `tools/mac-check.sh` itself wrote on its
+stand-ins; when it changes its steps, record them again with
+`tools/release/record-fixtures.sh`.
 
 What only a Mac can check, the owner checks after the merge, from a clean clone at the
 merged commit, with one command:

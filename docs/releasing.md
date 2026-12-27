@@ -68,7 +68,8 @@ report and runs nothing of the Mac check.
   does the same.
 - `--no-mac-check` goes on without a Mac check.
 - `--dry-run` prints every command a release runs, in order, `sign-and-notarize.sh`'s own
-  included. It runs none of them and writes nothing.
+  included. It runs none of them and writes nothing: it reads the checkout's files, and asks
+  `sign-and-notarize.sh --dry-run` for its own list.
 
 It takes names, never a secret: no password, key or token can be given to it, and it
 refuses an identity or a profile name with the shape of one. notarytool reads the credential
@@ -212,9 +213,10 @@ steps](proofs/signing.md#the-second-mac-by-hand) are the same, with this release
   `--deep`, sign the app before the core, drop `--timestamp` or `-o runtime`, strip the core,
   upload the zip or log a secret (`RELEASE_TEST_PLANT=<kind>` runs the full release on one,
   and the test then fails).
-- `bun test ./tools/release` checks the version and each refusal, with real Mac check
-  reports recorded by `tools/release/record-fixtures.sh`. Record them again when
-  `tools/mac-check.sh` changes its steps: the test fails until they are its steps.
+- `bun test ./tools/release` checks the version and each refusal, with Mac check reports
+  that `tools/mac-check.sh` itself wrote, on its own test's stand-ins, recorded by
+  `tools/release/record-fixtures.sh`. Record them again when `tools/mac-check.sh` changes
+  its steps or its report: the test fails until they are its steps.
 
 The stand-ins say what Apple's tools answer as they were written to; macOS's own sed, grep
 and awk were not part of it. The owner's run is the measurement.

@@ -11,8 +11,9 @@
 //
 //   bun test ./tools/release
 //
-// The Mac check reports are real ones, recorded by tools/release/record-fixtures.sh; a test below
-// fails when tools/mac-check.sh's steps are no longer theirs, and names the script to record them.
+// The Mac check reports are ones tools/mac-check.sh itself wrote, on its own test's stand-ins,
+// recorded by tools/release/record-fixtures.sh; a test below fails when tools/mac-check.sh's steps
+// are no longer theirs, and names the script to record them.
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
