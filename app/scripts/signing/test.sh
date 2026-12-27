@@ -324,6 +324,32 @@ fresh
 sign STANDIN_PROFILE=Another -- --walk
 check "--walk needs no notarytool profile: exit 0" [ "$status" = 0 ]
 
+# --- What a release checks first ---
+
+echo "# --prerequisites, which app/scripts/release.sh runs before it builds (CC-53)"
+fresh
+rm -rf "$tree/app/build"
+sign -- --prerequisites --entitlements allow-jit
+check "with everything there: exit 0, and no app is needed" [ "$status" = 0 ]
+checks_both() { called "^security find-identity" && called "^xcrun notarytool history"; }
+check "  it checks the identity and the profile" checks_both
+check "  nothing is signed" nothing_signed
+check "  nothing goes to Apple" not_called "notarytool submit"
+check "  the report says what was checked, and nothing signed" has "$(run_folder)/report.md" "the prerequisites are here, and nothing was signed"
+check "  the line to send back names --prerequisites" grep -qE '^sign-and-notarize --prerequisites .* · exit 0$' "$out"
+fresh
+rm -rf "$tree/app/build"
+sign STANDIN_IDENTITIES=none -- --prerequisites
+check "with no identity: exit 3, blocked, and nothing signed" [ "$status" = 3 ]
+check "  it says which" blocked_says "no Developer ID Application identity"
+fresh
+sign STANDIN_PROFILE=Another -- --prerequisites --profile Mine
+check "with the profile named missing: exit 3, and it names the profile" blocked_says "notarytool cannot use the keychain profile \"Mine\""
+dry --prerequisites
+status=$?
+dry_checks_only() { [ "$status" = 0 ] && has "$out" "security find-identity" && lacks "$out" "codesign --force" && lacks "$out" "notarytool submit"; }
+check "--prerequisites --dry-run prints the checks, and no signing at all" dry_checks_only
+
 # --- Usage ---
 
 echo "# Usage errors: exit 64"
