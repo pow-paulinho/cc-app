@@ -58,18 +58,9 @@ import Testing
         init(in folder: URL) throws {
             self.folder = folder
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            // Written through a descriptor that closes on exec, as the stand-in core is: a process
-            // the tests start meanwhile would keep it open, and running the file would fail.
-            let bytes = Array(Self.script.utf8)
-            let descriptor = open(folder.appendingPathComponent("cycle").path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o755)
-            guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            defer { close(descriptor) }
-            var written = 0
-            while written < bytes.count {
-                let count = bytes[written...].withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
-                guard count > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-                written += count
-            }
+            // Written by another process, as the stand-in core is (Fixtures.executable): a process
+            // the tests start while this one held it open would keep it, and running it would fail.
+            try Fixtures.executable(Self.script, at: folder.appendingPathComponent("cycle"))
             try answer(stdout: "", stderr: "", exit: 0)
         }
 

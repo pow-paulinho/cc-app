@@ -436,6 +436,9 @@ import Testing
         // Cancel is busy, and pressed again it does nothing, until the core answers.
         #expect(flow.screen.actions.map { "\($0.operation) \($0.label) busy \($0.busy)" } == ["cancelPairing Canceling… busy true"])
         #expect(flow.screen.code == nil)
+        // The first press's pair.cancel reaches the core, which holds its answer. Waited for under
+        // a deadline: a loaded machine took longer than the fixed wait below to send it (CC-71).
+        try await until { core.calls.contains("pair.cancel pairing-1") }
         flow.perform(.cancelPairing)
         // A fixed wait, for nothing to happen in it: the second press asks nothing.
         try await Task.sleep(for: .milliseconds(100))
