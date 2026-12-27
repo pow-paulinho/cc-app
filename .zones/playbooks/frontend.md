@@ -93,3 +93,5 @@ What the app's windows and pictures taught, learned one close at a time.
 - The menu's Find… VoiceOver label is built from ⌘K's placeholder, so a change to the placeholder's words changes the menu's label test too (app/Tests/CCStudioModelTests/MenuPresenterTests.swift) (CC-69)
 - A step that shows another page's rows takes that page's presenter with parameters whose defaults keep the page's own output unchanged, so the page's tests stay as they were (app/Sources/CCStudioModel/Sessions/SessionsPresenter.swift) (CC-68)
 - The smoke script greps the app's log for the onboarding's 'step 1 of N', so a change to the number of steps changes it too (app/scripts/smoke.sh) (CC-68)
+- A world's own count of what waits must be the Island's, so each list a world shows under a count lists exactly what that count adds, and a test checks the two agree in every state a world is drawn in (app/Tests/CCStudioModelTests/WorldTests.swift) (CC-67)
+- Swift 6.3 gives up type-checking one long sum of fixture lists that 6.4 accepts: build such a list one part at a time (app/Tests/CCStudioModelTests/WorldTests.swift) (CC-67)
