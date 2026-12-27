@@ -20,7 +20,10 @@ task, files one on a plan's item, answers a task's four questions before the gat
 task from Triage to Todo, and asks for access, each through the same sheet (CC-38). It moves
 a task on: starts it, pauses it, cancels it, hands it in, renews its grant and sends it back,
 each through the same sheet, and, as the person signed in, checks its criteria and closes
-it, with an override when the closing gate asks for one (CC-40). On the plans, it makes a
+it, with an override when the closing gate asks for one (CC-40). Its scope form also sets a
+task's title and the files it expects to touch, and, as the person signed in, it amends a
+started task's ask and makes a cancel the board takes only from a person, each through the
+same sheet (CC-74). On the plans, it makes a
 new plan from Markdown, a draft, changes a plan with what the change does shown first,
 proposes a change and links or takes out a task, and, as the person signed in, activates and
 closes a plan, checks its exit criteria, decides proposals, confirms finished work and
@@ -806,7 +809,8 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   **Approve** or **Deny**, which open the confirmation sheet ([Decisions from the
   Mac](#decisions-from-the-mac)), and, since CC-38, its forms' writes, which open it too:
   **New task…**, **Scope it…**, **Edit the spec…**, **Move to Todo**, **Ask for access…**
-  and **File a task…**; and, since CC-40, a task's moves, which open it too: **Start
+  and **File a task…**, and, since CC-74, **Amend the ask…**; and, since CC-40, a task's
+  moves, which open it too: **Start
   work**, **Pause**, **Cancel task**, **Hand in for review**, **Renew grant** and **Send
   back**, and a reviewer's **Check**, **Uncheck** and **Close the task**, as the person
   signed in; its other controls open a page in the app, read a board again, list more rows,
@@ -1385,8 +1389,10 @@ writes before the gate and an access request; since CC-40, the moves of a task, 
 reviewer's check and close as the person signed in; since CC-39, a plan's writes, its
 person steps as the person signed in; and, since CC-41, an owner's changes to a board's
 settings, members and machines, a pairing code confirmed, and an invite ticket or a
-connector made, each as the person signed in; and, since CC-75, a new project and a repository
-added to one, as the person signed in. None of them opens the console.
+connector made, each as the person signed in; since CC-75, a new project and a repository
+added to one, as the person signed in; and, since CC-74, the amendment of a started task's ask,
+and a cancel the board takes only from a person, each as the person signed in. None of them
+opens the console.
 
 - On the board's access requests' page, a pending request carries **Approve** and
   **Deny**. Each opens one confirmation sheet over the Studio, `WriteConfirmation`: the
@@ -1444,6 +1450,18 @@ added to one, as the person signed in. None of them opens the console.
   override's field: the person says why in at least four words and confirms again behind
   Touch ID, and the board records the override signed with their address, never as a pass.
   There is no queue and no start next.
+- Since CC-74, the scope form reads the task's spec whole through the core (`task.spec`, with
+  the board's key) before it shows a field, so each is edited in full, and it also sets the
+  task's title and the files it expects to touch, each sent as the board keeps it, in
+  `task.scope`. A task In Progress or In Review offers **Amend the ask…**, where the console
+  offers Amend the ask: its goal, non-goals and criteria, read whole, sent once as
+  `task.amend` with the session of the person signed in, and recorded on the task with the
+  text each replaces. A **Cancel task** goes with the board's key; when the board refuses it
+  as a person's to make (a cancel that would leave a plan's item standing on the rest of its
+  tasks), it changed nothing, and the sheet shows its words and waits: confirmed again behind
+  Touch ID, the cancel goes once as `task.cancel.person`, with the person's session. Each
+  confirmation sends one write, and none is sent again. While nobody of the board's
+  organization is signed in, the form and the sheets say **Sign in to …** and send nothing.
 - Since CC-39, the plans go through the same sheet. The plans' page offers **New plan from
   Markdown…**: the person's Markdown, sent as they wrote it, makes a draft, which changes
   nothing until a person activates it, and its page opens. A plan's page offers the steps

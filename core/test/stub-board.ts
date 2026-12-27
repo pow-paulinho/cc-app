@@ -631,6 +631,52 @@ export function stubRequest(
   };
 }
 
+/** overlap.ts:26-36, `normalizeExpectedFiles` (CC-74): strings, trimmed, without a leading `./` or `/`, never above the repository, once, at most 200. */
+export function expectedFiles(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: string[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "string") continue;
+    const path = raw.trim().replace(/^\.\//, "").replace(/^\/+/, "");
+    if (path && !path.startsWith("..") && !out.includes(path)) out.push(path);
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+
+/** store.ts:157-158, the ask and how the board names its fields (CC-74). */
+const ASK_FIELDS = ["goal", "non_goals", "acceptance_criteria"] as const;
+const ASK_WORDS: Record<string, string> = { goal: "the goal", non_goals: "the non-goals", acceptance_criteria: "the acceptance criteria" };
+/** store.ts:165-168, `askValue`: whitespace does not count, and an empty field reads as empty. */
+const askValue = (value: unknown): string => {
+  const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+  const plain = Array.isArray(value) ? value.map((entry) => squash(String(entry))) : typeof value === "string" ? squash(value) : "";
+  return plain.length ? JSON.stringify(plain) : "";
+};
+
+/** store.ts:209-217, `askMessage`: the refusal a machine meets, in the board's words. */
+export function askMessage(task: string, fields: readonly string[]): string {
+  const words = fields.map((field) => ASK_WORDS[field] ?? field);
+  const list = words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? "");
+  const these = fields.length > 1 || fields[0] !== "goal";
+  return (
+    `${list.slice(0, 1).toUpperCase()}${list.slice(1)} ${these ? "are" : "is"} what ${task} was started to do, and its close is judged by ${these ? "them" : "it"}, ` +
+    `so an agent does not change ${these ? "them" : "it"} after the gate (D-69). If the work turned out different, say so under ` +
+    '"Different from the ask" in the hand-in, where the reviewer reads it beside the ask. ' +
+    "Only a person amends the ask, through their own signed-in session, not a machine's token."
+  );
+}
+
+/** store.ts:200-207, `askAmended`'s reason: the text each changed field replaced. */
+function askAmended(task: StubTask, fields: readonly string[]): string {
+  const was = fields.map((field) => {
+    const prior = (task as Record<string, unknown>)[field];
+    const text = Array.isArray(prior) ? prior.map((entry, i) => `${i + 1}. "${entry}"`).join(" ") : prior ? `"${prior}"` : "";
+    return `${ASK_WORDS[field]} ${field === "goal" ? "was" : "were"} ${text || "empty"}`;
+  });
+  return `Ask amended — ${was.join("; ")}`;
+}
+
 export function stubEvent(fields: Partial<StubEvent> & { task_id: string; t: string; type: string }): StubEvent {
   return { tool: null, path: null, zone: null, result: null, reason: null, actor: null, ...fields };
 }
@@ -1585,14 +1631,15 @@ export function startStubBoard(
       if (request.method === "POST" && rest.length === 3 && rest[0] === "access-requests" && rest[2] === "resolve") {
         return reply(resolve(board, rest[1] ?? "", body, person ? userOf(person.email) : undefined));
       }
-      // CC-40: the moves of a task, which leave CC-38's move to Todo to it.
-      const moved = request.method === "POST" ? stubMove(held.get(board) ?? emptyFacts(), rest, body, now()) : null;
+      // CC-40: the moves of a task, which leave CC-38's move to Todo to it; CC-74: in the name of
+      // the person whose session it carried, who may cancel what a machine's key may not.
+      const moved = request.method === "POST" ? stubMove(held.get(board) ?? emptyFacts(), rest, body, now(), person ? person.email : null) : null;
       if (moved) return reply(moved);
       // And a reviewer's two, in the name of the person whose session it carried.
       const reviewed = stubReview(held.get(board) ?? emptyFacts(), request.method, rest, body, person ? person.email : null, now());
       if (reviewed) return reply(reviewed);
-      // CC-38: a task's writes before the gate, and asking for access.
-      const taskWrite = taskWriteAnswer(board, request.method, rest, body);
+      // CC-38: a task's writes before the gate, and asking for access; CC-74: the ask amended as a person.
+      const taskWrite = taskWriteAnswer(board, request.method, rest, body, person ? person.email : null);
       if (taskWrite) return reply(taskWrite);
       // CC-39: the writes of plans (stub-plans.ts), recorded in the name of whoever paired the key,
       // or of the person whose session it carries, who may take a person's steps (CC-37).
@@ -1721,7 +1768,7 @@ export function startStubBoard(
    * (routes.ts:604-613), except POST tasks, which records the body's claim or "unknown"
    * (routes/tasks.ts:258).
    */
-  const taskWriteAnswer = (board: string, method: string, rest: string[], text: string | undefined): Queued | null => {
+  const taskWriteAnswer = (board: string, method: string, rest: string[], text: string | undefined, person: string | null = null): Queued | null => {
     const known =
       (method === "POST" && rest.length === 1 && (rest[0] === "tasks" || rest[0] === "interview" || rest[0] === "access-requests")) ||
       (method === "POST" && rest.length === 5 && rest[0] === "plans" && rest[2] === "items" && rest[4] === "tasks") ||
@@ -1785,7 +1832,9 @@ export function startStubBoard(
     }
 
     // PUT tasks/<id>: routes/tasks.ts:318-373, with store.ts's criteriaRefusal, sanitizeTaskPatch
-    // and gateBoundChanges, and gate.ts's unknownZoneMessage.
+    // and gateBoundChanges, and gate.ts's unknownZoneMessage. CC-74: the expected files as
+    // overlap.ts's normalizeExpectedFiles keeps them; and the ask, which only a person changes
+    // after the gate (boundAskChanges, askMessage), on the record (askAmended).
     if (rest[0] === "tasks" && method === "PUT") {
       const criteria = body.acceptance_criteria;
       if ("acceptance_criteria" in body && !(Array.isArray(criteria) && criteria.every((entry) => typeof entry === "string"))) {
@@ -1796,6 +1845,11 @@ export function startStubBoard(
         if (field in body) patch[field] = body[field];
       }
       if ("priority" in patch && !["urgent", "high", "medium", "low", "none"].includes(String(patch.priority))) delete patch.priority;
+      if ("expected_files" in patch) {
+        const files = expectedFiles(patch.expected_files);
+        if (files === undefined) delete patch.expected_files;
+        else patch.expected_files = files;
+      }
       if (Array.isArray(patch.affected_zones)) {
         const ids = (patch.affected_zones as Record<string, unknown>[]).map((zone) => String(zone?.id ?? ""));
         const holds = facts.zones.map((zone) => zone.zone_id);
@@ -1828,6 +1882,11 @@ export function startStubBoard(
           );
         }
       }
+      // The ask is bound from the first start on: a pause back to Todo does not open it again.
+      const started = task.state !== "Triage" && (task.state !== "Todo" || facts.events.some((event) => event.task_id === task.id && event.type === "gate_passed"));
+      const ask = started ? ASK_FIELDS.filter((field) => field in patch && askValue(patch[field]) !== askValue((task as Record<string, unknown>)[field])) : [];
+      if (ask.length && person === null) return failures(422, ask[0] ?? "", askMessage(task.id, ask));
+      if (ask.length) facts.events.push(stubEvent({ task_id: task.id, t: at, type: "ask_amended", actor: person, reason: askAmended(task, ask) }));
       Object.assign(task, patch, { updated_at: at });
       // CC-73: the open tasks that expect or touched the files it expects, as the board answers.
       return { body: { task: { ...task }, overlaps: overlapsOf(facts, task.id, task.expected_files ?? []) } };

@@ -332,10 +332,12 @@ public enum AccountPresenter {
 
     /// What CC does as the person with this Mac's session (CC-75): every write whose credential
     /// is their session, each behind Touch ID or the Mac's password; what this window does with it
-    /// when they press it; and what it reads with it.
+    /// when they press it; and what it reads with it. CC-74: amending a started task's ask, and a
+    /// cancel the board takes only from a person.
     static func signedInLede(_ person: SignedInPerson) -> String {
         "With this Mac's session, CC does as \(person.email) only what you confirm behind Touch ID or your Mac's password: "
-            + "deciding access requests, checking criteria and closing as a reviewer, a plan's steps for a person, "
+            + "deciding access requests, checking criteria and closing as a reviewer, amending a started task's ask, "
+            + "a cancel the board takes only from a person, a plan's steps for a person, "
             + "an owner's settings, zone map, members and machines, confirming pairing codes, making invite tickets and connectors, "
             + "and making projects and repositories. In this window, it revokes the sessions you choose, and signs out when you ask. "
             + "With it, CC reads who you are, your projects, your organizations' members, machines and plan, and your sessions, "

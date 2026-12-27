@@ -34,8 +34,18 @@ import Testing
         }
     }
 
-    func form(_ kind: TaskFormKind, task: PageView.TaskPage? = nil, pairer: String? = nil, desk: Desk) -> TaskForm {
-        TaskForm(kind, context: TaskForm.Context(task: task, zones: TaskFormFixtures.zones, pairer: pairer), propose: desk.propose)
+    /// A form of `kind`, holding the task's spec whole as the core answers it (CC-74): `spec`, or
+    /// what the task's page shows.
+    func form(
+        _ kind: TaskFormKind, task: PageView.TaskPage? = nil, pairer: String? = nil, spec: TaskSpecRead.Answer? = nil,
+        person: ProposedWrite.Decider = .pairedMac, desk: Desk
+    ) -> TaskForm {
+        TaskForm(
+            kind,
+            context: TaskForm.Context(
+                task: task, zones: TaskFormFixtures.zones, pairer: pairer, spec: spec ?? task.map { TaskFormFixtures.spec(of: $0) },
+                person: person),
+            propose: desk.propose)
     }
 
     func field(_ id: TaskFormFieldID, in form: TaskForm) throws -> TaskFormField {
@@ -142,10 +152,11 @@ import Testing
         #expect(stale.screen.title == "File the difference")
     }
 
-    @Test func theDeskOpensOneFormAtATimeAndATaskFiledFromItOpensAtItsPage() throws {
+    @Test func theDeskOpensOneFormAtATimeAndATaskFiledFromItOpensAtItsPage() async throws {
         let studio = StudioFixtures.model(TaskFormFixtures.page(.task(board, "CC-1450"), task: TaskFormFixtures.triageTask()))
         let desk = Desk()
-        let forms = TaskFormDesk(studio: studio, propose: desk.propose)
+        let reader = SpecStandIn([TaskFormFixtures.spec(of: TaskFormFixtures.triageTask())])
+        let forms = TaskFormDesk(studio: studio, propose: desk.propose, reader: reader)
         var shown = 0
         var gone = 0
         forms.onOpen = { _ in shown += 1 }
@@ -159,10 +170,14 @@ import Testing
         desk.close(.done(recordedBy: "unknown", made: WriteMade(task: "CC-1451")))
         #expect(forms.current == nil && gone == 1)
         #expect(studio.state.page == .task(board, "CC-1451"))
-        // The scoping form reads the task's page the Studio holds.
+        // The scoping form reads the task's spec whole through the core (CC-74), and the draft from
+        // the task's page the Studio holds.
         let scope = forms.open(.scope(board, task: "CC-1450"))
         #expect(scope.screen.title == "Scope CC-1450")
+        try await until { !scope.screen.fields.isEmpty }
+        #expect(await reader.asked == ["CC-1450"])
         #expect(try field(.goal, in: scope).input == .paragraph("The drawer says who owns each zone the task touches.", placeholder: TaskFormText.goalPlaceholder))
+        #expect(scope.screen.notice?.text == TaskFormText.autoTriage)
         scope.cancel()
         #expect(forms.current == nil && gone == 2)
         #expect(desk.proposed.count == 1)
@@ -174,9 +189,11 @@ import Testing
         let desk = Desk()
         let task = TaskFormFixtures.triageTask()
         let form = form(.scope(board, task: task.id), task: task, desk: desk)
+        // CC-74: the title first, and the files after the zones.
         #expect(form.screen.fields.map(\.label) == [
-            "What should it do?", "What must it NOT do?", "How will we know it worked?", "Which risky areas does it touch?",
-            "Is this an experiment?", "What does it need?", "How urgent, next to everything else?", "What check has to pass before it closes?",
+            "Title", "What should it do?", "What must it NOT do?", "How will we know it worked?", "Which risky areas does it touch?",
+            "Which files will it touch?", "Is this an experiment?", "What does it need?", "How urgent, next to everything else?",
+            "What check has to pass before it closes?",
         ])
         #expect(form.screen.notice?.text == TaskFormText.autoTriage)
         // The draft's answers are offered, and nothing of them is applied.
@@ -255,15 +272,18 @@ import Testing
         #expect(other.screen.fields.allSatisfy { $0.error == nil })
     }
 
-    @Test func aFieldThePageCouldNotShowWholeIsShownAndNotSent() throws {
+    @Test func aFieldTheCoreCouldNotReadWholeIsShownAndNotSent() throws {
         let fixture = TaskFormFixtures.form(named: "scope-cut")
         guard case .readOnly(let text) = try field(.goal, in: fixture).input else { throw Missing("the goal is editable") }
-        #expect(text.hasSuffix("The board holds more of this than CC can show, so the form leaves it as it is: change it in the console."))
+        // CC-74: why the form leaves it, and never the console.
+        #expect(text.hasSuffix(
+            "The board holds more of this than CC reads whole (up to 20,000 characters), or text shaped like a key, which CC never shows: the form leaves it as it is, and sends none of it."))
+        #expect(text.hasPrefix("The gate's refusal names the field it checked."))
+        #expect(!text.contains("console"))
         #expect(try field(.goal, in: fixture).suggestion == nil)
-        var task = TaskFormFixtures.todoTask()
-        task.scope = PageView.TaskScope(mode: .standard, cut: [.goal])
+        let task = TaskFormFixtures.todoTask()
         let desk = Desk()
-        let form = form(.scope(board, task: task.id), task: task, desk: desk)
+        let form = form(.scope(board, task: task.id), task: task, spec: TaskFormFixtures.spec(of: task, cut: [.goal]), desk: desk)
         form.edit(.goal, "Something else")
         form.choose(.priority, "low")
         form.submit()
@@ -364,9 +384,11 @@ import Testing
         #expect(todo.kind == .task(.todo(task: "CC-1450", title: "Show a zone's owner beside its risk in the task drawer")))
         let todoPage = TaskFormFixtures.pageStates[1].state
         #expect(actions(todoPage).map(\.text) == ["Edit the spec…", "Ask for access…"])
-        // In Progress, a zone may still be asked for; In Review, nothing.
-        #expect(actions(PageFixtures.state(.task, "content")).map(\.text) == ["Ask for access…"])
-        #expect(actions(PageFixtures.state(.task, "long")).isEmpty)
+        // In Progress, the ask may be amended and a zone still asked for; In Review, the ask amended (CC-74).
+        #expect(actions(PageFixtures.state(.task, "content")).map(\.text) == ["Amend the ask…", "Ask for access…"])
+        #expect(actions(PageFixtures.state(.task, "content")).first?.action == .compose(.amend(StudioFixtures.ccApp, task: "CC-14")))
+        #expect(actions(PageFixtures.state(.task, "long")).map(\.text) == ["Amend the ask…"])
+        #expect(actions(PageFixtures.state(.task, "long")).allSatisfy { !$0.isPrimary })
         // The core stopped, the key refused, nothing read: nothing to press.
         var stopped = triage
         stopped.coreChanged(.stopped)
@@ -418,7 +440,8 @@ import Testing
     @Test func everyFormStateTheCatalogDrawsIsWhatItsNameSays() throws {
         for name in TaskFormFixtures.names {
             let screen = TaskFormFixtures.form(named: name).screen
-            #expect(!screen.fields.isEmpty, "\(name)")
+            // CC-74: a spec the core could not read leaves nothing to change.
+            #expect(screen.fields.isEmpty == (name == "scope-unread"), "\(name)")
             #expect(screen.fields.allSatisfy { !$0.voiceOver.isEmpty }, "\(name)")
             #expect(screen.isBusy == (name == "scope-busy"), "\(name)")
             let refused = screen.notice?.tone == .danger
@@ -429,7 +452,8 @@ import Testing
         for fixture in TaskFormFixtures.sheets {
             let sheet = fixture.screen
             #expect(!sheet.facts.isEmpty && sheet.facts.first?.label == "Board", "\(fixture.name)")
-            #expect((sheet.confirm == nil) == (fixture.name.hasSuffix("-done") || fixture.name.hasSuffix("-refused")), "\(fixture.name)")
+            let over = fixture.name.hasSuffix("-done") || fixture.name.hasSuffix("-refused")
+            #expect((sheet.confirm == nil) == (over || fixture.name.hasSuffix("-signed-out")), "\(fixture.name)")
         }
         #expect(Set(TaskFormFixtures.sheets.map(\.name)).isDisjoint(with: WriteFixtures.all.map(\.name)))
         let done = try #require(TaskFormFixtures.sheets.first { $0.name == "task-access-done" })

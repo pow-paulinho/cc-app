@@ -72,6 +72,8 @@ public enum PlanFields: Sendable, Hashable {
         case .planUnlinkPerson: .unlinkPerson(try PlanTaskRef(from: decoder))
         case .accessDecide, .taskCreate, .taskFile, .taskScope, .taskTodo, .taskInterview, .accessRequest, .accessDecidePerson, .taskStart,
             .taskPause, .taskCancel, .taskHandIn, .taskRenew, .taskSendBack, .taskCheck, .taskClose,
+            // CC-74: a task's writes as the person.
+            .taskAmend, .taskCancelPerson,
             // CC-41: an owner's administration has fields of its own (BoardWrite.AdminFields).
             .settingsMode, .settingsFailurePolicy, .settingsPrPolicy, .settingsProof, .zonesEdit, .memberAdd, .memberRole, .memberRemove,
             .machineRevoke, .pairApprove, .pairInvite, .pairConnector:

@@ -95,6 +95,9 @@ const FIELDS: Record<TableAction, Record<string, unknown>> = {
   "task.close": { task: "CC-2", evidence: ["https://example.com/pr/1"] },
   // CC-39: plans (plan-writes.test.ts pins each request).
   ...PLAN_FIELDS,
+  // CC-74: a task's writes as the person (ask-writes.test.ts pins each request).
+  "task.amend": { task: "CC-2", goal: "Shows the board whole." },
+  "task.cancel.person": { task: "CC-5", reason: "Covered by CC-8." },
 };
 const fieldsFor = (action: TableAction) => FIELDS[action];
 
@@ -116,6 +119,9 @@ describe("the action table", () => {
       "access.decide.person",
       ...MOVE_ACTIONS,
       ...PLAN_WRITE_ACTIONS,
+      // CC-74: ask-writes.test.ts pins each of these.
+      "task.amend",
+      "task.cancel.person",
       // CC-41: admin-writes.test.ts pins each of these.
       "settings.mode",
       "settings.failure_policy",
@@ -181,6 +187,9 @@ describe("the action table", () => {
       "plan.confirm": "person",
       "plan.link.person": "person",
       "plan.unlink.person": "person",
+      // CC-74: the ask amended after the gate, and a cancel the board takes only from a person.
+      "task.amend": "person",
+      "task.cancel.person": "person",
     });
     // CC-41's rows, after it, each with the person's session: admin-writes.test.ts pins each whole.
     expect(WRITE_ACTIONS.slice(TABLE_ACTIONS.length)).toEqual(Object.keys(ADMIN_WRITES) as AdminAction[]);

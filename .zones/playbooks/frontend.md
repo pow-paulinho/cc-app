@@ -100,3 +100,4 @@ What the app's windows and pictures taught, learned one close at a time.
 - A list the board sends whole in a read the core already makes is paged in the core from memory: each page costs no request, and the read budget holds (core/src/board/pages.ts) (CC-72)
 - A write the person makes as themselves goes through the one sheet and Touch ID like a board's, but with their session and never a machine key, and the read that shows its result is budgeted apart from the board's reads (core/src/auth/account.ts) (CC-75)
 - Where the focus outline shows is decided once, from keys and clicks, in a Foundation-only model the app feeds; every ccFocusRing follows its answer (app/Sources/CCStudioModel/FocusVisibility.swift) (CC-76)
+- Whether a cancel needs a person is learned from the board's 403 about plan, which changes nothing, and the person's cancel then waits for a confirmation of its own (app/Sources/CCStudioModel/Decisions/WriteConfirmation.swift) (CC-74)

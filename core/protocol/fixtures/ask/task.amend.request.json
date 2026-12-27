@@ -1,0 +1,1 @@
+{"id":93,"method":"board.write","params":{"board":"pow/cc-app","action":"task.amend","fields":{"task":"CC-2","goal":"A core that reads every board this Mac holds.","acceptance_criteria":["It reads the board.","It reads every board this Mac holds."]}},"timeout_ms":20000}

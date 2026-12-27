@@ -4,8 +4,10 @@ import Foundation
 // Where CC-38's forms and writes open from: New task in the room and in CC's menu; File a
 // task on an active plan's unfiled item, and File the difference on a stale one; on a task's
 // page, Scope it and Move to Todo in Triage, Edit the spec and Ask for access in Todo, and
-// Ask for access In Progress. Each opens a form, or the confirmation sheet itself: none sends
-// anything. They show while the core runs and the board takes the key, as Approve and Deny do.
+// Ask for access In Progress. CC-74: and Amend the ask In Progress and In Review, where the
+// console offers it, in the place of Edit the spec. Each opens a form, or the confirmation
+// sheet itself: none sends anything. They show while the core runs and the board takes the
+// key, as Approve and Deny do.
 
 /// A button that does one of the Studio's actions inside the app (CC-38): New task…, Scope it…
 public struct ActionButton: Equatable, Sendable, Identifiable {
@@ -62,8 +64,9 @@ extension PagePresenter {
         return screen
     }
 
-    /// A task's buttons, by its state: what the console offers before the gate, and asking for
-    /// a zone from Todo on. Whether the gate would take any of it is the board's to say.
+    /// A task's buttons, by its state: what the console offers before the gate, asking for a
+    /// zone from Todo on, and amending the ask after the gate (CC-74). Whether the gate would
+    /// take any of it is the board's to say.
     static func taskActions(_ task: PageView.TaskPage, board: BoardName) -> [ActionButton] {
         let scope = ActionButton(
             text: task.state == "Triage" ? "Scope it…" : "Edit the spec…",
@@ -72,6 +75,10 @@ extension PagePresenter {
         let ask = ActionButton(
             text: "Ask for access…", voiceOver: "Ask for access to a zone for \(task.id)",
             action: .compose(.askForAccess(board, task: task.id)))
+        // CC-74: the console's Amend the ask (TaskDetail.vue, canAmend), as the person signed in.
+        let amend = ActionButton(
+            text: "Amend the ask…", voiceOver: "Amend the ask of \(task.id): its goal, non-goals and criteria, as the person signed in",
+            action: .compose(.amend(board, task: task.id)))
         switch task.state {
         case "Triage":
             let todo = ActionButton(
@@ -81,7 +88,9 @@ extension PagePresenter {
         case "Todo":
             return task.scope == nil ? [ask] : [scope, ask]
         case "In Progress":
-            return [ask]
+            return [amend, ask]
+        case "In Review":
+            return [amend]
         default:
             return []
         }

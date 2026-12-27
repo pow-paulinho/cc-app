@@ -412,6 +412,8 @@ public enum CoreMessages {
         FindBoard.self,
         // CC-75: who the person signed in is, and a project or a repository, which only a confirmed write sends.
         AccountRead.self, AccountWrite.self,
+        // CC-74
+        TaskSpecRead.self,
     ]
 
     /// Every message type, by the name its fixture and its row in PROTOCOL.md use, with

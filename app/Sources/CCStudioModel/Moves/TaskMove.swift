@@ -86,16 +86,20 @@ public struct TaskMove: Hashable, Sendable {
         public var checked = 0
         /// The closing gate asked for an override: its refusal said files avoided the hook.
         public var asksForOverride = false
-        /// The closing gate's refusal that asked for it, in the board's words.
+        /// The closing gate's refusal that asked for it, in the board's words; or, for a cancel the
+        /// board takes only from a person, its refusal of the machine key (CC-74).
         public var refusal: String?
+        /// CC-74: the board refused this cancel with the machine key as a person's to make, and
+        /// changed nothing: it goes again only as the person signed in, once they confirm it.
+        public var asPerson = false
         /// The page's locale and time zone, for the times the sheet says.
         public var locale: Locale
         public var timeZone: TimeZone
 
         public init(
             branch: String? = nil, grantEnds: Date? = nil, qualityGate: String? = nil, criterion: String? = nil, criteria: Int = 0,
-            checked: Int = 0, asksForOverride: Bool = false, refusal: String? = nil, locale: Locale = Locale(identifier: "en_US_POSIX"),
-            timeZone: TimeZone = TimeZone(identifier: "UTC") ?? .current
+            checked: Int = 0, asksForOverride: Bool = false, refusal: String? = nil, asPerson: Bool = false,
+            locale: Locale = Locale(identifier: "en_US_POSIX"), timeZone: TimeZone = TimeZone(identifier: "UTC") ?? .current
         ) {
             self.branch = branch
             self.grantEnds = grantEnds
@@ -105,6 +109,7 @@ public struct TaskMove: Hashable, Sendable {
             self.checked = checked
             self.asksForOverride = asksForOverride
             self.refusal = refusal
+            self.asPerson = asPerson
             self.locale = locale
             self.timeZone = timeZone
         }
@@ -226,7 +231,9 @@ public struct TaskMove: Hashable, Sendable {
         switch step {
         case .start: return .start(task: task, branch: given(branch), checkout: given(checkout))
         case .pause: return .pause(task: task, reason: trimmed(reason))
-        case .cancel: return .cancel(task: task, reason: trimmed(reason))
+        // CC-74: as the person, once the board refused the machine key as a person's to make.
+        case .cancel:
+            return context.asPerson ? .cancelAsPerson(task: task, reason: trimmed(reason)) : .cancel(task: task, reason: trimmed(reason))
         case .handIn: return .handIn(task: task, note: trimmed(note))
         case .renew: return .renew(task: task)
         case .sendBack: return .sendBack(task: task, reason: trimmed(reason))
