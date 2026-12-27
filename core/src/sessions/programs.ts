@@ -2,7 +2,8 @@
 // path, with an environment it builds whole, never the core's own, with no stdin, a time
 // limit and a cap on what it reads back. They are herdr-core, /usr/bin/git, /bin/ps and the
 // claude the app names; nothing else, and never one a request could choose but claude, whose
-// arguments are fixed.
+// arguments are fixed. CC-60 adds the cycle the app names, with fixed arguments too
+// (`start <task>`), and git's fetch and worktree add for a session's start (start.ts).
 //
 // Each run the core starts is ended by its own pid when the core stops, and none outlives
 // its limit.
@@ -15,6 +16,8 @@ export type RunOptions = {
   timeoutMs: number;
   /** The most bytes of stdout it keeps; past it, the program is ended and tooLong set. */
   maxBytes: number;
+  /** CC-60: ends the program, as its limit does, once the request it runs for is aborted. */
+  signal?: AbortSignal;
 };
 
 /** The system's own folders, and nothing of the person's PATH. */
@@ -52,6 +55,13 @@ export class Programs {
       timedOut = true;
       child.kill(9);
     }, options.timeoutMs);
+    // CC-60: a request aborted ends what it ran, as the limit does.
+    const aborted = () => {
+      timedOut = true;
+      child.kill(9);
+    };
+    if (options.signal?.aborted) aborted();
+    else options.signal?.addEventListener("abort", aborted, { once: true });
     try {
       const [stdout, stderr] = await Promise.all([
         readCapped(child.stdout as ReadableStream<Uint8Array>, options.maxBytes, () => {
@@ -64,6 +74,7 @@ export class Programs {
       return { status: timedOut || tooLong ? null : status, stdout, stderr, timedOut, tooLong };
     } finally {
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", aborted);
       this.running.delete(handle);
     }
   }

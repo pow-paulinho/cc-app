@@ -10,8 +10,10 @@
 // allows a socket. hc makes what it needs in those folders; the core writes nothing there.
 //
 // Then it says hello at generation 1, and lists the terminals with their labels and parent.
-// Those two methods are all it calls (HERDR_CALLS): it attaches to no terminal, and sends
-// nothing into one.
+// Since CC-60 it also starts a terminal for a session the person confirmed starting
+// (start.ts): a program by its absolute path, through /usr/bin/env -i with the environment the
+// core built, so that nothing of herdr-core's own reaches it. Those three methods are all it
+// calls (HERDR_CALLS): it attaches to no terminal, and sends nothing into one.
 
 import { createConnection, type Socket } from "node:net";
 import { userInfo } from "node:os";
@@ -22,14 +24,52 @@ import { type Programs, SYSTEM_PATH } from "./programs.ts";
 export const HERDR_VERSION = "0.1.23";
 export const HERDR_GENERATION = 1;
 export const HERDR_SESSION = "cc-for-mac";
-/** Every method the core calls on its herdr-core, and no other. */
-export const HERDR_CALLS = ["hello", "terminal.list"] as const;
-export type HerdrCall = (typeof HERDR_CALLS)[number];
 /**
  * The label on a terminal the core started, which says a session in it was started through
- * CC. A later task starts them; until then no terminal carries it.
+ * CC: session.start puts it on every terminal it asks for (CC-60), with the board and the task.
  */
 export const CC_LABEL = { key: "cc-for-mac", value: "session" } as const;
+/** CC-60: the labels beside CC_LABEL that name a started session's board and task. */
+export const BOARD_LABEL = "cc-for-mac.board";
+export const TASK_LABEL = "cc-for-mac.task";
+
+/** CC-60: a terminal to start: one program, by its absolute path, with exactly this environment. */
+export type TerminalStart = {
+  program: string;
+  args: string[];
+  env: Record<string, string>;
+  cwd: string;
+  labels: Record<string, string>;
+};
+
+/**
+ * CC-60: the one request that starts a terminal, written whole beside its method, where
+ * tools/guards/no-typing reads that its argv starts at an absolute path, so that herdr-core
+ * never takes it for a template, whose task it would type into the session. The program is
+ * /usr/bin/env, which clears the environment herdr-core hands every terminal and starts the
+ * program by its own absolute path with the variables the core built, and nothing else. No
+ * parent, so no terminal hears of it; no notes, which the bundle's config turns off too.
+ */
+export function runRequest(start: TerminalStart) {
+  const variables = Object.entries(start.env).map(([name, value]) => `${name}=${value}`);
+  return {
+    method: "terminal.run",
+    params: {
+      argv: ["/usr/bin/env", "-i", ...variables, start.program, ...start.args],
+      cwd: start.cwd,
+      labels: start.labels,
+      no_parent: true,
+      no_notify: true,
+    },
+  } as const;
+}
+
+/** CC-60: the method that starts a terminal, as runRequest writes it. */
+export const RUN_METHOD = runRequest({ program: "/", args: [], env: {}, cwd: "/", labels: {} }).method;
+
+/** Every method the core calls on its herdr-core, and no other. */
+export const HERDR_CALLS = ["hello", "terminal.list", RUN_METHOD] as const;
+export type HerdrCall = (typeof HERDR_CALLS)[number];
 
 /** How long a start, and one call, may take. hc waits up to 15 s for a core to come up. */
 export const START_MS = 20_000;
@@ -50,7 +90,15 @@ export type HerdrPlaces = {
   runtime: string;
 };
 
-export type CoreEnvironment = { HOME?: string; TMPDIR?: string; LANG?: string; LC_ALL?: string; LC_CTYPE?: string };
+export type CoreEnvironment = {
+  HOME?: string;
+  TMPDIR?: string;
+  LANG?: string;
+  LC_ALL?: string;
+  LC_CTYPE?: string;
+  /** CC-60: the ssh agent's socket, which only git fetch gets, for a session's start (start.ts). */
+  SSH_AUTH_SOCK?: string;
+};
 
 /** The folder under HOME where the app's herdr-core keeps its state and data. */
 export function herdrHome(home: string): string {
@@ -188,6 +236,22 @@ export class HerdrClient {
     return readTerminals(await this.call("terminal.list", {}));
   }
 
+  /**
+   * CC-60: starts one terminal, as runRequest writes the request, and answers its address once
+   * it runs, with its process when herdr-core has one yet. Throws, in herdr-core's words, when
+   * it does not start.
+   */
+  async startTerminal(start: TerminalStart): Promise<{ address: string; pid?: number }> {
+    const request = runRequest(start);
+    const answer = await this.call(request.method, request.params);
+    if (!isObject(answer) || typeof answer.address !== "string" || answer.address === "" || answer.address.length > ADDRESS_MAX) {
+      throw new Error("herdr-core answered without the terminal's address.");
+    }
+    const started: { address: string; pid?: number } = { address: answer.address };
+    if (typeof answer.pid === "number" && Number.isInteger(answer.pid) && answer.pid > 1) started.pid = answer.pid;
+    return started;
+  }
+
   private call(method: HerdrCall, params: Record<string, unknown>): Promise<unknown> {
     if (!(HERDR_CALLS as readonly string[]).includes(method)) return Promise.reject(new Error(`the core does not call ${method}`));
     const socket = this.socket;
@@ -233,8 +297,10 @@ export class HerdrClient {
     this.pending.delete(message.id);
     clearTimeout(waiting.timer);
     if (isObject(message.error)) {
-      const code = typeof message.error.code === "string" ? message.error.code : "error";
-      const text = typeof message.error.message === "string" ? message.error.message : "";
+      // CC-60: hc names the kind of a refusal in its data, as spawn_failed or name_taken.
+      const kind = isObject(message.error.data) && typeof message.error.data.kind === "string" ? message.error.data.kind : undefined;
+      const code = kind ?? (typeof message.error.code === "string" ? message.error.code : "error");
+      const text = typeof message.error.message === "string" && message.error.message !== code ? message.error.message : "";
       waiting.reject(new Error(`herdr-core refused: ${code}${text ? `: ${text.slice(0, 200)}` : ""}`));
     } else waiting.resolve(message.result);
   }
