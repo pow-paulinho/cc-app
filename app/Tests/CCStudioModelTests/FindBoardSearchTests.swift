@@ -272,6 +272,8 @@ import Testing
         try await rig.until { rig.boards.waitingCount == 1 }
         rig.boards.answer(.success(FindBoard.Answer(results: [.found(board: app, rows: [related("CC-13")], meaning: true)])))
         try await rig.until { rig.model.state.boardSearch?.answer != nil }
+        // A click chooses the line as Return does: the first task found is selected in its place.
+        #expect(rig.model.screen.selected == FindRow.Key(board: app, kind: .related, id: "CC-13"))
         rig.model.select(FindPresenter.searchKey)
         try await rig.type("reader again")
         #expect(rig.model.state.boardSearch == nil && rig.model.screen.boardRows.isEmpty)

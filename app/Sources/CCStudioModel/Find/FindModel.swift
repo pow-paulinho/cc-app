@@ -164,8 +164,10 @@ public final class FindModel: FindViewModel {
 
     public func open(_ row: FindRow.Key) {
         guard let found = screen.allRows.first(where: { $0.key == row }) else { return }
-        // CC-73: the search line sends the words, and the panel stays open to show what came back.
+        // CC-73: the search line, chosen by Return or a click, is selected and sends the words,
+        // and the panel stays open to show what came back, its first task selected in its place.
         if let boards = found.asks {
+            state.selected = row
             searchBoards(boards)
             return
         }
