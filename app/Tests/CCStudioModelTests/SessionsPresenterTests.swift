@@ -179,9 +179,10 @@ import Testing
         #expect(others[0].voiceOver == "pow/commitcycle: 3 sessions in its checkouts")
         #expect(others[1].lines == ["1 session"] && others[1].code == ["/Users/someone/notes"] && others[1].place == nil)
         #expect(others[1].voiceOver == "In no board's folder: 1 session, in /Users/someone/notes")
-        // pow/commitcycle's own page lists its three, and names pow/cc-app's four elsewhere.
+        // pow/commitcycle's own page lists its three, and names pow/cc-app's three that have not
+        // ended elsewhere, as pow/cc-app's room counts them.
         let other = try self.page(named: "sessions-other-board")
-        #expect(self.rows(try section(other, "elsewhere")).map(\.lines) == [["4 sessions"], ["1 session"]])
+        #expect(self.rows(try section(other, "elsewhere")).map(\.lines) == [["3 sessions"], ["1 session"]])
     }
 
     @Test func aBoardThisMacIsNotPairedWithIsNamedAndOpensNothing() throws {
@@ -193,6 +194,18 @@ import Testing
         let others = rows(try section(try #require(screen(state).page), "elsewhere"))
         #expect(others.map(\.title) == ["acme/site", "pow/commitcycle", "In no board's folder"])
         #expect(others[0].lines == ["1 session · not paired with this Mac"] && others[0].place == nil)
+    }
+
+    @Test func theSessionsTheCoreLeftOutAreSaidAfterTheLastList() throws {
+        var state = try #require(SessionsFixtures.state(named: "sessions-two-boards"))
+        for (left, words) in [(1, "1 more session on this Mac is not listed here"), (12, "12 more sessions on this Mac are not listed here")] {
+            var view = SessionsFixtures.twoBoards
+            view.sessions.leftOut = left
+            state.receiveSessions(view)
+            let page = try #require(screen(state).page)
+            let last = try #require(page.sections.dropLast().last)
+            #expect(last.id == "elsewhere" && texts(last) == [words])
+        }
     }
 
     // MARK: - The room, This Mac, and herdr-core stopped

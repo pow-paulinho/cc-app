@@ -127,7 +127,11 @@ public enum SessionsPresenter {
         }
         if let elsewhere = elsewhere(board, view: view, state: state, context: context) { sections.append(elsewhere) }
         if view.sessions.leftOut > 0 {
-            let more = "\(StudioPresenter.number(view.sessions.leftOut, context)) more sessions on this Mac are not listed here"
+            let left = view.sessions.leftOut
+            let more =
+                left == 1
+                ? "1 more session on this Mac is not listed here"
+                : "\(StudioPresenter.number(left, context)) more sessions on this Mac are not listed here"
             if let last = sections.popLast() {
                 sections.append(PageSection(id: last.id, title: last.title, count: last.count, chip: last.chip, blocks: last.blocks + [.more(more)]))
             }
@@ -254,11 +258,13 @@ public enum SessionsPresenter {
         return "\(StudioPresenter.number(hours / 24, context))\(noBreak)days"
     }
 
-    /// This Mac's other sessions: on another board, whose page lists them, or in no board's
-    /// folder, which no board's page lists. Nil when there are none.
+    /// This Mac's other sessions that have not ended, counted as the room and This Mac count
+    /// them: on another board, whose page lists them, or in no board's folder, which no board's
+    /// page lists. Nil when there are none.
     static func elsewhere(_ board: BoardName, view: SessionsView.Snapshot, state: StudioState, context: StudioContext) -> PageSection? {
         var rows: [PageRow] = []
-        let others = Dictionary(grouping: view.sessions.rows.filter { $0.board != nil && $0.board != board.description }) { $0.board ?? "" }
+        let running = view.sessions.rows.filter { $0.state != .ended }
+        let others = Dictionary(grouping: running.filter { $0.board != nil && $0.board != board.description }) { $0.board ?? "" }
         for name in others.keys.sorted() {
             let count = sessionsWords(others[name]?.count ?? 0, context)
             if let other = BoardName(name), state.paired.contains(other) {
@@ -273,7 +279,7 @@ public enum SessionsPresenter {
                         voiceOver: "\(name), which is not paired with this Mac: \(count) in its checkouts"))
             }
         }
-        let nowhere = view.sessions.rows.filter { $0.board == nil }
+        let nowhere = running.filter { $0.board == nil }
         if !nowhere.isEmpty {
             let count = sessionsWords(nowhere.count, context)
             let folders = Array(Set(nowhere.map(\.cwd))).sorted()
