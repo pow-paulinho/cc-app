@@ -30,8 +30,9 @@ final class AppIsland: ObservableObject {
         isShown = store.isShown
         let studioModel = studio.model
         model = IslandModel(screen: { studioModel.island() }, open: { [weak studio] place in studio?.open(place) })
-        panel = CCIslandPanel(model: model)
-        studioModel.observe { [weak self] in self?.model.studioChanged() }
+        // The CC mark the Island draws white is the menu bar's own template image (CC-78).
+        panel = CCIslandPanel(model: model, mark: MenuBarIcon.image)
+        studioModel.observe { [weak self] in self?.panel.studioChanged() }
         hotKey.pressed = { [weak self] in self?.openFromTheKeyboard() }
     }
 
