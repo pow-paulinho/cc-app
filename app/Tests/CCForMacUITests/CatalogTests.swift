@@ -185,6 +185,14 @@ import Testing
         #expect(drawn == Set(SettingsTab.allCases.map(\.rawValue)))
         #expect(entry.showsFocus && !entry.screen.isResizable)
         #expect(entry.screen.title == "Settings")
+        // The Account and Notifications tabs are drawn from those windows' fixture states, by
+        // name, and a name the fixtures lack would draw their first: each name is there.
+        for name in ["email", "signed-in"] {
+            #expect(AccountFixtures.state(named: name) != nil, "\(name)")
+        }
+        for name in ["kinds-on", "permission-denied"] {
+            #expect(NotificationFixtures.state(named: name) != nil, "\(name)")
+        }
         let size = entry.screen.minimumSize
         for hosted in [CCAccountPage.screen, CCNotificationsPage.screen] {
             #expect(size.width >= hosted.minimumSize.width, "\(hosted.id)")
