@@ -493,9 +493,8 @@ enum RenderScreens {
         // CC-55: the Office round, twenty-one stops: the sidebar's nine, then the room's sign, each
         // desk and its bubble, the tray's two papers, and the four papers of the person's office.
         FocusWalk(screen: CCStudioOffice.screen.id, state: "one-board"),
-        // Orbit (CC-56), seventeen stops: the sidebar's nine, the board, This Mac's two buttons, the
-        // three worlds and the three appearances, then the body and each item on its ring, round to
-        // the first board again.
+        // Orbit (CC-56), seventeen stops: the sidebar's nine, then the board's body and its seven
+        // items, each on its ring, round to the first board again.
         FocusWalk(screen: CCStudioOrbit.screen.id, state: "one-board"),
     ]
 
