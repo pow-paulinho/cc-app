@@ -218,7 +218,8 @@ import Testing
     }
 }
 
-/// Whether something happened, on the main actor.
+/// Whether something happened, on the main actor: here and in SessionsLinkTests, whether a close
+/// has ended.
 @MainActor
 final class Happened {
     var isSet = false
