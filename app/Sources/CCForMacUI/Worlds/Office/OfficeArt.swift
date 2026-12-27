@@ -155,9 +155,10 @@ struct OfficeFigure: View {
     }
 }
 
-/// A desk: its top, two steps deep, on a leg at each end.
+/// A desk: its top, two steps deep, on a leg at each end, in text-muted, which shows it on the
+/// floor in light and in dark.
 struct OfficeDesk: View {
-    var color = CCColor.borderStrong
+    var color = CCColor.textMuted
 
     var body: some View {
         VStack(spacing: 0) {
@@ -175,16 +176,16 @@ struct OfficeDesk: View {
     }
 }
 
-/// A room's door, on its wall, with its handle.
+/// A room's door, on its wall, with its handle, drawn as the desks are.
 struct OfficeDoor: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXs)
         shape
             .fill(CCColor.bgSolid)
-            .overlay { shape.strokeBorder(CCColor.borderStrong) }
+            .overlay { shape.strokeBorder(CCColor.textMuted) }
             .overlay(alignment: .trailing) {
                 Circle()
-                    .fill(CCColor.textTertiary)
+                    .fill(CCColor.textMuted)
                     .frame(width: OfficeStep.points(1), height: OfficeStep.points(1))
                     .padding(.trailing, CCSpace.space1)
             }

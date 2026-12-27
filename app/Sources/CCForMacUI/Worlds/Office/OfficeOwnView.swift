@@ -23,7 +23,7 @@ struct OfficeOwnView: View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusLg)
         ZStack(alignment: .topLeading) {
             heading.officePlace(own.heading, in: own.frame)
-            OfficeFigure(color: CCColor.textTertiary).officePlace(own.figure, in: own.frame)
+            OfficeFigure(color: CCColor.textSecondary).officePlace(own.figure, in: own.frame)
             OfficeDesk().officePlace(own.desk, in: own.frame)
             RoundedRectangle(cornerRadius: CCRadius.radiusSm)
                 .fill(CCColor.bgElev3)
