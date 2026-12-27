@@ -1,0 +1,1 @@
+let icon: CCIcon = .local

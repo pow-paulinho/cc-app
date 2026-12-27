@@ -217,13 +217,14 @@ describe("following", () => {
     expect(t.reads()).toEqual([]);
     await t.call("reader.follow", { follow: true });
     await t.clock.advance(0);
-    expect(t.reads().map((r) => r.path)).toEqual([`${PREFIX}tasks`, `${PREFIX}access-requests?state=pending`]);
+    // The task facts too, whose review signals the menu shows (CC-35).
+    expect(t.reads().map((r) => r.path)).toEqual([`${PREFIX}tasks`, `${PREFIX}access-requests?state=pending`, `${PREFIX}task-facts`]);
     const view = await t.view();
     expect(view.status).toBe("ok");
     expect(view.counts).toEqual(countsOf(t.facts));
     // No zones, plans or grants with no window: the menu shows none of them.
     await t.clock.advance(5 * MINUTE);
-    expect(t.reads().every((r) => /\/(tasks|access-requests\?state=pending|events(\?since=.*)?)$/.test(r.path))).toBe(true);
+    expect(t.reads().every((r) => /\/(tasks|access-requests\?state=pending|task-facts|events(\?since=.*)?)$/.test(r.path))).toBe(true);
     expect(await t.call("reader.follow", { follow: false })).toMatchObject({ result: { follow: false } });
     const before = t.reads().length;
     await t.clock.advance(30 * MINUTE);
@@ -1131,11 +1132,13 @@ describe("the budget", () => {
     // read every 15 minutes: 8.
     expect(most("quiet")).toBeLessThanOrEqual(8);
     expect(most("quiet again")).toBeLessThanOrEqual(8);
-    // Quiet with a window: the window's own reads, at most 18 (PROTOCOL.md, "The board reader").
+    // Quiet with a window: the window's own reads, under the 19 of PROTOCOL.md ("The board
+    // reader"), as the task facts never ride with zones and plans (CC-35).
     expect(most("quiet window")).toBeLessThanOrEqual(18);
     // Catching up after the outage: four pages of the head and one of the trail a refresh;
     // three refreshes share a minute when the first one's read was retried; and the full
-    // read the safety net calls for: 17. Reading more pages a refresh waits for the limit.
+    // read the safety net calls for, with its task facts: 18. Reading more pages a refresh
+    // waits for the limit.
     expect(most("backlog")).toBeLessThanOrEqual(18);
 
     // Every act was checked, none missed, of all seven kinds, some late and some whose read failed.

@@ -2,8 +2,9 @@ import CCStudioModel
 import Foundation
 
 /// The Notifications window's states (CC-7), with the fixture data a reviewer needs to see
-/// each: every kind on, kinds off, notifications off for CC in System Settings, and no board
-/// paired. Foundation only: the catalog draws them, and the link test walks them on Linux.
+/// each: every kind on, kinds off, notifications off for CC in System Settings, no board
+/// paired, and what happened off on one board while what needs the person is on (CC-32).
+/// Foundation only: the catalog draws them, and the link test walks them on Linux.
 public enum NotificationFixtures {
     /// One state: its name, and the window's content in it.
     public struct State: Sendable {
@@ -24,7 +25,10 @@ public enum NotificationFixtures {
             name: "kinds-off",
             screen: NotificationsPresenter.screen(
                 boards: [commitcycle, ccApp, long],
-                settings: NotificationSettings(off: [commitcycle: [.handIns], ccApp: [.requests, .grants], long: Set(NotificationKind.allCases)]),
+                settings: NotificationSettings(off: [
+                    commitcycle: [.handIns, .paused, .expired], ccApp: [.requests, .grants, .decided, .canceled],
+                    long: Set(NotificationKind.allCases),
+                ]),
                 authorization: .allowed)),
         State(
             name: "permission-denied",
@@ -33,6 +37,11 @@ public enum NotificationFixtures {
         State(
             name: "no-board-paired",
             screen: NotificationsPresenter.screen(boards: [], settings: NotificationSettings(), authorization: .notDetermined)),
+        State(
+            name: "what-happened-off",
+            screen: NotificationsPresenter.screen(
+                boards: [ccApp], settings: NotificationSettings(off: [ccApp: [.decided, .closed, .sentBack, .paused, .canceled, .expired]]),
+                authorization: .allowed)),
     ]
 
     /// The state of this name.

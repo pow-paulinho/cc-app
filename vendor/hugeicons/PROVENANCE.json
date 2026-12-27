@@ -6,7 +6,7 @@
   "files": {
     "icons.json": {
       "upstream": "icons.json, limited to tools/tokens/icons.txt",
-      "sha256": "b170c134503988338034806f1ec04a273f28b93d96f339158aee1800da46f146"
+      "sha256": "0245cac32a0e0df0d33b949e0a34d3eec34ac7a1fb75d1a8e39bf461e2e20b97"
     },
     "LICENSE.md": {
       "upstream": "LICENSE.md of @hugeicons/core-free-icons 4.5.0 (sha512-rtYzoqplxsB+pY9FRMkSb3CC8wCQkI8yNcBv4b1323SyYbQHpghK4hn4Mg7RxvA8hPtDka0aPXnyz/iZRzCn9w==)",

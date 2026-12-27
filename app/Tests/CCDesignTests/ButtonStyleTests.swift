@@ -8,7 +8,7 @@ import Testing
 /// on each ground the app draws buttons on.
 @Suite struct ButtonStyleTests {
     /// Where the app draws buttons, and which: a page (the pairing view), a card or the
-    /// Studio's panel (This Mac, New task in the console, the empty room), and the room's
+    /// Studio's panel (This Mac, New task…, the empty room), and the room's
     /// toned line (Retry, Pair again).
     static let grounds: [(place: String, stack: [String], variants: [CCButtonStyle.Variant])] = [
         ("a page", ["canvas"], CCButtonStyle.Variant.allCases),

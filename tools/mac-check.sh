@@ -144,7 +144,7 @@ step keyboard-navigation - "" "defaults" "" "" \
   "Turn on keyboard navigation for the UI tests"
 step render-focus 15 "render-build keyboard-navigation" "xcode" "screen" "" \
   "Draw the Studio, its pages, the pairing view, the onboarding and the Notifications window with keyboard focus, light and dark, into screens/focus/"
-step ui-tests 25 "cores keyboard-navigation" "xcode" "" "" \
+step ui-tests 45 "cores keyboard-navigation" "xcode" "" "" \
   "Test CCForMacUI's windows, keys and pictures"
 step zip - "every" "ditto" "" "" \
   "Zip the app"

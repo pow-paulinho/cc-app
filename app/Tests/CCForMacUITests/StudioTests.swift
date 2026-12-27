@@ -173,13 +173,21 @@ extension WindowTests {
     @Test func aSessionWritesOnlyTheAppsOwnDefaultsAndNoTaskTitleToDisk() async throws {
         let titles = CCStudioStates.named.flatMap { taskTitles(in: $0.state) }
         try #require(titles.count > 50)
-        let before = AppDefaultsDomain.values()
         let defaults = UserDefaults.standard
         let appearanceBefore = defaults.object(forKey: AppDefaults.appearance)
         defer {
             defaults.set(appearanceBefore, forKey: AppDefaults.appearance)
             NSApplication.shared.appearance = nil
         }
+        // This process's domain outlives the run. On a Mac that ran the tests before, it can
+        // hold the appearance the session ends on, System, and the session's write would then
+        // change nothing the comparison below sees (CC-47). The session starts with no
+        // appearance kept, and the domain is read after that.
+        if let appearanceBefore {
+            report("the domain held the appearance \(appearanceBefore) before the session, which starts with none")
+        }
+        defaults.removeObject(forKey: AppDefaults.appearance)
+        let before = AppDefaultsDomain.values()
         // The menu bar item, as the app has one, about which AppKit keeps keys of its own.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.title = "CC"
@@ -189,11 +197,11 @@ extension WindowTests {
         // appearance, opens a page, and closes the window.
         let store = AppearanceStore(defaults: defaults)
         let opened = OpenedPages()
-        let links = try #require(StudioLinks(base: CCStudioStates.base))
         for (name, state) in CCStudioStates.named {
             let actions = StudioActions(
                 open: { place in
-                    if case .console(let link) = place { opened.urls.append(links.url(link)) }
+                    // A pull request or a commit on github.com is the one place that leaves the app (CC-41).
+                    if case .githubLink(let link) = place { opened.urls.append(link.url) }
                 }, readAgain: { _ in }, showPairing: {},
                 setAppearance: { $0.apply(to: NSApplication.shared) })
             let model = CCStudioStates.model(state, actions: actions, appearance: store)
@@ -203,19 +211,19 @@ extension WindowTests {
                     CCScreenRenderer.nested { model.actions.setAppearance(appearance) }
                     await CCScreenRenderer.settle(for: .milliseconds(100))
                 }
-                if let place = model.screen.room?.newTask.place {
-                    model.actions.open(place)
-                }
                 await keys.press(.w, modifiers: .command)
             }
         }
-        #expect(!opened.urls.isEmpty)
+        // Nothing the session pressed opened the browser: no place is the console's (CC-41).
+        #expect(opened.urls.isEmpty)
 
         // The defaults the session wrote are the app's own, and AppKit's for the menu bar item.
         let after = AppDefaultsDomain.values()
         let written = after.keys.filter { after[$0] != before[$0] }.sorted()
         report("the session wrote these defaults: \(written)")
         #expect(written.contains(AppDefaults.appearance))
+        // The last choice the session made, System, is the one kept.
+        #expect(after[AppDefaults.appearance] == Appearance.system.rawValue, "appearance: \(after[AppDefaults.appearance] ?? "none")")
         for key in written where !AppDefaults.owned.contains(key) {
             let reason = AppDefaultsDomain.appKitKeys.first { key.hasPrefix($0.prefix) }?.reason
             #expect(reason != nil, "the session wrote \(key), which is neither the app's key nor one of AppKit's listed")
@@ -250,7 +258,7 @@ extension WindowTests {
             CCStudioPage.entry.states.map(\.name) == [
                 "no-board-paired", "loading", "counts", "long-titles", "1500-tasks", "no-zones-no-requests",
                 "cannot-be-reached", "not-paired", "paused", "wrong-board", "too-old", "outside-perimeter",
-                "core-not-running", "stale-after-restart",
+                "core-not-running", "stale-after-restart", "exporting", "export-failed", "export-saved",
             ])
         // The console's frame: a 250-point sidebar, in a window wider than 880 points.
         #expect(CCStudioPage.screen.minimumSize.width > 880)
@@ -274,7 +282,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its five actions, a board's room asked for,
+/// What one press in the Studio did: one of its eleven actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -290,6 +298,17 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.showPairing): "open the pairing window"
         case .action(.setAppearance(let appearance)): "set \(appearance.rawValue)"
         case .action(.showNotifications): "open the Notifications window"
+        case .action(.decide(let write)):
+            if let decision = write.decision, let request = write.request {
+                "confirm \(decision.rawValue) \(request.id) on \(write.board)"
+            } else {
+                "confirm \(write.authenticationReason)"
+            }
+        case .action(.showMore(let place, let part)): "read more of \(place): \(part.rawValue)"
+        case .action(.copy(let text)): "copy \(text)"
+        case .action(.exportBoard(let board)): "export \(board)"
+        case .action(.compose(let kind)): "open the form \(kind)"
+        case .action(.plan(let step)): "open the plan step \(step)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -297,7 +316,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The five actions, each recording its call and doing nothing else.
+/// The eleven actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -308,7 +327,13 @@ final class RecordedActions {
             readAgain: { [weak self] in self?.presses.append(.action(.readAgain($0))) },
             showPairing: { [weak self] in self?.presses.append(.action(.showPairing)) },
             setAppearance: { [weak self] in self?.presses.append(.action(.setAppearance($0))) },
-            showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) })
+            showNotifications: { [weak self] in self?.presses.append(.action(.showNotifications)) },
+            decide: { [weak self] in self?.presses.append(.action(.decide($0))) },
+            showMore: { [weak self] place, part in self?.presses.append(.action(.showMore(place, part))) },
+            copy: { [weak self] in self?.presses.append(.action(.copy($0))) },
+            exportBoard: { [weak self] in self?.presses.append(.action(.exportBoard($0))) },
+            compose: { [weak self] in self?.presses.append(.action(.compose($0))) },
+            plan: { [weak self] in self?.presses.append(.action(.plan($0))) })
     }
 }
 
@@ -356,7 +381,9 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
     stops.append(.action(.showNotifications))
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }
     if let room = screen.room {
-        stops.append(.action(.open(room.newTask.place)))
+        if let newTask = room.newTask {
+            stops.append(.action(newTask.action))
+        }
         if let button = room.notice?.button {
             stops.append(.action(button.action))
         }
@@ -375,11 +402,36 @@ func readingOrder(of screen: StudioScreen) -> [StudioPress] {
                 stops.append(.showMore(more.board, more.list))
             }
         }
+        // The Board page (CC-31), first in the card of the board's pages.
+        if let board = room.boardPage {
+            stops.append(.action(.open(board.place)))
+        }
         if let zones = room.zones {
             stops.append(.action(.open(zones.place)))
         }
         if let plans = room.plans {
             stops.append(.action(.open(plans.place)))
+        }
+        // CC-33: the audit trail and the files' history.
+        if let audit = room.audit {
+            stops.append(.action(.open(audit.place)))
+        }
+        if let files = room.files {
+            stops.append(.action(.open(files.place)))
+        }
+        // The zones' owners and the board's settings (CC-34).
+        if let owners = room.owners {
+            stops.append(.action(.open(owners.place)))
+        }
+        if let settings = room.settings {
+            stops.append(.action(.open(settings.place)))
+        }
+        // CC-36: the GitHub page, then Export while it can be pressed.
+        if let github = room.github {
+            stops.append(.action(.open(github.place)))
+        }
+        if let export = room.export, export.isEnabled, !export.isBusy {
+            stops.append(.action(export.action))
         }
     } else if screen.empty != nil {
         stops.append(.action(.showPairing))

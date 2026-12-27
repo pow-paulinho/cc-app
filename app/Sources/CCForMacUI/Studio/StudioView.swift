@@ -1,11 +1,12 @@
 import AppKit
+import CCBoardView
 import CCDesign
 import CCStudioModel
 import CCTokens
 import SwiftUI
 
-/// The Studio's window: one room for each paired board, read-only, where every row opens
-/// its page inside the app, and only what writes opens the console.
+/// The Studio's window: one room for each paired board, where every row opens its page inside
+/// the app, and nothing opens the console (CC-41).
 public enum CCStudioPage {
     /// The console's frame: a 250-point sidebar beside the room, wide enough that every row
     /// of the room reads whole. The console folds its sidebar away under 880 points; the
@@ -278,7 +279,8 @@ public struct CCStudioView: View {
                 screen: observer.model.screen, actions: observer.model.actions,
                 select: { board in observer.model.select(board) },
                 showMore: { more in observer.model.showMore(more.list, of: more.board) },
-                back: { observer.model.back() })
+                back: { observer.model.back() },
+                filter: { board, filters in observer.model.filter(board, filters) })
         }
     }
 }
@@ -318,6 +320,8 @@ public struct CCStudioContent: View {
     let select: @MainActor (BoardName) -> Void
     let showMore: @MainActor (MoreRow) -> Void
     let back: @MainActor () -> Void
+    /// Narrows a board's Board page to the filters its bar sets (CC-31).
+    let filter: @MainActor (BoardName, BoardList.Filters) -> Void
     @FocusState private var focus: StudioFocus?
     /// Raised each time a board of the sidebar takes focus while a page shows: the page goes
     /// back to its top, so that Tab comes back to it at Back, then its title, in reading order.
@@ -325,13 +329,15 @@ public struct CCStudioContent: View {
 
     public init(
         screen: StudioScreen, actions: StudioActions, select: @escaping @MainActor (BoardName) -> Void,
-        showMore: @escaping @MainActor (MoreRow) -> Void = { _ in }, back: @escaping @MainActor () -> Void = {}
+        showMore: @escaping @MainActor (MoreRow) -> Void = { _ in }, back: @escaping @MainActor () -> Void = {},
+        filter: @escaping @MainActor (BoardName, BoardList.Filters) -> Void = { _, _ in }
     ) {
         self.screen = screen
         self.actions = actions
         self.select = select
         self.showMore = showMore
         self.back = back
+        self.filter = filter
     }
 
     public var body: some View {
@@ -414,8 +420,11 @@ public struct CCStudioContent: View {
         let shape = RoundedRectangle(cornerRadius: CCRadius.radiusXl)
         return Group {
             if let page = screen.page {
-                StudioPage(page: page, actions: actions, back: back, focus: $focus, toTop: sidebarTookFocus)
-                    .id(page.place)
+                StudioPage(
+                    page: page, actions: actions, back: back, focus: $focus, toTop: sidebarTookFocus,
+                    filter: { filters in if let board = page.board?.board { filter(board, filters) } }
+                )
+                .id(page.place)
             } else if let room = screen.room {
                 StudioRoom(room: room, actions: actions, showMore: showMore, focus: $focus, returnTo: screen.focusOnReturn)
             } else if let empty = screen.empty {
@@ -631,7 +640,7 @@ struct StudioAppearanceButton: View {
 
 /// A board's room: the top bar with its name, its last read and New task in the console,
 /// then the line about its state, its counts, its tasks In Progress, what waits, and its
-/// zones and plans.
+/// Board page, zones and plans.
 struct StudioRoom: View {
     let room: Room
     let actions: StudioActions
@@ -717,11 +726,22 @@ struct StudioRoom: View {
                             }
                         }
                     }
-                    if room.zones != nil || room.plans != nil {
+                    if room.boardPage != nil || room.zones != nil || room.plans != nil || room.audit != nil || room.files != nil {
                         StudioCard {
+                            // The Board page, every column of the board with the console's
+                            // filters (CC-31).
+                            if let board = room.boardPage {
+                                StudioLinkButton(
+                                    row: board, icon: .task01, isFirst: true, isFocused: focus == .row(board.place),
+                                    anchor: anchor(for: board.place)
+                                ) {
+                                    actions.open(board.place)
+                                }
+                                .focused($focus, equals: .row(board.place))
+                            }
                             if let zones = room.zones {
                                 StudioLinkButton(
-                                    row: zones, icon: .shield01, isFirst: true, isFocused: focus == .row(zones.place),
+                                    row: zones, icon: .shield01, isFirst: room.boardPage == nil, isFocused: focus == .row(zones.place),
                                     anchor: anchor(for: zones.place)
                                 ) {
                                     actions.open(zones.place)
@@ -730,15 +750,62 @@ struct StudioRoom: View {
                             }
                             if let plans = room.plans {
                                 StudioLinkButton(
-                                    row: plans, icon: .queue01, isFirst: room.zones == nil, isFocused: focus == .row(plans.place),
+                                    row: plans, icon: .queue01, isFirst: room.boardPage == nil && room.zones == nil,
+                                    isFocused: focus == .row(plans.place),
                                     anchor: anchor(for: plans.place)
                                 ) {
                                     actions.open(plans.place)
                                 }
                                 .focused($focus, equals: .row(plans.place))
                             }
+                            // CC-33: the audit trail and the files' history.
+                            if let audit = room.audit {
+                                StudioLinkButton(
+                                    row: audit, icon: .note01, isFirst: room.boardPage == nil && room.zones == nil && room.plans == nil,
+                                    isFocused: focus == .row(audit.place), anchor: anchor(for: audit.place)
+                                ) {
+                                    actions.open(audit.place)
+                                }
+                                .focused($focus, equals: .row(audit.place))
+                            }
+                            if let files = room.files {
+                                StudioLinkButton(
+                                    row: files, icon: .legalDocument01,
+                                    isFirst: room.boardPage == nil && room.zones == nil && room.plans == nil && room.audit == nil,
+                                    isFocused: focus == .row(files.place), anchor: anchor(for: files.place)
+                                ) {
+                                    actions.open(files.place)
+                                }
+                                .focused($focus, equals: .row(files.place))
+                            }
                         }
                     }
+                    // The zones' owners and the board's settings (CC-34).
+                    if room.owners != nil || room.settings != nil {
+                        StudioCard {
+                            if let owners = room.owners {
+                                StudioLinkButton(
+                                    row: owners, icon: .userGroup, isFirst: true, isFocused: focus == .row(owners.place),
+                                    anchor: anchor(for: owners.place)
+                                ) {
+                                    actions.open(owners.place)
+                                }
+                                .focused($focus, equals: .row(owners.place))
+                            }
+                            if let settings = room.settings {
+                                StudioLinkButton(
+                                    row: settings, icon: .settings01, isFirst: room.owners == nil, isFocused: focus == .row(settings.place),
+                                    anchor: anchor(for: settings.place)
+                                ) {
+                                    actions.open(settings.place)
+                                }
+                                .focused($focus, equals: .row(settings.place))
+                            }
+                        }
+                    }
+                    // CC-36: the board's GitHub page, and Export.
+                    StudioRoomGithubExport(
+                        room: room, actions: actions, focus: $focus, anchor: room.github.flatMap { anchor(for: $0.place) })
                 }
                 .padding(CCSpace.space6)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -752,8 +819,8 @@ struct StudioRoom: View {
         }
     }
 
-    /// The board's name and its last read, and New task in the console, with the line that
-    /// says it opens the browser.
+    /// The board's name and its last read, and New task…, the form inside the app (CC-38),
+    /// while something could send it.
     private var topBar: some View {
         HStack(spacing: CCSpace.space3) {
             Text(room.title)
@@ -767,29 +834,20 @@ struct StudioRoom: View {
                 .lineLimit(1)
                 .fixedSize()
             Spacer(minLength: CCSpace.space4)
-            if let hint = room.newTask.hint {
-                // Whole where it fits, shorter where it does not, and gone at the narrowest:
-                // the button's own words still say it goes to the console.
-                ViewThatFits(in: .horizontal) {
-                    Text(hint).fixedSize()
-                    Text(ConsoleLink.opensShort).fixedSize()
-                    EmptyView()
+            if let newTask = room.newTask {
+                Button {
+                    actions.perform(newTask.action)
+                } label: {
+                    HStack(spacing: CCSpace.space2) {
+                        CCIconView(.plusSign).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
+                        Text(newTask.text)
+                    }
                 }
-                .ccTextStyle(.small, color: CCColor.textSecondary)
-                .lineLimit(1)
-                .accessibilityHidden(true)
+                .buttonStyle(.cc(.outline))
+                .fixedSize()
+                .keyboardShortcut("n")
+                .accessibilityLabel(newTask.voiceOver)
             }
-            Button {
-                actions.open(room.newTask.place)
-            } label: {
-                HStack(spacing: CCSpace.space2) {
-                    CCIconView(.plusSign).frame(width: CCStudioPage.iconSize, height: CCStudioPage.iconSize)
-                    Text(room.newTask.text)
-                }
-            }
-            .buttonStyle(.cc(.outline))
-            .fixedSize()
-            .accessibilityLabel(room.newTask.voiceOver)
         }
         .padding(.horizontal, CCSpace.space6)
         .frame(height: CCStudioPage.topBarHeight)
@@ -953,6 +1011,10 @@ struct StudioTaskButton: View {
                                 .lineLimit(1)
                                 .padding(.horizontal, CCSpace.space2)
                                 .background(CCColor.primarySoft, in: Capsule())
+                        }
+                        // CC-35: a task In Review's review signals, as the console flags its card.
+                        ForEach(row.flags) { flag in
+                            StudioChip(chip: flag)
                         }
                     }
                     Text(row.title)

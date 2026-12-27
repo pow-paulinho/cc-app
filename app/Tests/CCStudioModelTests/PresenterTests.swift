@@ -8,8 +8,12 @@ import Testing
     let now = Date(timeIntervalSince1970: 1_796_000_000)
     let label = "CC for Mac · Mac15,6 · 2026-11-30"
 
-    func screen(_ phase: PairingPhase, text: String = "pow/cc-app", core: CoreAvailability = .running) -> PairingScreen {
-        PairingPresenter.screen(phase: phase, boardText: text, core: core, now: now)
+    func screen(
+        _ phase: PairingPhase, text: String = "pow/cc-app", core: CoreAvailability = .running, signedIn: Bool = false
+    ) -> PairingScreen {
+        PairingPresenter.screen(
+            phase: phase, boardText: text, core: core, now: now, console: StudioLinks(base: "https://dash.commitcycle.com"),
+            signedIn: signedIn)
     }
 
     func operations(_ screen: PairingScreen) -> [PairingOperation] {
@@ -40,9 +44,9 @@ import Testing
         ]
     }
 
-    @Test func everyStateHasATitleALedeAndAtMostOnePrimaryButton() {
+    @Test(arguments: [false, true]) func everyStateHasATitleALedeAndAtMostOnePrimaryButton(signedIn: Bool) {
         for phase in everyPhase {
-            let screen = screen(phase)
+            let screen = screen(phase, signedIn: signedIn)
             #expect(!screen.title.isEmpty && !screen.lede.isEmpty, "\(phase)")
             // The lede keeps to the design system's measure, however wide the window.
             #expect(screen.lede.count <= 78, "\(screen.lede.count) characters: \(screen.lede)")
@@ -85,18 +89,48 @@ import Testing
         #expect(asking.actions == [.init(operation: .askForCode, label: "Asking for a code…", role: .primary, enabled: true, busy: true)])
     }
 
-    @Test func theCodeIsShownWithTheMinutesLeftAndTheConsoleToTypeItIn() throws {
-        let waiting = screen(.waiting(board, code: "KX7P-M3QH", expiresAt: now + 545, pairing: "p", label: label))
+    /// CC-41: the person signed in confirms the code in the app, behind Touch ID; the console's
+    /// Connect a machine is no longer a button.
+    @Test func theCodeIsShownWithTheMinutesLeftAndConfirmTheCode() throws {
+        let waiting = screen(.waiting(board, code: "KX7P-M3QH", expiresAt: now + 545, pairing: "p", label: label), signedIn: true)
         let code = try #require(waiting.code)
         #expect(code.code == "KX7P-M3QH")
         #expect(code.spoken == "K X 7 P, M 3 Q H")
         #expect(code.timeLeft == "9 minutes left")
-        #expect(code.steps.count == 3)
-        #expect(code.steps[1] == "Choose From an editor, type the code, and press Connect.")
+        #expect(code.steps == [
+            "Press Confirm the code: CC shows what it sends to pow/cc-app.",
+            "Confirm it with Touch ID or your password, and CC sends it once, as you.",
+            "This Mac says Paired as soon as the key is in its Keychain.",
+        ])
+        #expect(waiting.lede == "Confirm this code, and pow/cc-app hands this Mac a key.")
         #expect(waiting.field == nil)
-        #expect(waiting.progress == "Asking pow/cc-app every 2 seconds whether the code was typed.")
-        #expect(operations(waiting) == [.openConsole, .cancelPairing])
+        #expect(waiting.progress == "Asking pow/cc-app every 2 seconds whether the code was confirmed.")
+        #expect(operations(waiting) == [.confirmCode, .cancelPairing])
         #expect(waiting.actions.map(\.role) == [.primary, .cancel])
+        #expect(waiting.actions[0].label == "Confirm the code")
+        #expect(waiting.actions[0].hint == "Shows what CC sends, then asks for Touch ID or your password")
+        #expect(waiting.actions.allSatisfy { $0.place == nil })
+        #expect(waiting.announcement == "pow/cc-app gave the code K X 7 P, M 3 Q H. Confirm it.")
+        // Without a core, the code cannot be confirmed.
+        let noCore = screen(
+            .waiting(board, code: "KX7P-M3QH", expiresAt: now + 545, pairing: "p", label: label), core: .notRunning("Gone."),
+            signedIn: true)
+        #expect(noCore.actions.first?.enabled == false)
+    }
+
+    /// CC-41: signed out, nothing in the app can confirm the code: the steps say to sign in, or
+    /// where to type it, and the only button is Cancel.
+    @Test func signedOutTheCodeSaysSignInAndOffersOnlyCancel() throws {
+        let waiting = screen(.waiting(board, code: "KX7P-M3QH", expiresAt: now + 545, pairing: "p", label: label))
+        let code = try #require(waiting.code)
+        #expect(code.steps == [
+            "Sign in to CC on this Mac, from Sign in… in CC's menu, to confirm the code here.",
+            "Or, in the console at dash.commitcycle.com, open Settings › Connect a machine for pow/cc-app, choose From an editor, type the code, and press Connect.",
+            "This Mac says Paired as soon as the key is in its Keychain.",
+        ])
+        #expect(waiting.lede == "Sign in to confirm this code, and pow/cc-app hands this Mac a key.")
+        #expect(operations(waiting) == [.cancelPairing])
+        #expect(waiting.announcement == "pow/cc-app gave the code K X 7 P, M 3 Q H. Sign in to confirm it.")
     }
 
     @Test func cancelingTakesTheCodeBackAndIsBusyUntilTheCoreSays() {
@@ -168,7 +202,7 @@ import Testing
         #expect(
             notice.detail
                 == "This Mac reads the board with its new key, and the board did not revoke the one this Mac held before. \(noAnswer) "
-                + "The Keychain keeps both until the board revokes the older one: revoke it again, or revoke the older machine in the console.")
+                + "The Keychain keeps both until the board revokes the older one: revoke it again, or revoke the older machine under Machines.")
         // No field: Pair another board leaves it, as Paired does.
         #expect(operations(live) == [.revokeOldKeys, .close, .pairAnother])
         #expect(live.actions.map(\.role) == [.primary, .secondary, .secondary])
@@ -184,7 +218,7 @@ import Testing
                 == "The new key is in this Mac's Keychain, but CC does not read the board with it yet: CC's core did not answer in time. "
                 + "The board did not revoke the key this Mac held before. \(noAnswer) "
                 + "The Keychain keeps both until the board revokes the older one: revoke it again, which hands CC the new key first, "
-                + "or revoke the older machine in the console.")
+                + "or revoke the older machine under Machines.")
     }
 
     @Test func a410ShowsTheBoardsWordsAndOffersANewCode() throws {
@@ -218,11 +252,13 @@ import Testing
         #expect(notice.isAlert)
         #expect(notice.title == "The key never reached this Mac.")
         #expect(notice.detail.contains("The board says: “That pairing was already collected.”"))
-        #expect(notice.detail.contains("open Settings › Connect a machine for pow/cc-app and revoke “\(label)”"))
-        // No field: Ask for a new code asks again for the board typed, and Pair another board
-        // brings the field back.
-        #expect(operations(lost) == [.openConsole, .askForCode, .pairAnother])
+        #expect(notice.detail.contains("open Machines for pow/cc-app and revoke “\(label)”"))
+        // No field: Open Machines shows the board's machines in the Studio, Ask for a new code
+        // asks again for the board typed, and Pair another board brings the field back.
+        #expect(operations(lost) == [.openMachines, .askForCode, .pairAnother])
         #expect(lost.actions.map(\.role) == [.primary, .secondary, .secondary])
+        #expect(lost.actions[0].place == .machines(board))
+        #expect(lost.actions[0].label == "Open Machines")
         #expect(lost.field == nil)
 
         for loss in [KeyLoss.coreStopped, .notStored("The Keychain refused."), .unconfirmed(maybeLost)] {
@@ -232,10 +268,10 @@ import Testing
         let notKept = try #require(screen(.lost(board, .notStored("The Keychain refused."), label: label)).notices.first)
         #expect(notKept.title == "This Mac did not keep the key.")
         #expect(notKept.detail.hasPrefix("The Keychain refused. The key still opens pow/cc-app:"))
-        // The board never said it made a key: the machine is removed if the console lists it.
+        // The board never said it made a key: the machine is removed if Machines lists it.
         let maybe = try #require(screen(.lost(board, .unconfirmed(maybeLost), label: label)).notices.first)
         #expect(maybe.title == "The key may never have reached this Mac.")
-        #expect(maybe.detail == "\(maybeLost) If the console lists “\(label)” for pow/cc-app, revoke it there, then ask for a new code.")
+        #expect(maybe.detail == "\(maybeLost) If Machines lists “\(label)” for pow/cc-app, revoke it there, then ask for a new code.")
         #expect(screen(.lost(board, .coreStopped, label: label)).notices.first?.title == "The key never reached this Mac.")
     }
 
@@ -279,15 +315,15 @@ import Testing
         }
     }
 
-    @Test func theConsoleLinkOpensConnectAMachineForTheBoard() {
-        #expect(
-            PairingPresenter.consoleURL(base: "https://dash.commitcycle.com", board: board)?.absoluteString
-                == "https://dash.commitcycle.com/settings?board=pow/cc-app#connect")
-        #expect(
-            PairingPresenter.consoleURL(base: "https://dash.commitcycle.com/", board: nil)?.absoluteString
-                == "https://dash.commitcycle.com/settings#connect")
-        #expect(PairingPresenter.consoleURL(base: "file:///etc/passwd", board: board) == nil)
-        #expect(PairingPresenter.consoleURL(base: "dash.commitcycle.com", board: board) == nil)
+    /// CC-41: no state of the pairing view opens the browser any more.
+    @Test func noStateOpensTheConsole() {
+        for signedIn in [false, true] {
+            for phase in everyPhase {
+                for action in screen(phase, signedIn: signedIn).actions {
+                    if let place = action.place, !place.isInApp { Issue.record("\(phase): \(action.label) opens the browser") }
+                }
+            }
+        }
     }
 
     @Test func anAnswersTimeIsReadWithOrWithoutFractions() {

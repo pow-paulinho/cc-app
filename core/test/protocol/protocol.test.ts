@@ -6,17 +6,23 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BoardClient } from "../../src/board/client.ts";
 import { Registry } from "../../src/board/registry.ts";
+import { Writes } from "../../src/board/writes.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
 import { MESSAGE_TYPES, SECRET_TYPES } from "../../src/protocol/messages.ts";
 import { problems, rebuild } from "../../src/protocol/schema.ts";
 import { type Runtime, sleep } from "../../src/runtime/index.ts";
-import { startStubBoard } from "../stub-board.ts";
+import { notSolo, startStubBoard, stubRequest, stubZone } from "../stub-board.ts";
 
 const CORE_DIR = join(import.meta.dir, "..", "..");
 const FIXTURES = join(CORE_DIR, "protocol", "fixtures");
 const KEY = "ccm_0123456789abcdef0123456789abcdef";
 const stub = startStubBoard({ "pow/cc-app": KEY });
 afterAll(() => stub.stop());
+/**
+ * The board.write requests the tests below sent that the core was to send on: the last test
+ * holds the board's writes to exactly these, each once.
+ */
+let writesMeant = 0;
 
 const fixtureTypes = readdirSync(FIXTURES)
   .filter((file) => file.endsWith(".json"))
@@ -61,18 +67,25 @@ describe("the fixtures and the table", () => {
   });
 });
 
-/** A core in this process, reading the stub board, with the network's real clock. */
-function inProcessCore() {
+/**
+ * A core in this process, reading the stub board, with the network's real clock. Its waits
+ * last 5 ms at most, unless `waits` says they last as long as they are asked to.
+ */
+function inProcessCore(waits: "short" | "whole" = "short") {
   const logged: string[] = [];
   const runtime: Runtime = {
     fetch: (url, init) => fetch(url, init),
     now: () => Date.now(),
     monotonic: () => performance.now(),
-    sleep: (ms, signal) => sleep(Math.min(ms, 5), signal),
+    sleep: (ms, signal) => sleep(waits === "short" ? Math.min(ms, 5) : ms, signal),
     log: (message) => logged.push(message),
   };
   const client = new BoardClient(runtime);
-  return { core: new Core(runtime, client, new Registry(client, runtime)), logged };
+  const registry = new Registry(client, runtime);
+  // A write keeps its own 10 s whatever the other waits: cut short, a slow first answer would
+  // fail it.
+  const writes = new Writes({ ...runtime, sleep }, client);
+  return { core: new Core(runtime, client, registry, undefined, undefined, undefined, writes), logged };
 }
 
 const line = (value: unknown) => JSON.stringify(value);
@@ -322,6 +335,133 @@ describe("the core's answers", () => {
   });
 });
 
+describe("board.write", () => {
+  const facts = stub.facts();
+  const write = (id: number, request: string, decision = "approved", board = "pow/cc-app") =>
+    line({ id, method: "board.write", params: { board, action: "access.decide", fields: { request, decision } }, timeout_ms: 20_000 });
+  const ready = (members = 1) => {
+    facts.members = members;
+    facts.requests.length = 0;
+    facts.zones.length = 0;
+    facts.zones.push(stubZone({ zone_id: "core", name: "The core" }));
+    facts.requests.push(
+      stubRequest({ id: "REQ-1", task_id: "CC-3", zone_id: "core", reason: "It reads the board." }),
+      stubRequest({ id: "REQ-2", task_id: "CC-3", zone_id: "core", reason: "It reads the board again." }),
+    );
+  };
+  const writes = () => stub.requests.filter((request) => request.method !== "GET");
+
+  test("approves and denies on a board with one member, once each, and the requests' page shows it after its next read", async () => {
+    ready();
+    const { core, logged } = inProcessCore();
+    await core.handle(setBoards(1));
+    await core.handle(line({ id: 2, method: "reader.visible", params: { visible: true } }));
+    const opened = (await core.handle(line({ id: 3, method: "page.open", params: { board: "pow/cc-app", place: { kind: "requests" } } }))) as {
+      result: { page: string };
+    };
+    const states = async () => {
+      const answer = (await core.handle(line({ id: 4, method: "page.view", params: { page: opened.result.page } }))) as {
+        result: { view: { requests?: { rows: { id: string; state: string; decided_by?: string }[] } } };
+      };
+      return answer.result.view.requests?.rows ?? [];
+    };
+    const until = async (check: (rows: { id: string; state: string; decided_by?: string }[]) => boolean) => {
+      const deadline = performance.now() + 5_000;
+      while (!check(await states())) {
+        if (performance.now() > deadline) throw new Error(JSON.stringify(await states()));
+        await Bun.sleep(10);
+      }
+    };
+    await until((rows) => rows.find((row) => row.id === "REQ-1")?.state === "pending");
+
+    const from = writes().length;
+    writesMeant += 2;
+    expect(await core.handle(write(5, "REQ-1"))).toEqual({
+      id: 5,
+      result: { board: "pow/cc-app", action: "access.decide", status: "done", recorded_by: "owner@example.com" },
+    });
+    expect(await core.handle(write(6, "REQ-2", "denied"))).toEqual({
+      id: 6,
+      result: { board: "pow/cc-app", action: "access.decide", status: "done", recorded_by: "owner@example.com" },
+    });
+    const sent = writes().slice(from);
+    expect(sent.map((request) => [request.method, request.path, JSON.parse(request.body ?? "")])).toEqual([
+      ["POST", "/v1/pow/cc-app/access-requests/REQ-1/resolve", { state: "approved", ttl_hours: null, channel: "mac" }],
+      ["POST", "/v1/pow/cc-app/access-requests/REQ-2/resolve", { state: "denied", ttl_hours: null, channel: "mac" }],
+    ]);
+    await until((rows) => {
+      const [one, two] = ["REQ-1", "REQ-2"].map((id) => rows.find((row) => row.id === id));
+      return one?.state === "approved" && two?.state === "denied" && one.decided_by === "owner@example.com";
+    });
+    expect(facts.events.slice(-2).map((event) => event.reason)).toEqual([
+      "write on The core — approved — via mac",
+      "write on The core — denied — via mac",
+    ]);
+    expect(logged.filter((entry) => entry.startsWith("write "))).toHaveLength(2);
+    expect(logged.join("\n")).not.toContain(KEY);
+    core.abortAll();
+  });
+
+  test("on a team board answers the board's refusal word for word, and the request stays pending", async () => {
+    ready(2);
+    const { core } = inProcessCore();
+    await core.handle(setBoards(1));
+    writesMeant++;
+    expect(await core.handle(write(2, "REQ-1"))).toEqual({
+      id: 2,
+      result: { board: "pow/cc-app", action: "access.decide", status: "refused", http: 403, message: notSolo(2) },
+    });
+    expect(facts.requests[0]?.state).toBe("pending");
+    ready();
+  });
+
+  test("never carries a method, a path or another action: such params are refused, and nothing is sent", async () => {
+    ready();
+    const { core } = inProcessCore();
+    await core.handle(setBoards(1));
+    const from = stub.requests.length;
+    for (const params of [
+      { board: "pow/cc-app", action: "access.decide", fields: { request: "REQ-1", decision: "approved" }, method: "DELETE" },
+      { board: "pow/cc-app", action: "access.decide", fields: { request: "REQ-1", decision: "approved", path: "mcp" } },
+      { board: "pow/cc-app", action: "access.decide", fields: { request: "../../mcp", decision: "approved" } },
+      { board: "pow/cc-app", action: "access.decide", fields: { request: "REQ-1", decision: "yes" } },
+      { board: "pow/cc-app", action: "task.close", fields: { task: "CC-3" } },
+      { board: "pow/cc-app", action: "access.decide" },
+    ]) {
+      expect(await core.handle(line({ id: 2, method: "board.write", params }))).toMatchObject({ error: { code: "invalid_params" } });
+    }
+    expect(await core.handle(write(3, "REQ-1", "approved", "pow/other"))).toEqual({
+      id: 3,
+      error: { code: "unknown_board", message: "This core holds no key for pow/other." },
+    });
+    expect(stub.requests.length).toBe(from);
+  });
+
+  test("sends one write at a time: one that comes while another is on its way is not sent", async () => {
+    ready();
+    // The write's own 10 s, whole: the first is on its way while the second comes.
+    const { core } = inProcessCore("whole");
+    await core.handle(setBoards(1));
+    stub.next("/v1/pow/cc-app/access-requests/REQ-1/resolve", { delayMs: 300, body: { ok: true, request: { decided_by: "owner@example.com" } } });
+    const from = writes().length;
+    writesMeant++;
+    const first = core.handle(write(2, "REQ-1"));
+    await Bun.sleep(50);
+    expect(await core.handle(write(3, "REQ-2"))).toEqual({
+      id: 3,
+      result: {
+        board: "pow/cc-app",
+        action: "access.decide",
+        status: "failed",
+        sent: false,
+        message: "Another decision is on its way to a board, so nothing was sent.",
+      },
+    });
+    expect(await first).toMatchObject({ id: 2, result: { status: "done" } });
+    expect(writes().slice(from)).toHaveLength(1);
+  });
+});
+
 // The real core, as the app runs it: the compiled executable when CC_CORE_BIN names
 // one, or the source with bun.
 const COMPILED = process.env.CC_CORE_BIN;
@@ -395,6 +535,34 @@ describe(COMPILED ? `the compiled core (${COMPILED})` : "the core run from sourc
     expect(stderr).toContain("a line that is not JSON went unanswered");
   }, 30_000);
 
+  test("sends a board.write once, and answers how it ended", async () => {
+    const facts = stub.facts();
+    facts.members = 1;
+    facts.requests.push(stubRequest({ id: "REQ-31", task_id: "CC-3", zone_id: "core", reason: "It reads the board." }));
+    const from = stub.requests.filter((request) => request.method !== "GET").length;
+    writesMeant++;
+    const requests = [
+      setBoards(1),
+      line({ id: 2, method: "hello", params: { protocol: 1 } }),
+      line({
+        id: 3,
+        method: "board.write",
+        params: { board: "pow/cc-app", action: "access.decide", fields: { request: "REQ-31", decision: "approved" } },
+        timeout_ms: 20_000,
+      }),
+    ];
+    const { stdout, stderr, status } = await runCore(`${requests.join("\n")}\n`, (written) => written.includes('"id":3'));
+    const answer = stdout.trim().split("\n").map((l) => JSON.parse(l)).find((a) => a.id === 3);
+    expect(answer).toEqual({
+      id: 3,
+      result: { board: "pow/cc-app", action: "access.decide", status: "done", recorded_by: "owner@example.com" },
+    });
+    expect(status).toBe(0);
+    expect(stub.requests.filter((request) => request.method !== "GET")).toHaveLength(from + 1);
+    expect(stderr).toMatch(/write pow\/cc-app: access\.decide, done, \d+ ms/);
+    for (const output of [stdout, stderr]) expect(output).not.toContain(KEY);
+  });
+
   test("exits within a second after stdin closes while a request still reads the board", async () => {
     stub.next("/v1/pow/cc-app/mode", { delayMs: 10_000, body: { mode: "memory" } });
     const requests = [setBoards(1), line({ id: 2, method: "board.check", params: { board: "pow/cc-app" } })];
@@ -407,11 +575,22 @@ describe(COMPILED ? `the compiled core (${COMPILED})` : "the core run from sourc
 });
 
 describe("after every test above", () => {
-  test("the core sent the board only GETs, and nothing to /v1/mcp", () => {
+  test("the core sent the board only GETs and the listed writes, each once for one board.write, and nothing to /v1/mcp", () => {
     expect(stub.requests.length).toBeGreaterThan(10);
+    const writes = stub.requests.filter((request) => request.method !== "GET");
+    expect(writesMeant).toBeGreaterThan(0);
+    expect(writes).toHaveLength(writesMeant);
     for (const request of stub.requests) {
-      expect(request.method).toBe("GET");
       expect(request.path === "/v1/mcp" || request.path.startsWith("/v1/mcp/")).toBe(false);
+    }
+    for (const request of writes) {
+      // The action table's one request: access.decide.
+      expect(request.method).toBe("POST");
+      expect(request.path).toMatch(/^\/v1\/pow\/cc-app\/access-requests\/REQ-[0-9]+\/resolve$/);
+      const body = JSON.parse(request.body ?? "");
+      expect(Object.keys(body).sort()).toEqual(["channel", "state", "ttl_hours"]);
+      expect(body.channel).toBe("mac");
+      expect(["approved", "denied"]).toContain(body.state);
     }
   });
 });

@@ -12,7 +12,7 @@ public enum CCStudioStates {
     public static let now = StudioFixtures.now
     public static let locale = StudioFixtures.locale
     public static let timeZone = StudioFixtures.timeZone
-    /// The console the fixtures' console links open.
+    /// The service the fixtures were built for: the app opens no console page (CC-41).
     public static let base = StudioFixtures.base
     public static let commitcycle = StudioFixtures.commitcycle
     public static let ccApp = StudioFixtures.ccApp
@@ -39,9 +39,9 @@ public enum CCStudioStates {
 }
 
 /// The Studio's pages in each state the task names, a catalog entry for each kind of page:
-/// a task, the board's access requests, its zones, its plans and a plan, each loading, read,
-/// read with long content, empty, not found, unreachable, refused by the core and not paired
-/// any more. Each is the Studio's window with the page open over its board's room, through
+/// a task, the board's access requests, its zones, its plans, a plan, its owners and its
+/// settings (CC-34), each loading, read, read with long content, empty, not found,
+/// unreachable, refused by the core and not paired any more. Each is the Studio's window with the page open over its board's room, through
 /// the app's own model and presenters. The data is ``PageFixtures``', which the tests on
 /// Linux read too.
 public enum CCStudioPages {

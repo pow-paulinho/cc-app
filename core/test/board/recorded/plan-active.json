@@ -1,0 +1,411 @@
+{
+  "plan": {
+    "id": "P-1",
+    "title": "CC for Mac",
+    "state": "active",
+    "outcome": null,
+    "rev": 3,
+    "goal": "All of CC in the menu bar, read-only, through one core.",
+    "stage_gate": "enforce",
+    "owner": "owner@example.com",
+    "created_by": "owner@example.com",
+    "created_at": "2026-12-01T09:00:00.000Z",
+    "updated_at": "2026-12-22T16:00:00.000Z",
+    "closed_at": null,
+    "summary": null,
+    "current_phase": "f2",
+    "counts": {
+      "unfiled": 0,
+      "open": 0,
+      "in_progress": 1,
+      "in_review": 1,
+      "stale": 1,
+      "declared": 0,
+      "proved": 2,
+      "items": 5,
+      "unplanned": 1,
+      "holds": 1,
+      "proposals": 2
+    },
+    "not_yet": [
+      "Windows and Linux",
+      "AI code review"
+    ],
+    "phases": [
+      {
+        "key": "f1",
+        "title": "The reader",
+        "heading": "Phase 1 — The reader",
+        "goal": "The core reads each board within its budget.",
+        "items": [
+          {
+            "key": "1",
+            "ref": "P-1#1",
+            "text": "The core reads a board's tasks and requests",
+            "consumer": null,
+            "state": "proved",
+            "why": "CC-4 closed through the gate; #6 merged, verified by GitHub.",
+            "tasks": [
+              {
+                "task_id": "CC-4",
+                "title": "The board reader",
+                "state": "Done",
+                "current": true,
+                "unbound": false,
+                "hold": null,
+                "proof": {
+                  "proved": true,
+                  "missing": [],
+                  "closed_at": "2026-12-08T10:00:00.000Z",
+                  "closed_by": "owner@example.com",
+                  "override": null,
+                  "prs": [
+                    {
+                      "number": 6,
+                      "url": "https://github.com/pow-paulinho/cc-app/pull/6",
+                      "state": "MERGED",
+                      "verified": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "key": "2",
+            "ref": "P-1#2",
+            "text": "Pairing with a code the person types",
+            "consumer": null,
+            "state": "proved",
+            "why": "CC-5 closed through the gate; #8 merged, verified by GitHub.",
+            "tasks": [
+              {
+                "task_id": "CC-5",
+                "title": "Pair this Mac with a board",
+                "state": "Done",
+                "current": true,
+                "unbound": false,
+                "hold": null,
+                "proof": {
+                  "proved": true,
+                  "missing": [],
+                  "closed_at": "2026-12-09T10:00:00.000Z",
+                  "closed_by": "owner@example.com",
+                  "override": null,
+                  "prs": [
+                    {
+                      "number": 8,
+                      "url": "https://github.com/pow-paulinho/cc-app/pull/8",
+                      "state": "MERGED",
+                      "verified": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "exit": [
+          {
+            "text": "Ten minutes of the Studio stay under 20 requests a minute",
+            "hash": "db8bc82094b7436dcaf19d7080786b79",
+            "checked_by": "owner@example.com",
+            "checked_at": "2026-12-10T18:00:00.000Z"
+          },
+          {
+            "text": "The owner paired a board on a clean Mac",
+            "hash": "7c4505da4d748525eaec55d346dae574",
+            "checked_by": "owner@example.com",
+            "checked_at": "2026-12-11T09:15:00.000Z"
+          }
+        ],
+        "not_yet": [],
+        "complete": true,
+        "counts": {
+          "unfiled": 0,
+          "open": 0,
+          "in_progress": 0,
+          "in_review": 0,
+          "stale": 0,
+          "declared": 0,
+          "proved": 2
+        }
+      },
+      {
+        "key": "f2",
+        "title": "The Studio",
+        "heading": "Phase 2 — The Studio",
+        "goal": "A window with a room for each board, and its pages.",
+        "items": [
+          {
+            "key": "3",
+            "ref": "P-1#3",
+            "text": "The Studio window",
+            "consumer": null,
+            "state": "in_progress",
+            "why": "CC-14 in progress.",
+            "tasks": [
+              {
+                "task_id": "CC-14",
+                "title": "The Studio window: a room for each paired board",
+                "state": "In Progress",
+                "current": true,
+                "unbound": false,
+                "hold": null,
+                "proof": null
+              }
+            ]
+          },
+          {
+            "key": "4",
+            "ref": "P-1#4",
+            "text": "Every click opens inside the app, and Back goes back",
+            "consumer": null,
+            "state": "stale",
+            "why": "CC-21 closed against an earlier text of this item; confirm it or file the difference.",
+            "tasks": [
+              {
+                "task_id": "CC-21",
+                "title": "Every click opens inside the app",
+                "state": "Done",
+                "current": false,
+                "unbound": false,
+                "hold": null,
+                "proof": {
+                  "proved": true,
+                  "missing": [],
+                  "closed_at": "2026-12-18T10:00:00.000Z",
+                  "closed_by": "owner@example.com",
+                  "override": null,
+                  "prs": [
+                    {
+                      "number": 22,
+                      "url": "https://github.com/pow-paulinho/cc-app/pull/22",
+                      "state": "MERGED",
+                      "verified": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "key": "5",
+            "ref": "P-1#5",
+            "text": "The plan page shows exit criteria",
+            "consumer": null,
+            "state": "in_review",
+            "why": "CC-30 in review.",
+            "tasks": [
+              {
+                "task_id": "CC-9",
+                "title": "A first plan page, sent back",
+                "state": "Canceled",
+                "current": true,
+                "unbound": false,
+                "hold": null,
+                "proof": null
+              },
+              {
+                "task_id": "CC-30",
+                "title": "The plan page, complete",
+                "state": "In Review",
+                "current": true,
+                "unbound": false,
+                "hold": null,
+                "proof": null
+              }
+            ]
+          }
+        ],
+        "exit": [
+          {
+            "text": "Every page is drawn light and dark, at both sizes",
+            "hash": "90d07cc7334749e6e829cdfb9684076b",
+            "checked_by": "owner@example.com",
+            "checked_at": "2026-12-21T11:00:00.000Z"
+          },
+          {
+            "text": "VoiceOver reads every row of every page",
+            "hash": "207438e12ed2bc5603321594840e253d",
+            "checked_by": null,
+            "checked_at": null
+          },
+          {
+            "text": "The owner opened each page from the menu",
+            "hash": "8a4302195bb14078739fdc3dd4b0b161",
+            "checked_by": null,
+            "checked_at": null
+          }
+        ],
+        "not_yet": [
+          "Deciding from the app",
+          "A queue of tasks to start"
+        ],
+        "complete": false,
+        "counts": {
+          "unfiled": 0,
+          "open": 0,
+          "in_progress": 1,
+          "in_review": 1,
+          "stale": 1,
+          "declared": 0,
+          "proved": 0
+        }
+      }
+    ],
+    "unplanned": [
+      {
+        "task_id": "CC-19",
+        "title": "Flaky tests in the window suite",
+        "state": "In Progress",
+        "hold": null
+      }
+    ],
+    "holds": [
+      {
+        "task_id": "CC-7",
+        "title": "Notifications for a new request",
+        "state": "Todo",
+        "hold": "P-1 r3 removed item 6 (\"Notifications for a new request\") — notifications wait for the decisions"
+      }
+    ],
+    "proposals": [
+      {
+        "plan_id": "P-1",
+        "n": 5,
+        "task_id": "CC-30",
+        "item_key": "5",
+        "kind": "beyond",
+        "text": "- An item's tasks say which a person has not confirmed.",
+        "author": "owner@example.com",
+        "at": "2026-12-23T10:00:00.000Z",
+        "state": "open",
+        "decided_by": null,
+        "decided_at": null,
+        "reason": null,
+        "rev": null
+      },
+      {
+        "plan_id": "P-1",
+        "n": 4,
+        "task_id": "CC-30",
+        "item_key": "5",
+        "kind": "different",
+        "text": "- Revisions show under the plan, not in a tab of their own.\n- Decided proposals list ten, as the console does.",
+        "author": "owner@example.com",
+        "at": "2026-12-23T10:00:00.000Z",
+        "state": "open",
+        "decided_by": null,
+        "decided_at": null,
+        "reason": null,
+        "rev": null
+      },
+      {
+        "plan_id": "P-1",
+        "n": 3,
+        "task_id": "CC-21",
+        "item_key": "4",
+        "kind": "different",
+        "text": "- Back goes back to the page under it, not to the room.",
+        "author": "owner@example.com",
+        "at": "2026-12-20T10:00:00.000Z",
+        "state": "accepted",
+        "decided_by": "owner@example.com",
+        "decided_at": "2026-12-20T12:00:00.000Z",
+        "reason": null,
+        "rev": 2
+      },
+      {
+        "plan_id": "P-1",
+        "n": 2,
+        "task_id": "CC-14",
+        "item_key": "3",
+        "kind": "beyond",
+        "text": "- The room also lists the board's zones.",
+        "author": "owner@example.com",
+        "at": "2026-12-15T10:00:00.000Z",
+        "state": "rejected",
+        "decided_by": "owner@example.com",
+        "decided_at": "2026-12-15T12:00:00.000Z",
+        "reason": "The zones have a page of their own.",
+        "rev": null
+      },
+      {
+        "plan_id": "P-1",
+        "n": 1,
+        "task_id": null,
+        "item_key": null,
+        "kind": "note",
+        "text": "Split the Studio into two items.",
+        "author": "machine:mac-mini",
+        "at": "2026-12-05T10:00:00.000Z",
+        "state": "accepted",
+        "decided_by": "owner@example.com",
+        "decided_at": "2026-12-05T12:00:00.000Z",
+        "reason": "Kept as one: the window and its pages ship together.",
+        "rev": null
+      }
+    ]
+  },
+  "revisions": [
+    {
+      "rev": 1,
+      "author": "owner@example.com",
+      "at": "2026-12-01T09:00:00.000Z",
+      "note": null,
+      "impact": []
+    },
+    {
+      "rev": 2,
+      "author": "owner@example.com",
+      "at": "2026-12-20T12:00:00.000Z",
+      "note": "From proposal #3 (CC-21): Back goes back to the page under it.",
+      "impact": [
+        {
+          "task_id": "CC-21",
+          "title": "Every click opens inside the app",
+          "state": "Done",
+          "item": "4",
+          "why": "changed",
+          "before": "Every click opens inside the app",
+          "after": "Every click opens inside the app, and Back goes back",
+          "options": [
+            "stale",
+            "confirm",
+            "follow_up"
+          ],
+          "default": "stale",
+          "chosen": "stale",
+          "move_to": null
+        }
+      ]
+    },
+    {
+      "rev": 3,
+      "author": "owner@example.com",
+      "at": "2026-12-22T16:00:00.000Z",
+      "note": "Notifications wait for the decisions.",
+      "impact": [
+        {
+          "task_id": "CC-7",
+          "title": "Notifications for a new request",
+          "state": "Todo",
+          "item": "6",
+          "why": "removed",
+          "before": "Notifications for a new request",
+          "after": null,
+          "options": [
+            "cancel",
+            "unplanned",
+            "move",
+            "defer"
+          ],
+          "default": "cancel",
+          "chosen": "defer",
+          "move_to": null
+        }
+      ]
+    }
+  ]
+}
