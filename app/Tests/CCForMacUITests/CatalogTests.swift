@@ -75,12 +75,22 @@ import Testing
             #expect(entry.state(named: "collapsed-\(size)") != nil, "\(size)")
             #expect(entry.state(named: "opened-\(size)") != nil, "\(size)")
         }
+        // CC-78: closed with nothing waiting, closed with a count and open, without a notch.
+        for name in ["no-notch-collapsed-nothing-waiting", "no-notch-collapsed-one-board", "no-notch-opened-one-board"] {
+            #expect(entry.state(named: name) != nil, "\(name)")
+        }
         #expect(!entry.showsFocus && !entry.screen.isResizable)
         #expect(entry.screen.title == "Island")
-        // The page has room for the opened Island with its most rows, and canvas round it.
-        let tallest = IslandFixtures.all.map { CCIslandPage.height(of: IslandFixtures.screen($0), isOpen: true) }.max() ?? 0
+        // The page has room for the open Island with its most rows, from the screen's top, and
+        // canvas round it.
+        let opened = IslandState(isOpen: true, openedBy: .hover)
+        let shapes = IslandFixtures.all.map { fixture in
+            (fixture, IslandPlacement.geometry(of: IslandFixtures.screen(fixture), state: opened, on: fixture.display, metrics: CCIslandPage.metrics))
+        }
+        let tallest = shapes.map { fixture, shape in fixture.display.frame.maxY - shape.frame.minY }.max() ?? 0
         #expect(tallest < entry.screen.minimumSize.height)
-        #expect(CCIslandPage.openedWidth < entry.screen.minimumSize.width)
+        let widest = shapes.map { _, shape in shape.frame.width }.max() ?? 0
+        #expect(widest < entry.screen.minimumSize.width)
     }
 
     @Test func theConfirmationSheetIsDrawnReadySendingAndRefused() throws {
