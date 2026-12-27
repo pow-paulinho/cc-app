@@ -193,6 +193,12 @@ import Testing
         let sheets = try #require(CCCatalog.entry(CCAdminSheetPage.screen.id))
         #expect(sheets.states.map(\.name) == AdminFixtures.sheets.map(\.name))
         #expect(["admin-mode", "admin-mode-refused", "admin-ticket-made", "admin-connector-copied"].allSatisfy { sheets.state(named: $0) != nil })
+        // CC-82: the guided setup: the client choice, the wait, the prompt and what the setup
+        // wrote; a connector's sheet before it is made, and once made, shown inside the command.
+        #expect(
+            ["machines-connect", "machines-waiting", "machines-wait-stopped", "machines-connected", "machines-setup-wrote", "machines-setup-not-found"]
+                .allSatisfy { pages.state(named: $0) != nil })
+        #expect(["admin-connector", "admin-connector-made"].allSatisfy { sheets.state(named: $0) != nil })
         #expect(sheets.showsFocus && !sheets.screen.isResizable && sheets.screen.minimumSize == CCWriteSheetPage.size)
     }
 

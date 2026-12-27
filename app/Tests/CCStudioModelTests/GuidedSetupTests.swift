@@ -248,6 +248,48 @@ import Testing
         #expect(state.admin[board] == nil)
     }
 
+    /// A wait that stopped still hears what the board says happened, from the page's own reads or a
+    /// read that was under way: the call, the setup that ran, the connector revoked. A read that
+    /// failed says nothing on it: it no longer reads, so nothing is "still checking".
+    @Test func aStoppedWaitMovesOnWhenTheBoardSaysWhatHappenedAndHearsNoTrouble() {
+        let start = StudioFixtures.now
+        let board = Self.board
+        let failed = AdminRead.Answer(board: board.description, list: .machines, status: .failed, message: "The core stopped. Nothing was read.")
+        var state = waiting()
+        _ = state.setupReads(at: start)
+        _ = state.setupReads(at: start.addingTimeInterval(GuidedSetup.limit))
+        #expect(state.admin[board]?.setup?.stopped == .limit)
+        // Trouble, a refusal and signing out leave a stopped wait as it stopped.
+        state.waited(failed)
+        #expect(state.admin[board]?.setup?.stopped == .limit && state.admin[board]?.setup?.trouble == nil)
+        state.waited(AdminRead.Answer(board: board.description, list: .machines, status: .refused, http: 403, message: "No such board."))
+        #expect(state.admin[board]?.setup?.stopped == .limit)
+        // The page read the machines again, and the connector had called: on to the setup, which
+        // reads from the next round.
+        state.receivedAdmin(AdminFixtures.machinesWithConnector(called: true))
+        let calledAt = AdminFixtures.setupMachineCalled.lastSeenAt ?? ""
+        #expect(state.admin[board]?.setup?.step == .setup(calledAt: calledAt))
+        #expect(state.admin[board]?.setup?.stopped == nil && state.admin[board]?.setup?.since == nil)
+        #expect(state.setupReads(at: start.addingTimeInterval(2 * GuidedSetup.limit)) == [SetupWaitRead(board: board, read: .setup)])
+        // The window closed while the setup was awaited; a late failure says nothing, and a setup
+        // that ran is done.
+        state.setupWindowClosed()
+        state.receivedSetup(SetupRead.Answer(board: board.description, status: .unreachable, message: "The core stopped. Nothing was read."), waiting: true)
+        state.receivedSetup(AdminFixtures.setupNotFound, waiting: true)
+        #expect(state.admin[board]?.setup?.stopped == .windowClosed && state.admin[board]?.setup?.trouble == nil)
+        state.receivedSetup(AdminFixtures.setupEmpty)
+        #expect(state.admin[board]?.setup?.stopped == .windowClosed)
+        state.receivedSetup(AdminFixtures.setupWrote)
+        #expect(state.admin[board]?.setup?.step == .done(calledAt: calledAt) && state.admin[board]?.setup?.stopped == nil)
+        #expect(!state.setupWaiting)
+
+        // A connector revoked while its wait had stopped: the board's list says so.
+        var revoked = waiting()
+        revoked.setupWindowClosed()
+        revoked.waited(AdminFixtures.machinesRead)
+        #expect(revoked.admin[board]?.setup?.stopped == .revoked)
+    }
+
     @Test func aTicketOrAConnectorWithoutItsMachineStartsNoWait() {
         var state = AdminFixtures.page(.machines(Self.board), signedIn: true, answers: [AdminFixtures.machinesRead])
         state.wrote(AdminFixtures.write(.invite(label: AdminChange.inviteLabel)), .made(AdminFixtures.ticket))
@@ -344,9 +386,23 @@ import Testing
         ])
         let files = AdminFixtures.setupWrote.files?.rows ?? []
         #expect(snippets(wrote).map(\.id) == files.map(\.path))
-        #expect(snippets(wrote).map(\.text) == files.map(\.content))
         #expect(snippets(wrote).allSatisfy { $0.isCode && $0.copy == nil })
         #expect(texts(wrote).contains("Which board this repository answers to."))
+        // As the board renders them, with a placeholder in place of each web address, which the page
+        // says: the app writes out no address (CC-21). The board's is the one the files hold.
+        #expect(files.map(\.content).contains { $0.contains("https://dash.commitcycle.com") })
+        #expect(snippets(wrote).map(\.text) == files.map { $0.content.replacingOccurrences(of: "https://dash.commitcycle.com", with: "‹a web address›") })
+        #expect(snippets(wrote).allSatisfy { !$0.text.contains("://") && !$0.voiceOver.contains("://") })
+        #expect(snippets(wrote).first { $0.id == ".zones/board.json" }?.text.contains(#""api_url": "‹a web address›""#) == true)
+        #expect(snippets(wrote).first { $0.id == "AGENTS.md" }?.text.contains("answers to the board `pow/commitcycle` at ‹a web address›.\n") == true)
+        #expect(texts(wrote).last == "Web addresses are left out here, as everywhere in the app. The files in your repository hold them whole.")
+        var walked = Found()
+        walked.walk(wrote, from: "setup-wrote")
+        #expect(walked.strays.isEmpty && walked.texts.contains { $0.contains("‹a web address›") })
+        // Any web address, whatever ends the sentence round it; an address of another kind is not one.
+        let left = AdminPagePresenter.addressesLeftOut(
+            "at https://dash.commitcycle.com. And (HTTP://127.0.0.1:8787/v1/x?y=1), \"https://a.example/b\"; mailto:owner@example.com")
+        #expect(left == "at ‹a web address›. And (‹a web address›), \"‹a web address›\"; mailto:owner@example.com")
         // A board whose service predates the route: the core's words.
         let older = try section(try self.page(named: "machines-setup-not-found"), "setup-wrote")
         #expect(texts(older) == ["pow/commitcycle does not show what a setup wrote: its service predates it."])
@@ -357,6 +413,7 @@ import Testing
                 board: Self.board.description, status: .read, zones: 1,
                 files: BoardView.Rows(rows: [SetupRead.File(path: ".zones/zones.yml", content: "version: 1", cut: true)], leftOut: 2)))
         let cut = try section(try self.page(state), "setup-wrote")
+        // No address was cut, so the page says nothing of it.
         #expect(texts(cut).suffix(2) == ["Cut here: the rest is in the repository's own file.", "2 more files not shown here"])
         #expect(texts(cut).first == "The setup ran. The board now holds 1 zone for commitcycle.")
     }

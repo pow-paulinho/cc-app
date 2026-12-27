@@ -28,6 +28,11 @@ settles holds, each through the same sheet (CC-39). An owner also changes a boar
 and its copy of the zone map, its organization's members and the machines paired with it,
 confirms a pairing code, and makes an invite ticket or a connector, each as the person
 signed in and through the same sheet (CC-41). The app opens no console page for a decision.
+On the Machines page, the owner makes the connector for the AI client they work in, named after
+it: the sheet shows it once, inside the command or settings that client takes, with Copy, and the
+app keeps no copy. The page then waits for its first call, reading the machines list while the
+Studio is open and for 15 minutes at most, hands over the setup prompt to paste into the client,
+and shows what the setup wrote. The app runs no client and writes no file (CC-82).
 Signed in, the Account window lists the person's projects, their role in each and each
 project's repositories, the boards this Mac is paired with marked; it makes a new project or
 adds a repository to one, each as the person signed in and through the same sheet, and offers

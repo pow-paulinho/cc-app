@@ -175,42 +175,55 @@ extension StudioState {
         var held = admin[board] ?? BoardAdmin()
         if !waiting || answer.status == .read || held.wrote?.status != .read { held.wrote = answer }
         if var setup = held.setup, case .setup(let calledAt) = setup.step {
+            // What the board says ran moves the wait on, even one that stopped; trouble reading is
+            // said only on a wait that still reads.
+            let reads = setup.stopped == nil
             switch answer.status {
             case .read:
-                setup.trouble = nil
-                if (answer.zones ?? 0) > 0 { setup.step = .done(calledAt: calledAt) }
+                if (answer.zones ?? 0) > 0 {
+                    setup.step = .done(calledAt: calledAt)
+                    setup.stopped = nil
+                    setup.trouble = nil
+                } else if reads {
+                    setup.trouble = nil
+                }
             case .unreachable:
-                setup.trouble = answer.message
+                if reads { setup.trouble = answer.message }
             case .notFound, .notPaired, .refused:
-                setup.stopped = .refused(answer.message ?? "\(board) did not show what the setup wrote.")
+                if reads { setup.stopped = .refused(answer.message ?? "\(board) did not show what the setup wrote.") }
             }
             held.setup = setup
         }
         admin[board] = held
     }
 
-    /// The machines list, for the wait of the call: the connector's row says when it called.
+    /// The machines list, for the wait of the call: the connector's row says when it called. What
+    /// the board says happened moves the wait on, even one that stopped: the call, or the
+    /// connector gone from the list. Trouble reading is said only on a wait that still reads.
     mutating func waitedForCall(_ answer: AdminRead.Answer, on board: BoardName) {
-        guard var setup = admin[board]?.setup, setup.reads == .machines else { return }
+        guard var setup = admin[board]?.setup, setup.step == .call else { return }
+        let reads = setup.stopped == nil
         switch answer.status {
         case .read:
-            setup.trouble = nil
             let rows = answer.machines
-            if let row = rows?.rows.first(where: { $0.id == setup.machine }) {
-                if let seen = row.lastSeenAt {
-                    let ran = (admin[board]?.wrote?.zones ?? 0) > 0
-                    setup.step = ran ? .done(calledAt: seen) : .setup(calledAt: seen)
-                    setup.since = nil
-                }
-            } else if let rows, rows.leftOut == 0 {
+            if let seen = rows?.rows.first(where: { $0.id == setup.machine })?.lastSeenAt {
+                let ran = (admin[board]?.wrote?.zones ?? 0) > 0
+                setup.step = ran ? .done(calledAt: seen) : .setup(calledAt: seen)
+                setup.since = nil
+                setup.stopped = nil
+                setup.trouble = nil
+            } else if let rows, rows.leftOut == 0, !rows.rows.contains(where: { $0.id == setup.machine }) {
                 setup.stopped = .revoked
+                setup.trouble = nil
+            } else if reads {
+                setup.trouble = nil
             }
         case .signedOut:
-            setup.stopped = .signedOut
+            if reads { setup.stopped = .signedOut }
         case .refused:
-            setup.stopped = .refused(answer.message ?? "\(board) refused to list its machines.")
+            if reads { setup.stopped = .refused(answer.message ?? "\(board) refused to list its machines.") }
         case .failed:
-            setup.trouble = answer.message
+            if reads { setup.trouble = answer.message }
         }
         admin[board]?.setup = setup
     }

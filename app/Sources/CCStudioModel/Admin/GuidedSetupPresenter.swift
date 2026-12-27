@@ -195,16 +195,37 @@ extension AdminPagePresenter {
             .text(
                 "Rendered by the board from the same code cc_setup used. Your copy of zones.yml also carries the reason each zone was agreed for, which stays in the repository and is not stored here."),
         ]
+        var leftOut = false
         for file in files {
             blocks.append(.subheading(file.path))
             if let note = SetupClient.note(on: file.path) { blocks.append(.text(note)) }
-            blocks.append(
-                .snippet(PageSnippet(id: file.path, text: file.content, isCode: true, voiceOver: "\(file.path), as the board renders it: \(file.content)")))
+            let shown = addressesLeftOut(file.content)
+            leftOut = leftOut || shown != file.content
+            blocks.append(.snippet(PageSnippet(id: file.path, text: shown, isCode: true, voiceOver: "\(file.path), as the board renders it: \(shown)")))
             if file.cut == true { blocks.append(.more("Cut here: the rest is in the repository's own file.")) }
         }
         if let left = answer.files?.leftOut, left > 0 {
             blocks.append(.more("\(StudioPresenter.number(left, context)) more file\(left == 1 ? "" : "s") not shown here"))
         }
+        if leftOut {
+            blocks.append(.text("Web addresses are left out here, as everywhere in the app. The files in your repository hold them whole."))
+        }
         return PageSection(id: "setup-wrote", title: title, count: StudioPresenter.number(files.count, context), blocks: blocks)
+    }
+
+    /// What stands in a setup's file for each web address it holds.
+    static let addressPlaceholder = "‹a web address›"
+
+    /// The text with each `http://` or `https://` address in place of ``addressPlaceholder``, as
+    /// the app writes out no address (CC-21): the board's own, in `.zones/board.json`'s `api_url`
+    /// and in AGENTS.md's block, and any other. Punctuation that ends a sentence or closes a bracket
+    /// after the address stays: "…at https://dash.commitcycle.com." keeps its full stop.
+    static func addressesLeftOut(_ text: String) -> String {
+        // Up to a space, a quote, a backtick or an angle bracket: \x{22} is ", \x{27} ' and \x{60} `.
+        text.replacing(/(?i)https?:\/\/[^\s\x{22}\x{27}\x{60}<>]+/) { match in
+            let address = match.output
+            let kept = address.reversed().prefix { ".,;:!?)]}".contains($0) }
+            return addressPlaceholder + String(kept.reversed())
+        }
     }
 }

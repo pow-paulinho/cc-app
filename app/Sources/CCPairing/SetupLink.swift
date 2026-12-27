@@ -69,7 +69,7 @@ public final class SetupLink {
         follow(model.state)
     }
 
-    /// Waits until the page's reads and the poll's round under way are over.
+    /// Waits until the page's reads under way are over.
     public func readsDone() async {
         while let current = reading {
             await current.value
@@ -100,12 +100,16 @@ public final class SetupLink {
         if let model { startPolling(model.state) }
     }
 
+    /// Every wait stops, and says so; the read under way, if one is, still hands over its answer,
+    /// which moves a wait on only where it says the call came or the setup ran.
     private func windowClosed() async {
         windowOpen = false
-        polling?.cancel()
+        let poll = polling
+        poll?.cancel()
         polling = nil
         due = [:]
         model?.setupWindowClosed()
+        await poll?.value
         await readsDone()
     }
 
@@ -128,6 +132,9 @@ public final class SetupLink {
     private func round() async -> Bool {
         guard windowOpen, !Task.isCancelled, let model else { return false }
         let waits = model.setupReads()
+        // A wait that stopped forgets when it read: once it waits again, it begins again.
+        let boards = Set(waits.map(\.board))
+        due = due.filter { boards.contains($0.key) }
         guard !waits.isEmpty else { return false }
         for wait in waits {
             let now = ContinuousClock.now
