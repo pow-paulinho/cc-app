@@ -34,6 +34,8 @@ public struct WriteSheet: Equatable, Sendable {
     public var checks: [WriteSheetCheck] = []
     /// A credential the board made, shown once with Copy (CC-41): nil on every other sheet.
     public var made: WriteSheetMade? = nil
+    /// CC-62: what cycle printed, once a close or a send-back ran as cycle: nil on every other sheet.
+    public var printed: WriteSheetPrinted? = nil
     /// The place the sheet closes onto once the write ended (CC-60): the session a start
     /// started. Nil on every other sheet.
     public var opens: WriteSheetOpen? = nil
@@ -88,6 +90,19 @@ public struct WriteSheetMade: Equatable, Sendable {
     /// 'Copy', then 'Copied' once pressed.
     public let copy: String
     /// What VoiceOver reads for the value: what it is, never the secret itself.
+    public let voiceOver: String
+}
+
+/// What cycle printed, in the sheet of a close or a send-back it ran (CC-62): its words as it
+/// printed them, which the app shows and does not judge.
+public struct WriteSheetPrinted: Equatable, Sendable {
+    /// 'What cycle printed'.
+    public let label: String
+    /// cycle's standard output, then its standard error.
+    public let text: String
+    /// When cycle printed more than CC shows: that the rest is left out.
+    public let note: String?
+    /// What VoiceOver reads for it: the label, then the words.
     public let voiceOver: String
 }
 
@@ -248,7 +263,8 @@ public enum WriteSheetPresenter {
             return WriteSheetStatus(
                 tone: sent ? .warning : .danger, text: sent ? "No answer came back that CC can read." : "Nothing was sent.",
                 detail: message)
-        case .cancelled, .signIn, .made:
+        // CC-62: cycle's end is a move's, which its own sheet words (TaskMoveWaySheet.swift).
+        case .cancelled, .signIn, .made, .ran:
             return nil
         }
     }
@@ -260,6 +276,8 @@ extension WriteConfirmationState {
         case ready, authenticating, sending, done, refused, failed, cancelled, signIn
         // CC-41
         case changed, made
+        // CC-62
+        case ran
     }
 
     var kind: Kind {
@@ -274,6 +292,7 @@ extension WriteConfirmationState {
         case .signIn: .signIn
         case .changed: .changed
         case .made: .made
+        case .ran: .ran
         }
     }
 }

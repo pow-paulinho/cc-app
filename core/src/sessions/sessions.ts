@@ -33,6 +33,7 @@ import type { Runtime } from "../runtime/index.ts";
 import { AGENTS_EVERY_MS, isClaudePath, listAgents, type Agent } from "./agents.ts";
 import { type Binding, bindingOf } from "./binding.ts";
 import { type CheckoutAnswer, checkCheckout } from "./checkout.ts";
+import { type CycleAnswer, type CycleRequest, type CycleStart, findWorktree, startCycle, type WorktreeAnswer } from "./cycle.ts";
 import {
   CC_LABEL,
   type CoreEnvironment,
@@ -307,6 +308,23 @@ export class LocalSessions {
       if (record.state !== "ended" && (record.cwd === folder || record.cwd.startsWith(`${folder}/`))) return record.key;
     }
     return undefined;
+  }
+
+  /**
+   * CC-62: the worktree of the board's checkout that has a task's branch checked out, read
+   * with git as a checkout is. It starts none of the sources the view does.
+   */
+  worktree(board: string, checkout: string, branch: string): Promise<WorktreeAnswer> {
+    return findWorktree(this.programs, board, checkout, branch);
+  }
+
+  /**
+   * CC-62: a close or a send-back a person confirmed, set going as cycle in the task's
+   * worktree, on the login cycle keeps under the core's HOME. Ended with the rest when the core
+   * stops.
+   */
+  cycle(request: CycleRequest): Promise<CycleStart | CycleAnswer> {
+    return startCycle(this.programs, request, this.options.env.HOME);
   }
 
   /** Stops listening, removes the socket and ends every program it started. herdr-core runs on. */

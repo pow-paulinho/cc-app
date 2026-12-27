@@ -19,6 +19,12 @@ public struct WorldScreen: Equatable, Sendable {
     /// The locale the room writes its counts in (CC-55): a world that counts what it leaves out
     /// words its count as the room words its own, 1,470 in English.
     public var locale = Locale(identifier: "en_US_POSIX")
+    /// This Mac's agent sessions in the paired boards' checkouts (CC-63), each as its board's
+    /// sessions page words it: what the Terminal tables.
+    public var sessions = WorldSessions()
+    /// What happened on the paired boards (CC-63), newest first: the boards' own events their
+    /// views hold, each as the notifications word it.
+    public var events = WorldEvents()
 }
 
 /// One paired board in a world: its sidebar row, whether its last read worked, its counts,

@@ -31,6 +31,11 @@ signed in and through the same sheet (CC-41). The app opens no console page for 
 Each board's Agent sessions page lists this Mac's Claude Code sessions in its checkouts, those
 with a task first, then the Leads, and holds the board's checkout on this Mac and the claude and
 cycle the app names, each chosen in an open panel (CC-57).
+From a task In Review, Close and Send back run as cycle in the task's own worktree when this
+Mac can: the core finds the worktree of the board's checkout that has the task's branch checked
+out, and runs `cycle verify --close` or `cycle start <task> --reason` there, once, behind Touch
+ID, on the person's own cycle login, and the sheet shows what cycle printed; otherwise they go
+to the board as before, and the sheet says why (CC-62).
 While no board is paired, a launch opens the onboarding, four steps from opening the app
 to a board's room, and so does opening the app again; Set up CC for Mac… opens it again
 (CC-15, CC-18, [The onboarding](#the-onboarding)). A new access request, a hand-in, a
@@ -164,10 +169,12 @@ bun test ./tools/release
 `test.sh` makes releases on stand-ins for Apple's tools, in bash 5, and in bash 3.2 with
 `RELEASE_TEST_BASH=<a bash 3.2>`, and checks that its checks catch planted copies that
 break the signing rules, for herdr-core and cc-hook too, strip the core or cc-hook, upload or
-log a secret, or zip an app whose executables are not as they were signed. `tools/release` checks
-the version and each refusal, against reports `tools/mac-check.sh` itself wrote on its
-stand-ins; when it changes its steps, record them again with
-`tools/release/record-fixtures.sh`.
+log a secret, or zip an app whose executables are not as they were signed. It also publishes
+on stand-ins for gh and git that reach nothing, and checks each refusal of `--publish` before
+anything is published (CC-59). `tools/release` checks the version and each refusal, against
+reports `tools/mac-check.sh` itself wrote on its stand-ins, and the cask
+`tools/release/cask.ts` writes for a recorded release; when `tools/mac-check.sh` changes its
+steps, record them again with `tools/release/record-fixtures.sh`.
 
 What only a Mac can check, the owner checks after the merge, from a clean clone at the
 merged commit, with one command:
@@ -978,28 +985,59 @@ that `PROVENANCE.json` records, or when a PNG differs from what the script rende
 now. To take a newer version of a file, copy it again from the design system at a
 commit, and update that commit and the file's SHA-256 in `PROVENANCE.json`.
 
-## Open a build from CI
+## Install
 
-Every push builds the app on an Apple silicon runner and uploads `CC-for-Mac.zip`,
-which is kept for 14 days. On a branch, a newer push cancels the run of the one
-before it. Download the zip in a browser, from the run's page under Artifacts, and
-unzip it. A download with `gh run download` or `curl` carries no quarantine flag, so
-macOS opens the app without the check below.
-
-The build is signed ad hoc, not with a Developer ID, so macOS refuses to open it the
-first time. Either open it once, then go to System Settings › Privacy & Security and
-choose Open Anyway; or remove the download's quarantine flag yourself:
+CC for Mac installs with Homebrew, from the owner's tap (CC-59):
 
 ```bash
-xattr -dr com.apple.quarantine "CC for Mac.app"
+brew install --cask <owner>/<tap>/cc-for-mac
 ```
 
-Do this only for a build you downloaded from this repository's own runs. To check a
-build the way a person will meet it, use Open Anyway: `xattr -dr` also takes the
-flag off the core inside the app. To sign a copy with a Developer ID, notarize and
+`<owner>/<tap>` is the tap the owner publishes releases to with `release.sh --publish`
+([docs/releasing.md](docs/releasing.md#publish-it)). The owner has not chosen it yet, and
+nothing is published until they do: until then there is nothing to install. Give the cask's
+full name, as above: Homebrew taps the tap, then asks once whether to trust the cask, as it
+is not one of Homebrew's own; answer `y`. It needs Homebrew 6 or later (`brew update`), an
+Apple silicon Mac and macOS 13 or later, and the cask refuses any other. It puts the app,
+signed with the Developer ID, notarized and stapled, in `/Applications`; the first time it
+opens, macOS asks once, as it does for any app from the internet.
+
+**Updates come through Homebrew, and only through it.** `brew upgrade --cask cc-for-mac`
+installs each release published after yours. The app has no update check and no Sparkle: it
+stays off the network, and the core is its only link to CC (CC-2).
+
+**Before you uninstall, unpair every board and sign out.** The app keeps each board's machine
+key, and your session, in the login keychain, and Homebrew removes neither: a machine key is
+a full key to its board, and does not expire. In CC's menu, choose **Unpair…** under each
+board, which has the board revoke the key and deletes it from the Keychain
+([Pair a board](#pair-a-board)), and **Sign out** in the Account window, which ends this
+Mac's session and deletes its item ([Signing in](#signing-in)). Then quit CC for Mac from
+its menu, and uninstall it:
+
+```bash
+brew uninstall --cask cc-for-mac          # the app
+brew uninstall --zap --cask cc-for-mac    # the app, and what it keeps in ~/Library
+```
+
+`--zap` also removes the app's preferences (`~/Library/Preferences/com.commitcycle.mac.plist`),
+its notification ledger (`~/Library/Application Support/com.commitcycle.mac/`), herdr-core's
+state and data (`~/Library/Application Support/CC for Mac/`) and
+`~/Library/Caches/com.commitcycle.mac`. It never touches the Keychain. If you uninstalled
+without unpairing, install the app again and unpair, or ask an owner of the board to revoke
+this Mac's machine there.
+
+Neither command stops herdr-core, which starts itself through launchd so that its terminals
+outlive the app; a restart ends it, and them. For `--zap` to leave nothing herdr-core could
+write again, quit CC for Mac, restart the Mac, then uninstall before you open CC for Mac
+again.
+
+A build signed ad hoc, as `make-app.sh` makes it, is not installed this way: macOS refuses to
+open it the first time, until System Settings › Privacy & Security › Open Anyway. To check a
+build the way a person will meet it, use Open Anyway: `xattr -dr com.apple.quarantine` also
+takes the flag off the core inside the app. To sign a copy with a Developer ID, notarize and
 staple it, run `app/scripts/sign-and-notarize.sh` on the owner's Mac:
-[docs/proofs/signing.md](docs/proofs/signing.md) says what it needs first and how to
-check the result on a second Mac.
+[docs/proofs/signing.md](docs/proofs/signing.md) says what it needs first and how to check
+the result on a second Mac.
 
 ## Make a release
 
@@ -1023,12 +1061,16 @@ nothing. It refuses a tree with changes, a HEAD that is not origin/main, version
 disagree, a `core-risk-*` entitlement set and a Mac check report that is not a passing
 `tools/mac-check.sh --app-steps` run at HEAD; without `--mac-check` it asks for
 `--no-mac-check` to go on. `--dry-run` prints every command in order and runs none.
+Publishing it is a run of its own, which only `--publish` starts (CC-59):
+`app/scripts/release.sh --publish --releases-repo <owner/name> --tap <owner/name>` puts the
+zip and its SHA-256 on a GitHub release and the cask in the owner's tap, from which people
+[install](#install) it.
 
 The version has one source: `CFBundleShortVersionString` is core/package.json's
 `version`, which the core answers hello with, and `CFBundleVersion` the count of commits
 at HEAD, both written by `make-app.sh`. [docs/releasing.md](docs/releasing.md) says what
-the owner needs first, how to run it, what it writes, and how to check the zip on a
-second Mac.
+the owner needs first, how to run it, what it writes, how to check the zip on a second
+Mac, and how to publish it.
 
 ## The core's protocol
 

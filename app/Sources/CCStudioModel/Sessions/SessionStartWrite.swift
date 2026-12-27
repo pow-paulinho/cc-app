@@ -125,7 +125,7 @@ extension StudioState {
         case .failed(let message, let sent):
             guard sent else { return }
             ending = .unanswered(message: message, sent: sent)
-        case .done, .refused, .changed, .made:
+        case .done, .refused, .changed, .made, .ran:
             return
         }
         sessionStarts[board, default: [:]][write.task] = ending

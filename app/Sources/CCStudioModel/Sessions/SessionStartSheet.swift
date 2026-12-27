@@ -141,7 +141,8 @@ public enum SessionStartSheetPresenter {
                 : WriteSheetStatus(tone: .danger, text: "Nothing ran: CC's core could not be asked.", detail: message)
         case .refused(_, let message):
             return WriteSheetStatus(tone: .danger, text: "CC's core refused it, so nothing ran.", detail: message)
-        case .cancelled, .signIn, .changed, .made:
+        // A start never runs cycle (CC-62's close and send-back do).
+        case .cancelled, .signIn, .changed, .made, .ran:
             return nil
         }
     }

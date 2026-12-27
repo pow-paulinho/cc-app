@@ -513,7 +513,8 @@ public struct StudioState: Equatable, Sendable {
             if let recordedBy { said.recordedBy = recordedBy }
         case .refused(let http, let message, _):
             if http == 403 { said.refusal = message }
-        case .failed, .changed, .made:
+        // CC-62: .ran is a move's, run as cycle: never a decision's.
+        case .failed, .changed, .made, .ran:
             return
         }
         decisions[write.board] = said

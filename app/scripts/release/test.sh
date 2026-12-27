@@ -19,6 +19,17 @@
 # build/release/<version>/. Then the checks bite: each runs against a planted copy that breaks its
 # rule, and must catch it.
 #
+# Then --publish (CC-59), with stand-ins for gh and git that reach nothing: the GitHub release is a
+# file the stand-in gh writes, and the tap a bare repository of the fixture's own, which git reaches
+# as https://github.com/example-owner/homebrew-tap.git. It checks that a dry run lists every command
+# of a publish, in order, and runs none; that each refusal (an argument missing or out of place, gh
+# not signed in, a release that exists, a tap checkout that is dirty, and the rest) exits 64 with its
+# words, before anything is published and with nothing written beside the release; that gh missing
+# is blocked, exit 3; that a publish of the release the full release made, and of the recorded one
+# in tools/release/fixtures/release/, makes the release with the zip and its SHA-256 and pushes
+# exactly the cask tools/release/cask.ts writes; and that a push or a release that fails says what
+# was published and how to finish.
+#
 #   app/scripts/release/test.sh
 #
 # RELEASE_TEST_BASH names the bash every script of the release runs in, bash on PATH by default:
@@ -59,6 +70,10 @@ if [ -z "$python" ]; then
   echo "not ok - python3 is needed, for the stand-in plutil"
   exit 1
 fi
+if [ ! -x "$(command -v bun || echo "${HOME:-}/.bun/bin/bun")" ]; then
+  echo "not ok - bun is needed, for tools/release/cask.ts, which a publish runs"
+  exit 1
+fi
 PLANT="${RELEASE_TEST_PLANT:-}"
 case "$PLANT" in
   "" | deep | app-first | no-timestamp | no-runtime | strip | upload | secret | env) ;;
@@ -97,7 +112,8 @@ lacks() { ! grep -qF -- "$2" "$1"; }
 # print on their way, and in the Mac check's report.
 ENV_SECRETS=(CC_NOTARY_PASSWORD=wxyz-wxyz-wxyz-wxyz APPLE_ID=owner@example.com CC_SIGNING_TOKEN=Q7x9Lm2Np4Rs8Vw1Shapeless)
 SECRETS=(wxyz-wxyz-wxyz-wxyz owner@example.com Q7x9Lm2Np4Rs8Vw1Shapeless abcd-efgh-ijkl-mnop
-  ccm_live_9f8e7d6c5b4a3210zz s3cr3tPassw0rd "BEGIN PRIVATE KEY" pair_7Hk2Lm9Np4Qr8St1)
+  ccm_live_9f8e7d6c5b4a3210zz s3cr3tPassw0rd "BEGIN PRIVATE KEY" pair_7Hk2Lm9Np4Qr8St1
+  gho_9Zq8Yx7Wv6Ut5Sr4Qp3On2Ml1Kk0Jj)
 
 case_number=0
 fresh() {
@@ -107,6 +123,8 @@ fresh() {
   "$here/fixture.sh" "$fixture" "$script_bash" || exit 1
   tree="$fixture/home/cc-app" home="$fixture/home" bin="$fixture/bin" state="$fixture/state"
   rel="$tree/build/release/0.1.0"
+  # What the stand-in gh writes for the GitHub release v0.1.0 a publish makes (CC-59).
+  the_release="$state/gh/releases/example-owner%cc-for-mac-releases/v0.1.0"
 }
 # release <VAR=value…> [-- arguments]: release.sh in the checkout, in an environment of its own,
 # its output in $out and its status in $status.
@@ -242,7 +260,7 @@ never_strips() {
 # Nothing leaves the Mac but the one submission to Apple's notary service.
 nothing_uploaded() {
   not_called '^(curl|wget|scp|sftp|rsync|ssh|ftp|nc|gh|aws|gsutil|rclone|az|s3cmd)( |$)' &&
-    not_called '^git push' && [ "$(calls | grep -cE '^xcrun notarytool submit ')" -le 1 ]
+    not_called '^git( -[Cc] [^ ]+)* push( |$)' && [ "$(calls | grep -cE '^xcrun notarytool submit ')" -le 1 ]
 }
 names_only() {
   calls | grep -E '^xcrun notarytool (submit|log|history|info|wait)' | found -v -e '--keychain-profile' && return 1
@@ -251,7 +269,8 @@ names_only() {
 # No planted secret reaches what the release writes or prints.
 no_secrets() {
   local file secret
-  for file in "$out" "$rel/report.md" "$rel/release.log" "$rel/mac-check.md" "$rel/signing/report.md" "$rel/signing/signing.log"; do
+  for file in "$out" "$rel/report.md" "$rel/release.log" "$rel/mac-check.md" "$rel/signing/report.md" "$rel/signing/signing.log" \
+    "$rel/publish.md" "$rel/publish.log" "$rel/Casks/cc-for-mac.rb"; do
     [ -f "$file" ] || continue
     for secret in "${SECRETS[@]}"; do
       if grep -qF -- "$secret" "$file"; then
@@ -268,6 +287,9 @@ core_env_bare() {
     ! grep -vxE '(BUN_JSC_useJIT|HOME|PATH|TMPDIR)( (BUN_JSC_useJIT|HOME|PATH|TMPDIR))*' "$state/core-env.log" | found .
 }
 nothing_built() { not_called '^bun run build' && not_called '^swift build' && [ -z "$(signings)" ]; }
+# The bare repository that stands for the tap on github.com, and where a publish puts a release (CC-59).
+tap_git() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$state/github/example-owner/homebrew-tap.git" "$@"; }
+REPOS=(--releases-repo example-owner/cc-for-mac-releases --tap example-owner/tap)
 nothing_written() { [ ! -e "$tree/build/release" ]; }
 no_zip() { [ ! -e "$rel/CC-for-Mac-0.1.0.zip" ]; }
 says() { grep -qF -- "$1" "$out"; }
@@ -403,6 +425,31 @@ finish 0'
 ' '  LOG="$REL/release.log"
   env >>"$LOG"
 '
+      ;;
+    # A publish (CC-59), against the bites below only.
+    publish-first)
+      replace app/scripts/release.sh '  publish_releases_repo
+  publish_tap_repo
+  publish_tap_checkout
+  publish_folder
+  publish_cask
+  publish_github_release
+' '  publish_folder
+  publish_cask
+  publish_github_release
+  publish_releases_repo
+  publish_tap_repo
+  publish_tap_checkout
+'
+      ;;
+    publish-token)
+      replace app/scripts/release.sh '  ask gh auth status --hostname github.com
+' '  gh auth status --hostname github.com 2>&1 | tee -a "$LOG"
+  ask gh auth status --hostname github.com
+'
+      ;;
+    publish-unchecked-push)
+      replace app/scripts/release.sh '    refused "git may not push to' '    : refused "git may not push to'
       ;;
   esac || return 1
   commit_and_push "a planted copy: $1"
@@ -660,6 +707,20 @@ check "it prints the line to send back, last" last_line_is '^release 0\.1\.0 \(b
 show_on_failure "$before"
 release -- --no-mac-check
 check "the same version again: exit 64, as a version is released once" eval '[ "$status" = 64 ] && says "already holds CC-for-Mac-0.1.0.zip"'
+before="$failures"
+release -- --publish "${REPOS[@]}"
+check "and --publish puts the release it made where the owner names: exit 0" [ "$status" = 0 ]
+publishes_this_release() {
+  local sha
+  sha="$(cut -d' ' -f1 "$rel/CC-for-Mac-0.1.0.zip.sha256")"
+  [ -n "$sha" ] && has "$rel/Casks/cc-for-mac.rb" "  sha256 \"$sha\"" &&
+    tap_git show main:Casks/cc-for-mac.rb | cmp -s - "$rel/Casks/cc-for-mac.rb" &&
+    grep -qxF "CC-for-Mac-0.1.0.zip $sha" "$state/gh/releases/example-owner%cc-for-mac-releases/v0.1.0.assets" &&
+    has "$rel/publish.md" "- Version: 0.1.0, build $build, released from $(fixture_git rev-parse HEAD) with its Mac check, as its report.md says"
+}
+check "  the GitHub release holds the zip it made, and the tap the cask that names the zip's SHA-256" publishes_this_release
+check "  no secret shape reaches what the release or the publish writes or prints" no_secrets
+show_on_failure "$before"
 
 # --- Failed steps ---
 
@@ -783,6 +844,285 @@ interrupted INT 130
 interrupted TERM 143
 interrupted HUP 129
 
+# --- Publishing (CC-59) ---
+
+echo "# Publishing: a dry run lists every command of a publish, in order, and runs none"
+dry --publish "${REPOS[@]}"
+status=$?
+check "it exits 0" [ "$status" = 0 ]
+publish_in_order() {
+  local at=0 text next
+  for text in "git status --porcelain" "gh --version" "bun --version" "app/scripts/version.sh" \
+    "bun tools/release/cask.ts build/release/0.1.0 --releases-repo example-owner/cc-for-mac-releases --check" \
+    "gh auth status --hostname github.com" \
+    "gh repo view example-owner/cc-for-mac-releases --json nameWithOwner,visibility,isArchived,isEmpty,viewerPermission,defaultBranchRef" \
+    "git config --get remote.origin.url" \
+    "gh release view v0.1.0 --repo example-owner/cc-for-mac-releases --json tagName,isDraft --jq .isDraft" \
+    "gh repo view example-owner/homebrew-tap --json" \
+    "gh repo clone example-owner/homebrew-tap build/tap/example-owner/homebrew-tap" \
+    "git -C build/tap/example-owner/homebrew-tap config --get remote.origin.url" \
+    "git -C build/tap/example-owner/homebrew-tap status --porcelain" \
+    "git -C build/tap/example-owner/homebrew-tap symbolic-ref --short HEAD" \
+    "git -C build/tap/example-owner/homebrew-tap fetch origin" \
+    "git -C build/tap/example-owner/homebrew-tap rev-list --count 'refs/remotes/origin/<branch>..HEAD'" \
+    "git -C build/tap/example-owner/homebrew-tap merge --ff-only" \
+    "git -C build/tap/example-owner/homebrew-tap var GIT_AUTHOR_IDENT" \
+    "git -C build/tap/example-owner/homebrew-tap push --dry-run origin 'HEAD:<branch>'" \
+    "bun tools/release/cask.ts build/release/0.1.0 --releases-repo example-owner/cc-for-mac-releases --out build/release/0.1.0/Casks/cc-for-mac.rb" \
+    "gh release create v0.1.0 build/release/0.1.0/CC-for-Mac-0.1.0.zip build/release/0.1.0/CC-for-Mac-0.1.0.zip.sha256 --repo example-owner/cc-for-mac-releases --title 'CC for Mac 0.1.0'" \
+    "cp build/release/0.1.0/Casks/cc-for-mac.rb build/tap/example-owner/homebrew-tap/Casks/cc-for-mac.rb" \
+    "git -C build/tap/example-owner/homebrew-tap add Casks/cc-for-mac.rb" \
+    "git -C build/tap/example-owner/homebrew-tap commit -q -m 'cc-for-mac 0.1.0'" \
+    "git -C build/tap/example-owner/homebrew-tap push origin 'HEAD:<branch>'"; do
+    next="$(after "$at" "$text")"
+    if [ -z "$next" ]; then
+      echo "# not found in order: $text"
+      return 1
+    fi
+    at="$next"
+  done
+}
+check "it prints every command of a publish, in order: each check, then the cask, the GitHub release, and the push to the tap" publish_in_order
+# Every check comes before the first command that publishes.
+checks_first() {
+  local first
+  first="$(dry_line "\$ gh release create ")"
+  [ -n "$first" ] && [ "$(dry_line "push --dry-run origin")" -lt "$first" ] &&
+    [ "$(dry_line "gh release view v0.1.0")" -lt "$first" ] && [ "$(dry_line "git -C build/tap/example-owner/homebrew-tap status --porcelain")" -lt "$first" ] &&
+    [ "$(dry_commands | grep -cE 'gh release create |push origin ')" = 2 ]
+}
+check "every check comes before the GitHub release, and only the release and the one push publish" checks_first
+check "it says it runs none of it, and publishes nothing" eval 'says "None of it runs, nothing is written, and nothing is published." && says "A dry run publishes nothing: no release, no tag, and nothing pushed to the tap."'
+dry_publish_writes_nothing() { dry_writes_nothing && { [ ! -d "$repo/build/tap" ] || [ -z "$(find "$repo/build/tap" -newer "$out" -print -quit)" ]; }; }
+check "it writes nothing" dry_publish_writes_nothing
+fresh
+release -- --dry-run --publish "${REPOS[@]}"
+check "with every stand-in on PATH, a dry run of a publish calls nothing at all, and writes nothing" \
+  eval '[ "$status" = 0 ] && [ ! -s "$state/calls.log" ] && [ ! -e "$tree/build" ]'
+check "  and says the release it would publish is not made yet" says "build/release/0.1.0/ holds no CC-for-Mac-0.1.0.zip yet: a publish refuses until a release is made"
+
+# a_release: the release the recorded folder holds, as release.sh leaves it, in the checkout.
+a_release() { mkdir -p "$tree/build/release" && cp -Rp "$repo/tools/release/fixtures/release/0.1.0" "$tree/build/release/"; }
+# tap_checkout: the tap's checkout, as a publish clones it into build/tap/.
+tap_checkout() {
+  tap_dir="$tree/build/tap/example-owner/homebrew-tap"
+  GIT_CONFIG_NOSYSTEM=1 HOME="$home" git clone -q https://github.com/example-owner/homebrew-tap.git "$tap_dir"
+}
+tap_dir_git() { GIT_CONFIG_NOSYSTEM=1 HOME="$home" git -C "$tree/build/tap/example-owner/homebrew-tap" "$@"; }
+# Nothing published: no GitHub release made, no push but a dry run, and the tap as the fixture made it.
+nothing_published() {
+  not_called '^gh release create' && not_called '^git( -[Cc] [^ ]+)* push( -[a-z]+)* origin' &&
+    [ "$(tap_git rev-list --count main)" = 1 ]
+}
+nothing_beside() { [ ! -e "$rel/publish.md" ] && [ ! -e "$rel/publish.log" ] && [ ! -e "$rel/Casks" ]; }
+publish_refused() {
+  local label="$1" expect="$2" before="$failures"
+  shift 2
+  release "$@"
+  check "$label: exit 64" [ "$status" = 64 ]
+  check "$label: it says why: … $expect" eval 'grep -E "^(release: |refused: )" "$out" | found -F -- "$expect"'
+  check "$label: nothing is published" nothing_published
+  check "$label: nothing is written beside the release" nothing_beside
+  show_on_failure "$before"
+}
+
+echo "# Publishing refuses, before anything is published: exit 64, its words, nothing written beside the release"
+fresh
+a_release
+publish_refused "--publish with no --releases-repo" "--publish needs --releases-repo <owner/name>" -- --publish --tap example-owner/tap
+publish_refused "--publish with no --tap" "--publish needs --tap <owner/name>" -- --publish --releases-repo example-owner/cc-for-mac-releases
+publish_refused "--releases-repo and --tap without --publish" "nothing is published without --publish" -- "${REPOS[@]}"
+publish_refused "--publish with a release's own flag" "it takes no --no-mac-check" -- --publish --no-mac-check "${REPOS[@]}"
+publish_refused "--publish with --identity" "it takes no --identity" -- --publish --identity "Developer ID Application: Example" "${REPOS[@]}"
+publish_refused "a releases repository that is not <owner>/<name>" "--releases-repo \"example-owner\" is not <owner>/<name>" \
+  -- --publish --releases-repo example-owner --tap example-owner/tap
+publish_refused "a tap that is not <owner>/<name>" "--tap \"-example/tap\" is not <owner>/<name>" \
+  -- --publish --releases-repo example-owner/cc-for-mac-releases --tap -example/tap
+publish_refused "a tap named homebrew- and nothing more" "--tap \"example-owner/homebrew-\" is not <owner>/<name>" \
+  -- --publish --releases-repo example-owner/cc-for-mac-releases --tap example-owner/homebrew-
+publish_refused "a repository with the shape of a GitHub token" "a repository's name has the shape of a secret" \
+  -- --publish --releases-repo example-owner/ghp_Ab12Cd34Ef56Gh78Ij90 --tap example-owner/tap
+check "  and the value is not shown" lacks "$out" "ghp_Ab12Cd34Ef56Gh78Ij90"
+publish_refused "a dry run refuses as a publish does" "--publish needs --tap <owner/name>" -- --dry-run --publish --releases-repo example-owner/cc-for-mac-releases
+publish_refused "gh not signed in" "gh is not signed in to github.com: gh auth login" STANDIN_GH_AUTH=out -- --publish "${REPOS[@]}"
+mkdir -p "$(dirname "$the_release")" && echo false >"$the_release"
+publish_refused "a release that exists" "example-owner/cc-for-mac-releases already has a release v0.1.0: a version is published once" -- --publish "${REPOS[@]}"
+echo true >"$the_release"
+publish_refused "a draft release that exists" "already has a release v0.1.0, a draft, which an earlier publish may have left" -- --publish "${REPOS[@]}"
+rm -f "$the_release"
+tap_checkout
+echo "a note" >"$tap_dir/notes.txt"
+publish_refused "a tap checkout that is dirty" "the tap's checkout, build/tap/example-owner/homebrew-tap, has changes that are not committed" -- --publish "${REPOS[@]}"
+rm -f "$tap_dir/notes.txt"
+echo "a change" >>"$tap_dir/README.md"
+publish_refused "a tap checkout with a change not committed" "has changes that are not committed" -- --publish "${REPOS[@]}"
+tap_dir_git commit -q -am "a commit origin does not have"
+publish_refused "a tap checkout that holds a commit origin does not have" "holds commits origin does not have (1)" -- --publish "${REPOS[@]}"
+tap_dir_git reset -q --hard origin/main
+tap_dir_git switch -q -c another
+publish_refused "a tap checkout on another branch" "is on another, and the tap's default branch is main" -- --publish "${REPOS[@]}"
+tap_dir_git switch -q main
+tap_dir_git remote set-url origin https://github.com/example-owner/homebrew-other.git
+publish_refused "a tap checkout of another repository" "is a clone of https://github.com/example-owner/homebrew-other.git, and the tap is example-owner/homebrew-tap" -- --publish "${REPOS[@]}"
+rm -rf "$tree/build/tap"
+cp "$state/gh/repos" "$fixture/repos"
+# gh_repo <owner/name> <the rest of its line>: what the stand-in gh says of that repository.
+gh_repo() { awk -F '\t' -v r="$1" -v rest="$2" '$1 == r { print r "\t" rest; next } { print }' "$fixture/repos" >"$state/gh/repos"; }
+gh_repo example-owner/cc-for-mac-releases $'PRIVATE\tfalse\tfalse\tADMIN\tmain'
+publish_refused "a releases repository that is private" "the releases repository, example-owner/cc-for-mac-releases, is private: Homebrew downloads the zip" -- --publish "${REPOS[@]}"
+gh_repo example-owner/cc-for-mac-releases $'PUBLIC\tfalse\ttrue\tADMIN\t'
+publish_refused "a releases repository with no commit" "the releases repository, example-owner/cc-for-mac-releases, has no commit yet" -- --publish "${REPOS[@]}"
+gh_repo example-owner/cc-for-mac-releases $'PUBLIC\tfalse\tfalse\tREAD\tmain'
+publish_refused "a releases repository gh's account may only read" "gh's account, example-owner, may only read example-owner/cc-for-mac-releases" -- --publish "${REPOS[@]}"
+gh_repo example-owner/homebrew-tap $'PUBLIC\ttrue\tfalse\tADMIN\tmain'
+publish_refused "an archived tap" "the tap, example-owner/homebrew-tap, is archived" -- --publish "${REPOS[@]}"
+gh_repo example-owner/homebrew-tap $'PUBLIC\tfalse\tfalse\tNONE\tmain'
+publish_refused "a tap gh's account has no access to" "gh's account, example-owner, has no access to example-owner/homebrew-tap" -- --publish "${REPOS[@]}"
+cp "$fixture/repos" "$state/gh/repos"
+publish_refused "a releases repository there is not" "there is no repository example-owner/nowhere on github.com that gh's account can see" \
+  -- --publish --releases-repo example-owner/nowhere --tap example-owner/tap
+publish_refused "a tap there is not" "there is no repository example-owner/homebrew-nowhere on github.com" \
+  -- --publish --releases-repo example-owner/cc-for-mac-releases --tap example-owner/nowhere
+cp "$home/.gitconfig" "$fixture/gitconfig"
+printf '[user]\n\tuseConfigOnly = true\n[url "file://%s/github/"]\n\tinsteadOf = https://github.com/\n' "$state" >"$home/.gitconfig"
+publish_refused "no name and email for git" "git has no name and email to commit the cask with" -- --publish "${REPOS[@]}"
+cp "$fixture/gitconfig" "$home/.gitconfig"
+publish_refused "a tap git may not push to" "git may not push to example-owner/homebrew-tap from this Mac" STANDIN_FAIL=push-access -- --publish "${REPOS[@]}"
+check "  and it says how to let it" says "gh auth setup-git lets git push as gh's account"
+echo "a note" >"$tree/notes.txt"
+publish_refused "a checkout with a file git does not track" "the tree has changes that are not committed, or files git does not track" -- --publish "${REPOS[@]}"
+rm -f "$tree/notes.txt"
+printf 'x' >>"$rel/CC-for-Mac-0.1.0.zip"
+publish_refused "a zip its SHA-256 does not match" "tools/release/cask.ts refused the release: " -- --publish "${REPOS[@]}"
+check "  and says what does not match" says "does not match the 4e2a767076162dd15c1f9a97f3f961b771f947d006bc91c49d46e68d0f3e1a61 that CC-for-Mac-0.1.0.zip.sha256 names"
+fresh
+publish_refused "no release made" "build/release/0.1.0/ holds no CC-for-Mac-0.1.0.zip: a publish puts a release already made where the owner names" -- --publish "${REPOS[@]}"
+check "  and nothing is written at all" nothing_written
+
+echo "# What only the owner can supply: gh missing is blocked, exit 3"
+if PATH=/usr/bin:/bin command -v gh >/dev/null 2>&1; then
+  ok "gh missing # SKIP: a gh in /usr/bin or /bin would answer in its place, and the test never calls a real gh"
+else
+  fresh
+  a_release
+  rm -f "$bin/gh"
+  release -- --publish "${REPOS[@]}"
+  check "gh missing: exit 3, it says so, and nothing is published or written" \
+    eval '[ "$status" = 3 ] && grep -E "^blocked: " "$out" | found -F -- "gh, GitHub'"'"'s command-line tool, is missing: brew install gh" && nothing_published && nothing_beside'
+fi
+
+echo "# A publish of the recorded release: the GitHub release with the zip and its SHA-256, then the cask in the tap"
+fresh
+a_release
+before="$failures"
+release "${ENV_SECRETS[@]}" -- --publish "${REPOS[@]}"
+check "it exits 0" [ "$status" = 0 ]
+publish_calls_in_order() {
+  local at=0 pattern line
+  for pattern in '^gh --version$' '^bun tools/release/cask\.ts build/release/0\.1\.0 --releases-repo example-owner/cc-for-mac-releases --check$' \
+    '^gh auth status --hostname github\.com$' '^gh repo view example-owner/cc-for-mac-releases ' '^gh release view v0\.1\.0 --repo example-owner/cc-for-mac-releases ' \
+    '^gh repo view example-owner/homebrew-tap ' '^gh repo clone example-owner/homebrew-tap build/tap/example-owner/homebrew-tap$' \
+    '^git -C build/tap/example-owner/homebrew-tap status --porcelain$' '^git -C build/tap/example-owner/homebrew-tap fetch origin$' \
+    '^git -C build/tap/example-owner/homebrew-tap push --dry-run origin HEAD:main$' \
+    '^bun tools/release/cask\.ts build/release/0\.1\.0 --releases-repo example-owner/cc-for-mac-releases --out build/release/0\.1\.0/Casks/cc-for-mac\.rb$' \
+    '^gh release create v0\.1\.0 build/release/0\.1\.0/CC-for-Mac-0\.1\.0\.zip build/release/0\.1\.0/CC-for-Mac-0\.1\.0\.zip\.sha256 --repo example-owner/cc-for-mac-releases --title CC for Mac 0\.1\.0 --notes ' \
+    '^git -C build/tap/example-owner/homebrew-tap commit -q -m cc-for-mac 0\.1\.0$' '^git -C build/tap/example-owner/homebrew-tap push origin HEAD:main$'; do
+    line="$(calls | sed -n "$((at + 1)),\$p" | grep -nE -m1 -- "$pattern" | cut -d: -f1)"
+    if [ -z "$line" ]; then
+      echo "# not called in order: $pattern"
+      return 1
+    fi
+    at=$((at + line))
+  done
+}
+check "the calls come in order: gh and the release checked, gh signed in, both repositories and the tap's checkout checked, then the cask, the GitHub release and the push" publish_calls_in_order
+publishes_once() {
+  [ "$(calls | grep -cE '^gh release create ')" = 1 ] && [ "$(calls | grep -cE '^git( -[Cc] [^ ]+)* push origin ')" = 1 ] &&
+    not_called '^(curl|wget|scp|sftp|rsync|ssh|ftp|nc|aws|gsutil|rclone|az|s3cmd)( |$)' &&
+    ! calls | grep -E '^gh ' | found -vE '^gh (--version|auth status --hostname github\.com|repo view |release view |repo clone |release create )'
+}
+check "it makes one GitHub release and one push, asks gh nothing else, and uploads nothing else" publishes_once
+release_holds_both() {
+  [ "$(cat "$the_release.assets")" = "$(printf '%s\n' "CC-for-Mac-0.1.0.zip $(sum_of "$rel/CC-for-Mac-0.1.0.zip")" \
+    "CC-for-Mac-0.1.0.zip.sha256 $(sum_of "$rel/CC-for-Mac-0.1.0.zip.sha256")")" ] && [ "$(cat "$the_release")" = false ] &&
+    [ ! -e "$the_release.target" ]
+}
+check "the GitHub release v0.1.0 holds the zip and its SHA-256 file, as the release folder holds them, is no draft, and is tagged on the default branch" release_holds_both
+cask_as_written() {
+  cmp -s "$rel/Casks/cc-for-mac.rb" "$repo/tools/release/fixtures/cask/cc-for-mac.rb" &&
+    tap_git show main:Casks/cc-for-mac.rb | cmp -s - "$rel/Casks/cc-for-mac.rb"
+}
+check "the cask is the one tools/release/cask.ts writes for the recorded release, in the release's folder and on the tap's main" cask_as_written
+tap_commit() {
+  [ "$(tap_git rev-list --count main)" = 2 ] && [ "$(tap_git log -1 --format='%s|%an' main)" = "cc-for-mac 0.1.0|Example Owner" ] &&
+    [ "$(tap_git diff --name-only main~1 main)" = "Casks/cc-for-mac.rb" ]
+}
+check "the tap's main gains one commit, cc-for-mac 0.1.0, by the owner's git identity, which changes the cask alone" tap_commit
+publish_report_says() {
+  has "$rel/publish.md" "# A publish of CC for Mac (CC-59)" &&
+    has "$rel/publish.md" "- Version: 0.1.0, build 1, released from e93e8b1c1e4c0a60c0fe346f81c71ca1f55bd85d with no Mac check, as release.sh --no-mac-check made it, as its report.md says" &&
+    has "$rel/publish.md" "- The GitHub release: v0.1.0 of github.com/example-owner/cc-for-mac-releases, with CC-for-Mac-0.1.0.zip and CC-for-Mac-0.1.0.zip.sha256: https://github.com/example-owner/cc-for-mac-releases/releases/tag/v0.1.0" &&
+    has "$rel/publish.md" "- The tap: Casks/cc-for-mac.rb on main of github.com/example-owner/homebrew-tap, at $(tap_git rev-parse main)" &&
+    has "$rel/publish.md" "- To install it: brew install --cask example-owner/tap/cc-for-mac" &&
+    has "$rel/publish.md" '  sha256 "4e2a767076162dd15c1f9a97f3f961b771f947d006bc91c49d46e68d0f3e1a61"' &&
+    grep -qE '^\| [0-9]+ \| `gh release create v0\.1\.0 .*` \| 0 \|$' "$rel/publish.md" && [ -s "$rel/publish.log" ]
+}
+check "publish.md names the release, the GitHub release, the tap's commit and how to install it, holds the cask, and every command with its exit status" publish_report_says
+check "it says the release was made with --no-mac-check" says "The release was made with --no-mac-check: no run of tools/mac-check.sh vouches for its commit."
+check "no secret shape it was given or shown, gh's token and git's address among them, reaches what it writes or prints" no_secrets
+check "it prints the line to send back, last" last_line_is '^publish 0\.1\.0 \(build 1\) · [0-9a-f]{7} · github\.com/example-owner/cc-for-mac-releases · tap example-owner/tap · published: the GitHub release v0\.1\.0, and the cask in the tap · sha256 4e2a767076162dd15c1f9a97f3f961b771f947d006bc91c49d46e68d0f3e1a61 · exit 0$'
+release_files_kept() {
+  local file
+  for file in CC-for-Mac-0.1.0.zip CC-for-Mac-0.1.0.zip.sha256 report.md; do
+    cmp -s "$repo/tools/release/fixtures/release/0.1.0/$file" "$rel/$file" || return 1
+  done
+  [ "$(cd "$rel" && find . -mindepth 1 -maxdepth 1 | LC_ALL=C sort | tr '\n' ' ')" = "./CC-for-Mac-0.1.0.zip ./CC-for-Mac-0.1.0.zip.sha256 ./Casks ./publish.log ./publish.md ./report.md " ]
+}
+check "the release's own files are as they were, and beside them only the cask, publish.md and publish.log" release_files_kept
+show_on_failure "$before"
+release -- --publish "${REPOS[@]}"
+check "publishing it again: exit 64, as a version is published once, and the tap is as it was" \
+  eval '[ "$status" = 64 ] && says "already has a release v0.1.0: a version is published once" && [ "$(tap_git rev-list --count main)" = 2 ]'
+rm -f "$the_release" "$the_release.assets"
+: >"$state/calls.log"
+release -- --publish "${REPOS[@]}"
+check "a release deleted by hand and published again: exit 0, and the tap, which holds the cask already, gains no commit" \
+  eval '[ "$status" = 0 ] && says "example-owner/homebrew-tap already holds this cask, as an earlier publish of 0.1.0 left it: there is nothing to commit." && [ "$(tap_git rev-list --count main)" = 2 ] && says "holds the files of an earlier publish, and there is no release v0.1.0: they go"'
+
+fresh
+a_release
+fixture_git remote set-url origin https://github.com/Example-Owner/cc-for-mac-releases.git
+release -- --publish "${REPOS[@]}"
+check "a releases repository that is this clone's own origin: the tag marks the commit the release was made from" \
+  eval '[ "$status" = 0 ] && [ "$(cat "$the_release.target" 2>/dev/null)" = e93e8b1c1e4c0a60c0fe346f81c71ca1f55bd85d ] && called "^gh release create v0\.1\.0 .* --repo example-owner/cc-for-mac-releases --target e93e8b1c1e4c0a60c0fe346f81c71ca1f55bd85d --title "'
+
+echo "# Half published: a push or a release that fails says what was published and how to finish"
+fresh
+a_release
+before="$failures"
+release STANDIN_FAIL=push -- --publish "${REPOS[@]}"
+check "a push that fails once the release is made: exit 1, and it says the release is published and the cask is not in the tap" \
+  eval '[ "$status" = 1 ] && grep -E "^failed: " "$out" | found -F -- "the GitHub release v0.1.0 is published, and git could not push the cask to the tap"'
+check "  the GitHub release exists, the tap is as it was, and the cask is committed in the tap's checkout" \
+  eval '[ -f "$the_release" ] && [ "$(tap_git rev-list --count main)" = 1 ] && [ "$(tap_dir_git log -1 --format=%s)" = "cc-for-mac 0.1.0" ]'
+check "  it says how to finish: the push, by hand" eval 'says "Half published: the GitHub release v0.1.0 is on github.com/example-owner/cc-for-mac-releases" && says "  git -C build/tap/example-owner/homebrew-tap push origin HEAD:main"'
+check "  and publish.md says the same" eval 'has "$rel/publish.md" "- The tap: Casks/cc-for-mac.rb is committed in build/tap/example-owner/homebrew-tap, and not pushed" && has "$rel/publish.md" "Half published: "'
+check "  the line to send back says where it failed, last" last_line_is ' · failed at 10\. Into the tap: Casks/cc-for-mac\.rb, committed, and pushed to main: the GitHub release v0\.1\.0 is published, and git could not push the cask to the tap \(exit 128\) · exit 1$'
+(cd "$tree" && tap_dir_git push -q origin HEAD:main)
+check "  and the push it names puts the cask in the tap" eval 'tap_git show main:Casks/cc-for-mac.rb | cmp -s - "$rel/Casks/cc-for-mac.rb"'
+show_on_failure "$before"
+fresh
+a_release
+before="$failures"
+release STANDIN_FAIL=gh-release -- --publish "${REPOS[@]}"
+check "a GitHub release that fails: exit 1, it says so, and nothing is in the tap" \
+  eval '[ "$status" = 1 ] && grep -E "^failed: " "$out" | found -F -- "gh release create failed (exit 1), and nothing is in the tap" && [ "$(tap_git rev-list --count main)" = 1 ] && not_called "^git( -[Cc] [^ ]+)* push origin "'
+check "  and publish.md says no release was made" has "$rel/publish.md" "- The GitHub release: none was made on github.com/example-owner/cc-for-mac-releases"
+release -- --publish "${REPOS[@]}"
+check "  then a publish that goes through: exit 0, in place of the earlier publish's files" \
+  eval '[ "$status" = 0 ] && says "holds the files of an earlier publish" && [ "$(tap_git rev-list --count main)" = 2 ] && [ "$(grep -c "^# A publish of CC for Mac" "$rel/publish.md")" = 1 ]'
+show_on_failure "$before"
+
 # --- The checks bite ---
 
 if [ -z "$PLANT" ]; then
@@ -818,6 +1158,29 @@ if [ -z "$PLANT" ]; then
   bites hook-no-timestamp every_signing_hardened "a copy that signs cc-hook without --timestamp is caught"
   bites hook-identifier cores_have_own_identifier "a copy that signs cc-hook under the core's identifier is caught"
   bites hook-strip never_strips "a copy that strips cc-hook is caught"
+  # publish_bites <kind> <rule> <label> [VAR=value…]: a publish of the recorded release on a planted
+  # copy of release.sh, which the rule must catch; with DIRTY_TAP=1, from a tap checkout that is dirty.
+  publish_bites() {
+    local kind="$1" rule="$2" label="$3"
+    shift 3
+    fresh
+    a_release
+    if ! plant "$kind"; then
+      not_ok "the plant $kind did not take"
+      return
+    fi
+    if [ "${DIRTY_TAP:-0}" = 1 ]; then tap_checkout && echo "a note" >"$tap_dir/notes.txt"; fi
+    release "$@" -- --publish "${REPOS[@]}"
+    if "$rule"; then
+      not_ok "$label"
+      echo "# the planted publish ended with exit $status: $(grep -E '^(failed|refused|blocked): ' "$out" | tail -n 1)"
+    else
+      ok "$label"
+    fi
+  }
+  DIRTY_TAP=1 publish_bites publish-first nothing_published "a copy that makes the GitHub release before it checks the tap's checkout is caught"
+  publish_bites publish-token no_secrets "a copy that shows gh's token unredacted is caught"
+  publish_bites publish-unchecked-push nothing_published "a copy that goes on when git may not push to the tap is caught" STANDIN_FAIL=push-access
 fi
 
 echo

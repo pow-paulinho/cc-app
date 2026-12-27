@@ -244,6 +244,8 @@ public struct ProposedWrite: Hashable, Sendable {
         case .task(let task):
             return task.authenticationReason(board: board)
         case .move(let move):
+            // CC-62: run as cycle, the command and where, on cycle's own login, not as the person signed in to CC.
+            if let reason = move.cycleAuthenticationReason(board: board) { return reason }
             let reason = move.authenticationReason(board: board)
             guard let email = decider.email else { return reason }
             return "\(reason) as \(email)"
@@ -268,7 +270,9 @@ public struct ProposedWrite: Hashable, Sendable {
         switch kind {
         case .decide: failedCheck == nil
         case .task: true
-        case .move(let move): move.isComplete && (!move.step.isReviewers || decider != .pairedMac)
+        // CC-62: not while the core looks for the task's worktree; and run as cycle, a reviewer's
+        // close goes on cycle's own login, so it waits for nobody to sign in to CC.
+        case .move(let move): move.isComplete && move.isSettled && (!move.step.isReviewers || decider != .pairedMac || move.runsCycle)
         // CC-39: a person's step goes only as the person signed in for the board.
         case .plan(let plan): !plan.fields.isPerson || decider != .pairedMac
         // CC-41: a change goes only as the person signed in, whose session it goes with.
@@ -386,6 +390,10 @@ public struct ConfirmedWrite: Sendable, Equatable {
 
     /// What the core is asked to send to the board: nil for a session's start (CC-60).
     public var params: BoardWrite.Params? { write.params }
+
+    /// CC-62: what the core is asked to run as cycle, when the write is a close or a send-back
+    /// that goes in the task's own worktree; nil when it goes to the board.
+    public var cycle: CycleRun.Params? { write.cycleRun }
 }
 
 /// How a write ended, as the app shows it.
@@ -405,6 +413,9 @@ public enum WriteOutcome: Sendable, Equatable {
     /// No usable answer, in the core's words or the app's. `sent`: whether it left the Mac,
     /// so that the board may have done it.
     case failed(message: String, sent: Bool)
+    /// CC-62: a close or a send-back ran as cycle in the task's own worktree, and ended so,
+    /// with what cycle printed.
+    case ran(CycleRan)
 }
 
 /// Sends a confirmed write to the core: CCPairing's CoreWriter in the app, a recorder in the
@@ -440,12 +451,15 @@ public enum WriteConfirmationState: Sendable, Equatable {
     /// The board made the credential, which the sheet shows once. `copied`: the person
     /// pressed Copy.
     case made(MadeCredential, copied: Bool)
+    // CC-62
+    /// A close or a send-back ran as cycle in the task's own worktree, and ended so.
+    case ran(CycleRan)
 
     /// Whether the sheet's work is over: closed, or a write ended.
     public var isOver: Bool {
         switch self {
         case .ready, .authenticating, .sending, .signIn: false
-        case .done, .refused, .failed, .cancelled, .changed, .made: true
+        case .done, .refused, .failed, .cancelled, .changed, .made, .ran: true
         }
     }
 }
@@ -608,6 +622,8 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             case .failed(let message, let sent): state = .failed(message: message, sent: sent)
             case .changed(let note): state = .changed(note: note)
             case .made(let made): state = .made(made, copied: false)
+            // CC-62: cycle's end, with its words.
+            case .ran(let ran): state = .ran(ran)
             }
             onOutcome?(outcome)
         }
@@ -623,7 +639,7 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             close()
         case .sending:
             return
-        case .done, .refused, .failed, .cancelled, .changed:
+        case .done, .refused, .failed, .cancelled, .changed, .ran:
             close()
         case .made:
             // What the board made goes with the sheet: nothing keeps it.
@@ -662,6 +678,14 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
         // The write's didSet draws the sheet again.
         write.kind = .move(move)
     }
+
+    /// CC-62: the way the core's look settles a close or a send-back on, while the sheet waits
+    /// for the person and the way is not settled yet. Nothing else changes the way.
+    public func found(_ way: TaskMove.Way) {
+        guard case .ready = state, case .move(var move) = write.kind, !move.isSettled else { return }
+        move.way = way
+        write.kind = .move(move)
+    }
 }
 
 /// The Studio's one desk for decisions: it holds at most one confirmation at a time, makes it
@@ -686,11 +710,17 @@ public final class WriteDesk {
     private weak var studio: StudioModel?
     /// Where a sheet's Copy puts a credential the board made (CC-41): the Mac's pasteboard in the app.
     public var pasteboard: (any Pasteboard)?
+    /// CC-62: asks the core for a task's worktree, so that a close or a send-back goes as cycle
+    /// there. Without one, as a desk made for CC-40's tests is, they go to the board as before.
+    private let finder: (any WorktreeFinding)?
 
-    public init(authenticator: any WriteAuthenticating, sender: any WriteSending, studio: StudioModel?) {
+    public init(
+        authenticator: any WriteAuthenticating, sender: any WriteSending, studio: StudioModel?, finder: (any WorktreeFinding)? = nil
+    ) {
         self.authenticator = authenticator
         self.sender = sender
         self.studio = studio
+        self.finder = finder
     }
 
     /// Opens a confirmation of `write`; nil, and nothing opened, while another is open.
@@ -703,6 +733,15 @@ public final class WriteDesk {
         // the sheet names; with nobody, it says to sign in and sends nothing.
         var proposed = write
         if proposed.isPerson { proposed.decider = PagePresenter.decider(write.board, signedIn: studio?.state.signedIn) }
+        // CC-62: a close or a send-back goes as cycle in the task's own worktree when this Mac can.
+        var looking: CyclePlace?
+        if finder != nil, case .move(var move) = proposed.kind,
+            let way = TaskMove.way(for: move, board: write.board, mac: studio?.state.mac ?? MacSetup())
+        {
+            move.way = way
+            proposed.kind = .move(move)
+            if case .looking(let place) = way { looking = place }
+        }
         // A person's decision is recorded in their name (CC-37); the paired Mac's in its pairer's.
         let recorder = proposed.decider.email ?? studio?.state.decisions[write.board]?.recordedBy
         let confirmation = WriteConfirmation(proposed, recorder: recorder, authenticator: authenticator, sender: sender)
@@ -719,6 +758,15 @@ public final class WriteDesk {
         }
         current = confirmation
         onOpen?(confirmation)
+        // CC-62: the core looks for the worktree while the sheet shows the move; its answer
+        // settles the way, unless the sheet closed meanwhile.
+        if let finder, let place = looking {
+            let board = write.board
+            Task { [weak confirmation] in
+                let answer = await finder.find(board: board, place: place)
+                confirmation?.found(TaskMove.Way.found(answer, in: place))
+            }
+        }
         return confirmation
     }
 }
