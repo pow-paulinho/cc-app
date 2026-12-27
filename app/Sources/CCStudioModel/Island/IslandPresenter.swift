@@ -2,12 +2,12 @@ import CCBoardView
 import CCSessions
 import Foundation
 
-/// The Island at one moment (CC-28): the small panel at the top of the screen, around the
-/// notch where the Mac has one. Collapsed, it shows the CC mark and how many things wait for
-/// the owner across the paired boards; opened, each board with 'N waiting · M working' and its
-/// newest access request and hand-in, and since CC-67 each question of the sessions the owner
-/// started. ``IslandPresenter`` makes it from the same ``StudioState`` the menu and the Studio
-/// draw; the panel lays it out and decides nothing.
+/// The Island at one moment (CC-28): the small black panel at the top of the screen, joined to
+/// the notch where the Mac has one (CC-78). Collapsed, it shows the CC mark and how many things
+/// wait for the owner across the paired boards, in the wings beside the notch; opened, each
+/// board with 'N waiting · M working' and its newest access request and hand-in, and since
+/// CC-67 each question of the sessions the owner started. ``IslandPresenter`` makes it from the
+/// same ``StudioState`` the menu and the Studio draw; the panel lays it out and decides nothing.
 public struct IslandScreen: Equatable, Sendable {
     /// The Island collapsed: the mark, and what waits.
     public let collapsed: IslandCollapsed
@@ -24,8 +24,11 @@ public struct IslandScreen: Equatable, Sendable {
 
 /// The Island collapsed: the CC mark, and how many things wait across the paired boards.
 public struct IslandCollapsed: Equatable, Sendable {
-    /// '7 waiting', beside the mark: nil while nothing waits, and until a board has been read.
+    /// '7 waiting': nil while nothing waits, and until a board has been read.
     public let count: String?
+    /// The count in the wing right of the notch (CC-78), which has room for three digits: '7',
+    /// and past 999, '999+'. Nil exactly while ``count`` is: the Island is then the notch alone.
+    public let glance: String?
     /// What VoiceOver reads for it: 'CC, 7 waiting', 'CC, nothing waiting', 'CC, not read yet'
     /// or 'CC, no board is paired'.
     public let voiceOver: String
@@ -134,14 +137,19 @@ public enum IslandPresenter {
     /// A board whose key stopped working counts for nothing, as in the menu; one that cannot
     /// be reached counts its last good read, as the menu shows it.
     static func collapsed(_ boards: [IslandBoard], context: StudioContext) -> IslandCollapsed {
-        guard !boards.isEmpty else { return IslandCollapsed(count: nil, voiceOver: "CC, no board is paired") }
+        guard !boards.isEmpty else { return IslandCollapsed(count: nil, glance: nil, voiceOver: "CC, no board is paired") }
         let counted = boards.compactMap(\.waiting)
-        guard !counted.isEmpty else { return IslandCollapsed(count: nil, voiceOver: "CC, not read yet") }
+        guard !counted.isEmpty else { return IslandCollapsed(count: nil, glance: nil, voiceOver: "CC, not read yet") }
         let total = counted.reduce(0, +)
-        guard total > 0 else { return IslandCollapsed(count: nil, voiceOver: "CC, nothing waiting") }
+        guard total > 0 else { return IslandCollapsed(count: nil, glance: nil, voiceOver: "CC, nothing waiting") }
         let count = "\(number(total, context)) waiting"
-        return IslandCollapsed(count: count, voiceOver: "CC, \(count)")
+        let glance = total > glanceCap ? "\(number(glanceCap, context))+" : number(total, context)
+        return IslandCollapsed(count: count, glance: glance, voiceOver: "CC, \(count)")
     }
+
+    /// The most the wing beside the notch counts (CC-78): past it, it says '999+'. VoiceOver,
+    /// and the open Island's boards, say the whole count.
+    static let glanceCap = 999
 
     /// One board: its row, the menu's line for it, its newest request and hand-in, and its
     /// `questions` (CC-67), ``StudioState/questions(on:)``. `unheld`: the core holds no key for
