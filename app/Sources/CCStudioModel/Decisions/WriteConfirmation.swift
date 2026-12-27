@@ -484,6 +484,9 @@ public protocol WriteConfirmationViewModel: AnyObject {
     /// The place a write that ended opens, as the sheet's ``WriteSheet/opens`` offers it: a
     /// session started, which the sheet closes onto (CC-60).
     func openPlace()
+    /// CC-65: what a session's start runs, Claude Code or Codex, while the sheet waits for the
+    /// person and the app names both.
+    func choose(engine: SessionsView.Engine)
 }
 
 extension WriteConfirmationViewModel {
@@ -504,6 +507,11 @@ extension WriteConfirmationViewModel {
 extension WriteConfirmationViewModel {
     /// A sheet that offers no time box does nothing with one.
     public func choose(_ timeBox: BoardWrite.TimeBox) {}
+}
+
+extension WriteConfirmationViewModel {
+    /// A sheet that offers no engine does nothing with one (CC-65).
+    public func choose(engine: SessionsView.Engine) {}
 }
 
 /// One confirmation: one write proposed, shown, confirmed behind Touch ID or the Mac's
@@ -557,10 +565,18 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
     }
 
     /// The time box of an approval made as a person, while the sheet waits for the person
-    /// (CC-37). Nothing else changes a write once it is proposed.
+    /// (CC-37). Nothing else changes a write once it is proposed, but what a move's fields say
+    /// (CC-40) and what a session's start runs (CC-65).
     public func choose(_ timeBox: BoardWrite.TimeBox) {
         guard case .ready = state, write.choosesTimeBox else { return }
         write.timeBox = timeBox
+    }
+
+    /// What a session's start runs, while the sheet waits for the person (CC-65): the claude or
+    /// the codex the app names, when it names both, and no other program.
+    public func choose(engine: SessionsView.Engine) {
+        guard case .ready = state, case .session(let session) = write.kind, let running = session.running(engine) else { return }
+        write.kind = .session(running)
     }
 
     /// Asks for Touch ID or the Mac's password, and sends the write once it passed. Does

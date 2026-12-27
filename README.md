@@ -39,6 +39,11 @@ offers Start again (CC-60).
 The page's Machines lists the SSH hosts the person names, 10 at most, with each one's claude and
 codex sessions. The core reads them through `/usr/bin/ssh`, with one fixed command, and binds
 them to a board and a task as it binds this Mac's. They are shown, never driven (CC-64).
+Agent sessions lists this Mac's Codex sessions beside its Claude Code sessions, each with its
+engine, and holds the codex the app names beside claude and cycle. When the app names both,
+Start a session… and Start again let the person choose Claude Code or Codex, started through
+the gate behind Touch ID the same way; a Codex session the app starts tells this Mac when a
+turn ends (CC-65).
 ⌘K finds this Mac's sessions and the hosts' beside the tasks, by name, task, folder or branch,
 and opens each where the app shows it (CC-69).
 From a task In Review, Close and Send back run as cycle in the task's own worktree when this
@@ -77,10 +82,11 @@ Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
   state since when (`core/PROTOCOL.md`, "This Mac's sessions"). The app asks for them every 2
   seconds while the Studio's window is open, and while it is closed every 5 seconds, naming no
   claude, while the Island shows or a paired board's Questions notifications are on (CC-67),
-  and not at all otherwise: the core then runs no `claude agents --json`, and learns the
-  sessions' states from the hooks alone, so without the hooks no question is learned while the
-  window is closed; and, asked from the app's launch, it opens the hooks' socket and starts
-  herdr-core at launch. `cc-hook`, compiled from
+  and not at all otherwise: the core then runs no `claude agents --json`, and learns a Claude
+  Code session's state from the hooks alone, so without the hooks no question of Claude Code's
+  is learned while the window is closed, and a Codex session's the app started from its terminal
+  in herdr-core, as with the window open (CC-65); and, asked from the app's launch, it opens the
+  hooks' socket and starts herdr-core at launch. `cc-hook`, compiled from
   `core/src/hook/` into an executable of its own, is the hook Claude Code runs: it tells
   the core's socket each event and prints nothing. The core listens for it in a 0700
   folder of this Mac user's own under `TMPDIR`, and removes the socket as it exits:
@@ -88,6 +94,8 @@ Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
   programs it runs are the claude the app names, as `claude agents --json`,
   `/usr/bin/git`, `/bin/ps`, the cycle the app names, for a session's start (CC-60) and for
   a close or a send-back (CC-62), `/usr/bin/ssh`, for the hosts the person names (CC-64),
+  the codex the app names, for a Codex session's start, and `/usr/sbin/lsof`, for the folder a
+  codex the app did not start works in (CC-65),
   and the app's own herdr-core, hc 0.1.23. The core lists herdr-core's terminals, starts claude
   in one for a session's start (CC-60), and names the attach the app's terminal view runs for a
   session's terminal (CC-61), in which the person types: only their keys and paste reach the
@@ -97,6 +105,14 @@ Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
   `~/Library/Application Support/CC for Mac/herdr/` and its socket in the core's folder,
   and starts itself through launchd, so its terminals outlive the app; the person's own
   hc is never read or touched.
+- Since CC-65 the core lists Codex's sessions too, with their engine: those the app starts in
+  its herdr-core, with the state Codex reports in their terminals and the turn's end that
+  `cc-hook` sends when Codex runs it as its notify program (`cc-hook <socket> <payload>`, with
+  nothing of the conversation), and any other codex `/bin/ps` names, in the folder `lsof`
+  tells, as not reported. A Codex start runs the codex the app names with its settings on the
+  command line alone, and writes nothing under `~/.codex` (`core/PROTOCOL.md`, "Codex's
+  sessions" and "A Codex session"). Its terminal is attached on its page as a Claude Code
+  session's is (CC-61), for the person to type in.
 - `app/` is a Swift package. `CCCoreLink` starts the core with an allowlisted
   environment and talks to it; it uses Foundation only, so its tests run on macOS
   and on Linux. `CCForMac` is the menu bar app, built on macOS only.
@@ -682,10 +698,11 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   and Done), its tasks In Progress with their plan chip and grant, what waits (its
   access requests, the questions of the sessions the person started, and its tasks In
   Review), its zones and its plans. A question (CC-67) is a session the core reports
-  waiting, for a permission, an answer, a plan or a form, or for what it does not say,
-  started by the person or from the app, in a checkout of the board: never a Lead's, an SSH
-  host's, nor one in no paired board's checkout. Its row says who asks (the session's name,
-  else its task's session, else its folder's name), what it waits for and since when, with
+  waiting, for a permission, an answer, a plan, a form or a sign-in (Codex's, CC-65), or for
+  what it does not say, Claude Code's or Codex's, started by the person or from the app, in a
+  checkout of the board: never a Lead's, an SSH host's, nor one in no paired board's checkout.
+  Its row says who asks (the session's name, else its task's session, else its folder's name,
+  a Codex session's naming Codex), what it waits for and since when, with
   **Answer in its terminal** under them, and the list says once that they are in the session
   only, not on the board's record. A row opens the session's page, or the board's Agent
   sessions for a session with no task; nothing answers it, and the app types into no
@@ -820,6 +837,10 @@ host's at its task's page, and a Lead, which has no task, at the board's Agent s
 nothing in the panel starts, stops or answers a session. An empty field lists no session,
 and while the core is not running the panel shows none, as the sessions page does.
 
+A Codex session's row names Codex on this Mac as on a host (CC-65): 'Codex on this Mac'. A codex
+CC did not start says 'Not reported' where another session's state goes, as its chip on the
+sessions page does; the page's line says why.
+
 ## The Island
 
 A small panel at the top of the screen that has the menu bar (CC-28). Where the Mac has a
@@ -917,15 +938,17 @@ needs you (CC-7, CC-67) and what happened (CC-32):
   opens the task's page.
 - **Questions** (CC-67): a session you started on this Mac, or the app did, in a checkout of
   the board, that waits for you, '<who> asks a question' (or asks for a permission, has a
-  plan for you to approve, asks you to fill in a form, waits for you), under '<board> ·
+  plan for you to approve, asks you to fill in a form, asks you to sign in, waits for you;
+  a Codex session's who names it, 'CC-66's Codex session'), under '<board> ·
   <task>', with 'Answer in its terminal'. Once per session and the time it began to wait, the
   `since` the core gives, across restarts: a wait the app sees first notifies, at a launch
   too; the same wait learned again by a core that started again, with a new time, does not;
   a session seen doing anything else and waiting again does. Never for a session a Lead
   started, nor an SSH host's. A click opens the session's page, or the board's Agent sessions
-  for a session with no task. With the window closed, the questions come from the hooks
-  alone: the app asks for this Mac's sessions every 5 seconds while the Island shows or a
-  paired board's Questions are on ([How it is built](#how-it-is-built)).
+  for a session with no task. With the window closed, Claude Code's questions come from the
+  hooks alone, and a Codex session's from its terminal in herdr-core: the app asks for this
+  Mac's sessions every 5 seconds while the Island shows or a paired board's Questions are on
+  ([How it is built](#how-it-is-built)).
 - **Access decisions**: 'Access approved on pow/cc-app · CC-12: write on The core', or
   denied. A click opens the board's access requests.
 - **Tasks closed, sent back, paused, canceled**: 'CC-12 was closed · <its title>', under the
@@ -1018,6 +1041,10 @@ did. An onboarding already open comes forward as it stands. The choice is
    with **Choose…**, the page's open panel, here over the onboarding. Each says what it is
    for and what cannot be done without it. As the step shows, the app looks for both again,
    with a stat; it runs neither to find it.
+
+   Since CC-65 codex is one of them, between claude and cycle, and found and chosen the same
+   way: it starts a task's session in Codex, and without it CC starts no Codex session, and
+   still lists those that run. It is kept under `codexPath`, as the sessions page keeps it.
 4. **Repositories** (CC-68): each paired board's checkout on this Mac, the row its sessions
    page shows, under the board's name, with **Choose…**, which the core checks as on the page.
 5. **How decisions work**, as text.

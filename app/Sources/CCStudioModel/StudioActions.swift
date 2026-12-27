@@ -234,11 +234,15 @@ public enum AppDefaults {
     // CC-64: the sessions page's Machines (``HostsStore``), written once a person named a host.
     /// The SSH hosts a person named, in their order: none removes the key.
     public static let sshHosts = "sshHosts"
+    /// CC-65: the codex a person chose in an open panel (``MacSetupStore``), by its absolute path.
+    public static let codexPath = "codexPath"
     /// Every key the app owns.
     public static let owned: Set<String> = [
         appearance, onboardingFinished, notifications, showIsland, world, checkouts, claudePath, cyclePath,
         // CC-64
         sshHosts,
+        // CC-65
+        codexPath,
     ]
 }
 

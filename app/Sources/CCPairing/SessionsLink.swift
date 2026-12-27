@@ -7,11 +7,12 @@ import Foundation
 // them too: the sessions the core reports while the window is open, and since CC-67 while it is
 // closed and the app wants them, for the questions of the sessions the person started; and the
 // sessions page's choices, each board's checkout on this Mac, which the core checks, and the
-// claude and the cycle the app names, which a stat checks. What is taken is kept in the app's
-// defaults (``MacSetupStore``), and nothing else of this Mac is: nothing is written to Claude
-// Code's settings, and nothing here starts, stops or types into a session.
+// claude, the codex (CC-65) and the cycle the app names, which a stat checks. What is taken is
+// kept in the app's defaults (``MacSetupStore``), and nothing else of this Mac is: nothing is
+// written to Claude Code's settings or Codex's, and nothing here starts, stops or types into a
+// session.
 
-/// How the app tells a file is claude or cycle, with a stat and nothing more: it never runs one
+/// How the app tells a file is claude, codex or cycle, with a stat and nothing more: it never runs one
 /// to find out. It finds them only in the usual install places (``MacProgram/usualPlaces(home:)``),
 /// never through a shell, a profile or PATH; a person may choose another in an open panel.
 public struct ProgramFiles: Sendable {
@@ -222,7 +223,7 @@ public final class SessionsLink {
 
     // MARK: - The programs
 
-    /// claude and cycle: the one chosen while it still is a program, else the one in the first
+    /// claude, codex and cycle: the one chosen while it still is a program, else the one in the first
     /// usual place that holds it.
     private func lookForPrograms() {
         for program in MacProgram.allCases {
@@ -234,7 +235,7 @@ public final class SessionsLink {
         }
     }
 
-    /// Looks for claude and cycle again, as the window's events do as it opens and comes
+    /// Looks for claude, codex and cycle again, as the window's events do as it opens and comes
     /// forward: the onboarding's, as its tools show (CC-68).
     public func lookForProgramsAgain() async {
         await programsMayHaveChanged()

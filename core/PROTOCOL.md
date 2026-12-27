@@ -51,6 +51,8 @@ Protocol version: **1**. It changes when any message changes shape.
   only those of a session's start the person confirmed write anything: git, what its fetch
   brings into the checkout and the worktree it cuts beside it, and cycle, what `cycle start`
   writes there (see "Starting a session", CC-60).
+  For a Codex session's start (CC-65) the core writes nothing under Codex's home either: what
+  the session needs goes on codex's command line (see "A Codex session").
 - **Secret messages are never logged by either side.** The table marks them. The core
   never echoes a key it was handed: no answer, error or stderr line carries one. The one
   answer that carries a key is the `pair.wait` answer that hands over a new one. No
@@ -1616,6 +1618,7 @@ request's `revision` is the view's current one: the first 16 hex digits of the S
 view's JSON, as for a board's view. The sessions are this Mac's Claude Code sessions, not a
 board's: the core learns them on the Mac and sends the board nothing of them, so they cost no
 board's budget.
+Since CC-65 they are its Codex sessions too ("Codex's sessions", below).
 
 Nothing of it starts before the first `sessions.view`. Then the core opens the hooks' socket,
 starts the app's herdr-core, and, once a request names `claude`, reads `claude agents --json`.
@@ -1624,8 +1627,10 @@ the reads it was due; a read still under way lands in a later answer. The app as
 seconds while its window is open, naming the claude it found or the person chose. While the
 window is closed (CC-67), it asks every 5 seconds, naming no claude, while the Island shows or
 a paired board's Questions notifications are on, and not at all otherwise: the core then runs
-no `claude agents --json`, and the sessions' states come from the hooks alone, so without the
-hooks no question is learned while the window is closed. As the app then asks from its launch,
+no `claude agents --json`, so a Claude Code session's state comes from the hooks alone, and
+without them no question of Claude Code's is learned while the window is closed; a Codex
+session a start of CC's runs tells its state in its herdr-core terminal, as with the window
+open ("Codex's sessions"). As the app then asks from its launch,
 the core opens the hooks' socket and starts the app's herdr-core at launch, not when the window
 first opens. A `claude` that is not an absolute path to a program named `claude` is
 `invalid_params`.
@@ -1677,8 +1682,8 @@ most 50 sessions, the newest state first, and how many it left out. An ended ses
 
 | Field | What it is |
 | --- | --- |
-| `id` | Claude Code's session id; for a session the list gave without one, `pid:<its process>` or `agent:<its short id>`. |
-| `engine` | `claude`. |
+| `id` | Claude Code's session id; for a session the list gave without one, `pid:<its process>` or `agent:<its short id>`; for Codex's, `codex:<its process>` (CC-65). |
+| `engine` | `claude`, or `codex` for Codex's (CC-65). |
 | `cwd` | The session's folder, 1,024 at most. |
 | `branch?` | The branch its folder's checkout is on, read with `/usr/bin/git -C <cwd>` `rev-parse --show-toplevel` and `symbolic-ref --short -q HEAD`, with none of the person's git settings. |
 | `board?` | `tenant/repo`, as the checkout's `.zones/board.json` names it: the one file of a checkout the core reads, and none when it or `.zones` is a link, or it holds more than 16 KiB. |
@@ -1686,12 +1691,12 @@ most 50 sessions, the newest state first, and how many it left out. An ended ses
 | `started_by` | `cc` when the herdr-core terminal it runs in carries the label the core puts on its own (`cc-for-mac=session`); `lead` when the session it was started from has no task, found through herdr-core's parent terminal, else through its processes' parents (`/bin/ps`); else `you`. |
 | `lead?` | With `lead`: that session's `id`. |
 | `terminal?` | The herdr-core terminal it runs in, as `t7`. |
-| `state` | `started`, `working`, `waiting`, `turn_ended` or `ended`, below. |
-| `waiting_for?` | With `waiting`, when known: `permission`, `question`, `plan` or `form`. |
+| `state` | `started`, `working`, `waiting`, `turn_ended` or `ended`, below; or, for a Codex session nothing reports, `not_reported` (CC-65). |
+| `waiting_for?` | With `waiting`, when known: `permission`, `question`, `plan` or `form`; or, for Codex's, `auth`, a sign-in (CC-65). |
 | `since` | When it took that state. |
 | `pid?` | Its process. |
 | `name?` | Its name, when Claude Code's list gives one; 120 at most. |
-| `heard_from` | `hooks` once a hook told of it, else `agents`. |
+| `heard_from` | `hooks` once a hook told of it, else `agents`. For Codex's (CC-65): `hooks` once its notify told of it, else `herdr` in the app's own terminal, else `processes`. |
 
 | State | From the hooks | From the list |
 | --- | --- | --- |
@@ -1707,8 +1712,59 @@ session no hook has placed yet. The list places only the sessions the hooks have
 hooks are fresher. A session the list alone knew ends when the list no longer holds it, and
 any session ends once its process has gone, read with `ps` after it was last heard from.
 
+### Codex's sessions
+
+CC-65 lists Codex's sessions beside Claude Code's, `engine: "codex"`, each bound to its
+branch, board and task by its folder as Claude Code's are, and told apart by who started it
+the same way. Three sources tell of one; none writes anything of the person's, and none reads
+Codex's own files:
+
+- **The app's herdr-core's terminals the core started for Codex** ("Starting a session"),
+  which carry the label `cc-for-mac.engine=codex` beside the others. Of those, and of no
+  other, the core keeps the folder herdr-core started the program in and the state Codex
+  reports in its terminal (docs/proofs/codex.md): the state, a wait's kind, the turn counter
+  and when the state last changed; never the terminal's screen, title or argv, or the state's
+  own words. The session's `id` is `codex:<the terminal's process>`, `started_by` is `cc`, and
+  `heard_from` is `herdr`; it has ended once the terminal has finished.
+- **Codex's notify.** A session the app starts gives Codex `cc-hook` and the hooks' socket as
+  its notify program, which Codex runs after each turn it completes with the turn's payload as
+  one more argument: `cc-hook <socket> <payload>`. Given that second argument, cc-hook reads no
+  stdin and sends the socket one line, `{v: 1, engine: "codex", type, thread_id?, turn_id?, cwd,
+  pid}`: the payload's `type`, which must be `agent-turn-complete`; its `thread-id` and
+  `turn-id`, each when it is an id; its `cwd`, an absolute folder; and the process that ran it,
+  Codex's own. Nothing of the conversation (`input-messages`, `last-assistant-message`), and
+  nothing else of the payload, leaves cc-hook, and a line that is not exactly one is dropped.
+  It prints nothing and exits 0, giving up 1.5 seconds after it started, whatever happens.
+  Given one argument, cc-hook is Claude Code's hook, as above. The session whose process ran
+  it, or the nearest above it (npm's codex is node, which runs Codex's own program), has ended
+  its turn, and `heard_from` is `hooks`; a reading of herdr-core's that reports no state, or
+  one from before that turn's end, does not take it back.
+- **`ps` and `lsof`**, for a Codex session the app did not start: `/bin/ps -A -o pid= -o
+  ppid= -o comm=` names each process whose program is named `codex`, or `codex-` and more as
+  npm's install has named it for each system, the names a host's are told by (CC-64), and lsof
+  (`/usr/sbin/lsof` on the Mac, `/usr/bin/lsof` elsewhere) tells the folder it works in, run
+  as `lsof -w -n -P -a -d cwd -F n -p <processes>` with `PATH=/usr/bin:/bin` and `LC_ALL=C`,
+  within 5 seconds and 256 KiB, for 50 processes at most, and again 10 seconds later for one
+  it did not answer for. One under another codex is that one's; one in the app's own Codex
+  terminal is that session; one the system's first process holds, as Codex's own daemon is, is
+  no session. Its `id` is `codex:<its process>`, its state is `not_reported` while it runs,
+  since nothing reports more of it, and it has ended once its process has gone; `heard_from` is
+  `processes`. It is listed only while its folder is in a board's checkout or one of its
+  worktrees.
+
+| State | From herdr-core's terminal | From notify, `ps` and `lsof` |
+| --- | --- | --- |
+| Started, `started` | listed with no state reported yet, or `idle` before a turn ended | |
+| Working, `working` | `working` | |
+| Waits for you, `waiting` | `blocked`, with `permission`, `question` or `auth` (a sign-in) when Codex says | |
+| Turn ended, `turn_ended` | `done`, `error`, or `idle` once a turn ended | notify's `agent-turn-complete` |
+| Not reported, `not_reported` | | a codex `ps` names, in the folder `lsof` tells |
+| Ended, `ended` | the terminal has finished | its process has gone |
+
 `core/protocol/fixtures/sessions.view/` holds the first answer, one that is unchanged, one
 with every source failing, and a request that names no claude.
+CC-65 adds one with Codex's sessions, `codex.result.json`: started through CC and waiting for
+a sign-in, its turn ended as notify told, and one the app did not start, not reported.
 
 ## A board's checkout on this Mac
 
@@ -1748,7 +1804,8 @@ asks the board nothing itself: `cycle start` does, on the person's own cycle log
 
 The request names the `board`, the `task` (`CC-60`), the board's `checkout` on this Mac as
 `checkout.check` accepted it, and the `claude` and the `cycle` the app names: absolute paths to
-programs of those names. The worktree is `<the checkout's parent>/<the checkout's name>-<task>`,
+programs of those names. Since CC-65 it names `codex` in `claude`'s place to start a Codex
+session ("A Codex session", below): one or the other, never both. The worktree is `<the checkout's parent>/<the checkout's name>-<task>`,
 so `/Users/someone/code/cc-app-CC-60` for the checkout `/Users/someone/code/cc-app`. Two
 requests that are not a plain start, never both:
 
@@ -1841,6 +1898,33 @@ program named `claude`, or a request with both `again` and `skip_fetch`, is `inv
 `core/protocol/fixtures/session.start/` holds a start again and a start with `skip_fetch`, and an
 answer of each kind: started again, refused by each of four checks and by the gate, and failed at
 the fetch and at claude.
+
+### A Codex session
+
+CC-65 starts a Codex session through the same gate, with the same checks and steps, when the
+request names `codex`, an absolute path to a program named `codex`, in `claude`'s place. A
+request that names both, or neither, or a `codex` that is not one, is `invalid_params`. The
+app sends it only from the same confirmation sheet, behind Touch ID or the Mac's password.
+
+- The first check refuses a codex whose path has `=`, `reason: "codex_path"`.
+- The last step is `codex`: herdr-core's terminal, in the worktree, `/usr/bin/env -i <the
+  variables> <codex> --no-daemon -c 'notify=["<cc-hook>","<the hooks' socket>"]' -c
+  'history.persistence="none"' -c check_for_update_on_startup=false`, each `-c` value one
+  argument, with the environment claude's step gets, `PATH` with codex's folder first. No
+  prompt, no `--trust`, and no sandbox or approval flag: the person answers Codex in the
+  terminal. notify is cc-hook ("Codex's sessions"), and replaces the person's own notify for
+  that session alone; history is not kept; the update check does not run.
+- The terminal carries `cc-for-mac.engine=codex` beside the three labels, which Claude Code's
+  terminals do not.
+- The core writes nothing under Codex's home, `~/.codex`: no setting, no trust and no hook. What
+  Codex itself writes there, its session's log among it, is Codex's.
+- The answer `started` carries `engine: "codex"`, which Claude Code's does not; `failed` at the
+  last step is `step: "codex"`. The session shows in `sessions.view` once herdr-core lists its
+  terminal, `started_by: "cc"`.
+
+`codex.request.json` and `codex-again.request.json` are a start and a start again, and
+`started-codex.result.json`, `failed-codex.result.json` and `refused-codex-path.result.json`
+their answers.
 
 ## Close and send back in the task's own worktree
 
@@ -2053,6 +2137,12 @@ lists a session in the terminal, until the session ends.
 The core answers `ok` only for a terminal a session of its sessions view runs in now: it
 reads herdr-core's list again, and makes the view again from it, before it answers. Before
 the app's first `sessions.view` it starts nothing, and refuses.
+
+A Codex session a start of CC's runs (CC-65) is a session of the view in its terminal, as a
+Claude Code session is, so its terminal is attached the same way: it was given no prompt, and
+the person types its first words there. A terminal labelled as a Codex session's in which the
+view places no session is refused, `not_listed`, as any terminal is that no session of the view
+runs in.
 
 | Answer | When |
 | --- | --- |

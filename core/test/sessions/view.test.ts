@@ -60,8 +60,8 @@ describe("the sessions.view fixtures", () => {
   const folder = join(CORE_DIR, "protocol", "fixtures", "sessions.view");
   const files = readdirSync(folder).filter((file) => file.endsWith(".json"));
 
-  test("the folder holds the first answer, one unchanged, one with every source failing, and a request naming no claude", () => {
-    expect(files.sort()).toEqual(["failed.result.json", "first.result.json", "no-claude.request.json", "unchanged.result.json"]);
+  test("the folder holds the first answer, one unchanged, one with every source failing, and a request naming no claude; CC-65: one with Codex's sessions", () => {
+    expect(files.sort()).toEqual(["codex.result.json", "failed.result.json", "first.result.json", "no-claude.request.json", "unchanged.result.json"]);
   });
 
   test.each(files)("%s decodes, and encodes again to the same JSON", (file) => {
@@ -86,7 +86,8 @@ describe("sessions.view through the core's dispatch", () => {
   };
   const client = new BoardClient(runtime);
   const tmp = shortTmp();
-  const sessions = new LocalSessions(runtime, { env: { HOME: home, TMPDIR: tmp } });
+  // CC-65: the Codex sessions the core looks for are this test's own, whatever else the machine runs.
+  const sessions = new LocalSessions(runtime, { env: { HOME: home, TMPDIR: tmp }, codexUnder: root });
   const core = new Core(runtime, client, new Registry(client, runtime), undefined, undefined, undefined, undefined, undefined, undefined, undefined, sessions);
   cleanups.push(() => core.abortAll());
 

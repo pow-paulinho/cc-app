@@ -9,10 +9,15 @@ import Foundation
 // cycle are. The app finds the programs in fixed install places and the person may choose
 // others in an open panel; the core checks a checkout. Nothing here reads the disk or asks the
 // core: CCPairing does, and hands the Studio what it found.
+//
+// CC-65: and where codex is, found and chosen the same way, which a session's start may run in
+// claude's place.
 
-/// The two programs the sessions page names: Claude Code's `claude`, and CC's `cycle`.
+/// The programs the sessions page names: Claude Code's `claude`, Codex's `codex` (CC-65), and
+/// CC's `cycle`.
 public enum MacProgram: String, Hashable, Sendable, CaseIterable {
     case claude
+    case codex
     case cycle
 
     /// The name the program's file has: one chosen in its place must have it too, as the core
@@ -47,13 +52,13 @@ public enum ProgramPlace: Equatable, Sendable {
 }
 
 /// What the person chooses in an open panel on the sessions page: a board's checkout on this
-/// Mac, or the claude or the cycle the app names.
+/// Mac, or the claude, the codex (CC-65) or the cycle the app names.
 public enum MacChoice: Hashable, Sendable {
     case checkout(BoardName)
     case program(MacProgram)
 }
 
-/// Why a file chosen as claude or cycle is not taken. The app tells with a stat, and never runs it.
+/// Why a file chosen as claude, codex or cycle is not taken. The app tells with a stat, and never runs it.
 public enum ProgramFault: Equatable, Sendable {
     /// Nothing is there, or a link to nothing.
     case notThere
@@ -76,11 +81,11 @@ public enum ChoiceRefusal: Equatable, Sendable {
 }
 
 /// This Mac, as the sessions page shows it: each board's checkout as the core accepted it, where
-/// claude and cycle are, the choices the core is checking, and the last choice refused of each.
+/// claude, codex and cycle are, the choices the core is checking, and the last choice refused of each.
 public struct MacSetup: Equatable, Sendable {
     /// Each board's checkout on this Mac: its top folder, as git names it.
     public var checkouts: [BoardName: String]
-    /// Where claude and cycle are; a program missing here has not been looked for yet.
+    /// Where claude, codex and cycle are; a program missing here has not been looked for yet.
     public var programs: [MacProgram: ProgramPlace]
     /// The choices whose folder the core is checking, each with the folder chosen.
     public var checking: [MacChoice: String]
@@ -101,6 +106,12 @@ public struct MacSetup: Equatable, Sendable {
     /// chosen, or the one found; nil when there is neither.
     public var claude: String? {
         programs[.claude]?.path
+    }
+
+    /// CC-65: the codex the app names to the core for a Codex session's start: the one chosen, or
+    /// the one found; nil when there is neither.
+    public var codex: String? {
+        programs[.codex]?.path
     }
 }
 

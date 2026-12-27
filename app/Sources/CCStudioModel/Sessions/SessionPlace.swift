@@ -7,6 +7,9 @@ import Foundation
 // only once the person confirmed it behind Touch ID or the Mac's password; while the app lacks
 // the board's checkout on this Mac, claude or cycle, it says which, and opens the sessions page
 // to choose it. Nothing here starts, stops or types into a session.
+//
+// CC-65: the session may be Codex's, and the place names its engine; a start runs claude or
+// codex, the one the app names, or the one the person chooses in the sheet when it names both.
 
 /// What the pages know of this Mac for a session's start (CC-60): the board's checkout and the
 /// programs, the sessions the core reports, and how the last start of each task ended.
@@ -51,7 +54,8 @@ public struct PageSessions: Sendable {
 
     /// The last start of `task` on `board`, when it started since the app started and the core
     /// reports no session in its worktree yet: claude is starting, and its hooks or `claude
-    /// agents` have not told the core of it. Nil otherwise.
+    /// agents` have not told the core of it; or codex is, and herdr-core has not listed its
+    /// terminal yet (CC-65). Nil otherwise.
     public func startedUnheard(_ board: BoardName, task: String) -> SessionStart.Result? {
         guard let answer = start(board, task: task)?.answer, answer.status == .started, let worktree = answer.worktree else { return nil }
         guard rows?.contains(where: { $0.cwd == worktree || $0.cwd.hasPrefix(worktree + "/") }) != true else { return nil }
@@ -141,7 +145,8 @@ public enum SessionPlacePresenter {
         // Start again, or a start, while nothing works in the worktree, and no start that
         // started is still to be heard of: through the sheet.
         if running, working == nil, unheard == nil, let offer = SessionOfferPresenter.offer(taskState: taskState, worktree: worktree) {
-            blocks += SessionOfferPresenter.blocks(offer, board: board, task: task, title: title, mac: sessions.mac)
+            // CC-65: Start again runs what ran last, when the app still names it.
+            blocks += SessionOfferPresenter.blocks(offer, board: board, task: task, title: title, mac: sessions.mac, engine: session?.engine)
         }
         var sections = [PageSection(id: "session", title: "Session", blocks: blocks)]
         if working == nil, let last = SessionOfferPresenter.lastStart(ending) { sections.append(last) }
@@ -183,8 +188,8 @@ public enum SessionPlacePresenter {
         }
     }
 
-    /// The page's facts: the board, the task, its state and grant, the session's state, its
-    /// branch, its worktree and its terminal.
+    /// The page's facts: the board, the task, its state and grant, the session's state and its
+    /// engine (CC-65), its branch, its worktree and its terminal.
     static func facts(
         _ board: BoardName, task: String, title: String?, taskState: String?, view: BoardView.Snapshot?, session: SessionsView.Session?,
         worktree: String?, ending: SessionStartEnding?, running: Bool, read: Bool, context: StudioContext
@@ -196,7 +201,9 @@ public enum SessionPlacePresenter {
         } else if let session {
             sessionWords = SessionsPresenter.stateWords(session, context: context)
         } else if answer?.status == .started {
-            sessionWords = "Started: Agent sessions lists it once claude tells CC of it"
+            sessionWords =
+                answer?.engine == .codex
+                ? "Started: Agent sessions lists it once herdr-core lists its terminal" : "Started: Agent sessions lists it once claude tells CC of it"
         } else {
             sessionWords = read ? "None works in the worktree now" : "Not read yet"
         }
@@ -210,12 +217,17 @@ public enum SessionPlacePresenter {
         } else {
             terminal = "None yet"
         }
-        return [
+        // CC-65: the session's engine, or the one a start that started runs: Claude Code's says none.
+        let engine = (running ? session?.engine : nil) ?? (answer?.status == .started ? answer?.engine ?? .claude : nil)
+        var facts = [
             PageFact(label: "Board", value: board.description),
             PageFact(label: "Task", value: title.map { "\(task) · \($0)" } ?? task, place: .task(board, task)),
             PageFact(label: "Task state", value: taskState ?? "Not read yet"),
             PageFact(label: "Grant", value: grant),
             PageFact(label: "Session", value: sessionWords),
+        ]
+        if let engine { facts.append(PageFact(label: "Engine", value: SessionsPresenter.engineName(engine))) }
+        return facts + [
             PageFact(label: "Branch", value: (running ? session?.branch : nil) ?? answer?.branch ?? "Not known yet"),
             worktree.map { PageFact(label: "Worktree", value: $0) }
                 ?? PageFact(
@@ -226,20 +238,22 @@ public enum SessionPlacePresenter {
     }
 
     /// The terminal's slot: the terminal itself while the core lists a session in it (CC-61),
-    /// and where claude runs.
+    /// and where claude, or codex (CC-65), runs.
     static func terminalSlot(session: SessionsView.Session?, ending: SessionStartEnding?) -> SessionTerminalSlot {
         let answer = ending?.answer
         let terminal = session?.terminal ?? (answer?.status == .started ? answer?.terminal : nil)
         // CC-61: the core attaches only a terminal a session it lists runs in, until it ends.
         let live = session?.state == .ended ? nil : session?.terminal
+        // CC-65: the program the session runs, or the one a start that started runs.
+        let program = SessionsPresenter.programName(session?.engine ?? answer?.engine ?? .claude)
         let text: String
         if let live {
             text =
-                "claude runs in herdr-core's terminal \(live), which CC started for it. The session runs on in herdr-core when you leave this page or quit CC for Mac."
+                "\(program) runs in herdr-core's terminal \(live), which CC started for it. The session runs on in herdr-core when you leave this page or quit CC for Mac."
         } else if session?.state == .ended {
             text = "The session has ended. A session's terminal shows here while it runs in the worktree."
         } else if let terminal {
-            text = "claude runs in herdr-core's terminal \(terminal), which CC started for it. Its terminal shows here once Agent sessions lists it."
+            text = "\(program) runs in herdr-core's terminal \(terminal), which CC started for it. Its terminal shows here once Agent sessions lists it."
         } else if let session, session.startedBy != .cc {
             text = "This session runs in no terminal of CC's: type in the terminal it runs in."
         } else {
@@ -260,7 +274,7 @@ public enum SessionOfferPresenter {
     public enum Offer: Sendable, Equatable {
         /// A start, through the gate: a task in Todo.
         case start
-        /// claude alone, in the worktree the core cut: a task In Progress.
+        /// claude, or codex, alone, in the worktree the core cut: a task In Progress.
         case again
     }
 
@@ -275,29 +289,45 @@ public enum SessionOfferPresenter {
         }
     }
 
-    /// What a start lacks, in words: 'the checkout of pow/cc-app, claude and cycle'.
+    /// What a start lacks, in words: 'the checkout of pow/cc-app, claude or codex, and cycle'.
+    /// 'claude or codex' stands between commas, so that its 'or' is not read with the 'and'.
     static func needsWords(_ needs: [SessionStartNeed], board: BoardName) -> String {
-        SessionsPresenter.listed(
-            needs.map { need in
-                switch need {
-                case .checkout: "the checkout of \(board)"
-                case .claude: "claude"
-                case .cycle: "cycle"
-                }
-            }, or: false)
+        let words = needs.map { need in
+            switch need {
+            case .checkout: "the checkout of \(board)"
+            case .agent: "claude or codex"
+            case .cycle: "cycle"
+            }
+        }
+        guard words.count > 1, needs.contains(.agent), let last = words.last else { return SessionsPresenter.listed(words, or: false) }
+        return "\(words.dropLast().joined(separator: ", ")), and \(last)"
     }
 
-    /// The offer's write: nil while the app lacks what a start needs.
-    public static func write(_ offer: Offer, board: BoardName, task: String, title: String?, mac: MacSetup) -> ProposedWrite? {
-        guard let params = mac.startParams(board, task: task, kind: offer == .start ? .start : .again) else { return nil }
-        return ProposedWrite(board: board, session: SessionStartWrite(params: params, title: title))
+    /// What a start may run, in words: 'claude', 'codex', or, while the app names both or
+    /// neither, 'claude or codex' (CC-65).
+    static func programsWords(_ mac: MacSetup) -> String {
+        let engines = mac.startEngines
+        guard engines.count == 1, let engine = engines.keys.first else { return "claude or codex" }
+        return SessionsPresenter.programName(engine)
+    }
+
+    /// The offer's write: nil while the app lacks what a start needs. It runs `engine` when the
+    /// app names its program, and offers the choice between claude and codex when it names both
+    /// (CC-65).
+    public static func write(
+        _ offer: Offer, board: BoardName, task: String, title: String?, mac: MacSetup, engine: SessionsView.Engine? = nil
+    ) -> ProposedWrite? {
+        guard let params = mac.startParams(board, task: task, kind: offer == .start ? .start : .again, engine: engine) else { return nil }
+        return ProposedWrite(board: board, session: SessionStartWrite(params: params, title: title, engines: mac.startEngines))
     }
 
     /// The offer, as a page shows it: its button, which opens the confirmation sheet; or, while
     /// the app lacks what a start needs, a row that says which and opens the sessions page.
-    public static func blocks(_ offer: Offer, board: BoardName, task: String, title: String?, mac: MacSetup) -> [PageBlock] {
+    public static func blocks(
+        _ offer: Offer, board: BoardName, task: String, title: String?, mac: MacSetup, engine: SessionsView.Engine? = nil
+    ) -> [PageBlock] {
         let text = offer == .start ? start : again
-        guard let write = write(offer, board: board, task: task, title: title, mac: mac) else {
+        guard let write = write(offer, board: board, task: task, title: title, mac: mac, engine: engine) else {
             let needs = needsWords(mac.startNeeds(board), board: board)
             let line = "First choose \(needs) on this Mac, on Agent sessions."
             let what = offer == .start ? "Start a session for \(task)" : "Start \(task)'s session again"
@@ -312,7 +342,7 @@ public enum SessionOfferPresenter {
         let voiceOver =
             offer == .start
             ? "Start a session for \(task) in a worktree of its own. The sheet shows what runs, after \(WriteSheetPresenter.confirmation)"
-            : "Start \(task)'s session again: claude alone, in its worktree, after \(WriteSheetPresenter.confirmation)"
+            : "Start \(task)'s session again: \(programsWords(mac)) alone, in its worktree, after \(WriteSheetPresenter.confirmation)"
         return [.writes([DecisionButton(text: text, voiceOver: voiceOver, write: write, emphasis: .primary)])]
     }
 
@@ -352,29 +382,35 @@ public enum SessionOfferPresenter {
         // Started since the app started, and not heard of yet: its place, and no second start.
         if let started = sessions.startedUnheard(board, task: task.id) {
             let terminal = started.terminal.map { " in herdr-core's terminal \($0)" } ?? ""
-            let line = "claude runs\(terminal). Agent sessions lists it once claude tells CC of it."
+            let line =
+                started.engine == .codex
+                ? "codex runs\(terminal). Agent sessions lists it once herdr-core lists its terminal."
+                : "claude runs\(terminal). Agent sessions lists it once claude tells CC of it."
             let row = PageRow(
                 id: "session", title: "Started through CC", lines: [line], code: [started.worktree].compactMap { $0 },
                 voiceOver: "Started through CC. \(line) Opens \(task.id)'s session", place: .session(board, task.id))
             return PageSection(id: "session", title: "Session", blocks: [.rows([row])])
         }
         guard let offer = offer(taskState: task.state, worktree: worktree) else { return nil }
+        let programs = programsWords(sessions.mac)
         var blocks: [PageBlock] = []
         switch offer {
         case .start:
             blocks.append(
                 .text(
-                    "Start claude for \(task.id) in a worktree of its own, cut from origin/main beside the board's checkout. cycle start runs there first, and the gate decides."
+                    "Start \(programs) for \(task.id) in a worktree of its own, cut from origin/main beside the board's checkout. cycle start runs there first, and the gate decides."
                 ))
             if let worktree { blocks.append(.facts([PageFact(label: "Worktree", value: worktree)])) }
         case .again:
             blocks.append(
                 .text(
-                    "No session works in \(task.id)'s worktree now. Start again runs claude alone there: nothing is fetched, cut or asked of the gate again."
+                    "No session works in \(task.id)'s worktree now. Start again runs \(programs) alone there: nothing is fetched, cut or asked of the gate again."
                 ))
             if let worktree { blocks.append(.facts([PageFact(label: "Worktree", value: worktree)])) }
         }
-        blocks += Self.blocks(offer, board: board, task: task.id, title: task.title, mac: sessions.mac)
+        // CC-65: Start again runs what ran last, when the app still names it.
+        let last = sessions.session(board, task: task.id)?.engine
+        blocks += Self.blocks(offer, board: board, task: task.id, title: task.title, mac: sessions.mac, engine: last)
         if let ending = sessions.start(board, task: task.id), let last = lastStartBlocks(ending) { blocks += last }
         return PageSection(id: "session", title: "Session", blocks: blocks)
     }

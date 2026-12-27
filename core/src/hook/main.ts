@@ -10,6 +10,16 @@
 // only the fields src/hook/message.ts names. It learns the socket from its argument, never
 // from a file or the environment.
 //
+// CC-65: it is also the notify program the sessions the core starts give Codex on its command
+// line. Codex runs it after each turn it completes, with the turn's payload as one more
+// argument:
+//
+//   cc-hook <socket> <payload>
+//
+// Given two arguments, it reads nothing on stdin, and sends the core the turn's end: the
+// payload's type, thread-id, turn-id and cwd, and nothing of the conversation
+// (src/hook/message.ts). Given one, it is Claude Code's hook, as above and as before.
+//
 // It prints nothing, on stdout or stderr, and exits 0 whatever happens: with no socket, a
 // refused socket, a listener that never reads, input it cannot read, or a stdin that never
 // closes. It gives up GIVE_UP_MS after its process started, start-up included. A hook that
@@ -19,7 +29,7 @@
 // stdin stream and socket, which CC-9 measured loading several times faster than
 // node:stream and node:net.
 
-import { GIVE_UP_MS, hookMessage, MAX_INPUT_BYTES } from "./message.ts";
+import { codexMessage, GIVE_UP_MS, hookMessage, MAX_INPUT_BYTES } from "./message.ts";
 
 function quit(): never {
   process.exit(0);
@@ -35,6 +45,8 @@ const startedAt = performance.timeOrigin;
 setTimeout(quit, Math.max(0, startedAt + GIVE_UP_MS - (performance.timeOrigin + performance.now()))).unref();
 
 const socketPath = process.argv[2];
+/** CC-65: the turn's payload, when Codex runs the hook as its notify program; none for Claude Code. */
+const payload = process.argv.length === 4 ? process.argv[3] : undefined;
 
 /** The whole input, or null when it is longer than the hook reads. */
 async function readInput(): Promise<string | null> {
@@ -81,6 +93,12 @@ async function send(line: string): Promise<void> {
 
 async function main(): Promise<void> {
   if (!socketPath?.startsWith("/")) return;
+  // CC-65: Codex's notify, which hands the hook its payload, not its stdin.
+  if (payload !== undefined) {
+    const turn = codexMessage(payload, process.ppid);
+    if (turn !== null) await send(`${JSON.stringify(turn)}\n`);
+    return;
+  }
   const text = await readInput();
   if (text === null) return;
   let input: unknown;

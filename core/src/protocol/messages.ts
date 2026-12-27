@@ -1942,11 +1942,11 @@ const entitlement = object(
 
 /** The most sessions a sessions view lists, its newest states first; it says how many it left out. */
 export const SESSIONS_ROWS = 50;
-export const SESSION_STATES = ["started", "working", "waiting", "turn_ended", "ended"] as const;
-export const SESSION_WAITS = ["permission", "question", "plan", "form"] as const;
+export const SESSION_STATES = ["started", "working", "waiting", "turn_ended", "ended", "not_reported"] as const;
+export const SESSION_WAITS = ["permission", "question", "plan", "form", "auth"] as const;
 /** Who started a session: the person through CC, the person elsewhere, or a Lead (a session with no task). */
 export const SESSION_STARTERS = ["cc", "you", "lead"] as const;
-export const SESSION_SOURCES = ["hooks", "agents"] as const;
+export const SESSION_SOURCES = ["hooks", "agents", "herdr", "processes"] as const;
 export const HERDR_STATUSES = ["starting", "running", "missing", "failed"] as const;
 export const HOOKS_STATUSES = ["listening", "failed"] as const;
 export const AGENTS_STATUSES = ["off", "polling", "failed"] as const;
@@ -1955,6 +1955,20 @@ export const SESSION_TEXT = { id: 160, path: 1024, branch: 255, name: 120, termi
 /** The most terminals the core reads of herdr-core's list (herdr.ts), so the most a view counts (CC-57). */
 export const HERDR_TERMINALS_MAX = 500;
 
+// --- Codex sessions beside Claude Code's (CC-65) ------------------------------------------
+//
+// A session's engine is the program it runs: Claude Code, or Codex. The core learns Codex's
+// sessions from ps, which names each codex, and lsof, which tells the folder it works in; from
+// the app's own herdr-core, whose terminal state Codex reports for the sessions the app started
+// (a wait for the person to sign in among them: auth); and from cc-hook, which Codex runs as
+// its notify program when a turn ends. heard_from says herdr or processes for a Codex session
+// only herdr-core's terminal or only ps told of, and hooks once its notify did. A Codex session
+// the app did not start reports nothing but that it runs: not_reported. See PROTOCOL.md, "This
+// Mac's sessions".
+
+/** The program a session runs. */
+export const SESSION_ENGINES = ["claude", "codex"] as const;
+
 const localPath = str({ max: SESSION_TEXT.path, pattern: /^\/[^\0]*$/ });
 const localSessionId = str({ max: SESSION_TEXT.id, pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]*$/ });
 /** The claude the app names: an absolute path to a program named claude. */
@@ -1962,7 +1976,7 @@ const claudePath = str({ max: SESSION_TEXT.path, pattern: /^\/(?:[^\0\n]*\/)?cla
 const sessionRow = object(
   {
     id: localSessionId,
-    engine: literal("claude"),
+    engine: str({ values: SESSION_ENGINES }),
     cwd: localPath,
     branch: str({ max: SESSION_TEXT.branch }),
     board: boardId,
@@ -2009,11 +2023,12 @@ const checkoutPath = str({ max: SESSION_TEXT.path, pattern: /^\/[^\0\n\r]*$/ });
 // in the worktree it made. See PROTOCOL.md, "Starting a session".
 
 /** Where a start stopped: at the core's own checks, before anything ran, or at the step that ended it. */
-export const START_STEPS = ["check", "fetch", "worktree", "gate", "claude"] as const;
+export const START_STEPS = ["check", "fetch", "worktree", "gate", "claude", "codex"] as const;
 /** Why the core refused a start before anything ran: each the app words for the person. */
 export const START_REFUSALS = [
   "busy",
   "claude_path",
+  "codex_path",
   "checkout",
   "holds_session",
   "worktree_exists",
@@ -2035,6 +2050,19 @@ const startPrinted = str({ max: START_PRINTED_MAX });
 const commitId = str({ pattern: /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/ });
 /** What every start names: the board and the task, the board's checkout here, and the two programs the app names. */
 const startFields = { board: boardId, task: startTask, checkout: checkoutPath, claude: claudePath, cycle: cyclePath };
+
+// --- A Codex session's start (CC-65) ------------------------------------------------------
+//
+// The same write, confirmed the same way, naming the codex the app names in claude's place: the
+// core asks herdr-core to run codex in the worktree with only command-line settings, the notify
+// program cc-hook among them, and no prompt, no --trust and no sandbox or approval flag. A start
+// stops at codex when herdr-core does not run it; refuses a codex whose path has = in it
+// (codex_path); and says engine codex once it started. See PROTOCOL.md, "Starting a session".
+
+/** The codex the app names: an absolute path to a program named codex. */
+const codexPath = str({ max: SESSION_TEXT.path, pattern: /^\/(?:[^\0\n\r]*\/)?codex$/ });
+/** What a Codex session's start names: a start's fields, with the codex the app names for claude. */
+const codexStartFields = { board: boardId, task: startTask, checkout: checkoutPath, codex: codexPath, cycle: cyclePath };
 
 // --- Close and send back in the task's own worktree (CC-62) --------------------------------
 //
@@ -2181,7 +2209,13 @@ export const params = {
   // origin's main fetched, or, confirmed again once a fetch failed, from the origin/main the
   // checkout already has (skip_fetch); or a start again, claude alone, in the worktree the core
   // cut (again). Never both.
-  "session.start": anyOf(object({ ...startFields, skip_fetch: literal(true) }, ["skip_fetch"]), object({ ...startFields, again: literal(true) })),
+  "session.start": anyOf(
+    object({ ...startFields, skip_fetch: literal(true) }, ["skip_fetch"]),
+    object({ ...startFields, again: literal(true) }),
+    // CC-65: a Codex session's, which names the codex the app names in claude's place.
+    object({ ...codexStartFields, skip_fetch: literal(true) }, ["skip_fetch"]),
+    object({ ...codexStartFields, again: literal(true) }),
+  ),
   // CC-62: the task's own worktree, and the one cycle command a close or a send-back runs there.
   "worktree.find": object({ board: boardId, checkout: checkoutPath, branch: taskBranch }),
   "cycle.run": anyOf(
@@ -2378,12 +2412,14 @@ export const results = {
         board: boardId,
         task: startTask,
         status: literal("started"),
+        // CC-65: a Codex session's start says so; Claude Code's says nothing of its engine.
+        engine: literal("codex"),
         worktree: localPath,
         terminal: str({ max: SESSION_TEXT.terminal }),
         branch: str({ max: SESSION_TEXT.branch }),
         printed: startPrinted,
       },
-      ["branch", "printed"],
+      ["engine", "branch", "printed"],
     ),
     object(
       {

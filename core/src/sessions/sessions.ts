@@ -11,6 +11,11 @@
 //   - the app's own herdr-core lists its terminals with their labels and parent, which, with
 //     the processes' parents from ps, says who started a session (herdr.ts, programs.ts).
 //
+// CC-65: and Codex's sessions beside them, each with its engine (codex.ts): the app's own
+// herdr-core's terminals it started for Codex, with the state Codex reports in them; cc-hook,
+// which Codex runs as its notify program when a turn ends; and, for any other, ps, which names
+// each codex, and lsof, which tells the folder it works in.
+//
 // Nothing starts before the app first asks: a core that never shows sessions starts no
 // herdr-core, opens no socket and runs no program. Each answer comes at once with what the
 // core holds, after waiting VIEW_WAIT_MS at most for the reads that answer was due; reads
@@ -19,11 +24,12 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { HookMessage } from "../hook/message.ts";
+import type { CodexMessage, HookMessage } from "../hook/message.ts";
 import {
   type AGENTS_STATUSES,
   type HERDR_STATUSES,
   type HOOKS_STATUSES,
+  type SESSION_ENGINES,
   type SESSION_SOURCES,
   type SESSION_STARTERS,
   SESSIONS_ROWS,
@@ -35,10 +41,12 @@ import { AGENTS_EVERY_MS, isClaudePath, listAgents, type Agent } from "./agents.
 import { type AttachCommand, attachCommand } from "./attach.ts";
 import { type Binding, bindingOf } from "./binding.ts";
 import { type CheckoutAnswer, checkCheckout } from "./checkout.ts";
+import { codexKey, signatureOf, stateOfTerminal } from "./codex.ts";
 import { type CycleAnswer, type CycleRequest, type CycleStart, findWorktree, startCycle, type WorktreeAnswer } from "./cycle.ts";
 import {
   CC_LABEL,
   type CoreEnvironment,
+  ENGINE_LABEL,
   HerdrClient,
   herdrEnv,
   herdrHome,
@@ -47,7 +55,7 @@ import {
   startHerdr,
   type Terminal,
 } from "./herdr.ts";
-import { ancestry, processParents, Programs } from "./programs.ts";
+import { ancestry, processParents, Programs, workingFolders } from "./programs.ts";
 import { HookListener, socketFolder } from "./socket.ts";
 import { type StartAnswer, type StartHost, type StartParams, startSession } from "./start.ts";
 import { type SessionState, stateOfHook, type StateOf, type WaitingFor } from "./states.ts";
@@ -68,7 +76,7 @@ export const HERDR_RETRY_MS = 60_000;
 
 export type SessionRow = {
   id: string;
-  engine: "claude";
+  engine: (typeof SESSION_ENGINES)[number];
   cwd: string;
   branch?: string;
   board?: string;
@@ -101,6 +109,8 @@ export type AttachAnswer =
 
 type SessionRecord = {
   key: string;
+  /** CC-65: the program it runs. */
+  engine: (typeof SESSION_ENGINES)[number];
   sessionId?: string;
   cwd: string;
   pid?: number;
@@ -117,6 +127,11 @@ type SessionRecord = {
   endedAt?: number;
   /** The monotonic clock when a hook or the list last told of it. */
   heardAt: number;
+  // CC-65: a Codex session's.
+  /** The app's herdr-core terminal it runs in, which the app started for it: herdr-core told of it. */
+  hostedIn?: string;
+  /** The last reading of herdr-core's terminal state placed, which is not placed again. */
+  herdrSaid?: string;
 };
 
 export type LocalSessionsOptions = {
@@ -131,6 +146,11 @@ export type LocalSessionsOptions = {
    */
   env: CoreEnvironment;
   platform?: string;
+  /**
+   * CC-65: where the core looks for the Codex sessions the app did not start: anywhere unless
+   * told, and under this folder alone in the tests, whose machine may run a codex of its own.
+   */
+  codexUnder?: string;
 };
 
 /** Where the bundle keeps herdr-core and its config, beside a core at `execPath`. */
@@ -172,6 +192,10 @@ export class LocalSessions {
   private terminalsReading?: Promise<void>;
 
   private parents = new Map<number, number>();
+  /** CC-65: the processes ps named codex, when it was read last. */
+  private codexPids = new Set<number>();
+  /** CC-65: when lsof was last asked for the folder of a codex it did not answer for. */
+  private readonly folderTried = new Map<number, number>();
   private parentsRead = false;
   private parentsAt = -Infinity;
   /** When the processes the core holds were read: a session heard from since may not be in them. */
@@ -219,7 +243,7 @@ export class LocalSessions {
     if (params.claude === undefined) {
       if (this.claude !== undefined) {
         this.claude = undefined;
-        for (const [key, record] of this.records) if (!record.heardFromHooks) this.records.delete(key);
+        for (const [key, record] of this.records) if (record.engine === "claude" && !record.heardFromHooks) this.records.delete(key);
       }
     } else if (params.claude !== this.claude) {
       if (!isClaudePath(params.claude)) throw new Error("claude must be an absolute path to a program named claude");
@@ -231,6 +255,7 @@ export class LocalSessions {
     for (const record of this.records.values()) due.push(this.readBinding(record.cwd));
     if (this.herdrStarting) due.push(this.herdrStarting);
     await Promise.race([Promise.allSettled(due), this.runtime.sleep(VIEW_WAIT_MS)]);
+    this.placeCodex();
     this.endGoneProcesses();
     this.forget();
     const view = this.build();
@@ -310,6 +335,7 @@ export class LocalSessions {
     await this.ready();
     const due: Promise<unknown>[] = [this.readProcesses(), this.readTerminals(), this.readAgents()];
     await Promise.race([Promise.allSettled(due), this.runtime.sleep(VIEW_WAIT_MS)]);
+    this.placeCodex();
     this.endGoneProcesses();
     for (const record of this.records.values()) {
       if (record.state !== "ended" && (record.cwd === folder || record.cwd.startsWith(`${folder}/`))) return record.key;
@@ -383,7 +409,9 @@ export class LocalSessions {
     let record = this.records.get(message.session_id);
     if (!record) {
       // A session the list held by its process alone is this one: it takes the hook's id.
-      const listed = [...this.records.values()].find((held) => held.sessionId === undefined && held.pid === message.pid);
+      const listed = [...this.records.values()].find(
+        (held) => held.engine === "claude" && held.sessionId === undefined && held.pid === message.pid,
+      );
       if (listed) {
         this.records.delete(listed.key);
         listed.key = message.session_id;
@@ -395,6 +423,7 @@ export class LocalSessions {
     if (!record) {
       record = {
         key: message.session_id,
+        engine: "claude",
         sessionId: message.session_id,
         cwd: message.cwd,
         state: "started",
@@ -418,6 +447,49 @@ export class LocalSessions {
       this.place(record, said.hint);
     }
     void this.readBinding(record.cwd);
+  }
+
+  /**
+   * CC-65: what Codex's notify said through cc-hook: the session whose codex ran it ended its
+   * turn. Codex runs the hook itself, so the session's process is the hook's parent, or one
+   * above it (npm's codex is node, which runs Codex's own program); else it is a session of its
+   * own, held by the hook's parent, which placeCodex folds into the terminal it runs in.
+   */
+  hearCodex(message: CodexMessage): void {
+    if (this.stopped) return;
+    let record = this.codexSessionOf(message.pid);
+    if (!record) {
+      record = {
+        key: codexKey(message.pid),
+        engine: "codex",
+        cwd: message.cwd,
+        pid: message.pid,
+        state: "turn_ended",
+        since: this.runtime.now(),
+        placedByHook: true,
+        heardFromHooks: true,
+        heardFromAgents: false,
+        heardAt: this.runtime.monotonic(),
+      };
+      this.records.set(record.key, record);
+      this.hold();
+    }
+    record.heardFromHooks = true;
+    record.placedByHook = true;
+    record.heardAt = this.runtime.monotonic();
+    this.place(record, { state: "turn_ended" });
+    void this.readBinding(record.cwd);
+  }
+
+  /** CC-65: the Codex session not over whose process is `pid` or the nearest above it. */
+  private codexSessionOf(pid: number): SessionRecord | undefined {
+    const live = [...this.records.values()].filter((record) => record.engine === "codex" && record.state !== "ended");
+    const chain = this.parentsRead ? ancestry(pid, this.parents) : [pid];
+    for (const at of chain) {
+      const found = live.find((record) => record.pid === at);
+      if (found) return found;
+    }
+    return undefined;
   }
 
   // --- Starting -------------------------------------------------------------------------
@@ -454,7 +526,7 @@ export class LocalSessions {
       this.hooks = { status: "failed", message: this.folderProblem };
       return;
     }
-    const listener = new HookListener(this.folder, (message) => this.hear(message));
+    const listener = new HookListener(this.folder, (message) => ("engine" in message ? this.hearCodex(message) : this.hear(message)));
     try {
       await listener.listen();
       this.listener = listener;
@@ -545,11 +617,13 @@ export class LocalSessions {
     this.parentsAt = takenAt;
     this.parentsReading = processParents(this.programs)
       .then(
-        (parents) => {
-          if (parents !== null) {
-            this.parents = parents;
+        async (table) => {
+          if (table !== null) {
+            this.parents = table.parents;
+            this.codexPids = table.codex;
             this.parentsRead = true;
             this.parentsTakenAt = takenAt;
+            await this.findCodex(takenAt);
           }
         },
         () => {},
@@ -558,6 +632,136 @@ export class LocalSessions {
         this.parentsReading = undefined;
       });
     return this.parentsReading;
+  }
+
+  /**
+   * CC-65: each codex ps named that the core holds no session of yet, as a session of its own,
+   * once lsof told the folder it works in: one the app did not start, which reports nothing but
+   * that it runs. A codex under another codex is that one's, and one in a terminal the app
+   * started for a Codex session is that session (placeCodex). One the system's first process
+   * holds is no session a person works in: Codex's own daemon is one, which a start's
+   * --no-daemon keeps the app's sessions from starting.
+   */
+  private async findCodex(takenAt: number): Promise<void> {
+    const hosts = new Set<number>();
+    for (const terminal of this.terminalList) {
+      if (terminal.live && terminal.pid !== undefined && terminal.labels[ENGINE_LABEL.key] === ENGINE_LABEL.value) hosts.add(terminal.pid);
+    }
+    const now = this.runtime.monotonic();
+    const asked: number[] = [];
+    for (const pid of this.codexPids) {
+      const parent = this.parents.get(pid);
+      if (parent === undefined || parent <= 1) continue;
+      const chain = ancestry(pid, this.parents);
+      if (chain.slice(1).some((above) => this.codexPids.has(above)) || chain.some((at) => hosts.has(at))) continue;
+      const held = this.records.get(codexKey(pid));
+      if (held && (held.state !== "ended" || held.hostedIn !== undefined)) continue;
+      const tried = this.folderTried.get(pid);
+      if (tried !== undefined && now - tried < BINDING_EVERY_MS) continue;
+      asked.push(pid);
+    }
+    for (const pid of this.folderTried.keys()) if (!this.codexPids.has(pid)) this.folderTried.delete(pid);
+    if (asked.length === 0) return;
+    const folders = await workingFolders(this.programs, asked, this.options.platform ?? process.platform);
+    if (this.stopped) return;
+    const under = this.options.codexUnder;
+    const found: string[] = [];
+    for (const pid of asked) {
+      const folder = folders.get(pid);
+      if (folder === undefined || (under !== undefined && folder !== under && !folder.startsWith(`${under}/`))) {
+        this.folderTried.set(pid, now);
+        continue;
+      }
+      this.folderTried.delete(pid);
+      // Gone since ps listed it, or held since by its terminal or its notify.
+      if (!this.codexPids.has(pid) || this.codexSessionOf(pid) !== undefined) continue;
+      const record: SessionRecord = {
+        key: codexKey(pid),
+        engine: "codex",
+        cwd: folder,
+        pid,
+        state: "not_reported",
+        since: this.runtime.now(),
+        placedByHook: false,
+        heardFromHooks: false,
+        heardFromAgents: false,
+        heardAt: takenAt,
+      };
+      this.records.set(record.key, record);
+      found.push(folder);
+    }
+    this.hold();
+    // Its folder's board and task, within this view's wait: until then, the view does not list it.
+    await Promise.allSettled(found.map((folder) => this.readBinding(folder)));
+  }
+
+  /**
+   * CC-65: each of the app's own Codex terminals as its session: the folder herdr-core started
+   * it in, and its state as Codex reports it there, placed when herdr-core's reading changes;
+   * ended once the terminal has finished. A session in one that ps or notify told of before
+   * herdr-core listed the terminal is folded into it. A turn's end notify told of is newer news
+   * than a reading that reports nothing, or that began before it: that reading does not take it
+   * back.
+   */
+  private placeCodex(): void {
+    const hosts = new Map<number, { key: string; status: Terminal["status"] }>();
+    const older = (status: Terminal["status"], than: number) => status === undefined || (status.at !== undefined && status.at < than);
+    for (const terminal of this.terminalList) {
+      if (terminal.labels[ENGINE_LABEL.key] !== ENGINE_LABEL.value || terminal.pid === undefined) continue;
+      const key = codexKey(terminal.pid);
+      let record = this.records.get(key);
+      if (!terminal.live) {
+        if (record?.hostedIn === terminal.address && record.state !== "ended") this.place(record, { state: "ended" });
+        continue;
+      }
+      hosts.set(terminal.pid, { key, status: terminal.status });
+      if (record && record.state === "ended" && record.hostedIn !== terminal.address) {
+        this.records.delete(key);
+        record = undefined;
+      }
+      if (!record) {
+        if (terminal.cwd === undefined) continue;
+        record = {
+          key,
+          engine: "codex",
+          cwd: terminal.cwd,
+          pid: terminal.pid,
+          state: "started",
+          since: this.runtime.now(),
+          placedByHook: false,
+          heardFromHooks: false,
+          heardFromAgents: false,
+          heardAt: this.runtime.monotonic(),
+        };
+        this.records.set(key, record);
+        this.hold();
+      }
+      record.hostedIn = terminal.address;
+      if (terminal.cwd !== undefined) record.cwd = terminal.cwd;
+      const said = signatureOf(terminal.status);
+      if (said !== record.herdrSaid) {
+        record.herdrSaid = said;
+        if (!(record.placedByHook && older(terminal.status, record.since))) this.place(record, stateOfTerminal(terminal.status), terminal.status?.at);
+      }
+      void this.readBinding(record.cwd);
+    }
+    if (hosts.size === 0) return;
+    for (const record of [...this.records.values()]) {
+      if (record.engine !== "codex" || record.hostedIn !== undefined || record.pid === undefined) continue;
+      const chain = this.parentsRead ? ancestry(record.pid, this.parents) : [record.pid];
+      const host = chain.map((pid) => hosts.get(pid)).find((found) => found !== undefined);
+      const hosted = host === undefined ? undefined : this.records.get(host.key);
+      if (!host || !hosted || hosted === record) continue;
+      // npm's codex is node, which runs Codex's own program under it: notify's parent is that one.
+      if (record.heardFromHooks) {
+        hosted.heardFromHooks = true;
+        if (record.state === "turn_ended" && older(host.status, record.since)) {
+          hosted.placedByHook = true;
+          this.place(hosted, { state: "turn_ended" }, record.since);
+        }
+      }
+      this.records.delete(record.key);
+    }
   }
 
   private readBinding(cwd: string): Promise<void> {
@@ -611,10 +815,11 @@ export class LocalSessions {
 
   // --- The sessions ---------------------------------------------------------------------
 
-  private place(record: SessionRecord, said: StateOf): void {
+  /** A session's state, since `at` when the source said when it began (CC-65: herdr-core does), else now. */
+  private place(record: SessionRecord, said: StateOf, at?: number): void {
     if (record.state !== said.state || record.waitingFor !== said.waitingFor) {
       record.state = said.state;
-      record.since = this.runtime.now();
+      record.since = at === undefined ? this.runtime.now() : Math.min(at, this.runtime.now());
       if (said.waitingFor === undefined) delete record.waitingFor;
       else record.waitingFor = said.waitingFor;
     }
@@ -629,10 +834,11 @@ export class LocalSessions {
       const key = agent.sessionId ?? (agent.pid !== undefined ? `pid:${agent.pid}` : agent.id !== undefined ? `agent:${agent.id}` : undefined);
       if (key === undefined) continue;
       let record = this.records.get(key);
-      if (!record && agent.pid !== undefined) record = [...this.records.values()].find((held) => held.pid === agent.pid);
+      if (!record && agent.pid !== undefined) record = [...this.records.values()].find((held) => held.engine === "claude" && held.pid === agent.pid);
       if (!record) {
         record = {
           key,
+          engine: "claude",
           cwd: agent.cwd,
           state: agent.state,
           since: this.runtime.now(),
@@ -688,6 +894,7 @@ export class LocalSessions {
     }
     const folders = new Set([...this.records.values()].map((record) => record.cwd));
     for (const [cwd, entry] of this.bindings) if (!folders.has(cwd) && !entry.reading) this.bindings.delete(cwd);
+    for (const pid of this.folderTried.keys()) if (!this.codexPids.has(pid)) this.folderTried.delete(pid);
   }
 
   /** Keeps at most SESSIONS_HELD, forgetting first the ones that ended first, then the oldest. */
@@ -717,6 +924,8 @@ export class LocalSessions {
    * the person, elsewhere.
    */
   private starter(record: SessionRecord): Pick<SessionRow, "started_by" | "lead" | "terminal"> {
+    // CC-65: a Codex session in a terminal the app started for it, also once it has ended.
+    if (record.hostedIn !== undefined) return { started_by: "cc", terminal: record.hostedIn };
     if (record.pid === undefined) return { started_by: "you" };
     const chain = this.parentsRead ? ancestry(record.pid, this.parents) : [record.pid];
     const byPid = new Map<number, Terminal>();
@@ -743,14 +952,25 @@ export class LocalSessions {
     return answer;
   }
 
+  /**
+   * CC-65: whether a session is one the view lists. A Codex session that only ps told of is
+   * one while it works in a board's checkout or one of its worktrees, as its folder binds it.
+   */
+  private listed(record: SessionRecord): boolean {
+    if (record.engine !== "codex" || record.hostedIn !== undefined || record.heardFromHooks) return true;
+    return this.bindings.get(record.cwd)?.binding?.board !== undefined;
+  }
+
   private build(): SessionsView {
-    const records = [...this.records.values()].sort((a, b) => b.since - a.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const records = [...this.records.values()]
+      .filter((record) => this.listed(record))
+      .sort((a, b) => b.since - a.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const rows = records.slice(0, SESSIONS_ROWS).map((record): SessionRow => {
       const binding = this.bindings.get(record.cwd)?.binding ?? {};
       const starter = this.starter(record);
       return {
         id: record.key,
-        engine: "claude",
+        engine: record.engine,
         cwd: record.cwd,
         ...(binding.branch !== undefined ? { branch: binding.branch } : {}),
         ...(binding.board !== undefined ? { board: binding.board } : {}),
@@ -763,7 +983,7 @@ export class LocalSessions {
         since: new Date(record.since).toISOString(),
         ...(record.pid !== undefined ? { pid: record.pid } : {}),
         ...(record.name !== undefined ? { name: record.name } : {}),
-        heard_from: record.heardFromHooks ? "hooks" : "agents",
+        heard_from: record.heardFromHooks ? "hooks" : record.engine === "claude" ? "agents" : record.hostedIn !== undefined ? "herdr" : "processes",
       };
     });
     // Each message as the protocol holds it: 500 characters at most.

@@ -4,7 +4,10 @@
 // claude the app names; nothing else, and never one a request could choose but claude, whose
 // arguments are fixed. CC-60 adds the cycle the app names, with fixed arguments too
 // (`start <task>`), and git's fetch and worktree add for a session's start (start.ts); CC-62
-// adds it with the arguments of a close or a send-back a person confirmed (cycle.ts).
+// adds it with the arguments of a close or a send-back a person confirmed (cycle.ts). CC-65
+// adds the codex the app names, for a Codex session's start, with fixed arguments too
+// (start.ts); asks ps for each process's program as well, which tells a codex; and runs lsof,
+// the system's, for the folder each codex works in, and nothing else of it.
 //
 // Each run the core starts is ended by its own pid when the core stops, and none outlives
 // its limit.
@@ -49,6 +52,10 @@ export const GIT = "/usr/bin/git";
  */
 export const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] as const;
 export const PS = "/bin/ps";
+/** CC-65: the system's lsof, which macOS keeps in /usr/sbin and Linux in /usr/bin. */
+export function lsofPath(platform: string): string {
+  return platform === "darwin" ? "/usr/sbin/lsof" : "/usr/bin/lsof";
+}
 
 export class Programs {
   private readonly running = new Set<{ kill(signal?: number): void }>();
@@ -147,20 +154,100 @@ async function readCapped(stream: ReadableStream<Uint8Array>, max: number, over:
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** Each process's parent, from one run of ps: what tells which session started which. */
-export async function processParents(programs: Programs): Promise<Map<number, number> | null> {
-  const ran = await programs.run([PS, "-A", "-o", "pid=", "-o", "ppid="], {
+/** CC-65: the name of the program a Codex session runs: Codex's own, and not the node that npm's starts it with. */
+export const CODEX_NAME = "codex";
+
+/**
+ * CC-65: whether ps's comm names Codex's own program: `codex`, or `codex-` and more, as npm's
+ * install has named it for each system (`codex-aarch64-apple-darwin`) and as a host's sessions
+ * are told (CC-64). comm is the program's path on macOS, and its name on Linux, cut to 15
+ * characters there.
+ */
+export function isCodexProgram(comm: string): boolean {
+  const name = comm.slice(comm.lastIndexOf("/") + 1);
+  return name === CODEX_NAME || name.startsWith(`${CODEX_NAME}-`);
+}
+
+/**
+ * Each process's parent, from one run of ps: what tells which session started which. Since
+ * CC-65, also the processes whose program is Codex's (isCodexProgram): ps's comm, read for that
+ * and kept for nothing else.
+ */
+export async function processParents(programs: Programs): Promise<{ parents: Map<number, number>; codex: Set<number> } | null> {
+  const ran = await programs.run([PS, "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="], {
     env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
     timeoutMs: 5000,
     maxBytes: 4 * 1024 * 1024,
   });
   if (ran.status !== 0) return null;
   const parents = new Map<number, number>();
+  const codex = new Set<number>();
   for (const line of ran.stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
-    if (match) parents.set(Number(match[1]), Number(match[2]));
+    const match = /^\s*(\d+)\s+(\d+)(?:\s+(.*))?$/.exec(line);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    parents.set(pid, Number(match[2]));
+    const program = (match[3] ?? "").trimEnd();
+    if (isCodexProgram(program)) codex.add(pid);
   }
-  return parents;
+  return { parents, codex };
+}
+
+/** CC-65: the most processes one lsof asks of. */
+export const LSOF_PIDS_MAX = 50;
+
+/**
+ * CC-65: the folder each of `pids` works in, from one run of lsof asked for their cwd alone:
+ * nothing else of them, not their files, their command line or their environment. A process
+ * lsof does not answer for, gone or not this user's, has none.
+ */
+export async function workingFolders(programs: Programs, pids: number[], platform: string): Promise<Map<number, string>> {
+  const asked = [...new Set(pids)].filter((pid) => Number.isInteger(pid) && pid > 1).slice(0, LSOF_PIDS_MAX);
+  const folders = new Map<number, string>();
+  if (asked.length === 0) return folders;
+  const ran = await programs.run([lsofPath(platform), "-w", "-n", "-P", "-a", "-d", "cwd", "-F", "n", "-p", asked.join(",")], {
+    env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+    timeoutMs: 5000,
+    maxBytes: 256 * 1024,
+  });
+  // lsof exits 1 when one of the processes asked of has gone, and answers for the others all the same.
+  if (ran.timedOut || ran.tooLong) return folders;
+  let pid: number | undefined;
+  for (const line of ran.stdout.split("\n")) {
+    if (line.startsWith("p")) {
+      const read = Number(line.slice(1));
+      pid = asked.includes(read) ? read : undefined;
+    } else if (line.startsWith("n") && pid !== undefined && !folders.has(pid)) {
+      const folder = lsofName(line.slice(1));
+      if (folder?.startsWith("/") && folder.length <= 1024 && !/[\0\r\n]/.test(folder)) folders.set(pid, folder);
+    }
+  }
+  return folders;
+}
+
+/**
+ * A name as lsof prints it, which writes each byte it deems unprintable, as any past ASCII is,
+ * as \xNN: the name's own bytes, read as UTF-8; or none, when they are not UTF-8.
+ */
+export function lsofName(printed: string): string | undefined {
+  if (!printed.includes("\\x")) return printed;
+  const bytes: number[] = [];
+  for (let i = 0; i < printed.length; i++) {
+    const hex = printed[i] === "\\" && printed[i + 1] === "x" ? printed.slice(i + 2, i + 4) : "";
+    if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+      bytes.push(Number.parseInt(hex, 16));
+      i += 3;
+      continue;
+    }
+    const code = printed.charCodeAt(i);
+    if (code > 0x7f) return undefined;
+    bytes.push(code);
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+  } catch {
+    return undefined;
+  }
 }
 
 /** The process and its ancestors, nearest first, up to the system's first process. */

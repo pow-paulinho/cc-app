@@ -11,11 +11,11 @@ import Foundation
 
 extension StudioState {
     /// The questions on `board`, in the core's order, the newest state first: the sessions the
-    /// core reports that wait for the person, for a permission, an answer, a plan, a form or what
-    /// it does not say, started by the person or from the app, in a checkout of the board while
-    /// this Mac has it paired and its key works. Not a Lead's, nor one on an SSH machine (CC-64),
-    /// nor one in no paired board's checkout. None while the core is not running: what it reported
-    /// before may be over.
+    /// core reports that wait for the person, for a permission, an answer, a plan, a form, a
+    /// sign-in, Codex's (CC-65), or what it does not say, Claude Code's and Codex's alike, started
+    /// by the person or from the app, in a checkout of the board while this Mac has it paired and
+    /// its key works. Not a Lead's, nor one on an SSH machine (CC-64), nor one in no paired
+    /// board's checkout. None while the core is not running: what it reported before may be over.
     public func questions(on board: BoardName) -> [SessionsView.Session] {
         guard core.isRunning, paired.contains(board), !isNotPaired(board) else { return [] }
         return sessions(on: board).filter(QuestionPresenter.isQuestion)
@@ -66,28 +66,33 @@ public enum QuestionPresenter {
     public static let note = "In the session only. Not on the board's record."
 
     /// Whether a session is a question, wherever it is: it waits for the person, who started it,
-    /// or the app did. A Lead's session is never one.
+    /// or the app did. A Lead's session is never one, nor a codex the app did not start, whose
+    /// state nothing reports (CC-65).
     public static func isQuestion(_ session: SessionsView.Session) -> Bool {
         session.state == .waiting && (session.startedBy == .you || session.startedBy == .cc)
     }
 
     /// Who asks: the session's name, as Claude Code's list gives one; else its task's session,
-    /// 'CC-61's session'; else its folder's name.
+    /// 'CC-61's session'; else its folder's name. A Codex session's (CC-65) names its engine, as
+    /// Find does: 'CC-66's Codex session', or 'cc-app's Codex session' by its folder.
     public static func who(_ session: SessionsView.Session) -> String {
         if let name = session.name, !name.isEmpty { return name }
-        if let task = session.task, !task.isEmpty { return "\(task)'s session" }
-        return SessionsPresenter.agentName(session)
+        let codex = session.engine == .codex
+        if let task = session.task, !task.isEmpty { return codex ? "\(task)'s Codex session" : "\(task)'s session" }
+        let folder = SessionsPresenter.agentName(session)
+        return codex ? "\(folder)'s Codex session" : folder
     }
 
     /// What it waits for, after who asks: 'asks a question', 'asks for a permission', 'has a plan
-    /// for you to approve', 'asks you to fill in a form', or 'waits for you' while the core does
-    /// not say.
+    /// for you to approve', 'asks you to fill in a form', 'asks you to sign in', as Codex does
+    /// (CC-65), or 'waits for you' while the core does not say.
     public static func what(_ wait: SessionsView.Wait?) -> String {
         switch wait {
         case .question: "asks a question"
         case .permission: "asks for a permission"
         case .plan: "has a plan for you to approve"
         case .form: "asks you to fill in a form"
+        case .auth: "asks you to sign in"
         case nil: "waits for you"
         }
     }

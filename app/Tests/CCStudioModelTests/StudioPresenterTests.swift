@@ -522,11 +522,12 @@ private let nb = "\u{00A0}"
         // The third, CC-7's: the kinds of notification turned off, board by board; the fourth,
         // CC-28's: whether the Island shows; the fifth, CC-50's: the world a person chose; the
         // sixth to the eighth, CC-57's: each board's checkout on this Mac, and the claude and the
-        // cycle a person chose; the ninth, CC-64's: the SSH hosts a person named in Machines.
+        // cycle a person chose; the ninth, CC-64's: the SSH hosts a person named in Machines; the
+        // tenth, CC-65's: the codex a person chose.
         #expect(
             AppDefaults.owned == [
                 "appearance", "onboardingFinished", "notifications", "showIsland", "world", "checkouts", "claudePath", "cyclePath",
-                "sshHosts",
+                "sshHosts", "codexPath",
             ])
     }
 

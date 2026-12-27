@@ -8,7 +8,10 @@ import Foundation
 /// something is at the worktree, its fetch failed with the choice of the origin/main held,
 /// claude not run, and no answer; a start again; a task's page offering a start, with and without
 /// what it needs, and offering a start again; and the session's place, started, just started and
-/// not heard of yet, refused, ended and with the core stopped. What the catalog draws, and what the tests on Linux read.
+/// not heard of yet, refused, ended and with the core stopped. Then Codex (CC-65): the sheet that
+/// lets the person choose Claude Code or Codex, with each chosen, and Start again with the
+/// choice; a task's page offering either; and a Codex session's place. What the catalog draws,
+/// and what the tests on Linux read.
 public enum SessionStartFixtures {
     public static let ccApp = StudioFixtures.ccApp
     public static let home = SessionsFixtures.home
@@ -19,11 +22,15 @@ public enum SessionStartFixtures {
     public static let branch = "task/CC-60-start-a-scoped-task-s-session-through-th"
     /// The checkout chosen, claude found in a usual place, and cycle chosen.
     public static let mac = SessionsFixtures.mac
+    /// CC-65: the same, with codex found too: a start may run either.
+    public static let macWithCodex = SessionsFixtures.macWithCodex
+    public static let claude = "\(home)/.local/bin/claude"
+    public static let codex = "/opt/homebrew/bin/codex"
 
     // MARK: - The writes
 
     public static let params = SessionStart.Params(
-        board: ccApp.description, task: task, checkout: checkout, claude: "\(home)/.local/bin/claude", cycle: "\(home)/tools/cycle")
+        board: ccApp.description, task: task, checkout: checkout, claude: claude, cycle: "\(home)/tools/cycle")
 
     public static let start = ProposedWrite(board: ccApp, session: SessionStartWrite(params: params, title: title))
 
@@ -39,6 +46,30 @@ public enum SessionStartFixtures {
         held.kind = .fromHeldMain
         let failure = SessionStartWrite.FetchFailure(fetchFailed)
         return ProposedWrite(board: ccApp, session: SessionStartWrite(params: held, title: title, fetchFailure: failure))
+    }()
+
+    // MARK: - Codex's writes (CC-65)
+
+    /// What a start may run while the app names both claude and codex.
+    public static let engines: [SessionsView.Engine: String] = [.claude: claude, .codex: codex]
+
+    /// A start, while the app names both: Claude Code chosen, as at first.
+    public static let startEngines = ProposedWrite(board: ccApp, session: SessionStartWrite(params: params, title: title, engines: engines))
+
+    /// The same, with Codex chosen.
+    public static let startCodex: ProposedWrite = {
+        var write = SessionStartWrite(params: params, title: title, engines: engines)
+        write = write.running(.codex) ?? write
+        return ProposedWrite(board: ccApp, session: write)
+    }()
+
+    /// Start again, while the app names both: Codex chosen, as the task's last session ran it.
+    public static let againCodex: ProposedWrite = {
+        var again = params
+        again.kind = .again
+        var write = SessionStartWrite(params: again, title: title, engines: engines)
+        write = write.running(.codex) ?? write
+        return ProposedWrite(board: ccApp, session: write)
     }()
 
     // MARK: - The core's answers, as its fixtures say them
@@ -75,6 +106,11 @@ public enum SessionStartFixtures {
         message: "herdr-core did not start claude, after the gate started CC-60. The worktree is kept.", worktree: worktree,
         printed: "herdr-core refused: spawn_failed")
 
+    /// CC-65: a Codex session's start that started, in herdr-core's terminal t5.
+    public static let startedCodex = SessionStart.Result(
+        board: ccApp.description, task: task, status: .started, worktree: worktree, terminal: "t5", branch: branch,
+        printed: "\nCC-60 is In Progress on `\(branch)`\n", engine: .codex)
+
     /// What the writer makes of an answer: done, with the answer.
     public static func made(_ answer: SessionStart.Result) -> WriteMade {
         var made = WriteMade()
@@ -102,6 +138,10 @@ public enum SessionStartFixtures {
             state: .failed(
                 message: "The core did not answer within 61 s. The session may have started: Agent sessions shows it if it did.", sent: true)),
         WriteFixtures.State(name: "session-again", write: again, recorder: nil, state: .ready(note: nil)),
+        // CC-65: the engine, while the app names both claude and codex.
+        WriteFixtures.State(name: "session-start-engine", write: startEngines, recorder: nil, state: .ready(note: nil)),
+        WriteFixtures.State(name: "session-start-codex", write: startCodex, recorder: nil, state: .ready(note: nil)),
+        WriteFixtures.State(name: "session-again-engine", write: againCodex, recorder: nil, state: .ready(note: nil)),
     ]
 
     /// A sheet's state by name.
@@ -123,6 +163,9 @@ public enum SessionStartFixtures {
         ("session-place-refused", place(state: "Todo", sessions: SessionsFixtures.none, ending: .answered(refusedGate))),
         ("session-place-ended", place(state: "In Progress", sessions: ended)),
         ("session-place-core-stopped", coreStopped()),
+        // CC-65: a start that may run either, and a Codex session's place.
+        ("session-offer-engines", taskPage(state: "Todo", mac: macWithCodex)),
+        ("session-place-codex", place(state: "In Progress", sessions: workingCodex, mac: macWithCodex, ending: .answered(startedCodex))),
     ]
 
     /// A state by name.
@@ -139,6 +182,20 @@ public enum SessionStartFixtures {
     public static let working: SessionsView.Snapshot = {
         var view = SessionsFixtures.none
         view.sessions = SessionsView.Sessions(rows: [session])
+        view.herdr = SessionsView.Herdr(status: .running, terminals: 1)
+        return view
+    }()
+
+    /// CC-65: Codex in CC-60's worktree, in herdr-core's terminal t5, waiting 1 minute for the
+    /// person to sign in.
+    public static let codexSession = SessionsFixtures.session(
+        "codex:61877", engine: .codex, cwd: worktree, branch: branch, board: ccApp, task: task, startedBy: .cc, terminal: "t5",
+        state: .waiting, waitingFor: .auth, ago: 60, pid: 61877, heardFrom: .herdr)
+
+    /// This Mac's sessions with CC-60's Codex session waiting.
+    public static let workingCodex: SessionsView.Snapshot = {
+        var view = SessionsFixtures.none
+        view.sessions = SessionsView.Sessions(rows: [codexSession])
         view.herdr = SessionsView.Herdr(status: .running, terminals: 1)
         return view
     }()

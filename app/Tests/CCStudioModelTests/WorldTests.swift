@@ -377,6 +377,8 @@ private let nb = "\u{00A0}"
         refused.receive(notPaired)
         return StudioFixtures.named.map { ("studio, \($0.name)", $0.state) } + OfficeFixtures.named.map { ("office, \($0.name)", $0.state) }
             + OrbitFixtures.all.map { ("orbit, \($0.name)", $0.state) } + TerminalFixtures.all.map { ("terminal, \($0.name)", $0.state) }
+            // The sessions pages' states, Codex's sessions among them (CC-65).
+            + SessionsFixtures.named.map { ("sessions, \($0.name)", $0.state) }
             + [
                 ("questions, one board", QuestionFixtures.oneBoard()), ("questions, two boards", QuestionFixtures.twoBoards()),
                 ("questions, the core stopped", stopped), ("questions, pow/cc-app not paired any more", refused),

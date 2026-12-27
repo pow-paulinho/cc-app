@@ -277,6 +277,21 @@ import Testing
             ].allSatisfy { pages.state(named: $0) != nil })
     }
 
+    // MARK: Codex's sessions (CC-65)
+
+    @Test func codexsSessionsAndTheEngineChoiceAreDrawn() throws {
+        // The sheet with the choice of Claude Code or Codex, each chosen, and Start again with it;
+        // a task's page offering either; a Codex session's place; and the sessions page with
+        // Codex's rows: each in light and dark, with its focus walk.
+        let sheets = try #require(CCCatalog.entry(CCSessionStartPages.sheetScreen.id))
+        #expect(["session-start-engine", "session-start-codex", "session-again-engine"].allSatisfy { sheets.state(named: $0) != nil })
+        let pages = try #require(CCCatalog.entry(CCSessionStartPages.screen.id))
+        #expect(["session-offer-engines", "session-place-codex"].allSatisfy { pages.state(named: $0) != nil })
+        let sessions = try #require(CCCatalog.entry(CCSessionsPages.screen.id))
+        #expect(sessions.state(named: "sessions-codex") != nil)
+        #expect(sheets.showsFocus && pages.showsFocus && sessions.showsFocus)
+    }
+
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
         let ids = CCCatalog.entries.map(\.screen.id)
         #expect(Set(ids).count == ids.count)

@@ -9,8 +9,9 @@ import Foundation
 ///
 /// While the window is closed, it asks every 5 seconds, naming no claude, while the app wants it
 /// to (CC-67): while the Island shows or a paired board's Questions notifications are on. So the
-/// core runs no `claude agents --json` then, and learns the sessions' states from the hooks alone.
-/// Otherwise nothing is asked while the window is closed.
+/// core runs no `claude agents --json` then: it learns a Claude Code session's state from the
+/// hooks alone, and a Codex session's the app started from its terminal in herdr-core, as with
+/// the window open (CC-65). Otherwise nothing is asked while the window is closed.
 ///
 /// The sessions are the Mac's, not a board's: asking costs no board's budget, and the core's
 /// first answer starts what it reads them from. The poller asks the core nothing else.

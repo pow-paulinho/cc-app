@@ -220,6 +220,52 @@ import Testing
         #expect(state.decisions[StudioFixtures.commitcycle] == nil)
     }
 
+    /// CC-65: a session's start runs claude or codex. While the app names both, the sheet offers
+    /// the engine, and the confirmation changes it only while the sheet waits, and only between
+    /// the two the app named; what Touch ID confirms is what the core is sent.
+    @Test func aStartsEngineIsChosenOnlyWhileTheSheetWaitsAndOnlyBetweenTheProgramsNamed() async throws {
+        let authenticator = Authenticator()
+        let sender = Sender(.done(recordedBy: nil, made: SessionStartFixtures.made(SessionStartFixtures.startedCodex)))
+        let confirmation = WriteConfirmation(SessionStartFixtures.startEngines, recorder: nil, authenticator: authenticator, sender: sender)
+        #expect(confirmation.screen.engines.map(\.text) == ["Claude Code", "Codex"])
+        #expect(confirmation.screen.engines.map(\.isSelected) == [true, false])
+        #expect(confirmation.screen.engines.allSatisfy { $0.isEnabled })
+        confirmation.choose(engine: .codex)
+        #expect(confirmation.screen.engines.map(\.isSelected) == [false, true])
+        guard case .session(let chosen) = confirmation.write.kind else {
+            Issue.record("the write is no start")
+            return
+        }
+        #expect(chosen.params.engine == .codex && chosen.params.program == SessionStartFixtures.codex)
+        #expect(chosen.params.codex == SessionStartFixtures.codex && chosen.params.claude == nil)
+        #expect(confirmation.screen.facts.contains { $0.label == "codex" && $0.value == SessionStartFixtures.codex })
+        #expect(!confirmation.screen.facts.contains { $0.label == "claude" })
+
+        confirmation.confirm()
+        // While Touch ID is asked, the engine is not chosen again.
+        confirmation.choose(engine: .claude)
+        #expect(confirmation.screen.engines.allSatisfy { !$0.isEnabled })
+        try await until { authenticator.asked.count == 1 }
+        #expect(authenticator.asked == ["start a Codex session for CC-60 on pow/cc-app"])
+        #expect(sender.sent.isEmpty)
+        authenticator.answer(.passed)
+        try await until { sender.sent.count == 1 }
+        #expect(sender.sent.map(\.call) == [.sessionStart(chosen.params)])
+        try await until { confirmation.state.isOver }
+        #expect(confirmation.screen.engines.allSatisfy { !$0.isEnabled })
+        #expect(confirmation.screen.status?.detail?.hasPrefix("codex runs in herdr-core's terminal t5") == true)
+
+        // With one program named, no engine is offered, and none is chosen.
+        let single = WriteConfirmation(SessionStartFixtures.start, recorder: nil, authenticator: Authenticator(), sender: Sender())
+        #expect(single.screen.engines.isEmpty)
+        single.choose(engine: .codex)
+        #expect(single.write == SessionStartFixtures.start)
+        // Nor on any other write.
+        let decision = WriteConfirmation(write, recorder: nil, authenticator: Authenticator(), sender: Sender())
+        decision.choose(engine: .codex)
+        #expect(decision.write == write && decision.screen.engines.isEmpty)
+    }
+
     @Test func everyFixtureStateHasASheetThatSaysWhereItIs() {
         #expect(WriteFixtures.all.map(\.name) == [
             "ready", "ready-deny", "touch-id-cancelled", "authenticating", "sending", "done", "refused", "failed",

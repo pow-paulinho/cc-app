@@ -178,12 +178,14 @@ import Testing
         let words: [(SessionsView.Wait?, String)] = [
             (.question, "CC-61's session asks a question"), (.permission, "CC-61's session asks for a permission"),
             (.plan, "CC-61's session has a plan for you to approve"), (.form, "CC-61's session asks you to fill in a form"),
-            (nil, "CC-61's session waits for you"),
+            (.auth, "CC-61's session asks you to sign in"), (nil, "CC-61's session waits for you"),
         ]
         for (wait, text) in words {
             session.waitingFor = wait
             #expect(QuestionPresenter.text(session) == text, "\(String(describing: wait))")
         }
+        // Every wait the core reports has its words, Codex's sign-in among them (CC-65).
+        #expect(Set(words.compactMap { $0.0 }) == Set(SessionsView.Wait.allCases))
         // Who: the session's name, else its task's session, else its folder's name.
         session.name = "Studio pages"
         #expect(QuestionPresenter.who(session) == "Studio pages")
@@ -195,6 +197,67 @@ import Testing
         #expect(QuestionPresenter.place(session, board: ccApp) == .sessions(ccApp))
         session.task = "CC-61"
         #expect(QuestionPresenter.place(session, board: ccApp) == .session(ccApp, "CC-61"))
+        // A Codex session's names its engine (CC-65), by its task or else its folder; a name is
+        // its own.
+        var codex = SessionsFixtures.codexSigningIn
+        #expect(QuestionPresenter.who(codex) == "CC-66's Codex session")
+        #expect(QuestionPresenter.text(codex) == "CC-66's Codex session asks you to sign in")
+        codex.task = nil
+        #expect(QuestionPresenter.who(codex) == "cc-app-CC-66's Codex session")
+        codex.name = "Sign-in"
+        #expect(QuestionPresenter.who(codex) == "Sign-in")
+    }
+
+    // MARK: - Codex's sessions (CC-65)
+
+    /// A Codex session the app started that waits, to sign in, is a question as Claude Code's are:
+    /// the room, the Island, the Office and the Terminal count it and list it in the same words,
+    /// its engine named, each opening the session's place, and its notification says them too. A
+    /// codex the person started reports no state, and one whose turn ended waits for nothing:
+    /// neither is one.
+    @Test func aCodexSessionThatWaitsIsAQuestionInTheIslandTheOfficeAndTheTerminal() throws {
+        var state = StudioFixtures.read([TerminalFixtures.ccAppView()], showing: ccApp)
+        state.receiveSessions(SessionsFixtures.withCodex)
+        let codex = SessionsFixtures.codexSigningIn
+        #expect(state.questions(on: ccApp).map(\.id) == [codex.id])
+        #expect(!QuestionPresenter.isQuestion(SessionsFixtures.codexNotReported))
+        #expect(!QuestionPresenter.isQuestion(SessionsFixtures.codexTurnEnded))
+        let words = "CC-66's Codex session asks you to sign in"
+        let voiceOver = "\(words), 30\(nb)s ago. Answer in its terminal"
+        // The room's row.
+        let row = try #require(try room(state).waiting?.questions.first)
+        #expect(row.id == codex.id && row.text == words && row.detail == "30\(nb)s ago" && row.voiceOver == voiceOver)
+        #expect(row.place == .session(ccApp, "CC-66") && row.task == "CC-66")
+        // The Island: counted with the task In Review, and listed first, the newest.
+        let island = IslandPresenter.screen(state, context: context)
+        #expect(island.collapsed.count == "2 waiting")
+        let part = try #require(island.boards.first { $0.board == ccApp })
+        let first = try #require(part.latest.first)
+        #expect(first.kind == .question && first.key.id == codex.id && first.title == words && first.voiceOver == voiceOver)
+        #expect(first.note == QuestionPresenter.answer && first.place == .session(ccApp, "CC-66"))
+        // The Office: a paper in the person's own office, before the task In Review.
+        let world = WorldPresenter.screen(state, context: context)
+        let own = OfficeLayout(world, size: OfficeLayout.Size(width: 294, height: 234)).own
+        #expect(own.count == "2 waiting" && own.parts == "1 in review · 1 question")
+        #expect(own.papers.map(\.item.key.id) == [codex.id, "CC-5"])
+        let paper = try #require(own.papers.first)
+        #expect(paper.item.title == words && paper.item.voiceOver == voiceOver && paper.item.place == .session(ccApp, "CC-66"))
+        #expect(paper.item.task == "CC-66")
+        // The Terminal: its line above the table, its row in the table with its engine, and the
+        // running line counts it, and not the Lead's session that waits too.
+        let grid = TerminalLayout(world, cells: 144)
+        #expect(grid.summary == "2 waiting" && grid.waiting.count == "2")
+        let line = try #require(grid.waiting.lines.first)
+        #expect(line.stop == .waitingSession(WorldSession.Key(board: ccApp, id: codex.id)))
+        #expect(line.cells.map(\.text) == ["Session", "pow/cc-app", "CC-66", words, "30\(nb)s ago"])
+        #expect(line.voiceOver == voiceOver && line.place == .session(ccApp, "CC-66") && line.task == "CC-66")
+        let tabled = try #require(grid.sessions.lines.first { $0.stop == .session(WorldSession.Key(board: ccApp, id: codex.id)) })
+        #expect(tabled.help.contains("Codex") && tabled.help.contains("you to sign in"))
+        #expect(grid.running == "6 sessions running · 1 needs you")
+        // Its notification: the same words, under its board and task, opening its session's place.
+        let note = NotificationPresenter.question(codex, board: ccApp)
+        #expect(note.kind == .questions && note.title == words && note.subtitle == "pow/cc-app · CC-66")
+        #expect(note.body == QuestionPresenter.answer && note.place == .session(ccApp, "CC-66"))
     }
 
     @Test func theIslandListsEachQuestionInTheBoardsPartNewestFirstWithTheRoomsWords() throws {

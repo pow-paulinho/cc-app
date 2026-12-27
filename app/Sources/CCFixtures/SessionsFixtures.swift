@@ -9,8 +9,10 @@ import Foundation
 /// checkout and the programs chosen, checked, refused and not found. Then the sessions on SSH
 /// machines (CC-64): a host read, from each board's page; a host unreachable beside one read;
 /// two hosts read; hosts refused and not read in each way, with a name refused in Machines; the
-/// core reading them; and the core stopped. What the catalog draws, and what the tests on Linux
-/// read.
+/// core reading them; and the core stopped. Then Codex's sessions beside Claude Code's (CC-65):
+/// started through CC, one waiting for the person to sign in and one whose turn ended, and one
+/// the app did not start, not reported, with codex found. What the catalog draws, and what the
+/// tests on Linux read.
 public enum SessionsFixtures {
     public static let ccApp = StudioFixtures.ccApp
     public static let commitcycle = StudioFixtures.commitcycle
@@ -39,6 +41,8 @@ public enum SessionsFixtures {
         ("sessions-machine-not-read", machines(page(none, showing: ccApp), notReadHosts)),
         ("sessions-machine-reading", machines(page(twoBoards, showing: ccApp), [], named: [buildBox, mini])),
         ("sessions-machine-core-stopped", machinesCoreStopped()),
+        // CC-65: Codex's sessions beside Claude Code's, and codex found.
+        ("sessions-codex", page(withCodex, showing: ccApp, mac: macWithCodex)),
     ]
 
     /// The state of a fixture, by name.
@@ -50,13 +54,13 @@ public enum SessionsFixtures {
 
     /// A session as the core reports it, its state taken `ago` seconds before the fixtures' clock.
     public static func session(
-        _ id: String, cwd: String, branch: String? = nil, board: BoardName? = nil, task: String? = nil,
-        startedBy: SessionsView.Starter = .you, lead: String? = nil, terminal: String? = nil, state: SessionsView.State,
-        waitingFor: SessionsView.Wait? = nil, ago: TimeInterval, pid: Int? = nil, name: String? = nil,
+        _ id: String, engine: SessionsView.Engine = .claude, cwd: String, branch: String? = nil, board: BoardName? = nil,
+        task: String? = nil, startedBy: SessionsView.Starter = .you, lead: String? = nil, terminal: String? = nil,
+        state: SessionsView.State, waitingFor: SessionsView.Wait? = nil, ago: TimeInterval, pid: Int? = nil, name: String? = nil,
         heardFrom: SessionsView.Source = .hooks
     ) -> SessionsView.Session {
         SessionsView.Session(
-            id: id, cwd: cwd, branch: branch, board: board?.description, task: task, startedBy: startedBy, lead: lead,
+            id: id, engine: engine, cwd: cwd, branch: branch, board: board?.description, task: task, startedBy: startedBy, lead: lead,
             terminal: terminal, state: state, waitingFor: waitingFor, since: StudioFixtures.iso(-ago), pid: pid, name: name,
             heardFrom: heardFrom)
     }
@@ -103,6 +107,34 @@ public enum SessionsFixtures {
         hooks: SessionsView.Hooks(status: .listening, socket: "/var/folders/xy/abcdefghijklmnop0123456789/T/cc-for-mac/hook.sock"),
         agents: SessionsView.Agents(status: .polling))
 
+    // MARK: - Codex's sessions (CC-65)
+
+    /// A Codex session started through CC for pow/cc-app's CC-66, waiting for the person to sign
+    /// in, as herdr-core's terminal t8 reports it.
+    public static let codexSigningIn = session(
+        "codex:52390", engine: .codex, cwd: "\(home)/code/cc-app-CC-66", branch: "task/CC-66-the-mac-check-s-tests", board: ccApp,
+        task: "CC-66", startedBy: .cc, terminal: "t8", state: .waiting, waitingFor: .auth, ago: 30, pid: 52390, heardFrom: .herdr)
+    /// One started through CC for CC-65 whose turn ended, as Codex's notify told cc-hook.
+    public static let codexTurnEnded = session(
+        "codex:52114", engine: .codex, cwd: "\(home)/code/cc-app-CC-65", branch: "task/CC-65-codex-sessions-shown-beside-claude-code-",
+        board: ccApp, task: "CC-65", startedBy: .cc, terminal: "t5", state: .turnEnded, ago: 3 * 60, pid: 52114)
+    /// A codex the person started on pow/cc-app's main: nothing reports its state.
+    public static let codexNotReported = session(
+        "codex:50877", engine: .codex, cwd: "\(home)/code/cc-app", branch: "main", board: ccApp, state: .notReported, ago: 21 * 60,
+        pid: 50877, heardFrom: .processes)
+
+    /// Codex's sessions beside Claude Code's, on both boards.
+    public static let withCodex: SessionsView.Snapshot = {
+        var view = twoBoards
+        var rows = view.sessions.rows
+        rows.insert(codexSigningIn, at: 0)
+        rows.insert(codexTurnEnded, at: 3)
+        rows.insert(codexNotReported, at: 8)
+        view.sessions = SessionsView.Sessions(rows: rows)
+        view.herdr = SessionsView.Herdr(status: .running, terminals: 6)
+        return view
+    }()
+
     /// The same sessions with herdr-core stopped: the core says why, and counts no terminal.
     public static let herdrStopped: SessionsView.Snapshot = {
         var view = twoBoards
@@ -113,10 +145,21 @@ public enum SessionsFixtures {
 
     // MARK: - This Mac
 
-    /// pow/cc-app's checkout chosen, claude found in a usual place, and cycle chosen.
+    /// pow/cc-app's checkout chosen, claude found in a usual place, codex in none (CC-65), and
+    /// cycle chosen.
     public static let mac = MacSetup(
         checkouts: [ccApp: "\(home)/code/cc-app"],
-        programs: [.claude: .found("\(home)/.local/bin/claude"), .cycle: .chosen("\(home)/tools/cycle")])
+        programs: [
+            .claude: .found("\(home)/.local/bin/claude"), .codex: .notFound(searched: MacProgram.usualPlaces(home: home)),
+            .cycle: .chosen("\(home)/tools/cycle"),
+        ])
+
+    /// CC-65: the same, with codex found in Homebrew's place: a start may run either.
+    public static let macWithCodex: MacSetup = {
+        var setup = mac
+        setup.programs[.codex] = .found("/opt/homebrew/bin/codex")
+        return setup
+    }()
 
     /// A folder the person chose, which the core is checking.
     public static let checking: MacSetup = {
@@ -138,9 +181,13 @@ public enum SessionsFixtures {
         return setup
     }
 
-    /// No checkout chosen, claude in none of the usual places, and a cycle chosen that is not one.
+    /// No checkout chosen, claude and codex in none of the usual places, and a cycle chosen that is
+    /// not one.
     public static let notFound = MacSetup(
-        programs: [.claude: .notFound(searched: MacProgram.usualPlaces(home: home)), .cycle: .notFound(searched: MacProgram.usualPlaces(home: home))],
+        programs: [
+            .claude: .notFound(searched: MacProgram.usualPlaces(home: home)), .codex: .notFound(searched: MacProgram.usualPlaces(home: home)),
+            .cycle: .notFound(searched: MacProgram.usualPlaces(home: home)),
+        ],
         refusals: [.program(.cycle): .program(.cycle, path: "\(home)/Downloads/cycle-0.1.26.tar.gz", .otherName)])
 
     // MARK: - States

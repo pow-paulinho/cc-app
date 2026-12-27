@@ -129,6 +129,11 @@ import Testing
         // Not the one that does not run, nor the folder, and before bun's.
         #expect(files.find(.claude, home: home) == .found("/usr/local/bin/claude"))
         #expect(files.find(.cycle, home: home) == .found("/opt/homebrew/bin/cycle"))
+        // CC-65: codex in the same places, in the same order, and by its own name alone.
+        let codex = Self.files(programs: ["/usr/local/bin/codex", "/Users/someone/.bun/bin/codex", "/opt/homebrew/bin/claude"])
+        #expect(codex.find(.codex, home: home) == .found("/usr/local/bin/codex"))
+        #expect(codex.find(.claude, home: home) == .found("/opt/homebrew/bin/claude"))
+        #expect(Self.files(programs: ["/opt/homebrew/bin/codex-aarch64-apple-darwin"]).find(.codex, home: home) == .notFound(searched: MacProgram.usualPlaces(home: home)))
         #expect(
             Self.files(programs: []).find(.cycle, home: "/Users/someone/")
                 == .notFound(searched: [
@@ -180,7 +185,9 @@ import Testing
         let core = SessionsCore(view: SessionsView.Snapshot(
             sessions: SessionsView.Sessions(rows: []), herdr: SessionsView.Herdr(status: .running, terminals: 0),
             hooks: SessionsView.Hooks(status: .listening), agents: SessionsView.Agents(status: .off)))
-        let files = Self.files(programs: ["/Users/someone/.local/bin/claude", "/Users/someone/tools/claude", "/Users/someone/tools/cycle"])
+        let files = Self.files(programs: [
+            "/Users/someone/.local/bin/claude", "/Users/someone/tools/claude", "/Users/someone/tools/cycle", "/Users/someone/tools/codex",
+        ])
         let link = SessionsLink(core: core, store: MacSetupStore(defaults: defaults), files: files, home: "/Users/someone", interval: .seconds(60))
         let model = model(link)
         #expect(model.state.mac.programs[.claude] == .found("/Users/someone/.local/bin/claude"))
@@ -195,13 +202,26 @@ import Testing
 
         await link.choose(.program(.cycle), path: "/Users/someone/tools/cycle")
         await link.choose(.program(.claude), path: "/Users/someone/tools/claude")
-        #expect(model.state.mac.programs == [.claude: .chosen("/Users/someone/tools/claude"), .cycle: .chosen("/Users/someone/tools/cycle")])
+        // CC-65: codex, not found in the usual places, is taken from the open panel as they are,
+        // only when it is named codex.
+        #expect(model.state.mac.programs[.codex] == .notFound(searched: MacProgram.usualPlaces(home: "/Users/someone")))
+        await link.choose(.program(.codex), path: "/Users/someone/tools/claude")
+        #expect(model.state.mac.refusals[.program(.codex)] == .program(.codex, path: "/Users/someone/tools/claude", .otherName))
+        #expect(defaults.object(forKey: AppDefaults.codexPath) == nil)
+        await link.choose(.program(.codex), path: "/Users/someone/tools/codex")
+        #expect(
+            model.state.mac.programs == [
+                .claude: .chosen("/Users/someone/tools/claude"), .codex: .chosen("/Users/someone/tools/codex"),
+                .cycle: .chosen("/Users/someone/tools/cycle"),
+            ])
         #expect(model.state.mac.refusals.isEmpty)
         #expect(defaults.string(forKey: AppDefaults.claudePath) == "/Users/someone/tools/claude")
         #expect(defaults.string(forKey: AppDefaults.cyclePath) == "/Users/someone/tools/cycle")
+        #expect(defaults.string(forKey: AppDefaults.codexPath) == "/Users/someone/tools/codex")
         // Kept: a link made again takes them from the defaults.
         let again = SessionsLink(core: nil, store: MacSetupStore(defaults: defaults), files: files, home: "/Users/someone")
         #expect(again.setup.programs[.claude] == .chosen("/Users/someone/tools/claude"))
+        #expect(again.setup.programs[.codex] == .chosen("/Users/someone/tools/codex"))
         // Every key written is the app's own.
         #expect(Set((defaults.persistentDomain(forName: suite) ?? [:]).keys).isSubset(of: AppDefaults.owned))
     }
