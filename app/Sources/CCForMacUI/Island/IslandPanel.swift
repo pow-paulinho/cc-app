@@ -5,23 +5,33 @@ import CCTokens
 import SwiftUI
 
 /// The Island's panel (CC-28): a borderless panel that never makes CC the active app, at the
-/// top of the screen that has the menu bar, always under the menu bar so that it never covers
-/// a menu or an item of it. Where the screen has a notch it hangs from the notch, centred on it
-/// and at least as wide; without one it hangs at the top centre, just under the menu bar. It
-/// floats over windows, at the status bar's level, under every menu, which draws over it. It
-/// moves with the screens: a display added, removed or rearranged, or the menu bar moved to
-/// another.
+/// top of the screen that has the menu bar. Since CC-78 it looks like part of the Mac: black,
+/// joined to the notch where the screen has one, the mark and the count in the wings beside the
+/// notch, inside the menu bar's height, and nothing at all beside the notch while nothing waits,
+/// when it takes no click. Without a notch the same shape hangs from the menu bar's bottom edge
+/// at the top centre. It floats over windows, at the status bar's level, under every menu,
+/// which draws over it. It moves with the screens: a display added, removed or rearranged, or
+/// the menu bar moved to another.
 ///
 /// The pointer resting on it opens it, and leaving it closes it; a click opens it with the
 /// keyboard, and so does its shortcut, which the app hands to ``openFromTheKeyboard()``. Up and
 /// Down, Tab and Shift-Tab choose a row, Return opens it inside the app, and Escape, a click
-/// elsewhere or the panel losing the keyboard close it. It grows and shrinks with the motion
-/// tokens' curve and time, and at once with Reduce Motion on or for a key. The model decides
-/// everything; this only places the panel, shows the model and hands it the pointer and the keys.
+/// elsewhere or the panel losing the keyboard close it. It grows down and wider, and shrinks
+/// back, with Apple's spring; it cross-fades with Reduce Motion on, and changes at once for a
+/// key. The model decides everything; this only places the panel, shows the model and hands it
+/// the pointer and the keys.
+///
+/// The Island is drawn on a canvas fixed on the screen, which holds every shape it can take
+/// there; the panel's frame is the shape's own while it rests, and grows round where it was and
+/// where it goes while it moves, so that nothing but the Island ever takes the pointer.
 @MainActor
 public final class CCIslandPanel {
     public let model: any IslandViewModel
+    /// The CC mark: the menu bar's template image, which the Island draws white. Nil where the
+    /// app's bundle is not, and the logo's white mark stands for it.
+    let mark: NSImage?
     private var panel: CCIslandWindow?
+    private var container: CCIslandContainer?
     private lazy var observer: IslandObserver = IslandObserver(model: model) { [weak self] in self?.modelChanged() }
     /// Whether the panel was open when it was last laid out.
     private var wasOpen = false
@@ -32,12 +42,16 @@ public final class CCIslandPanel {
     private var trigger: CCMotionTrigger?
     /// Waits for the pointer to rest on the collapsed Island before it opens.
     private var dwell: Task<Void, Never>?
+    /// Gives the panel the Island's own frame once the Island has stopped moving.
+    private var rest: Task<Void, Never>?
     private var observers: [any NSObjectProtocol] = []
     private var clicks: [Any] = []
 
-    /// A panel that shows `model`. Not on screen until ``show()``.
-    public init(model: any IslandViewModel) {
+    /// A panel that shows `model`, the CC mark drawn from `mark`, the menu bar's template image.
+    /// Not on screen until ``show()``.
+    public init(model: any IslandViewModel, mark: NSImage? = nil) {
         self.model = model
+        self.mark = mark
     }
 
     /// Whether the panel is on screen.
@@ -51,7 +65,7 @@ public final class CCIslandPanel {
         self.panel = panel
         stopListening()
         listen(to: panel)
-        place(animated: false)
+        layOut(animated: false)
         panel.orderFrontRegardless()
     }
 
@@ -59,6 +73,8 @@ public final class CCIslandPanel {
     public func hide() {
         dwell?.cancel()
         dwell = nil
+        rest?.cancel()
+        rest = nil
         stopClicks()
         stopListening()
         panel?.orderOut(nil)
@@ -67,6 +83,15 @@ public final class CCIslandPanel {
         trigger = nil
         wasOpen = false
         wasSelected = nil
+    }
+
+    /// What the Studio holds changed: the app's own change, which the Island draws with Apple's
+    /// spring where it changes its form, as the wings come beside the notch when something
+    /// starts to wait, and go once nothing does.
+    public func studioChanged() {
+        trigger = .app
+        model.studioChanged()
+        trigger = nil
     }
 
     /// The shortcut, or Open the Island in CC's menu: the Island opens with the keyboard, its
@@ -81,7 +106,7 @@ public final class CCIslandPanel {
     }
 
     private func make() -> CCIslandWindow {
-        let size = CGSize(width: CCIslandPage.collapsedWidth, height: CCIslandPage.band)
+        let size = CGSize(width: CCIslandPage.metrics.band, height: CCIslandPage.metrics.band)
         let panel = CCIslandWindow(
             contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
             defer: false)
@@ -91,8 +116,8 @@ public final class CCIslandPanel {
         panel.isFloatingPanel = true
         // Over windows and floating panels, under the menu bar's menus and every other menu.
         panel.level = .statusBar
-        // The Island draws its own ground and border: the panel itself is clear, and casts no
-        // shadow, which no token gives a window.
+        // The Island draws its own black shape: the panel itself is clear, and casts no shadow,
+        // as the notch casts none.
         panel.isOpaque = false
         panel.backgroundColor = NSColor.clear
         panel.hasShadow = false
@@ -103,17 +128,19 @@ public final class CCIslandPanel {
         // It stays as the app goes behind: it never made the app active.
         panel.hidesOnDeactivate = false
         // AppKit's own animation as it appears or goes: none. Its growing and shrinking is the
-        // motion helper's.
+        // Island's own, drawn by SwiftUI on its canvas.
         panel.animationBehavior = .none
         // On every Space, still while Spaces move, and out of the window cycle. Not over an app
         // in full screen, where no menu bar shows for it to hang from.
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.onKey = { [weak self] event in self?.key(event) ?? false }
-        let host = CCIslandHostingView(rootView: AnyView(CCIslandRoot(observer: observer)))
+        let host = CCIslandHostingView(rootView: AnyView(CCIslandRoot(observer: observer, mark: mark)))
         // The panel's size is the Island's to set, never SwiftUI's.
         host.sizingOptions = []
         host.hovered = { [weak self] inside in self?.hovered(inside) }
-        panel.contentView = host
+        let container = CCIslandContainer(host: host)
+        self.container = container
+        panel.contentView = container
         return panel
     }
 
@@ -132,27 +159,64 @@ public final class CCIslandPanel {
             menuBarHeight: NSStatusBar.system.thickness)
     }
 
-    /// Sizes and places the panel for what the model shows: the band, or the opened Island, its
-    /// top on the menu bar's bottom edge. `animated`: it grows or shrinks with the motion it
-    /// should have for what asked for the change.
-    private func place(animated: Bool) {
-        guard let panel, let display = Self.display() else { return }
+    /// Shapes the Island for what the model shows on the screen that has the menu bar, and gives
+    /// the panel its frame. `animated`: a change of form moves as it should for what asked for
+    /// it, Apple's spring, a cross-fade with Reduce Motion on, or at once for a key; any other
+    /// change, the first shape and a change of the screens are at once.
+    private func layOut(animated: Bool) {
+        guard let panel, let container, let display = Self.display() else { return }
+        let metrics = CCIslandPage.metrics
+        let screen = model.screen
         let state = model.state
-        let collapsed = IslandPlacement.width(CCIslandPage.collapsedWidth, on: display)
-        let opened = IslandPlacement.width(CCIslandPage.openedWidth, on: display)
-        let maxHeight = IslandPlacement.maxHeight(on: display)
-        let layout = IslandLayout(collapsedWidth: collapsed, openedWidth: opened, maxHeight: maxHeight)
-        if observer.layout != layout { observer.layout = layout }
-        let size = CGSize(
-            width: state.isOpen ? opened : collapsed, height: CCIslandPage.height(of: model.screen, isOpen: state.isOpen))
-        let frame = IslandPlacement.frame(size, on: display)
-        guard frame != panel.frame else { return }
-        if animated {
-            CCMotion.setFrame(
-                frame, of: panel, .easeOut, .durBase, trigger: trigger ?? CCMotionTrigger.current, settings: .system)
-        } else {
-            panel.setFrame(frame, display: true)
+        let shape = IslandPlacement.geometry(of: screen, state: state, on: display, metrics: metrics)
+        let canvas = IslandPlacement.canvas(on: display, metrics: metrics)
+        let last = observer.snapshot
+        var motion = IslandMotion.atOnce
+        if animated, let last, last.canvas == canvas {
+            let keyboard = (trigger ?? CCMotionTrigger.current) == .keyboard
+            motion = IslandMotion.between(
+                last.shape, shape, keyboard: keyboard, reduceMotion: CCMotionSettings.system.reduceMotion)
         }
+        let generation = (last?.generation ?? 0) + (motion == .fade ? 1 : 0)
+        rest?.cancel()
+        rest = nil
+        // SwiftUI is told first, so that the panel's display below draws the new shape, or the
+        // first frame of its motion, in the panel's new frame.
+        observer.publish(
+            IslandSnapshot(screen: screen, state: state, shape: shape, canvas: canvas, generation: generation), motion)
+        // At rest the panel is the shape's own frame; while it moves, it holds where the
+        // Island was and where it goes, which the Island never leaves on its way.
+        let frame = motion == .atOnce ? shape.frame : IslandPlacement.motionFrame(from: panel.frame, to: shape, canvas: canvas)
+        setFrame(frame, canvas: canvas, of: panel, in: container)
+        // The notch alone draws nothing, and takes no click and no pointer: what lies under it
+        // gets them.
+        panel.ignoresMouseEvents = !shape.isShown
+        container.host.tracked = shape.isShown ? IslandPlacement.local(shape.frame, in: canvas) : nil
+        if !shape.isShown {
+            dwell?.cancel()
+            dwell = nil
+        }
+        guard motion != .atOnce else { return }
+        let settle = motion == .spring ? IslandMotion.settle : CCMotion.durSlow
+        rest = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(settle))
+            guard !Task.isCancelled, let self else { return }
+            self.settled()
+        }
+    }
+
+    /// The Island has stopped moving: the panel takes its shape's own frame.
+    private func settled() {
+        rest = nil
+        guard let panel, let container, let snapshot = observer.snapshot else { return }
+        setFrame(snapshot.shape.frame, canvas: snapshot.canvas, of: panel, in: container)
+    }
+
+    /// Gives the panel `frame`, the Island's hosting view staying on `canvas`: both are set in
+    /// the same pass, so that the Island does not move on the screen as the panel does.
+    private func setFrame(_ frame: CGRect, canvas: CGRect, of panel: NSWindow, in container: CCIslandContainer) {
+        container.place(canvas: canvas, panel: frame)
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
     }
 
     // MARK: - What the model changed
@@ -168,11 +232,10 @@ public final class CCIslandPanel {
                 stopClicks()
                 giveBackKeyboard()
             }
-            place(animated: true)
-        } else {
-            // What the Island shows changed: its height follows, at once.
-            place(animated: false)
         }
+        // Opened or closed, or the wings come or go: the Island moves. What it shows changed
+        // within one form: it follows at once.
+        layOut(animated: true)
         if state.takesKeyboard, !panel.isKeyWindow {
             // A panel that never makes the app active takes the keyboard all the same.
             panel.makeKeyAndOrderFront(nil)
@@ -255,7 +318,7 @@ public final class CCIslandPanel {
             NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.place(animated: false) }
+                MainActor.assumeIsolated { self?.layOut(animated: false) }
             })
         // Posted on the main thread, as the panel loses the keyboard: a click in another window
         // or app, another window brought forward. No queue, so it runs before the call that
@@ -319,52 +382,98 @@ public final class CCIslandPanel {
     }
 }
 
-/// What the panel sizes the Island to, from the screen that has the menu bar: its widths,
-/// closed and open, at least the notch's, and the most height it may take.
-struct IslandLayout: Equatable {
-    var collapsedWidth = CCIslandPage.collapsedWidth
-    var openedWidth = CCIslandPage.openedWidth
-    var maxHeight: CGFloat?
-}
-
-/// Passes the model's changes on to SwiftUI, and to the panel, which sizes itself to them.
+/// Passes the model's changes on to the panel, which shapes the Island for them, and the
+/// Island's snapshot on to SwiftUI, with the motion the change has.
 @MainActor
 final class IslandObserver: ObservableObject {
     let model: any IslandViewModel
-    @Published var layout = IslandLayout()
+    @Published private(set) var snapshot: IslandSnapshot?
 
     init(model: any IslandViewModel, changed: @escaping @MainActor () -> Void) {
         self.model = model
-        model.onChange = { [weak self] in
-            self?.objectWillChange.send()
-            changed()
+        model.onChange = { changed() }
+    }
+
+    /// Draws `snapshot`, moving from the last one as `motion` says.
+    func publish(_ snapshot: IslandSnapshot, _ motion: IslandMotion) {
+        withTransaction(Self.transaction(motion)) { self.snapshot = snapshot }  // no-raw-values: the Island moves as Apple's notch does, the owner's choice (CC-78)
+    }
+
+    /// Apple's spring, close to critically damped; the cross-fade on the motion tokens' slow time
+    /// and curve; or at once. The Island's own, as the owner chose Apple's notch UI for it: every
+    /// other motion in the app is the motion helper's.
+    static func transaction(_ motion: IslandMotion) -> Transaction {
+        switch motion {
+        case .atOnce:
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            return transaction
+        case .fade:
+            return Transaction(animation: CCMotionSpec(curve: CCMotion.easeInOut, duration: CCMotion.durSlow).animation)  // no-raw-values: Reduce Motion cross-fades the Island on the motion tokens (CC-78)
+        case .spring:
+            return Transaction(animation: .spring(response: IslandMotion.response, dampingFraction: IslandMotion.dampingFraction))  // no-raw-values: Apple's notch spring, which the owner chose (CC-78)
         }
     }
 }
 
-/// The panel's content: the Island at the size the panel has once it has grown or shrunk,
-/// against its top edge, on a ground that follows the panel's own size as it moves.
+/// The panel's content: the Island on its canvas, against the canvas's top left corner, each
+/// cross-fade's two pictures two views.
 struct CCIslandRoot: View {
     @ObservedObject var observer: IslandObserver
+    let mark: NSImage?
 
     var body: some View {
-        let model = observer.model
-        let state = model.state
-        let layout = observer.layout
-        CCIslandContent(
-            model: model, screen: model.screen, state: state, width: state.isOpen ? layout.openedWidth : layout.collapsedWidth,
-            maxHeight: layout.maxHeight
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .modifier(CCIslandGround())
+        ZStack(alignment: .topLeading) {
+            if let snapshot = observer.snapshot {
+                CCIslandCanvas(model: observer.model, snapshot: snapshot, mark: mark)
+                    .id(snapshot.generation)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
-/// The panel's hosting view: SwiftUI's own, which says when the pointer comes onto the panel
-/// and leaves it, and takes a click even while CC is not the active app.
+/// The panel's content view: it holds the Island's hosting view on the canvas, wherever the
+/// panel's own frame is, so that the Island stays where it is on the screen as the panel grows
+/// and shrinks round it.
+final class CCIslandContainer: NSView {
+    let host: CCIslandHostingView
+
+    init(host: CCIslandHostingView) {
+        self.host = host
+        super.init(frame: .zero)
+        // The hosting view's frame is the canvas's, never the panel's.
+        autoresizesSubviews = false
+        addSubview(host)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("CCIslandContainer is made in code")
+    }
+
+    /// Places the hosting view on `canvas` for a panel at `frame`, both in the screen's
+    /// coordinates.
+    func place(canvas: CGRect, panel frame: CGRect) {
+        let origin = CGPoint(x: canvas.minX - frame.minX, y: canvas.minY - frame.minY)
+        let placed = CGRect(origin: origin, size: canvas.size)
+        if host.frame != placed { host.frame = placed }
+    }
+}
+
+/// The panel's hosting view: SwiftUI's own, on the canvas, which says when the pointer comes
+/// onto the Island and leaves it, and takes a click even while CC is not the active app.
 final class CCIslandHostingView: NSHostingView<AnyView> {
-    /// Told true as the pointer comes onto the panel, and false as it leaves.
+    /// Told true as the pointer comes onto the Island, and false as it leaves.
     var hovered: (@MainActor (Bool) -> Void)?
+    /// The Island's frame on the canvas, from its top left corner, y growing down: where the
+    /// pointer counts. Nil while it is the notch alone, which takes no pointer. The hosting view
+    /// is the canvas, so the area stays on the Island as the panel grows and shrinks round it.
+    var tracked: CGRect? {
+        didSet {
+            if tracked != oldValue { updateTrackingAreas() }
+        }
+    }
     private var area: NSTrackingArea?
 
     /// The first click on the panel of an app that is not active presses what it lands on.
@@ -376,10 +485,14 @@ final class CCIslandHostingView: NSHostingView<AnyView> {
         super.updateTrackingAreas()
         if let area {
             removeTrackingArea(area)
+            self.area = nil
         }
-        // The whole panel, whatever its size, whichever app is active.
-        let area = NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        guard let tracked else { return }
+        // The Island's shape, not the whole canvas, whichever app is active: the pointer on the
+        // room the panel keeps round a moving Island opens nothing.
+        let rect =
+            isFlipped ? tracked : CGRect(x: tracked.minX, y: bounds.height - tracked.maxY, width: tracked.width, height: tracked.height)
+        let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
         addTrackingArea(area)
         self.area = area
     }
