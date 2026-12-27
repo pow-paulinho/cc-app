@@ -187,6 +187,11 @@ extension WindowTests {
             report("the domain held the appearance \(appearanceBefore) before the session, which starts with none")
         }
         defaults.removeObject(forKey: AppDefaults.appearance)
+        // CC-57: the sessions page's choices start from none too, and are put back as they were.
+        let choiceKeys = [AppDefaults.checkouts, AppDefaults.claudePath, AppDefaults.cyclePath]
+        let choicesBefore = choiceKeys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(choiceKeys, choicesBefore) { defaults.set(value, forKey: key) } }
+        for key in choiceKeys { defaults.removeObject(forKey: key) }
         let before = AppDefaultsDomain.values()
         // The menu bar item, as the app has one, about which AppKit keeps keys of its own.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -222,6 +227,8 @@ extension WindowTests {
         let written = after.keys.filter { after[$0] != before[$0] }.sorted()
         report("the session wrote these defaults: \(written)")
         #expect(written.contains(AppDefaults.appearance))
+        // Opening pages chooses nothing: no checkout, claude or cycle is written.
+        #expect(choiceKeys.allSatisfy { after[$0] == nil }, "\(written)")
         // The last choice the session made, System, is the one kept.
         #expect(after[AppDefaults.appearance] == Appearance.system.rawValue, "appearance: \(after[AppDefaults.appearance] ?? "none")")
         for key in written where !AppDefaults.owned.contains(key) {

@@ -388,6 +388,41 @@ public enum SessionsPresenter {
         return row
     }
 
+    // MARK: - The open panel
+
+    /// What the open panel of a choice says and offers: a folder for a checkout, a file for a
+    /// program, in the folder of what was kept before.
+    public struct Panel: Equatable, Sendable {
+        public let title: String
+        public let message: String
+        public let prompt: String
+        /// A folder is chosen, not a file.
+        public let choosesFolder: Bool
+        /// Hidden folders show: ~/.local/bin and ~/.claude/local are, where claude is installed.
+        public let showsHidden: Bool
+        /// The folder the panel opens in, when one was kept before.
+        public let opensIn: String?
+    }
+
+    /// The open panel of a choice.
+    public static func panel(_ choice: MacChoice, mac: MacSetup) -> Panel {
+        switch choice {
+        case .checkout(let board):
+            let kept = mac.checkouts[board].map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
+            return Panel(
+                title: "Checkout on this Mac",
+                message: "Choose the top folder of a checkout of \(board) on this Mac: the folder whose .zones/board.json names \(board).",
+                prompt: "Choose", choosesFolder: true, showsHidden: false, opensIn: kept)
+        case .program(let program):
+            let kept = mac.programs[program]?.path.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
+            let what = program == .claude ? "Claude Code's claude" : "CC's cycle"
+            return Panel(
+                title: program.fileName,
+                message: "Choose \(what), the program named \(program.fileName). CC looks at the file, and does not run it.",
+                prompt: "Choose", choosesFolder: false, showsHidden: true, opensIn: kept)
+        }
+    }
+
     // MARK: - Refusals
 
     /// Why a choice was not taken, in words.

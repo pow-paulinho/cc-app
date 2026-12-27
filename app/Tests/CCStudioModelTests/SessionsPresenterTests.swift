@@ -315,6 +315,25 @@ import Testing
         #expect(SessionsPresenter.refusalWords(.program(.claude, path: "/tmp/claude", .notThere)) == "Nothing is at /tmp/claude.")
     }
 
+    @Test func theOpenPanelAsksForAFolderForACheckoutAndAFileForAProgramWhereTheLastOneWas() {
+        let mac = SessionsFixtures.mac
+        #expect(
+            SessionsPresenter.panel(.checkout(Self.ccApp), mac: mac)
+                == SessionsPresenter.Panel(
+                    title: "Checkout on this Mac",
+                    message: "Choose the top folder of a checkout of pow/cc-app on this Mac: the folder whose .zones/board.json names pow/cc-app.",
+                    prompt: "Choose", choosesFolder: true, showsHidden: false, opensIn: "/Users/someone/code"))
+        #expect(SessionsPresenter.panel(.checkout(Self.commitcycle), mac: mac).opensIn == nil)
+        #expect(
+            SessionsPresenter.panel(.program(.claude), mac: mac)
+                == SessionsPresenter.Panel(
+                    title: "claude", message: "Choose Claude Code's claude, the program named claude. CC looks at the file, and does not run it.",
+                    prompt: "Choose", choosesFolder: false, showsHidden: true, opensIn: "/Users/someone/.local/bin"))
+        let cycle = SessionsPresenter.panel(.program(.cycle), mac: SessionsFixtures.notFound)
+        #expect(cycle.message == "Choose CC's cycle, the program named cycle. CC looks at the file, and does not run it.")
+        #expect(cycle.opensIn == nil && !cycle.choosesFolder)
+    }
+
     // MARK: - Places
 
     /// Every row of every state leads to a page in the app, a task's or another board's
