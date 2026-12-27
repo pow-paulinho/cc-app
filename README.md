@@ -616,10 +616,10 @@ console and as macOS draws its own ring:
   windows. The next Tab, Shift-Tab or arrow brings it back, round the control that has focus.
 - A text being edited, a field or an editor, keeps it however it got focus, as macOS keeps a
   field's ring: a field clicked into shows it, and typing in a field keeps it.
-- No window shows it as it opens: the Studio, the onboarding, Find, the sheets, the
-  Notifications and the Account windows. Their first focus stays where it was, for the
-  keyboard, and shows once a key moves it; a field a window gives focus to too, so Find opens
-  ready to type in, with no outline round its field.
+- No window of CC's shows it as it opens: the Studio, the onboarding, the pairing window, Find,
+  the sheets, the Notifications and the Account windows. Their first focus stays where it
+  was, for the keyboard, and shows once a key moves it; a field a window gives focus to too,
+  so Find opens ready to type in, with no outline round its field.
 - Every other key changes nothing: a shortcut with ⌘; Return, Space and Escape, which act on
   what has focus, or on the window, and move no focus; a letter typed, or one of the Terminal
   world's; an arrow that moves a field's caret; and the keys a session's terminal and the
