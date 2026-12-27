@@ -186,4 +186,23 @@ func distance(_ a: CCPoint, _ b: CCPoint) -> Double {
         #expect(CCLogo.logo.art.elements.first?.fill == .color(purple))
         #expect(CCColorToken.primary.value.light == purple)
     }
+
+    /// The mark the Island draws (CC-28) is the logo's first element, alone in the square at
+    /// the logo's left, as tall as the logo: every other element, the wordmark, lies to its
+    /// right. Purple in the logo, white in the logo on dark.
+    @Test func theMarkIsTheLogosCycleAloneInItsSquare() throws {
+        for logo in CCLogo.allCases {
+            let mark = logo.mark
+            try check(mark, "\(logo.rawValue) mark")
+            #expect(mark.width == logo.art.height && mark.height == logo.art.height)
+            #expect(mark.elements == [logo.art.elements[0]])
+            for element in logo.art.elements.dropFirst() {
+                let left = try points(element.commands()).map(\.x).min() ?? 0
+                #expect(left > mark.width, "\(logo.rawValue): an element starts at \(left), inside the mark's square")
+            }
+        }
+        let purple = CCRGBA(red: 0x69, green: 0x3D, blue: 0xFF, alpha: 1)
+        #expect(CCLogo.logo.mark.elements.first?.fill == .color(purple))
+        #expect(CCLogo.logoOnDark.mark.elements.first?.fill == .color(CCRGBA(red: 0xFF, green: 0xFF, blue: 0xFF, alpha: 1)))
+    }
 }

@@ -320,6 +320,11 @@ final class ReaderCore: CoreCalling, @unchecked Sendable {
             let page = try JSONDecoder().decode(PageClose.Params.self, from: params).page
             taken.append("\(method) \(page)")
             return #"{"page":"\#(page)","closed":true}"#
+        // CC-33: more of a page, noted with what it asked for.
+        case PageMore.name:
+            let said = try JSONDecoder().decode(PageMore.Params.self, from: params)
+            taken.append("\(method) \(said.page) \(said.part?.rawValue ?? "history")")
+            return #"{"page":"\#(said.page)","outcome":"reading"}"#
         case BoardRefresh.name:
             taken.append(method)
             let board = try JSONDecoder().decode(BoardRefresh.Params.self, from: params).board

@@ -3,8 +3,10 @@
 // Every call is a GET: to /v1/<tenant>/<repo>/<path> with the board's machine key,
 // or to /health without one. There is no other method in this file, and none of its
 // URLs can reach /v1/mcp, the board's MCP endpoint, which takes the same key and
-// offers writes. Pairing's POST and DELETE to /v1/pair belong to the pairing task and
-// will live in a module of their own.
+// offers writes. The core's other requests live in modules of their own, and this file
+// sends none of them: pairing's POST and DELETE to /v1/pair (pairing/pairing.ts), and the
+// writes a person confirms in the app, each one action of a closed list (writes.ts), which
+// count against the same budget as the reads (`spend`).
 //
 // Each answer is mapped to a typed result. The client also keeps each board's calls
 // far under the key's allowance (300 a minute, shared with the board's MCP
@@ -73,6 +75,13 @@ export type GetOptions = {
   tries?: number;
   /** Gets the time of each try as it is sent, on the monotonic clock: a caller's own count. */
   sent?: number[];
+  /**
+   * A read whose answer is text, the board's export (CC-36): a 2xx of text/markdown is
+   * answered as the text itself, decoded as UTF-8, in `body`. One longer than `maxBytes`
+   * is not read further: it is answered `rejected`, with its status and why. Every other
+   * answer is read as JSON, as always.
+   */
+  text?: { maxBytes: number };
 };
 
 /**
@@ -228,6 +237,20 @@ export class BoardClient {
     return (this.boards.get(board)?.sent ?? []).filter((at) => now - at < 60_000);
   }
 
+  /**
+   * Counts one request that the write module sends the board (writes.ts), against the same
+   * budget as every read of it: false, with nothing counted, when the board had the client's
+   * budget of requests in the last minute already. It sends nothing itself.
+   */
+  spend(board: BoardCredential): boolean {
+    const counted = this.state(`${board.tenant}/${board.repo}`);
+    const now = this.runtime.monotonic();
+    counted.sent = counted.sent.filter((at) => now - at < 60_000);
+    if (counted.sent.length >= this.budget) return false;
+    counted.sent.push(now);
+    return true;
+  }
+
   /** Reads one path under a board. Rejects only with an AbortError, when `signal` aborts. */
   async get(board: BoardCredential, path: string, signal: AbortSignal, options: GetOptions = {}): Promise<GetResult> {
     const url = boardUrl(board, path);
@@ -277,7 +300,7 @@ export class BoardClient {
             headers: {
               authorization: `Bearer ${board.key}`,
               "cc-protocol": String(BOARD_PROTOCOL),
-              accept: "application/json",
+              accept: options.text ? "text/markdown, application/json" : "application/json",
             },
             redirect: "manual",
             signal: deadline.signal,
@@ -289,7 +312,7 @@ export class BoardClient {
         }
 
         if (options.meter?.answers !== undefined) options.meter.answers += 1;
-        const result = await this.mapBoardAnswer(response, id, host, signal, options.meter);
+        const result = await this.mapBoardAnswer(response, id, host, signal, options.meter, options.text);
         if ("retry" in result) {
           last = { kind: "unreachable", message: deadline.passed() ? late : result.retry };
           continue;
@@ -344,12 +367,17 @@ export class BoardClient {
     host: string,
     signal: AbortSignal,
     meter?: Meter,
+    text?: { maxBytes: number },
   ): Promise<GetResult | { retry: string }> {
     // A 5xx is retried first, even as an HTML page: a proxy's error page for a board
     // that is down says the board is unreachable, not that something stands before it.
     if (response.status >= 500) return { retry: `${host} answered ${response.status}.` };
     const perimeter = outsidePerimeter(response, host);
     if (perimeter) return perimeter;
+    const type = response.headers.get("content-type") ?? "";
+    if (text && response.status >= 200 && response.status < 300 && type.toLowerCase().startsWith("text/markdown")) {
+      return this.textAnswer(response, id, host, signal, text.maxBytes, meter);
+    }
     let body: unknown;
     try {
       // Read whole, then parsed: the bytes are counted, and JSON.parse throws the same
@@ -383,6 +411,51 @@ export class BoardClient {
       };
     }
     return { kind: "rejected", http: status, message: error ?? `${id} refused the request (${status}).` };
+  }
+
+  /**
+   * A 2xx of text, read up to `maxBytes`: the text, decoded as UTF-8, a byte that is not
+   * replaced as U+FFFD. One longer is not read further, and nothing of it is kept.
+   */
+  private async textAnswer(
+    response: Response,
+    id: string,
+    host: string,
+    signal: AbortSignal,
+    maxBytes: number,
+    meter?: Meter,
+  ): Promise<GetResult | { retry: string }> {
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    try {
+      const reader = response.body?.getReader();
+      if (reader) {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          if (meter) meter.bytes += value.byteLength;
+          if (bytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            chunks.length = 0;
+            return { kind: "rejected", http: response.status, message: `${id} answered with more than ${Math.round(maxBytes / 1024 / 1024)} MiB, which this app does not read.` };
+          }
+          chunks.push(value);
+        }
+      }
+    } catch {
+      if (signal.aborted) throw abortError();
+      return { retry: `${host} stopped answering midway.` };
+    }
+    const whole = new Uint8Array(bytes);
+    let at = 0;
+    for (const chunk of chunks) {
+      whole.set(chunk, at);
+      at += chunk.byteLength;
+    }
+    const body = new TextDecoder().decode(whole);
+    const date = dateOf(response);
+    return date === undefined ? { kind: "ok", http: response.status, body } : { kind: "ok", http: response.status, body, date };
   }
 
   /** Reads the board's /health, which takes no key. */

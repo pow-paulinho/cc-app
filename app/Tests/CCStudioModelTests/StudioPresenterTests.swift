@@ -55,7 +55,7 @@ private let nb = "\u{00A0}"
 
     // MARK: - Links
 
-    @Test func everyRowOpensItsPageInTheAppAndNewTaskTheConsole() throws {
+    @Test func everyRowOpensItsPageInTheAppAndNewTaskItsForm() throws {
         let shown = room(view())
         let inProgress = try #require(shown.inProgress)
         let waiting = try #require(shown.waiting)
@@ -65,11 +65,12 @@ private let nb = "\u{00A0}"
         #expect(waiting.requests?.text == "2 access requests")
         #expect(waiting.review.map(\.place) == [.task(board, "CC-5")])
         #expect(shown.zones?.place == .zones(board))
-        // New task writes: it is the room's one console link, and says it opens the browser.
-        #expect(shown.newTask.place == .console(.newTask(board)))
-        #expect(shown.newTask.text == "New task in the console")
-        #expect(shown.newTask.hint == "Opens dash.commitcycle.com in your browser")
-        #expect(shown.newTask.voiceOver == "New task in the console. Opens dash.commitcycle.com in your browser")
+        // New task is the app's own form (CC-38): it opens no place, and sends nothing itself.
+        #expect(shown.newTask?.action == .compose(.newTask(board)))
+        #expect(shown.newTask?.text == "New task…")
+        #expect(shown.newTask?.voiceOver == "New task on pow/cc-app. Files it in Triage, after Touch ID or your Mac's password")
+        // While nothing could send it, it is not there: the core stopped, or the key stopped working.
+        #expect(room(view(), core: .stopped).newTask == nil)
         // The counts are read, not pressed.
         #expect(shown.counts?.voiceOver == "Triage 3, Todo 12, In Progress 2, In Review 1, Done 40")
 
@@ -114,17 +115,10 @@ private let nb = "\u{00A0}"
         #expect(state.rows(of: board, .inReview) == 60)
     }
 
-    @Test func aConsoleLinksURLKeepsTheBoardsSlashAndATasksIdIsTheFragment() {
+    /// The service's address names its host, and makes no URL: the app opens no console page (CC-41).
+    @Test func theServicesAddressNamesItsHost() {
         let links = StudioLinks(base: Self.base)!
-        let other = BoardName(tenant: "pow-paulinho", repo: "cc.app_2")!
         #expect(links.host == "dash.commitcycle.com")
-        #expect(links.url(.newTask(other)).absoluteString == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2#new")
-        #expect(
-            links.url(.decide(other, .task("P-1#10"))).absoluteString
-                == "https://dash.commitcycle.com/board?board=pow-paulinho/cc.app_2#P-1%2310")
-        #expect(links.url(.decide(other, .request("REQ-4"))).absoluteString == "https://dash.commitcycle.com/requests?board=pow-paulinho/cc.app_2")
-        #expect(links.url(.connectMachine(other)).absoluteString == "https://dash.commitcycle.com/settings?board=pow-paulinho/cc.app_2#connect")
-        #expect(links.url(.connectMachine(nil)).absoluteString == "https://dash.commitcycle.com/settings#connect")
         #expect(StudioLinks(base: "dash.commitcycle.com") == nil)
         #expect(StudioLinks(base: "ftp://dash.commitcycle.com") == nil)
     }
@@ -426,7 +420,7 @@ private let nb = "\u{00A0}"
         #expect(StudioPresenter.thisMac(.stopped).coreTone == .warning)
         #expect(StudioPresenter.thisMac(.starting).coreTone == nil)
         let card = StudioPresenter.thisMac(.stopped)
-        #expect(card.note == "This Mac's keys only read. You decide in the console.")
+        #expect(card.note == "This Mac's keys read, and send a decision only once you confirm it with Touch ID.")
         #expect(card.pair == "Pair a board…")
     }
 }
@@ -492,12 +486,20 @@ private let nb = "\u{00A0}"
     }
 }
 
-/// The appearance store, and the actions value's five members.
+/// The appearance store, and the actions value's eleven members.
 @Suite @MainActor struct StudioActionsTests {
-    @Test func theActionsValueHasExactlyFiveMembers() {
+    @Test func theActionsValueHasExactlyElevenMembers() {
         let labels = Mirror(reflecting: StudioActions.none).children.compactMap(\.label)
-        // The fifth, CC-7's: the Notifications window.
-        #expect(labels == ["open", "readAgain", "showPairing", "setAppearance", "showNotifications"])
+        // The fifth, CC-7's: the Notifications window. The sixth, CC-29's: a decision, which
+        // opens the confirmation sheet and sends nothing itself. The seventh, CC-33's: more of
+        // a task's page, which reads and writes nothing. The eighth, CC-35's: the pasteboard.
+        // The ninth, CC-36's: Export. The tenth, CC-38's: a form, whose write goes through the
+        // same sheet. The eleventh, CC-39's: a plan's step, whose write goes through it too.
+        #expect(
+            labels == [
+                "open", "readAgain", "showPairing", "setAppearance", "showNotifications", "decide", "showMore", "copy",
+                "exportBoard", "compose", "plan",
+            ])
     }
 
     @Test func theAppearanceIsKeptUnderOneKeyAndOnlyThere() throws {
@@ -514,8 +516,9 @@ private let nb = "\u{00A0}"
         let keys = Set((defaults.persistentDomain(forName: suite) ?? [:]).keys)
         #expect(keys == ["appearance"])
         #expect(keys.isSubset(of: AppDefaults.owned))
-        // The third, CC-7's: the kinds of notification turned off, board by board.
-        #expect(AppDefaults.owned == ["appearance", "onboardingFinished", "notifications"])
+        // The third, CC-7's: the kinds of notification turned off, board by board; the fourth,
+        // CC-28's: whether the Island shows.
+        #expect(AppDefaults.owned == ["appearance", "onboardingFinished", "notifications", "showIsland"])
     }
 
     @Test func theModelKeepsTheChoiceThenHandsItToTheApp() {

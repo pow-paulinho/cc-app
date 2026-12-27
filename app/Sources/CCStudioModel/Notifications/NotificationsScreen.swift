@@ -1,6 +1,7 @@
 import Foundation
 
-/// The Notifications window at one moment: per paired board, a switch for each kind, and,
+/// The Notifications window at one moment: per paired board, a switch for each kind, in two
+/// groups (CC-32), and,
 /// while System Settings has notifications off for CC, one line that says so with a button
 /// that opens System Settings at Notifications. ``NotificationsPresenter`` makes it; the view
 /// lays it out and decides nothing.
@@ -25,15 +26,28 @@ public struct NotificationsDenied: Equatable, Sendable {
     public let action: NotificationsAction
 }
 
-/// One board's switches.
+/// One board's switches, in two groups: what needs the person, and what happened (CC-32).
 public struct NotificationsBoard: Equatable, Sendable, Identifiable {
     public let board: BoardName
     /// `tenant/repo`.
     public let title: String
-    /// Requests, hand-ins and grants, in that order.
-    public let switches: [NotificationSwitch]
+    /// What needs the person: requests, hand-ins and grants about to end; then what happened:
+    /// decisions, tasks closed, sent back, paused and canceled, and grants expired.
+    public let groups: [NotificationsGroup]
 
     public var id: BoardName { board }
+
+    /// Every switch, in the groups' order.
+    public var switches: [NotificationSwitch] { groups.flatMap(\.switches) }
+}
+
+/// A group of a board's switches, under a heading of its own (CC-32).
+public struct NotificationsGroup: Equatable, Sendable, Identifiable {
+    /// 'What needs you', 'What happened'.
+    public let title: String
+    public let switches: [NotificationSwitch]
+
+    public var id: String { title }
 }
 
 /// A kind of notification on a board, on or off.
@@ -81,10 +95,20 @@ public enum NotificationsPresenter {
             boards: boards.sorted().map { board in
                 NotificationsBoard(
                     board: board, title: board.description,
-                    switches: NotificationKind.allCases.map { toggle($0, on: settings.isOn($0, for: board), board: board) })
+                    groups: groups.map { title, kinds in
+                        NotificationsGroup(
+                            title: title, switches: kinds.map { toggle($0, on: settings.isOn($0, for: board), board: board) })
+                    })
             },
             empty: boards.isEmpty ? "No board is paired yet. Pair a board, and choose here what CC tells you about it." : nil)
     }
+
+    /// The groups of switches, each kind in one (CC-32): what needs the person, CC-7's, and what
+    /// happened on the board.
+    static let groups: [(title: String, kinds: [NotificationKind])] = [
+        ("What needs you", [.requests, .handIns, .grants]),
+        ("What happened", [.decided, .closed, .sentBack, .paused, .canceled, .expired]),
+    ]
 
     static func toggle(_ kind: NotificationKind, on: Bool, board: BoardName) -> NotificationSwitch {
         NotificationSwitch(
@@ -98,6 +122,12 @@ public enum NotificationsPresenter {
         case .requests: "Access requests"
         case .handIns: "Hand-ins"
         case .grants: "Grants about to end"
+        case .decided: "Access decisions"
+        case .closed: "Tasks closed"
+        case .sentBack: "Tasks sent back"
+        case .paused: "Tasks paused"
+        case .canceled: "Tasks canceled"
+        case .expired: "Grants expired"
         }
     }
 
@@ -107,6 +137,12 @@ public enum NotificationsPresenter {
         case .requests: "A task asks for access to a zone"
         case .handIns: "A task moves to In Review"
         case .grants: "15 minutes before a task's grant ends"
+        case .decided: "An access request is approved or denied"
+        case .closed: "A task in review is closed"
+        case .sentBack: "A task in review is sent back"
+        case .paused: "A task in progress is paused"
+        case .canceled: "A task is canceled"
+        case .expired: "A task's grant ends while it is in progress"
         }
     }
 }

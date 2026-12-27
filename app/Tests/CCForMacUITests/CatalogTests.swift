@@ -21,9 +21,12 @@ import Testing
         #expect(PageFixtures.stateNames == [
             "loading", "content", "long", "empty", "not-found", "unreachable", "refused", "not-paired",
         ])
+        // CC-35: the task page's own states, after those every page has; and CC-40's review page.
+        #expect(PageFixtures.taskStateNames == ["spike", "held", "failed-proofs", "triage", "review"])
         for kind in PageFixtures.Kind.allCases {
             let entry = try #require(CCCatalog.entries.first { $0.screen.id == "studio-\(kind.rawValue)" })
-            #expect(entry.states.map(\.name) == PageFixtures.stateNames, "\(kind)")
+            // A plan's page is drawn as a draft and closed besides (CC-30), a task's with its own (CC-35).
+            #expect(entry.states.map(\.name) == PageFixtures.names(kind), "\(kind)")
             #expect(entry.screen.minimumSize == CCStudioPage.screen.minimumSize && entry.screen.isResizable, "\(kind)")
             #expect(entry.showsFocus, "\(kind)")
         }
@@ -31,7 +34,7 @@ import Testing
 
     @Test func theNotificationsWindowIsDrawnWithKindsOnKindsOffAndNotificationsDenied() throws {
         let entry = try #require(CCCatalog.entry(CCNotificationsPage.screen.id))
-        #expect(entry.states.map(\.name) == ["kinds-on", "kinds-off", "permission-denied", "no-board-paired"])
+        #expect(entry.states.map(\.name) == ["kinds-on", "kinds-off", "permission-denied", "no-board-paired", "what-happened-off"])
         #expect(entry.states.map(\.name) == NotificationFixtures.all.map(\.name))
         #expect(entry.showsFocus && entry.screen.isResizable)
         #expect(entry.screen.title == "Notifications")
@@ -44,6 +47,103 @@ import Testing
         #expect(entry.showsFocus && !entry.screen.isResizable)
         #expect(entry.screen.minimumSize == CCFindPage.size)
         #expect(entry.screen.title == "Find")
+    }
+
+    @Test func theIslandIsDrawnCollapsedAndOpenedWithOneBoardThreeBoardsAndNothingWaiting() throws {
+        let entry = try #require(CCCatalog.entry(CCIslandPage.screen.id))
+        #expect(entry.states.map(\.name) == IslandFixtures.all.map(\.name))
+        for size in ["one-board", "three-boards", "nothing-waiting"] {
+            #expect(entry.state(named: "collapsed-\(size)") != nil, "\(size)")
+            #expect(entry.state(named: "opened-\(size)") != nil, "\(size)")
+        }
+        #expect(!entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.title == "Island")
+        // The page has room for the opened Island with its most rows, and canvas round it.
+        let tallest = IslandFixtures.all.map { CCIslandPage.height(of: IslandFixtures.screen($0), isOpen: true) }.max() ?? 0
+        #expect(tallest < entry.screen.minimumSize.height)
+        #expect(CCIslandPage.openedWidth < entry.screen.minimumSize.width)
+    }
+
+    @Test func theConfirmationSheetIsDrawnReadySendingAndRefused() throws {
+        let entry = try #require(CCCatalog.entry(CCWriteSheetPage.screen.id))
+        // CC-38's sheets follow CC-29's.
+        #expect(entry.states.map(\.name) == (WriteFixtures.all + TaskFormFixtures.sheets).map(\.name))
+        #expect(["ready", "sending", "refused", "task-new", "task-scope", "task-access"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCWriteSheetPage.size)
+        #expect(entry.screen.title == "Confirm a decision")
+        // It fits under the Studio's title bar at the Studio's smallest.
+        #expect(entry.screen.minimumSize.height < CCStudioPage.screen.minimumSize.height)
+        #expect(entry.screen.minimumSize.width < CCStudioPage.screen.minimumSize.width)
+    }
+
+    @Test func theTaskFormsAreDrawnInEveryStateAndThePagesThatOpenThem() throws {
+        let entry = try #require(CCCatalog.entry(CCTaskFormPage.screen.id))
+        #expect(entry.states.map(\.name) == TaskFormFixtures.names)
+        #expect(entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCWriteSheetPage.size)
+        // It fits under the Studio's title bar at the Studio's smallest, as the confirmation sheet does.
+        #expect(entry.screen.minimumSize.height < CCStudioPage.screen.minimumSize.height)
+        let pages = try #require(CCCatalog.entry(CCTaskFormPage.pagesScreen.id))
+        #expect(pages.states.map(\.name) == TaskFormFixtures.pageStates.map(\.name))
+        #expect(pages.showsFocus && pages.screen.isResizable)
+    }
+
+    /// CC-40: each move's sheet, the decisions' sheet with the fields the move asks for, and a
+    /// reviewer's as the person signed in, the closing gate's override among them.
+    @Test func eachMovesSheetIsDrawnReadyDoneRefusedAndWaitingForAPerson() throws {
+        let entry = try #require(CCCatalog.entry(CCMoveSheetPage.screen.id))
+        #expect(entry.states.map(\.name) == MoveFixtures.all.map(\.name))
+        #expect(
+            ["start", "start-done", "send-back-illegal", "check", "close", "check-signed-in", "close-override", "close-done"]
+                .allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && !entry.screen.isResizable)
+        #expect(entry.screen.minimumSize == CCWriteSheetPage.size)
+        #expect(entry.screen.title == "Confirm a move")
+    }
+
+    /// A plan's forms and editor, and the confirmation of each of its writes (CC-39).
+    @Test func aPlansFormsItsEditorAndEachOfItsWritesSheetsAreDrawn() throws {
+        let forms = try #require(CCCatalog.entry(CCPlanSheetPage.screen.id))
+        #expect(forms.states.map(\.name) == PlanWriteFixtures.forms.map(\.name) + PlanWriteFixtures.editors.map(\.name))
+        #expect(forms.showsFocus && !forms.screen.isResizable)
+        #expect(forms.screen.minimumSize.height < CCStudioPage.screen.minimumSize.height)
+        #expect(forms.screen.minimumSize.width < CCStudioPage.screen.minimumSize.width)
+        let writes = try #require(CCCatalog.entry(CCPlanSheetPage.writeScreen.id))
+        #expect(writes.states.map(\.name) == PlanWriteFixtures.sheets.map(\.name))
+        #expect(
+            ["plan-activate-sign-in", "plan-activate-refused", "plan-activate-session-ended", "plan-change-person"].allSatisfy {
+                writes.state(named: $0) != nil
+            })
+    }
+
+    // MARK: Signing in (CC-37)
+
+    @Test func theAccountWindowIsDrawnInEveryStateTheTaskNamesLastInTheCatalog() throws {
+        let entry = try #require(CCCatalog.entry(CCAccountPage.screen.id))
+        #expect(entry.states.map(\.name) == AccountFixtures.all.map(\.name))
+        #expect(["email", "code-sent", "wrong-code", "expired-code", "signed-in", "revoking", "revoked"].allSatisfy { entry.state(named: $0) != nil })
+        #expect(entry.showsFocus && entry.screen.isResizable)
+        #expect(entry.screen.title == "Account")
+        // CC-41's two, an owner's administration, follow it.
+        #expect(
+            CCCatalog.entries.last { ![CCAdminPages.screen.id, CCAdminSheetPage.screen.id].contains($0.id) }?.id == CCAccountPage.screen.id)
+        // The team board's decision is the sheet's, as the signed-in zone's owner.
+        let sheet = try #require(CCCatalog.entry(CCWriteSheetPage.screen.id))
+        #expect(["team-ready", "team-owner-check", "team-placeholder", "team-session-ended"].allSatisfy { sheet.state(named: $0) != nil })
+    }
+
+    @Test func anOwnersAdministrationIsDrawnPageByPageAndSheetBySheet() throws {
+        // CC-41: the Settings page and the zone map signed in, Members and Machines in each
+        // state, and the sheet of each change, a ticket made and a connector copied among them.
+        let pages = try #require(CCCatalog.entry(CCAdminPages.screen.id))
+        #expect(pages.states.map(\.name) == AdminFixtures.named.map(\.name))
+        #expect(pages.showsFocus && pages.screen.isResizable)
+        #expect(pages.screen.minimumSize == CCStudioPage.screen.minimumSize)
+        let sheets = try #require(CCCatalog.entry(CCAdminSheetPage.screen.id))
+        #expect(sheets.states.map(\.name) == AdminFixtures.sheets.map(\.name))
+        #expect(["admin-mode", "admin-mode-refused", "admin-ticket-made", "admin-connector-copied"].allSatisfy { sheets.state(named: $0) != nil })
+        #expect(sheets.showsFocus && !sheets.screen.isResizable && sheets.screen.minimumSize == CCWriteSheetPage.size)
     }
 
     @Test func everyScreenAndStateHasANameOfItsOwnThatAFileCanTake() {
@@ -67,10 +167,18 @@ import Testing
     @Test func everyStateIsDrawnInBothThemesAtBothSizes() {
         let pictures = CCCatalog.pictures
         // A window a person can resize is drawn at its minimum size and at 1440x960; the one
-        // that keeps one size, the onboarding's or the find panel's, at that size only.
+        // that keeps one size, the onboarding's, the find panel's, the Island's, the
+        // confirmation sheet's, a task's form's or a plan's sheets', at that size only.
         let resizable = CCCatalog.entries.filter(\.screen.isResizable).reduce(0) { $0 + $1.states.count }
         let fixed = CCCatalog.entries.filter { !$0.screen.isResizable }.reduce(0) { $0 + $1.states.count }
-        #expect(CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == ["onboarding", "find"])
+        #expect(
+            CCCatalog.entries.filter { !$0.screen.isResizable }.map(\.id) == [
+                "onboarding", "find", "island", "write-sheet", "task-form", "move-sheet",
+                // CC-39.
+                "plan-sheet", "plan-write-sheet",
+                // CC-41.
+                "admin-sheet",
+            ])
         #expect(pictures.count == resizable * 2 * 2 + fixed * 2)
         for entry in CCCatalog.entries {
             let sizes = CCCatalog.sizes(of: entry.screen).map(\.name)

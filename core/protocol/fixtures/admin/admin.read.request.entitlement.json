@@ -1,0 +1,1 @@
+{"id":67,"method":"admin.read","params":{"board":"pow/cc-app","list":"entitlement"},"timeout_ms":15000}

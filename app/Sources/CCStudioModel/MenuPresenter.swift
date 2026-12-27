@@ -9,6 +9,9 @@ public struct MenuScreen: Equatable, Sendable {
     public let openStudio: MenuRow
     /// Find…, with ⌘K: the Studio's find panel, over it (CC-24).
     public let find: MenuRow
+    /// Open the Island, with its shortcut: the Island opened, its first row chosen (CC-28).
+    /// The menu shows it while the Island is shown.
+    public let openIsland: MenuRow
     /// A section per board the Studio lists, in its order.
     public let sections: [MenuSection]
     /// What the menu says while no board is paired.
@@ -24,8 +27,13 @@ public struct MenuScreen: Equatable, Sendable {
     /// While notifications are off for CC in System Settings, one line that says so and opens
     /// System Settings at Notifications: never the console.
     public let notificationsOff: MenuRow?
+    /// Show the Island: the setting that shows the Island or takes it away, checked while it
+    /// shows (CC-28).
+    public let showIsland: String
     /// Quit CC.
     public let quit: MenuRow
+    /// Sign in…, or who is signed in (CC-37): the Account window.
+    public var account: MenuRow = MenuRow(text: AccountPresenter.menuSignIn, voiceOver: "Sign in to CC", action: .showAccount)
 }
 
 /// One board in the menu: the board's row, its parts, its state when it is not current,
@@ -45,6 +53,12 @@ public struct MenuSection: Equatable, Sendable, Identifiable {
     /// The pending access requests, as one row; the tasks In Review, then In Progress, at
     /// most ``MenuPresenter/tasksPerBoard``; and 'N more in the Studio'.
     public let rows: [MenuRow]
+    /// 'Board · 12 tasks': the board's Board page in the Studio (CC-31). Nil once the
+    /// board's key stopped working.
+    public var boardPage: MenuRow? = nil
+    /// New task…: the Studio, forward, with the form (CC-38). Nil while nothing could send
+    /// it: the core is not running, or the board does not take the key.
+    public var newTask: MenuRow? = nil
 
     public var id: BoardName { board }
 }
@@ -64,6 +78,8 @@ public enum MenuAction: Equatable, Sendable {
     case openStudio
     /// Find…: the find panel, over the Studio, with the app brought forward first.
     case find
+    /// Open the Island: the Island opened from the keyboard, its first row chosen (CC-28).
+    case openIsland
     /// A place: the Studio, forward, at its page.
     case open(Place)
     /// Pair a board…: the pairing window.
@@ -77,6 +93,10 @@ public enum MenuAction: Equatable, Sendable {
     case openNotificationSettings
     /// Quit CC.
     case quit
+    /// New task…: the Studio, forward, with the form (CC-38).
+    case compose(TaskFormKind)
+    /// The Account window: sign in, who is signed in, the person's sessions (CC-37).
+    case showAccount
 
     /// The place the row opens, if it opens one.
     public var place: Place? {
@@ -107,12 +127,16 @@ public enum MenuPresenter {
         _ state: StudioState, keyed: [BoardName], context: StudioContext, notificationsDenied: Bool = false
     ) -> MenuScreen {
         let sections = state.boards.map { board in
-            section(
+            var made = section(
                 board, held: state.views[board], core: state.core, unheld: state.isUnheld(board), context: context)
+            made.newTask = newTask(board, state: state)  // CC-38
+            return made
         }
-        return MenuScreen(
+        var screen = MenuScreen(
             openStudio: MenuRow(text: "Open CC", voiceOver: "Open CC", action: .openStudio),
             find: MenuRow(text: findText, voiceOver: FindPresenter.placeholder, action: .find),
+            openIsland: MenuRow(
+                text: IslandPresenter.openText, voiceOver: IslandPresenter.openText, action: .openIsland),
             sections: sections,
             empty: sections.isEmpty ? StudioPresenter.emptyRoom.title : nil,
             pairBoard: MenuRow(text: StudioPresenter.pairBoard, voiceOver: "Pair a board", action: .showPairing),
@@ -127,7 +151,15 @@ public enum MenuPresenter {
                     text: "Notifications are off · \(NotificationsPresenter.openSettings)…",
                     voiceOver: "\(NotificationsPresenter.deniedText). \(NotificationsPresenter.openSettings)",
                     action: .openNotificationSettings) : nil,
+            showIsland: IslandPresenter.settingText,
             quit: MenuRow(text: "Quit CC", voiceOver: "Quit CC", action: .quit))
+        // Who is signed in on this Mac (CC-37).
+        if let person = state.signedIn {
+            screen.account = MenuRow(
+                text: AccountPresenter.menuSignedIn(person.email), voiceOver: "Signed in to CC as \(person.email). Account",
+                action: .showAccount)
+        }
+        return screen
     }
 
     /// A board's section. `unheld`: the core holds no key for it, so nothing reads it.
@@ -146,21 +178,30 @@ public enum MenuPresenter {
                 parts: nil, status: "\(StudioPresenter.notPairedWords) · pair it again to read it", rows: [])
         }
         let status = Self.status(board, held: held, core: core, unheld: unheld, context: context)
-        guard let view, let waiting = StudioPresenter.waiting(in: view) else {
+        let boardPage = BoardPagePresenter.menuRow(board, view: view, context: context)
+        guard let view, let tally = tally(view) else {
             return MenuSection(
                 board: board, header: MenuRow(text: name, voiceOver: "\(name), not read yet", action: boardLink),
-                parts: nil, status: status, rows: [])
+                parts: nil, status: status, rows: [], boardPage: boardPage)
         }
+        let (waiting, working) = (tally.waiting, tally.working)
         let requests = view.requests?.total ?? 0
         let review = view.counts?.inReview ?? view.inReview?.total ?? 0
-        let working = view.counts?.inProgress ?? view.inProgress?.total ?? 0
         let spoken = "\(name), \(number(waiting, context)) waiting, \(number(working, context)) working"
         let shown = "\(name) · \(number(waiting, context)) waiting · \(number(working, context)) working"
         return MenuSection(
             board: board,
             header: MenuRow(text: shown, voiceOver: status.map { "\(spoken), \($0)" } ?? spoken, action: boardLink),
             parts: parts(requests: requests, review: review, working: working, context: context), status: status,
-            rows: rows(view, board: board, context: context))
+            rows: rows(view, board: board, context: context), boardPage: boardPage)
+    }
+
+    /// A board's 'N waiting · M working', as the menu counts it: N its pending access requests
+    /// and its tasks In Review, M its tasks In Progress, whoever they are for. Nil until the
+    /// board has been read. The Island counts with it too (CC-28), so the two never disagree.
+    public static func tally(_ view: BoardView.Snapshot) -> (waiting: Int, working: Int)? {
+        guard let waiting = StudioPresenter.waiting(in: view) else { return nil }
+        return (waiting, view.counts?.inProgress ?? view.inProgress?.total ?? 0)
     }
 
     /// '2 requests · 5 in review · 3 working', each part left out at zero, or 'Nothing
@@ -180,12 +221,12 @@ public enum MenuPresenter {
         if let requests = StudioPresenter.requestsRow(view, context: context) {
             rows.append(MenuRow(text: requests.text, voiceOver: requests.voiceOver, action: .open(requests.place)))
         }
-        let review = (view.inReview?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Review") }
-        let progress = (view.inProgress?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Progress") }
+        let review = (view.inReview?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Review", signals: $0.signals ?? []) }
+        let progress = (view.inProgress?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Progress", signals: [BoardView.Signal]()) }
         let tasks = review + progress
         let shown = tasks.prefix(tasksPerBoard)
         for task in shown {
-            rows.append(taskRow(id: task.id, title: task.title, state: task.state, board: board, context: context))
+            rows.append(taskRow(id: task.id, title: task.title, state: task.state, board: board, context: context, signals: task.signals))
         }
         let total =
             (view.counts?.inReview ?? view.inReview?.total ?? 0) + (view.counts?.inProgress ?? view.inProgress?.total ?? 0)
@@ -200,11 +241,15 @@ public enum MenuPresenter {
         return rows
     }
 
-    /// A task: 'CC-12 · Its title · In Review', which opens its page in the Studio. VoiceOver
-    /// reads '<id>, <title>, <state>'.
-    public static func taskRow(id: String, title: String, state: String, board: BoardName, context: StudioContext) -> MenuRow {
-        MenuRow(
-            text: "\(id) · \(cut(title)) · \(state)", voiceOver: "\(id), \(title), \(state)",
+    /// A task: 'CC-12 · Its title · In Review', which opens its page in the Studio, with its
+    /// review signals after its state (CC-35): 'CC-12 · Its title · In Review · PR merged'.
+    /// VoiceOver reads '<id>, <title>, <state>' and each signal.
+    public static func taskRow(
+        id: String, title: String, state: String, board: BoardName, context: StudioContext, signals: [BoardView.Signal] = []
+    ) -> MenuRow {
+        let flags = signals.map(PagePresenter.signalText)
+        return MenuRow(
+            text: ([id, cut(title), state] + flags).joined(separator: " · "), voiceOver: ([id, title, state] + flags).joined(separator: ", "),
             action: .open(.task(board, id)))
     }
 

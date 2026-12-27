@@ -22,8 +22,14 @@ public final class StudioLink {
     private var shownPages: [PageAddress] = []
     /// The rows of each board last handed to the reader.
     private var askedRows: [BoardName: BoardView.ListRows] = [:]
+    /// The board's lists last handed to the reader (CC-31).
+    private var shownList: BoardList.Address?
     /// The last hand-over to the reader, which the next waits for: they arrive in order.
     private var handing: Task<Void, Never>?
+    /// The lists of an owner's administration last read for the page on top (CC-41).
+    private var shownAdmin: AdminShown?
+    /// The last read of those lists, which the next waits for.
+    private var adminReading: Task<Void, Never>?
 
     /// A link through `reader`, told by `handOvers` when the core was handed the boards. An
     /// ask the core answers too_soon, its board's last read having started within 20
@@ -48,16 +54,39 @@ public final class StudioLink {
             closed: { await reader?.windowClosed() })
     }
 
-    /// The Studio's five actions: places, the pairing window, the appearance and the
-    /// Notifications window as the app gives them, and reading a board again through this link.
+    /// The Studio's ten actions: places, the pairing window, the appearance, the
+    /// Notifications window, the confirmation of a decision, the pasteboard (CC-35), saving an
+    /// export (CC-36) and CC-38's forms as the app gives them, and reading a board again and
+    /// more of a task's page (CC-33) through this link.
     public func actions(
         open: @escaping @MainActor @Sendable (Place) -> Void, showPairing: @escaping @MainActor @Sendable () -> Void,
         setAppearance: @escaping @MainActor @Sendable (Appearance) -> Void,
-        showNotifications: @escaping @MainActor @Sendable () -> Void = {}
+        showNotifications: @escaping @MainActor @Sendable () -> Void = {},
+        decide: @escaping @MainActor @Sendable (ProposedWrite) -> Void = { _ in },
+        pasteboard: (any Pasteboard)? = nil,
+        exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in },
+        compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in },
+        plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in }
     ) -> StudioActions {
         StudioActions(
             open: open, readAgain: { [weak self] board in self?.readAgain(board) }, showPairing: showPairing,
-            setAppearance: setAppearance, showNotifications: showNotifications)
+            setAppearance: setAppearance, showNotifications: showNotifications, decide: decide,
+            showMore: { [weak self] place, part in self?.showMore(of: place, part) },
+            copy: { text in pasteboard?.copy(text) }, exportBoard: exportBoard, compose: compose, plan: plan)
+    }
+
+    // MARK: - More of a page (CC-33)
+
+    /// Asks the reader to read more of a page the window shows, after the pages the model
+    /// asked for were handed to it: a task's earlier events, or its audit record. A place
+    /// that is no page asks nothing.
+    public func showMore(of place: Place, _ part: MoreOfPage) {
+        guard let reader, let address = place.page else { return }
+        let previous = handing
+        handing = Task {
+            await previous?.value
+            await reader.more(address, part: part == .audits ? .audits : .history)
+        }
     }
 
     /// Hands the model every change the reader publishes, the boards the core holds as each
@@ -87,6 +116,7 @@ public final class StudioLink {
                 case .view(let view, _): model?.received(view)
                 case .page(let page, _): model?.received(page)
                 case .removed(let board): model?.removed(board)
+                case .list(let list, _): model?.received(list)
                 }
             }
         }
@@ -110,6 +140,16 @@ public final class StudioLink {
                 await reader.show(pages: pages)
             }
         }
+        // The Board page's lists, with the filters chosen (CC-31).
+        let list = state.listShown
+        if list != shownList {
+            shownList = list
+            let previous = handing
+            handing = Task {
+                await previous?.value
+                await reader.show(list: list)
+            }
+        }
         for board in Set(state.rows.keys).union(askedRows.keys) where state.rows[board] != askedRows[board] {
             let rows = state.rows[board]
             askedRows[board] = rows
@@ -118,6 +158,46 @@ public final class StudioLink {
                 await previous?.value
                 await reader.rows(rows ?? BoardView.ListRows(), of: board.description)
             }
+        }
+        followAdmin(state)
+    }
+
+    // MARK: - An owner's administration (CC-41)
+
+    /// Reads the lists the page on top shows with the person's session, each time they, the
+    /// person or the generation change: the members' page's members, the machines' page's
+    /// machines and members. The core reads each once; nothing reads them while no such page
+    /// is on top.
+    private func followAdmin(_ state: StudioState) {
+        let shown = state.adminShown
+        guard shown != shownAdmin else { return }
+        shownAdmin = shown
+        guard let reader, let shown else { return }
+        let previous = adminReading
+        adminReading = Task { [weak self] in
+            await previous?.value
+            for list in shown.lists {
+                let answer: AdminRead.Answer
+                do {
+                    answer = try await reader.readAdmin(shown.board.description, list: list)
+                } catch {
+                    answer = AdminRead.Answer(
+                        board: shown.board.description, list: list, status: .failed,
+                        message: "\(CoreTrouble.describe(error)) Nothing was read.")
+                }
+                // CC-42: the plan is read with a person's session; what comes back once they
+                // signed out, or another person signed in, is not kept.
+                if list == .entitlement, self?.shownAdmin != shown { continue }
+                self?.model?.receivedAdmin(answer)
+            }
+        }
+    }
+
+    /// Waits until every read of the lists of an owner's administration is over.
+    public func adminReadsDone() async {
+        while let current = adminReading {
+            await current.value
+            if adminReading == current { return }
         }
     }
 

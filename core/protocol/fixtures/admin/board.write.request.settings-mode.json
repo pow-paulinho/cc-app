@@ -1,0 +1,1 @@
+{"id":71,"method":"board.write","params":{"board":"pow/cc-app","action":"settings.mode","fields":{"mode":"governance"}},"timeout_ms":20000}

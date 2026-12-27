@@ -6,7 +6,11 @@ and a last line without its `\n` is read when stdin closes). The app starts the
 core, and the core is the app's only link to CC. This file is the protocol's
 contract. `core/protocol/fixtures/` holds one example of every message type in the
 table below. The tests on both sides decode each fixture and encode it again, and
-fail on a field they do not know.
+fail on a field they do not know. `core/protocol/fixtures/page.view/` holds more answers of
+`page.view`, one for each page whose shape the one above does not show: a plan (CC-30),
+and the zone map, its owners and the board's settings (CC-34); and
+`core/protocol/fixtures/pages/` examples of the audit trail's and the files' places and
+pages, and of `page.more` (CC-33). The tests on both sides read these too.
 
 Protocol version: **1**. It changes when any message changes shape.
 
@@ -38,11 +42,18 @@ Protocol version: **1**. It changes when any message changes shape.
   carry a key: `pair.revoke`, which hands the core a key to revoke, and the `pair.wait`
   answer that ends a pairing, which hands the app the key the board made (see
   "Pairing"). The core holds keys and poll tokens in memory only. It reads no file, no
-  environment variable and no keychain, and writes nothing to disk.
+  environment variable and no keychain, and writes nothing to disk: not even the board's
+  export, which the app writes where the person chooses (see "The board's export").
 - **Secret messages are never logged by either side.** The table marks them. The core
   never echoes a key it was handed: no answer, error or stderr line carries one. The one
-  answer that carries a key is the `pair.wait` answer that hands over a new one, and no
-  message carries a poll token.
+  answer that carries a key is the `pair.wait` answer that hands over a new one. No
+  answer carries a poll token; the one request that does is `pair.ticket`, with the
+  invite ticket the person pasted, which is one (see "Pairing with an invite ticket").
+- **A person's session is a secret like a key** (CC-37). It reaches the core in
+  `session.set`, as keys reach it in `boards.set`, and the one answer that carries one is
+  `auth.verify`'s, which hands the app the session the board made. The core holds it in
+  memory only, and no other message, no error and no stderr line carries it (see
+  "Signing in").
 
 ## Requests and answers
 
@@ -74,6 +85,7 @@ The message is plain English, fit to show a person.
 | `unknown_pairing` | The core holds no pairing of that id: its outcome was answered already, or the core started again since. |
 | `unknown_page` | The core holds no page of that id: it was closed, a window closing closed it, or the core started again since. The app opens it again. |
 | `over_budget` | The core's own budget for the board is spent (60 requests in any minute, retries included). Nothing was sent. |
+| `unknown_export` | The core holds no export of that id, or no such part of it: it was closed, a newer one replaced it, ten minutes passed, or the core started again since. The app starts the export again. |
 | `timeout` | The work outlasted `timeout_ms`. |
 | `internal` | A bug in the core. |
 
@@ -99,12 +111,14 @@ The message is plain English, fit to show a person.
 | `board.view.result` | core → app | no | The board's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `board.refresh.request` | app → core | no | Read a board now: ⌘R, or Retry. |
 | `board.refresh.result` | core → app | no | What the core did, as `outcome`. |
-| `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones` or `plans`. |
+| `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; its `audit` trail, its recently changed `files`, or one `file`'s history; or its `github` page. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
 | `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
 | `page.view.result` | core → app | no | The page's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `page.close.request` | app → core | no | Let go of a page. |
 | `page.close.result` | core → app | no | `closed`: whether the core held the page. |
+| `page.more.request` | app → core | no | Read more of a task's page: the next older page of its history, or with `part: "audits"` the records a Done task's close wrote. |
+| `page.more.result` | core → app | no | What the core did, as `outcome`: `reading`, `none` or `full`. |
 | `pair.start.request` | app → core | no | Ask the board at `base` for a code (`POST /v1/pair`), with this Mac's `label`. |
 | `pair.start.result` | core → app | no | `waiting`, with the core's name for the `pairing`, the `code` as the board wrote it and when it `expires_at`; or `failed`, with the `message`. |
 | `pair.wait.request` | app → core | no | Wait for a pairing to end, within `timeout_ms`. |
@@ -115,6 +129,38 @@ The message is plain English, fit to show a person.
 | `pair.revoke.result` | core → app | no | `revoked`, with the board's `tenant` and `repo`; or `not_held` (a 401) or `failed`, with the `message`. |
 | `find.request` | app → core | no | Find tasks, zones and plans on every board the core holds a key for, in what the reader holds: `query`, and `limit`, 1 to 50, when given. |
 | `find.result` | core → app | no | The `matches`, best first, at most 50, how many it `left_out`, every board the core holds a key for, `paired`, those it could not search, `unread`, and those it searched in a read its later reads failed to replace, `stale`, each with its `status`. |
+| `board.list.request` | app → core | no | A board's lists, from what the reader holds of it: `filters`, when given, narrow them. `revision`, when given, is the one the app holds. |
+| `board.list.result` | core → app | no | The lists' `revision` and the `list`, every column's rows and counts with the filters applied, or only `unchanged: true` when the app holds that revision. |
+| `board.write.request` | app → core | no | Send a board one write a person confirmed in the app: the `board`, an `action` from the closed list and its typed `fields`, never a method or a path (see "Writes"). |
+| `board.write.result` | core → app | no | How it ended: `done`, with the name the board `recorded_by` when it said one, what a task's write made (CC-38) or a plan's write (CC-39), and a `note`, what the board said beside it (CC-41); `refused`, with the board's `http` status and its own `message`, whole, and its `failures` field by field when it gave them; or `failed`, with the `message` and whether it was `sent`. A move of a task's `done` says more (see "Moving a task"). |
+| `pair.ticket.request` | app → core | **yes** | Collect the key of an invite `ticket` the console made, at `base` (`GET /v1/pair/<ticket>`). |
+| `pair.ticket.result` | core → app | no | `waiting`, with the core's name for the `pairing`, which `pair.wait` and `pair.cancel` take as a code's; or `failed`, with the `message`. |
+| `export.start.request` | app → core | no | Read a `board`'s export (`GET /v1/<tenant>/<repo>/export`). |
+| `export.start.result` | core → app | no | `ready`, with the core's name for the `export`, the `filename` the board gives it, its `bytes` in UTF-8 and how many `parts` it comes in; or `failed`, with the `message`. |
+| `export.part.request` | app → core | no | One `part` of an `export`, from 0. |
+| `export.part.result` | core → app | no | The part's `text`, at most 131,072 UTF-16 code units. |
+| `export.close.request` | app → core | no | Let go of an export. |
+| `export.close.result` | core → app | no | `closed`: whether the core held the export. |
+| `auth.code.request` | app → core | no | Ask the service at `base` to mail a sign-in code to `email` (`POST /v1/auth/request-code`). See "Signing in". |
+| `auth.code.result` | core → app | no | `sent`, with the address the mail comes `from` when the board names it; `refused`, with the board's `http` status and its `message`; or `failed`, with the `message`. |
+| `auth.verify.request` | app → core | no | Trade the six-digit `code` mailed to `email` for a session at `base`, labelled `mac` (`POST /v1/auth/verify`). |
+| `auth.verify.result` | core → app | **yes** | `signed_in`, with the session's `token`, the `email` the board signed in and the `organizations` the person belongs to, each with their `role`; `refused` or `failed`, as above. |
+| `session.set.request` | app → core | **yes** | The person's sessions the app holds, one for a service at most: `base` and `token`. It replaces what the core held. |
+| `session.set.result` | core → app | no | The services the core now holds a session for, by `base`, without tokens. |
+| `session.list.request` | app → core | no | The signed-in person's sessions at `base` (`GET /v1/auth/sessions`). |
+| `session.list.result` | core → app | no | `listed`, with the `sessions`, this Mac's marked `current`; `signed_out`, when the core holds no session for the service or the board no longer takes it; `refused` or `failed`, as above. |
+| `session.revoke.request` | app → core | no | End another of the person's sessions at `base`, by its `session` id (`DELETE /v1/auth/sessions/<id>`). |
+| `session.revoke.result` | core → app | no | `revoked`; `signed_out`, `refused` or `failed`, as above. |
+| `auth.logout.request` | app → core | no | Sign this Mac out at `base`: the core forgets the session and asks the board to end it (`POST /v1/auth/logout`). |
+| `auth.logout.result` | core → app | no | `signed_out`; or `failed`, with the `message`, when the board may not have ended the session. The core forgot it either way. |
+| `board.preview.request` | app → core | no | What a change to a plan would do: the `board`, `plan.change` or `plan.change.person`, and the change's `fields`. The board writes nothing for it (see "Plans"). |
+| `board.preview.result` | core → app | no | `preview`, with the plan's `rev`, the `changes` it makes and the tasks it touches, `impact`, each with the board's choices; `unchanged`; `refused`, with the board's `http` and `message`; or `failed`, with the `message` and whether it was `sent`. |
+| `plan.body.request` | app → core | no | A plan's body whole, for a person to change: the `board` and the `plan`. |
+| `plan.body.result` | core → app | no | `content`, with the plan's `rev`, `state`, `title` and `body`, every text as the board holds it; or `not_found`, `unreachable`, `not_paired` or `refused`, with the `message`. |
+| `board.mint.request` | app → core | no | Make a credential for a board, with a person's session, once a person confirmed it: an invite ticket, `pair.invite`, or a connector, `pair.connector`, with its `label` (see "An owner's administration"). |
+| `board.mint.result` | core → app | **yes** | How it ended: `done`, with the `ticket` and when it `expires_at`, or the connector's `url`, which carries a machine key; `refused` or `failed`, as `board.write` answers. |
+| `admin.read.request` | app → core | no | Read one of a board's `list`s with a person's session: its organization's `members`, the `machines` paired with it, or its plan, `entitlement` (CC-42). |
+| `admin.read.result` | core → app | no | `read`, with the `members` and the `seats`, the `machines`, or the `entitlement`; `signed_out`, with the `message`, when no person is signed in; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
 | `error` | core → app | no | An answer that is an error, for any method. |
 
 ### A board's state
@@ -141,12 +187,18 @@ The message is plain English, fit to show a person.
   same key and offers writes. A test fails on any other method or path. The only other
   requests are pairing's three, `POST /v1/pair`, `GET /v1/pair/<poll token>` and
   `DELETE /v1/pair`, which a module of their own sends (see "Pairing"), and their own
-  test holds the pairing tests to them.
+  test holds the pairing tests to them. An invite ticket is collected with the same
+  `GET /v1/pair/<poll token>`; the core never sends `POST /v1/pair/invite`, which makes
+  one: only a person in the console does. The writes of the closed list in "Writes" are
+  sent by a module of their own too, each once for one `board.write`, and the tests hold
+  them to that list. The readers send only `GET`, and their tests hold them to it.
+  And signing in's five, under `/v1/auth/` and nowhere else, which a module of their own
+  sends with a person's session instead of a key (see "Signing in").
 - Every call sends `cc-protocol: 1` and follows no redirect.
 - A board gets at most 60 calls in any minute, retries included, against the key's
   allowance of 300 a minute that it shares with the board's MCP connector.
 - Only reads of a board and of `/health` are retried: twice, after 250 ms and 1 s, on
-  no answer or a 5xx. Pairing's `POST` and `DELETE` never are.
+  no answer or a 5xx. Pairing's `POST` and `DELETE` never are, and neither is a write.
 - **`/health` at the start.** The first time `boards.set` brings a board on a service,
   the core reads that service's `GET /health` once, without a key, and `boards.set`
   answers without waiting for it. The read answers nothing itself: a service behind a
@@ -192,6 +244,17 @@ pages, 41234 bytes, 12 ms`).
 - **Zones and plans**: `GET zones` and `GET plans` ride with a full read every 5
   minutes, and with a full read that `board.refresh` asked for, before it or while it
   read the lists, once they are older than 60 seconds.
+- **Task facts** (CC-35): `GET task-facts`, every pull request and every record of the
+  board, for the review signals of the tasks In Review (below, "A board's view"), rides
+  the same slower schedule, with a full read that reads neither zones nor plans: every 5
+  minutes, or once older than 60 seconds on `board.refresh`. So no full read sends more
+  than four requests, and the first, which reads zones and plans, leaves the task facts to
+  the next. It is read while following too, as the menu shows the signals. Its answer is
+  kept as four facts a task, and nothing else of it: how many pull requests, whether
+  GitHub said each merged, whether the closing gate refused a merge, and whether the task
+  has been in review with no pull request. A read of it that fails fails nothing else: the
+  board's status stays what the full read found, the signals of the last good answer stay,
+  and it is asked again when next due.
 - **Grants**: `GET tasks/<id>/grant` for each task In Progress, the ones the view lists
   first: after the first read, then again when the task's `updated_at` changes, when
   its grant expires, or 10 minutes after the last read of it, whichever comes first.
@@ -200,8 +263,8 @@ pages, 41234 bytes, 12 ms`).
   again or moved within that minute included, and only while the board's last full
   read worked. A task whose id is not a plain path segment, or is shaped like a key, has
   its grant shown as `unread`: it is never read.
-- **Under 20 requests a minute.** Those reads need at most 18 requests to one board in
-  any minute: three full reads, zones, plans and ten grants. The reader sends a board
+- **Under 20 requests a minute.** Those reads need at most 19 requests to one board in
+  any minute: three full reads, zones, plans, the task facts and ten grants. The reader sends a board
   nothing more once the board has had 19 from this Mac in the last minute, retries,
   `board.check`, the app's pages and an earlier key's requests included: the read waits,
   and a retry that would pass 19 is not sent. A page's reads stop at 19 too, and leave
@@ -213,8 +276,12 @@ pages, 41234 bytes, 12 ms`).
   a clock that only moves forward. The times a view shows follow the Mac's clock.
 - **No other reads.** The reader never reads `export`, `files`, `audit`, `related`, a
   task's events or its dossier. The board's events feed is read only while following,
-  below. A page the app opens reads a task's dossier, files and newest events, a plan,
-  and every access request (see "Pages"); nothing else does.
+  below. A page the app opens reads a task's dossier, files and newest events, its
+  related tasks once, its mentions (CC-42), a plan, every access request, the zones' owners, the board's
+  settings, and the GitHub page and the proof queue (see "Pages"), and the audit trail,
+  the recently changed files, a file's history, a task's older events and its audit
+  records (see "The audit trail and the files' history"); the export is read only when
+  the person asks for it (see "The board's export"); nothing else does.
 - **When a read fails**, the full read stops there, the board's status is what the
   client found, as for `board.check`, and the view keeps the lists of the last good
   read. A board `not_paired` is not read again until `boards.set` brings another key:
@@ -321,7 +388,7 @@ board's feed is.
   is: the safety net reads every task in time.
 - **The budget.** A refresh reads at most 5 pages, 4 of the head and 1 of the trail.
   Three refreshes can share a minute when the first one's reads are retried, and with a
-  full read that is 17: the reader waits for the limit of 19 above, which every read here
+  full read and its task facts that is 18: the reader waits for the limit of 19 above, which every read here
   counts against, only when what the board's events name, or retries, take the room.
   While nothing that counts changes, a board costs 4 requests a minute and a full read
   every 15 minutes; a feed that takes a thousand mirrored rows a minute costs 2 pages of
@@ -336,6 +403,25 @@ board's feed is.
 - **With a window open**, the reads above under "The board reader" go on unchanged,
   and the feed is not read. When the window closes, following goes on from the window's
   last full read.
+- **What happened (CC-32).** Of the board's own events a refresh keeps, the core also
+  keeps what they say happened that the app's notifications announce, for the view's
+  `events` list, and nothing more of them: the time the board wrote, the task, the kind,
+  and for a decision the zone's name and the mode. It reads the event's type and the head
+  of its reason, before the first ` — `, as the board writes it
+  (`apps/api/src/escalation.ts`, `apps/api/src/gate.ts`): `access_approved` and
+  `access_denied` are `approved` and `denied`, with the zone and mode when the head is
+  `<mode> on <zone name>`; a `close` whose head is `In Review → Done` is `closed` (a
+  close's warning and override rows are not); a `gate_passed` whose head is `In Review →
+  In Progress` is `sent_back`; a `transition` whose head is `In Progress → Todo` is
+  `paused`, by a person or by the board's janitor; every `canceled` is `canceled`. A row
+  whose `t` is not in the board's own form, or whose task id is shaped like a key, says
+  nothing. The board names no request in its decisions, and writes no event when a grant
+  ends: the app tells a grant that expired from the grant's own `expires`. Only a refresh
+  from the feed keeps events, with its rows: a full read, and a window's reads, keep
+  none, and a refresh that keeps nothing keeps none of these either. A core that starts
+  afresh reads again what its first trail reaches, the 15 minutes before its first full
+  read: it holds no record of what it read before, and the app's own record tells what it
+  announced.
 
 ## A board's view
 
@@ -349,7 +435,7 @@ view's JSON, as the core writes it: it changes when the view changes, and only t
 across restarts of the core too.
 
 The view is `{board, status, message?, until?, last_ok_at?, counts?, in_progress?,
-in_review?, todo?, requests?, zones?, plans?}`. `board` is `tenant/repo`, and no other
+in_review?, todo?, requests?, zones?, plans?, events?}`. `board` is `tenant/repo`, and no other
 name. `status` is one of a board's statuses above, or `updating` while a full read is
 under way, when `message` and `until` are left out. `last_ok_at` is when the last full
 read that worked ended, or the last refresh from the events feed that read the board to
@@ -366,11 +452,26 @@ past those, a list says only how many it left out.
 | --- | --- | --- | --- |
 | Counts, `counts` | | The number of tasks in each state: `triage`, `todo`, `in_progress`, `in_review`, `done`, `canceled`. | |
 | In Progress, `in_progress` | 30 | `id`, `title`, `plan_id?`, `plan_item?`, `grant` | Most recently updated first. |
-| In Review, `in_review` | 30 | `id`, `title`, `updated_at?` | Most recently updated first. |
+| In Review, `in_review` | 30 | `id`, `title`, `updated_at?`, `signals?` | Most recently updated first. |
 | Todo, `todo` | 30 | `id`, `title`, `priority`, `created_at?` | `urgent` to `none`, then oldest first. |
 | Access requests, `requests` | 20 | Each pending access request: `id`, `task_id`, `task_title?`, `task_non_goals?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `created_at?` | Newest first. |
 | Zones, `zones` | 30 | `id`, `name`, `risk`, `owner`, `default_policy`, `path_count` | By id. |
 | Plans, `plans` | 20 | `id`, `title`, `state`, `counts` (the board's eleven), `current_phase?` | Active, draft, closed; then by id. |
+| What happened, `events` | 15 | `t`, `kind` (`approved`, `denied`, `closed`, `sent_back`, `paused`, `canceled`), `task_id`, `task_title?`, `zone_name?`, `mode?` | Newest first, by the time the board wrote; then by task. |
+
+What happened (CC-32) appears once a refresh from the events feed has kept what it read
+(above), so only while the core follows; a window's reads leave it as it was. It holds
+what the refreshes of this run of the core kept, newest first: `left_out` counts the older
+events it holds no more, so the app tells how many it missed. `task_title` is the task's
+title as the core last read it, whatever its state, and is left out when it holds none. A row says what
+happened and nothing of why or of who: no reason, no actor.
+
+A task In Review's `signals` (CC-35) are what the console's board flags on its card from
+`GET task-facts` (pow/commitcycle apps/dashboard/src/lib/use-board.ts, `flagsFor`), in its
+order: `merged`, every pull request of the task merged, as GitHub said it, not a client;
+`attention`, the closing gate refused a merge the board saw; `no_pr`, in review with no
+pull request for 14 days. A row with none leaves the field out, and so does every row
+until the task facts have been read once.
 
 A grant is `{"state": "unread"}` until it has been read, `{"state": "none"}` when the
 task holds none, or `{"state": "granted", "expires"?, "zones"}`, whose `zones` list
@@ -391,8 +492,8 @@ the board's is not a time. A priority, risk or policy the core does not know rea
 
 So no character takes more than 3 bytes of JSON, and the largest `board.view` answer,
 every list full, its 300 left-out ids among them, and every text at its length in
-three-byte characters, is 247,630 bytes: under 256 KiB, a quarter of the app's 1 MiB line.
-Asked for 150 rows, it is 505,630 bytes: under 512 KiB, half the line. Tests build both.
+three-byte characters, is 260,233 bytes: under 256 KiB, a quarter of the app's 1 MiB line.
+Asked for 150 rows, it is 522,193 bytes: under 512 KiB, half the line. Tests build both.
 
 `board.refresh` answers `{board, outcome}`:
 
@@ -407,20 +508,26 @@ Asked for 150 rows, it is 505,630 bytes: under 512 KiB, half the line. Tests bui
 ## Pages
 
 The app shows a task, a board's access requests, its zones, its plans and a plan as pages
-of its own, read-only: what the console shows of them, read through the core. A page reads
+of its own, the zones' owners and the board's settings (CC-34), and the board's GitHub page
+with its proof queue (CC-36), read-only: what the console shows of them, read through the
+core. Reading a page writes nothing: a pending request's Approve and Deny go to the board
+as `board.write`, once a person confirmed them
+([Writes](#writes)). A page reads
 the board with the board's key, through the same client and the same budget as the
 reader, with `GET` only, and keeps what it read in memory while it is open, and only
 there: nothing goes to disk, and per page read stderr gets one line with the board, the
 kind of page, how it went, the requests and the milliseconds (`page pow/cc-app task: ok, 4
-of 4 reads, 41 ms`), never what it brought.
+of 4 reads, 41 ms`), and per related query, or read of a task's mentions, one line with the
+board and how it went (`page pow/cc-app task (related): ok, 12 ms`, `page pow/cc-app task
+(mentions): ok, 9 ms`), never what it asked or brought.
 
 - **`page.open`** `{board, place}` answers `{page}`, the core's name for it, `page-` and a
   number. `place` is `{"kind": "task", "id"}`, `{"kind": "plan", "id"}`, or
-  `{"kind": "requests"}`, `{"kind": "zones"}` or `{"kind": "plans"}`. A board the core
-  holds no key for is `unknown_board`; an id that is not a plain path segment, or is
-  shaped like a key, is `invalid_params`. Opening a place already open holds the same page
-  again. The core holds 16 pages at most: opening one more closes the one opened longest
-  ago.
+  `{"kind": "requests"}`, `{"kind": "zones"}`, `{"kind": "plans"}`, `{"kind": "owners"}`,
+  `{"kind": "settings"}` or `{"kind": "github"}`. A board the core holds no key for is
+  `unknown_board`; an id that is not a plain path segment, or is shaped like a key, is
+  `invalid_params`. Opening a place already open holds the same page again. The core holds
+  16 pages at most: opening one more closes the one opened longest ago.
 - **`page.view`** `{page, revision?}` answers `{page, revision, view}`, or `{page,
   revision, unchanged: true}`, as `board.view` does. A page the core does not hold is
   `unknown_page`: the app opens it again.
@@ -432,15 +539,36 @@ What a page reads:
 
 | Page | Reads |
 | --- | --- |
-| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. |
+| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. Then, once, its related tasks: `GET related?q=<title>&task=<id>&limit=5&paths=<expected files>` (CC-35). After each of its reads that worked, its mentions: `GET tasks/<id>/mentions` (CC-42). |
 | Access requests | `GET access-requests`: every request the board keeps, decided ones too. |
-| Zones | `GET zones` |
+| Zones | `GET zones`, then `GET zone-owners`: two. What is live on each zone is what the reader holds. |
 | Plans | `GET plans` |
 | A plan | `GET plans/<id>` |
+| Owners | `GET zones`, then `GET zone-owners`, as the zone map. |
+| Settings | `GET mode`, `GET failure-policy`, `GET pr-policy`, `GET proof-config`: four, one after another. The gates in use are counted in the tasks the reader holds. |
+| GitHub | `GET github`, `GET github/items?status=needs_you&limit=50`, `GET proofs?limit=20`: three, one after another. |
+
+Some reads a page shows the rest without (CC-34). `GET zone-owners` only says whether each
+zone's owner is a member of the organization, as the console reads it beside the map
+(pow/commitcycle apps/dashboard/src/lib/board.ts, `loadZoneOwners`): when the board refuses
+it (a 4xx), has no such route (a 404, as a board older than the route answers), or answers
+in another shape, the map shows with every owner unchecked and the console's sentence for
+why. Each of the settings is a part of its own, as each is a card of its own in the
+console: a part the board refuses, has no route for, or answers in another shape is
+`unread`, with the board's sentence, and the others show. Any answer that says the board as
+a whole cannot be read now (no answer, a 5xx after the retries, a 401, a 404 "No such
+board.", a 426, a 429, something in front of the board) decides the page's state as for
+any read. Every one of these routes takes the Mac's machine key: the settings are an
+owner's to change, and anyone the board admits reads them (routes/board-config.ts). An
+owner changes them in the app with a person's session (CC-41, "An owner's administration").
 
 **When.** A page is read once when it opens, and then when the reader's own reads show its
 thing changed: a task whose `updated_at` moved, the pending requests, the zones, the plans
-(a plan's page too), or a task of the plan. A page whose last read met no answer, or a
+(a plan's page too, the zone map's owners and the settings with the zones: a mode nobody
+chose follows whether the board has zones), or a task of the plan. What is live on the
+zone map and its owners' page, and the gates the settings count, are what the reader holds
+of the board's tasks, pending requests and grants when the app asks with `page.view`: they
+show with no read of the page's own. A page whose last read met no answer, or a
 refusal, is read again after the next read of the board that works. A page of a board that
 `boards.set` gives another key is read again with it, whatever it showed, and a read of it
 under way with the old key stops: nothing more goes with that key.
@@ -462,28 +590,53 @@ the page on screen, so a page under it, or one no window shows, is never read th
 requests a minute at most, under the budget below like any page read. No page has a timer
 of its own: with no window, nothing reads it.
 
+A task's related tasks (CC-35) are asked once a page opens, after its first read that
+worked, and never again while it stays open: not with its parts, not when the task
+changes, not with a new key. `GET related` sends the board the task's own title, as the
+page shows it, and the files the task expected to touch, the first 10, with the task itself
+left out (pow/commitcycle apps/api/src/routes/board-reads.ts and search.ts): the board's
+own words about its own task, back to the same board. What it meets is the related tasks'
+alone: the page keeps its state, a related query that failed says so, with the board's
+words, and is asked again only when the page opens again. One the board's pause, a refused
+key or the budget stopped is asked once the board takes requests again. It never takes the
+pages' five: it goes only in the room beyond them, below, so a page opened after it shows
+first, and with no `updating`: the page shows meanwhile with its related tasks `unread`.
+
+The GitHub page is read on demand, as a task's parts are. What it shows, a pull request
+merged, a merge GitHub confirmed, a proof left, moves no task's `updated_at` either, and
+none of the reader's reads shows it. So once a minute has passed since its last read, the next
+`page.view` of the GitHub page owes it a read in full, its three requests; the page on
+screen only, as for a task's parts. Nothing else reads it again, but a read that met no
+answer or a refusal, after the next read of the board that works.
+
 **The budget.** A page's request goes only while the board has had fewer than 19
 requests from this Mac in the last minute, everything included, and is sent with that as
 its limit, so the board never has 20. The reader's schedule, a full read a minute with
-zones and plans and ten grants, needs 14 of the 19 at most, and the pages have the other
+zones and plans, or with the task facts, and ten grants, needs 14 of the 19 at most, and the pages have the other
 five a minute to themselves: a page opened as the window opens, while the reader reads
 its first ten grants, shows at once. Beyond those five, a page's request goes only while
 the board has had fewer than 15, less the grants the reader has still to read within the
 minute (those coming due, at most what its ten a minute leave after the grants it read in
 the last minute, and none while its last full read failed), and is sent with that as its
-limit: the four above 15 are a full read's (the two lists, zones and plans). A page
+limit: the four above 15 are a full read's (the two lists, and zones and plans or the task facts). A page
 waiting for room looks again every second. So the reads the reader's schedule plans go
 when they would with no page open. A read it could not plan for can wait behind page
 reads until the minute's oldest requests age, which is less than a minute: a full read
 that `board.refresh` or a window coming forward asks for, a retry, or a grant that a
 task's moved `updated_at` calls for. Page reads wait their turn, one at a time per board,
 the page opened last first; a page closed before its turn is never read. A task's page
-costs four requests, two for its parts, any other page one.
+costs four requests, and one for its related tasks once, two for its parts, and one for its
+mentions after each of those reads, beyond the pages' five as its related tasks are, with
+one request of that room left (CC-42); the zone map
+and its owners' page two each, and the settings four (CC-34); the GitHub page three
+(CC-36); any other page one.
 
 The view is `{page, board, place, state, updating, message?, last_ok_at?}` and what the
-page shows: one of `task`, `requests`, `zones`, `plans` or `plan`. `updating` is true while
-a read of it is under way; `last_ok_at` is when the last read the board answered ended,
-with what the page shows or with its finding there is nothing to show (`not_found`).
+page shows: one of `task`, `requests`, `zones`, `plans`, `plan`, `owners`, `settings` or
+`github`; the zone map and its owners' page also `zone_owners` and `tasks_read` (CC-34).
+`updating` is true while a read of it is under way; `last_ok_at` is when the last read the
+board answered ended, with what the page shows or with its finding there is nothing to show
+(`not_found`).
 
 | State | Meaning |
 | --- | --- |
@@ -498,20 +651,185 @@ What each holds, each list `{rows, left_out}` as in a view:
 
 | Page | Holds |
 | --- | --- |
-| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?}`: who checked it, and what the hand-in note said of it; `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. |
+| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?, n?}`: who checked it, and what the hand-in note said of it; `n`, its place on the board from 1, which a check names, only when it is not its place in the list (a blank criterion before it was left out, CC-40); `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), or the whole `text` when it has none of them; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
 | `requests` (60) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. |
-| `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. |
+| `zones` (60) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). By id. And what is live on it, from what the reader holds (CC-34): `resolution`, whether its owner is a member as GET zone-owners says it (`member`, `stranger`, `unowned`, or `unknown` when the board could not say); `open`, the tasks In Progress whose grant names it; `waiting`, its pending requests; `owner_zones` and `owner_waiting`, the zones its owner answers for and the requests pending across them; `declared` (3) `{task_id, title, state, mode, granted, waiting}`, the tasks that declared it, those holding write access first, then those waiting, then in the board's order. |
+| `zone_owners` | `{determined, reason?, seats?}`: whether the board could say who is a member, why not when it could not, as the board or the console words it, and the organization's seats when it could (CC-34). |
+| `tasks_read` | Whether the reader holds the board's tasks and pending requests: until it does, nothing shows live (CC-34). |
+| `owners` (60) | One row a person who owns zones, and one with `owner` `""` for the zones that name none: `owner`, `resolution`, `high_risk`, the zones it owns rated high; `zones` `{id, name, risk, default_policy, declared, waiting}`; `waiting` `{id, task_id, task_title?, zone_id, zone_name?, mode, created_at?}`, its zones' pending requests, newest first. 60 zones and 60 requests in the whole page, in the rows' order. The most waiting first, then the most zones, then by address, the zones nobody owns last among equals (CC-34). |
+| `settings` | Five parts, each `{"state": "read", …}` or `{"state": "unread", message}` (CC-34): `mode` `{mode, chosen}`, the repository's mode (`memory`, `governance`) and whether a person chose it; `failure_policy` `{policy}` (`open`, `closed`, `reads`, `journal`); `pr_policy` `{pr_open, github_repo?, credential?, never}`, `never` (10) what never turns on; `proof` `{url_labels, notes?, ci_required}`, where a verifier looks by its labels only, 5, never its addresses, the note, and the checks a CI close requires, 10; `gates` `{tasks, counts}`, the tasks the reader holds and how many carry each quality gate, `counts` (20) `{gate, tasks}`, the most carried first. |
 | `plans` (50) | `id`, `title`, `state`, `outcome?`, `counts`, `current_phase?`, `updated_at?`. Active, draft, closed; then by id. |
-| `plan` | `id`, `title`, `state`, `outcome?`, `goal?`, `owner?`, `current_phase?`, `counts`, `phases` (12) `{key, heading, goal?, complete, items}`, 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current}`; `unplanned` (30) `{task_id, title, state}`. |
+| `plan` | `id`, `title`, `state`, `outcome?`, `rev?`, `stage_gate` (`advise` or `enforce`), `goal?`, `owner?`, `current_phase?`, `summary?`, what the person wrote as the plan closed, on a closed plan only; `counts`; `not_yet` (10), what the whole plan leaves for later; `phases` (12) `{key, heading, goal?, complete, exit, not_yet, items}`: 60 items in the whole plan `{key, ref?, text, state, why?, tasks}`, each with 3 `tasks` `{task_id, title, state, current, unbound}`, its canceled ones left out as the console leaves them out (`unbound`: put on the item without a person's confirmation); 20 exit criteria in the whole plan `{text, checked_by?, checked_at?, hash?}`, who checked each and when, and the board's hash of its text (CC-39); and 12 lines of what the phases leave for later, both in the phases' order, as the items are; `unplanned` (30) `{task_id, title, state}`; `holds` (12) `{task_id, title, state, hold}`, the tasks start and renew refuse until a person settles them, and why; `proposals` (10), the open ones, newest first, `{n, kind, task_id?, item_ref?, text, author?}`: `kind` is `different`, `beyond` or `note`, `item_ref` the reference of the item its task is on, and `text` keeps its line breaks; `decided` (10), the decided ones, newest first, `{n, state, decided_by?, reason?, rev?}`: `state` is `accepted` or `rejected`, and `rev` the revision it became; `revisions` (8), newest first, `{rev, author?, at?, note?, impact}`, each with 3 `impact` `{task_id, consequence, why, move_to?, follow_up?}`, by task: what the change did to each task it touched (`consequence`, what the person chose or else the default: `cancel`, `unplanned`, `move`, `rebind`, `stale`, `confirm`, `follow_up` or `defer`), and why (its item `removed` or `changed`). |
+| `github` | See "The GitHub page" below. |
+
+A task's page also holds, from the same reads (CC-35):
+
+- `mode`, `standard` or `spike`; `time_box?`, a time, or the board's text cut to 40 when it
+  is not one; `expected_files` (12), the files named at intake, each cut to 120.
+- `triage_draft`, whether auto-triage drafted answers for it, and while the task is in
+  Triage, `suggestion?` `{goal?, non_goals?, criteria}` (6): what it drafted, each cut to
+  200. A draft the core cannot read is left out.
+- `plan?`, the plan the task serves, from `GET tasks/<id>`'s `plan_context`, else what the
+  task says of it: `{id, title?, state?, rev?, phase?, item?, changed, hold?}`, `item`
+  `{ref, text}`; `changed`, the plan changed the item after the task was bound to it;
+  `hold`, why it is on hold, which a person settles. Titles and the phase 120, the item and
+  the hold 300.
+- Per criterion, `proof?` `{verdict, note?, captures}`: the verifier's verdict on it
+  (`pass`, `fail`, `unclear`), its note cut to 80, and how many captures it gave, by the
+  proof's `n`, which counts the task's criteria from 1. And the proof's whole: `proof?`
+  `{verdict, verifier?, by?, at?, summary?, captures}`, the summary cut to 300.
+- `attention?`, why the closing gate refused a merge the board saw (the dossier's meta),
+  cut to 300; `signals`, as in a view's In Review rows, from the dossier, for a task In
+  Review only; each pull request's `verified`, whether GitHub confirmed it.
+- `grant_details?`, read only In Progress with the grant: `{branch?, holder?, issued_by?,
+  issued_at?}`, `holder` `{path, branch?}`, the worktree that holds the grant.
+- `related`: `{"state": "unread"}` until asked, `{"state": "read", "rows"}`, at most 5
+  `{task_id, title, state, why?, shared, via}`, best first, each text cut to 120 and the
+  state to 40, 2 `shared` paths and how the board found it (`meaning`, `files`, `words`),
+  or `{"state": "failed", "message"}`.
+- `mentions?`, the mentions addressed to it that no acknowledgement discharged (CC-42):
+  see "A task's mentions and the organization's plan".
 
 Text is cut and cleaned as in a view: ids 40; titles, headings and items' text 300 (a
 plan's tasks' titles 120); goals and non-goals 3,000; criteria and their evidence, a
 note's items, reasons and alternatives, lines of history, a phase's goal and why an
 item is in its state 500; a note shown whole 8,000; a file's path 300; a zone's path 120;
-people 100; names, topics and states 100. Goals, non-goals, reasons, alternatives and a
-note shown whole keep their line breaks. The largest task page, every list full and every
-text at its length in three-byte characters, is 474,316 bytes: under 512 KiB, half the
-app's 1 MiB line. A test builds it, and the largest plan and list of requests.
+people 100; names, topics and states 100. A plan's exit criteria, its lines of not yet,
+why a task is on hold, a proposal, why a proposal was decided and a revision's note 300; a
+closed plan's summary 2,000. Goals, non-goals, reasons, alternatives, a note shown whole, a
+proposal and a plan's summary keep their line breaks. The largest task page, every list
+full and every text at its length in three-byte characters, its `scope` too but for its
+draft, is 513,657 bytes with its newest 25 lines of history and none of its records (more
+of either is cut to fit, as "The audit trail and the files' history" says, and then the
+scope's draft, CC-38, and last its oldest mentions, CC-42: with its ten at their length, it
+keeps the newest 2), and the largest plan page, every part full, 508,895: both under
+512 KiB, half the app's 1 MiB line. Tests build them, and the largest list of requests;
+and the largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings,
+27,788 (CC-34).
+
+A task's page in Triage or Todo also carries `scope` (CC-38), what the app's scoping form
+needs: `mode` (`standard` or `spike`); `cut`, the fields of the spec the page could not show
+whole (`goal`, `non_goals`, `acceptance_criteria`, `affected_zones`, `topics`,
+`quality_gate`: cut to its length, redacted, or past its rows), which the form leaves as
+they are rather than send back what it could not show; and `draft?`, the board's
+auto-triage draft of the four answers when the task holds one (`triage_draft`, routes/tasks.ts),
+in the shape of the interview's draft ("Writes", below). The page offers it as choices;
+nothing of it is applied unless a person chooses it and the scope is sent. A page gives up
+the draft to fit its line after its history and its records, and before only its oldest
+mentions (CC-42); `cut` does not say so, for nothing of the task's own is missing, and
+`triage_draft` still says the board holds one.
+
+A plan's page shows all of `GET plans/<id>` that the console's Plans page shows, from that
+one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/plans.ts,
+`planView`) and its revisions (routes/plans.ts). Beside the one fixture of `page.view`,
+`core/protocol/fixtures/page.view/plan.result.json` is a plan's page with every part: the
+page the core builds of an active plan, from an answer the board's own `planView` gave,
+recorded in `core/test/board/recorded/`.
+
+### The audit trail and the files' history
+
+The board keeps three kinds of history beyond a task's newest events, and the app reads
+them as pages too, as the console shows them (CC-33): the audit trail, the tasks with
+history and what kind; the whole of a task's history, and the records its close wrote; and
+which tasks changed a file, and why. Each read is one `GET`, when a page asks for it,
+through the same line of page reads and under the same budget as every page read above,
+and logs its line the same way, never what it asked for: `page pow/cc-app audit: ok, 1 of 1
+reads, 38 ms`. Nothing here reads on a timer, and nothing writes.
+
+Three more places for `page.open`:
+
+| Place | Reads |
+| --- | --- |
+| `{"kind": "audit", "q"?, "event_kind"?, "notable"?, "sort"?, "cursor"?}` | `GET audit?sort=<sort>&limit=25[&q=][&kind=][&notable=1][&cursor=]`: the console's Audit trail, 25 tasks to a page. `q` is its search, 100 at most, by task id or title; `event_kind` one of `block`, `reverted`, `access_requested`, `access_approved`, `access_denied`, `close`; `notable` true for notable only; `sort` `notable` (the default) or `recent`; `cursor` the `next` of the page before, as the board issued it. |
+| `{"kind": "files", "cursor"?}` | `GET files/recent?limit=50[&cursor=]`: File history's recently changed files, 50 to a page. |
+| `{"kind": "file", "path"}` | `GET files?path=<path>`: the tasks that changed a file, or anything under a folder (a path ending in `/`). |
+
+Every value goes in the query escaped but for letters, digits and `.`, `_` and `-`. A
+search or a path with a control character, half a character or anything shaped like a key,
+an empty path, or a cursor of characters the board's cursors are not made of (letters,
+digits, `+`, `/`, `=`, `_`, `-`, 1,000 at most) is `invalid_params`, and so is a field the
+place does not have. The same place opened again is the same page; a page of another
+search or cursor is another page. These pages are read when they open, and again only after
+a read that met no answer, or a refusal, once a read of the board works: the reader's reads
+move none of them, and the page the app keeps on screen stays the page it asked for. A
+cursor the board no longer takes is a refusal, with the board's words.
+
+- **`page.more`** `{page, part?}` reads more of a task's page, in the board's line under
+  the budget, and answers `{page, outcome}` at once. With no `part`, or `"history"`, the
+  page is owed `GET tasks/<id>/events?limit=25&order=newest&cursor=<next>`, the next older
+  page of its history by the board's cursor, whose rows go after those it holds: `reading`;
+  `none`, the board holds no older events, the page has none read yet, or is not a task's;
+  `full`, the page holds 200 lines, or was cut (below). With `"audits"`, a Done task's page
+  is owed `GET tasks/<id>/audit`, the records its close wrote: `reading`; `none`, the task
+  is not Done, or the page not a task's; `full`, they were read, and are not read again, as
+  nothing changes them after a close. Asked again while its read is owed or under way, it
+  answers `reading` and asks for nothing more. A page the core does not hold is
+  `unknown_page`. A task's page reads its own four, then its parts, then its records, then
+  its older history, in that order, the page opened last first, as every page read.
+- **A task's history, as its page holds it.** Until `page.more` read an older page, the
+  newest page is the history. After, a later read of the newest page (its parts, or a full
+  read) goes before what the page holds where the two meet; where they do not, more events
+  came than one page holds since its last read, and the history starts again from the
+  newest page. A read that meets no answer says so as any read of the page does, and the
+  page keeps what it holds.
+
+What they add to a page's view:
+
+| Page | Holds |
+| --- | --- |
+| `audit` | `totals`, the board's count of each of the six kinds; `count`, how many tasks match, which the board stops counting at 10,000; `rows` (25) `{id, title, total, notable, last_at?}` in the board's order; `next?`, the cursor of the next page. |
+| `recent_files` | `rows` (50) `{path, task_id, title, state, recorded_at?, tasks}`, newest first: the task that changed the file last, and how many tasks changed it; `next?`. |
+| `file` | `path`, `folder`, and `tasks` (40) `{task_id, title?, state?, goal?, status, source, recorded_at?, files}`, newest first: `goal` is why the task changed it, as File history says; `source` `git` or `reported` (by the agent, not a git diff); `files` (8) the paths under a folder the task changed, empty for a file. |
+| `task` | Its `history` holds up to 200 lines, `{rows, more, full?, reading?}`: `more`, the board holds older ones the page can read; `full`, it holds as many as it can; `reading`, an older page is owed or being read. `audits?` (3) `{closed_at?, closed_by, text}`, newest first, once read, each record whole as the board's export prints it; `audits_reading?` while they are owed or being read; `cut?`, below. |
+
+Goals are cut at 1,000 and a record at 12,000, its line breaks kept; every other text as
+above. The largest `audit`, `recent_files` and `file` pages stay under 512 KiB, and a test
+builds each. A task's page can pass it, with 200 lines of history and three records at
+their lengths: before its view is given, a page that would encode to more than 512 KiB
+less a KiB for the answer round it drops the oldest lines of its history beyond its newest
+25, then its oldest records, counting them in `left_out`, and says `cut: true`; its
+history is then `full`, and `page.more` reads no more of it.
+
+### The GitHub page
+
+The console's GitHub page (CC-36; pow/commitcycle `apps/dashboard/src/views/Github.vue`
+and `lib/github-page.ts`) says how the board is wired to GitHub, counts each status of
+its table, and lists the tasks that need a person first, which is what it opens on. The
+proof queue, which the board keeps for tasks merged and refused only for want of evidence
+(`apps/api/src/proofs.ts`), has no page in the console; the app shows it under the table.
+The view's `github` holds:
+
+- `repo?`: the repository the board names, `owner/name`, when it is one GitHub could
+  have; without it, the board has none connected.
+- `app`: `{configured, installed?, account?}`, the board's GitHub App: whether the board
+  has one configured, whether it is installed on the repository (left out when GitHub
+  could not say), and the account it is installed on. The App's install and manage
+  addresses are not passed on.
+- `last_delivery_at?`: when the board last heard from GitHub's webhook.
+- `counts`: `needs_you`, `closed_on_merge`, `paused`, `waiting_pr`, `unverified`, each as
+  the board counts it, 1,000 at most.
+- `needs_you` `{rows, more}`: the first 50 rows of the table that need a person, newest
+  first, as the board answers them, and whether it has more. Each is `{task_id, title,
+  state, at?, reason, refusal?, pr?}`: `reason` is the closing gate's refusal as the
+  console's table words it ("evidence missing: tests", "undeclared zone: core", "edits
+  the hook did not see", else its first sentence), `refusal` the gate's words whole, and
+  `pr` `{number, verified?, linked}` the pull request that merged it.
+- `proofs` `{rows, more}`: the first 20 tasks of the proof queue, and whether it has
+  more. Each is `{task_id, title, quality_gate, who, criteria, prs, last_proof?}`: `who`
+  is `verifier` when a verifier can prove its gate and `person` when it is a person's
+  call; `criteria` how many it has; `prs` (5) `{number, linked, sha?, merged_at?}` its
+  merged pull requests; `last_proof` `{verdict, at?, by?, verifier?}` the last proof
+  left, `pass`, `fail` or `unclear`.
+
+**No address reaches the app.** A pull request is `linked` only when the board's URL for
+it is exactly `https://github.com/<repo>/pull/<number>`, for the repository the board
+names, its owner and name in any case, with no query, fragment, port or user. A commit's
+`sha`, 7 to 40 hex digits, is kept only for a linked pull request. The app makes the
+github.com address itself from the repository, the number and the sha, and opens nothing
+else there. Text is cut as on the other pages: ids 40, titles 300, states and gates 100,
+reasons and refusals 500, people 100. The largest GitHub page, every list full and every
+text at its length in three-byte characters, is 218,769 bytes: under 512 KiB. A test
+builds it.
 
 ## Find
 
@@ -519,6 +837,9 @@ app's 1 MiB line. A test builds it, and the largest plan and list of requests.
 for, in what the board reader already holds of each: the last good read of its tasks, its
 pending access requests, its zones and its plans. `find` sends no request to any board,
 writes nothing, and keeps neither the query nor what it found: it is one pass over memory.
+A related query does go to the board: a task's page asks the board for the tasks related
+to it, with the task's own title and expected files, once when it opens (CC-35, "Pages").
+Nothing the person types into ⌘K is ever sent.
 The first find after a read lowers that read's titles, and keeps them lowered for as long
 as the reader holds that read; over 2,000 tasks on each of 20 boards it answers in about
 20 ms then, and in a few milliseconds after that (`test/board/find.test.ts`). Its log line
@@ -559,13 +880,86 @@ the milliseconds, never the query (`find: 12 of 30 matches, 3 of 3 boards search
   `outside_perimeter` or `rejected`. Find searches it in that last good read, and the app
   says its matches are from that read.
 
+## The board's lists
+
+The app's Board page (CC-31) lists a paired board as the console's board does: every
+column's rows with its count, the console's filters and its stat chips. `board.list`
+answers it from what the board reader already holds of the board, as `find` does: the last
+good read of its tasks, its pending access requests, its zones, its plans and the grants of
+its tasks In Progress. It sends no request to the board, writes nothing, logs nothing (the
+app asks every 2 seconds while the page shows) and keeps the filters only as the key of the
+lists it last made: the reader keeps those until what it holds, the board's status or the
+filters change.
+
+- **`board.list`** `{board, revision?, filters?}` answers `{board, revision, list}`, or
+  `{board, revision, unchanged: true}` when `revision` is the lists' current one, as
+  `board.view` does. The revision is the first 16 hex digits of the SHA-256 of the list's
+  JSON. A board the core does not hold is `unknown_board`.
+- **`filters`** is `{query?, zone?, no_zone?, owner?, topic?, plan?, stuck?, state?}`, the
+  console's (pow/commitcycle apps/dashboard/src/lib/use-board.ts), and every one given
+  narrows with the others. `query`, up to 200 characters, matches a task whose id and title,
+  together, hold it, as find compares text: case and diacritics aside, the query trimmed and
+  its spaces one space. `zone` keeps the tasks that declare that zone, and `no_zone: true`
+  those that declare none: both at once is `invalid_params`. `owner` keeps the tasks of one
+  person as the list names them; `topic` those that declare the topic; `plan` those in the
+  plan; `stuck: true` those that are stuck; `state` those in one state, as a stat chip does.
+  An empty string, and `false`, narrow nothing.
+- **The list** is `{board, status, last_ok_at?, filters, total?, shown?, stats?, columns?,
+  options?}`. `status` and `last_ok_at` are the board's view's. `filters` are the request's,
+  as it sent them. The rest appears once the board's tasks have been read: `total`, the
+  tasks the board holds in its six states; `shown`, those the filters keep; `stats`, the
+  stat chips, which count the whole board whatever the filters: `open` (every task not Done
+  nor Canceled), `in_review`, `in_progress`, `todo` and `triage`; `columns`; and `options`,
+  each filter's choices.
+- **`columns`** holds one list `{rows, left_out}` per state, `triage`, `todo`,
+  `in_progress`, `in_review`, `done` and `canceled`, each of the tasks the filters keep: at
+  most 30 rows, and how many it left out, so a column's count is its rows and those left
+  out. Canceled is a column of its own, which the console counts and does not draw. Triage
+  lists the oldest asked for first, as the board lists its tasks; Todo by priority, `urgent`
+  to `none`, then the oldest first; In Progress, In Review, Done and Canceled the most
+  recently updated first, as the console lists Done. Ties go by id. A task whose id the
+  reader holds empty, as a view holds one it could not read, is neither listed nor counted:
+  its id is what opens its page.
+- **A row** is `{id, title, priority, owner, plan_id?, plan_item?, zones, topics,
+  updated_at?, stuck?, grant?}`. `owner` is the person as the console names one on the
+  board: the part of the task's owner before the `@`, else of whoever asked for it, and
+  `unassigned` when the board names neither. `zones` lists the zones it declares, at most 3,
+  and `topics` its topics, at most 2, as the console's card shows two, each `{rows,
+  left_out}`. A task In Progress has its `grant`: `{"state": "unread"}` until the reader
+  has read it, `{"state": "none"}`, or `{"state": "granted", "expires"?}`.
+- **Stuck** is the console's: a Todo the gate would refuse, or a task In Progress with no
+  grant behind it. A stuck row has `stuck` `{why, zone?, missing?}`: `spec`, with the
+  answers the gate asks for that the spec lacks, `missing` (`goal`, `non_goals`,
+  `acceptance_criteria`, `affected_zones`, in the gate's order); `zone`, a zone it declares
+  that the zone map does not hold; `approval`, a high-risk zone it declares for writing
+  whose access request waits on its owner; or `grant`, a task In Progress whose grant the
+  reader read and found none. What the core has not read is not counted against a task: a
+  grant not read yet is not "no grant", as the console has it; the core reads the pending
+  access requests and not the approved ones, so a high-risk zone with no request pending,
+  which may hold an approval, does not make a task stuck; and until zones are read, which
+  they are only while a window shows boards, no zone is known to be off the map.
+- **`options`** are what the board's tasks use, as the console's choices are, whatever the
+  filters: `zones` `{id, name?}` by id, its name from the zone map once read, at most 60;
+  `owners`, at most 60, and `topics`, at most 30, in order; `plans` `{id, title?}` by id, its
+  title once plans are read, at most 50. Each is `{rows, left_out}`.
+- **What it does not hold**: the console's chip "in review with PR merged" and its card's
+  flags come from the board's task facts (`GET task-facts`). The reader reads them for a
+  view's In Review rows (CC-35, `signals`), but `board.list` does not carry them yet.
+
+Text is cut and cleaned as in a view: ids, zones, topics and plans 40, titles 120, people
+100, a zone's name 60. So the largest `board.list` answer, every column, row and choice full,
+the filters at their longest and every text at its length in three-byte characters, is
+392,028 bytes: under 512 KiB, half the app's 1 MiB line. A test builds it.
+
 ## Pairing
 
-The person names a board in the app; the core asks the board for a code; the person
-types it into the console (Settings › Connect a machine › From an editor) and presses
-Connect, choosing the board there; the core collects the machine key and hands it to
-the app, which keeps it in its Keychain and hands it back in `boards.set`. Four methods
-and three requests to the board, the only ones that are not reads (pow/commitcycle
+The person names a board in the app, or pastes an invite ticket (see "Pairing with an
+invite ticket" below); the core asks the board for a code; the person confirms it, in the
+app with `pair.approve` once signed in (CC-41, "An owner's administration"), or in the
+console (Settings › Connect a machine › From an editor), choosing the board there; the
+core collects the machine key and hands it to the app, which keeps it in its Keychain and
+hands it back in `boards.set`. Four methods, and `pair.ticket` for a ticket, and three
+requests to the board, the only ones that are not reads (pow/commitcycle
 `apps/api/src/routes/identity.ts:204-248`, `apps/api/src/pairing.ts`):
 
 - **`pair.start`** `{base, label}` sends `POST <base>/v1/pair` with `{"label": …}`, once.
@@ -631,3 +1025,509 @@ and three requests to the board, the only ones that are not reads (pow/commitcyc
   follows no redirect, and waits at most 10 seconds for its whole answer.
 - **The poll token never leaves the core**: no answer carries it, and no log line. The
   core's log says only that a pairing started and how it ended.
+
+### Pairing with an invite ticket
+
+The console's other way in (Connect a machine › From the board; pow/commitcycle
+`apps/dashboard/src/views/Pair.vue`, `lib/session.ts`, `invite`) starts at the board: a
+person in the console mints a ticket for a board they choose, `POST /v1/pair/invite`,
+and the console shows it as one line to paste, `cycle connect pair_…`. A ticket is a
+pairing the board already approved, and its key is collected by the same route a code's
+poll ends on (`apps/api/src/routes/identity.ts`, `apps/api/src/pairing.ts`). It works
+once, and lasts ten minutes.
+
+- **`pair.ticket`** `{base, ticket}` takes the ticket, `pair_` and its token, which the
+  app takes out of the pasted line. It is a secret message, as a poll token is: the app
+  never logs it, keeps it no longer than the request, and clears the field it was pasted
+  in. The core answers `{status: "waiting", pairing}` at once, and from then on the
+  pairing is a code's: `pair.wait` answers how it ends, with the board and the key when
+  it is `paired`, and `pair.cancel` stops it. Like `pair.start`, it stops a pairing still
+  under way.
+- **One GET, at once.** The core sends `GET <base>/v1/pair/<ticket>` at once rather than
+  in 2 seconds, on a connection of its own (`keepalive: false`): its first answer hands
+  the key over. It is sent again, 2 seconds on, only when no answer came, a 5xx or one
+  the core could not read, and 15 seconds on after a 429, for a minute at most.
+- **How it ends**, as a code's does: `paired`; `gone`, with the board's message, for a
+  410: a ticket it does not know, one that expired, or one another machine collected
+  first, the console having shown it (with no earlier poll of this core unanswered,
+  "That pairing was already collected." is someone else's key); `lost`, for that same
+  410 after a poll of this core went unanswered, or `unconfirmed` as for a code; and
+  `failed` for anything else: an answer saying the pairing still waits for a person,
+  which a ticket never does ("That link is not a connection invite. Copy it again from
+  the board.", the CLI's words), a sign-in, another 4xx, or a minute of no answer.
+- The core never logs the ticket: its log says that a ticket was taken for the board's
+  host, and how the pairing ended.
+
+## The board's export
+
+The console's Export (CC-36; pow/commitcycle `apps/dashboard/src/views/Board.vue`,
+`apps/api/src/routes/board-reads.ts`) downloads every task, its history and the files it
+touched as one Markdown file. The app's Export does the same through the core, which
+reads it and hands it over in parts, each within the app's 1 MiB line; the app writes it
+to the file the person chooses. The core writes nothing to disk.
+
+- **`export.start`** `{board}` reads `GET /v1/<tenant>/<repo>/export` with the board's
+  key, through the same client and budget as every read, and only while the board has
+  had fewer than 19 requests from this Mac in the last minute. A try may take 25 seconds,
+  its body included, and there are two, so the app gives the request 60 seconds. The
+  board answers `text/markdown`, which the core reads as UTF-8, up to 64 MiB: one longer
+  is not read further. It answers `{export, status: "ready", filename, bytes, parts}`:
+  `export` is the core's name for it, `export-` and a number; `filename` the board's,
+  `<repo>-board.md`; `bytes` its length in UTF-8, which the app checks once it has every
+  part; `parts` how many there are, one at least. Anything else is `{status: "failed",
+  message}`: a board that has no export route is told as the console tells it ("… predates
+  the export. Update it."). A board the core holds no key for is `unknown_board`.
+- **`export.part`** `{export, part}` answers `{export, part, text}`, parts counted from 0.
+  A part holds at most 131,072 UTF-16 code units, and never splits a character's
+  surrogate pair: JSON writes no code unit in more than six bytes, so its answer is under
+  786,432 bytes and its line within 1 MiB. The parts, in order, are the export.
+- **`export.close`** `{export}` lets go of it, and answers whether the core held it.
+- **One at a time, in memory only.** The core holds one export: a newer `export.start`
+  lets go of the one before, and one nobody closes is let go of ten minutes after its
+  read, or when the core exits. A part of an export the core no longer holds is
+  `unknown_export`. The text is redacted as everything the core passes on: anything
+  shaped like a machine key or a poll token. The log says how the read went, its bytes,
+  its parts and its milliseconds (`export pow/cc-app: ok, 81234 bytes in 1 parts, 212
+  ms`), never what it holds.
+## Writes
+
+The app reads, and makes the decisions its tasks name, each confirmed by the person
+behind Touch ID or the Mac's password before the app sends it (CC-29). The core sends
+what a person confirmed, and nothing else: it never writes to a board on its own, and
+never twice for one request.
+
+**`board.write`** `{board, action, fields}` names a board the core holds a key for, one
+action of a closed list, and that action's typed fields. It never carries a method, a path
+or a body: the core maps each action to its one request from one table
+(`core/src/board/writes.ts`, `WRITES`), and a test pins the table whole. The list:
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| Decide an access request, `access.decide` | `request`, an access request's id; `decision`, `approved` or `denied` | `POST /v1/<tenant>/<repo>/access-requests/<request>/resolve` with `{"state": <decision>, "ttl_hours": null, "channel": "mac"}` | Decides a pending access request, until the task closes, in the name of whoever paired the key, and writes the event "via mac". On a board with more than one member, it refuses: a paired machine's key is one the agent holds too (pow/commitcycle `apps/api/src/routes/access.ts:53-171`). |
+| Decide an access request as the signed-in person, `access.decide.person` | `request`; `decision`; `time_box`, `1h`, `4h`, `8h` or `close` | The same request, with `{"state": <decision>, "ttl_hours": 1 \| 4 \| 8 \| null, "channel": "mac"}`: the time box for an approval, null for a denial | Decides it on any board in the person's own name, for a zone they own, or for a zone whose owner is `cycle init`'s placeholder when they are an owner of the organization, and writes the event "via mac", with the time box (`access.ts:85-158`). |
+
+**The credential.** Each action names the credential its request carries, and a test pins
+it with the table:
+
+| Action | Credential |
+| --- | --- |
+| Decide an access request, `access.decide` | The board's machine key, from `boards.set`. |
+| A new task, `task.create` | The board's machine key (CC-38). |
+| File a task on a plan's item, `task.file` | The board's machine key (CC-38). |
+| Scope a task, `task.scope` | The board's machine key (CC-38). |
+| Triage to Todo, `task.todo` | The board's machine key (CC-38). |
+| Draft the four answers, `task.interview` | The board's machine key (CC-38). |
+| Ask for access, `access.request` | The board's machine key (CC-38). |
+| Decide as the signed-in person, `access.decide.person` | The session of the person signed in at the board's service, from `session.set` (CC-37). |
+| A plan's writes with the machine key, `plan.create`, `plan.change`, `plan.propose`, `plan.link`, `plan.unlink` | The board's machine key (CC-39, "Plans" below). |
+| A person's plan steps, `plan.change.person`, `plan.activate`, `plan.close`, `plan.exit`, `plan.decide`, `plan.confirm`, `plan.link.person`, `plan.unlink.person` | The session of the person signed in at the board's service (CC-39). |
+| An owner's administration: `settings.mode`, `settings.failure_policy`, `settings.pr_policy`, `settings.proof`, `zones.edit`, `member.add`, `member.role`, `member.remove`, `machine.revoke`, `pair.approve`, and `board.mint`'s `pair.invite` and `pair.connector` | The person's session, as above (CC-41): see "An owner's administration". |
+
+A write that names the person's session is not sent when the core holds none for the
+board's service (`failed`, `sent: false`), nor when it would come to the board while the
+board is paused; a key the board no longer takes does not stop it. The board's 401 to it
+means the session is no longer live: the core forgets it, and the answer is `refused`
+with `http: 401`, which the app takes as signed out. Every word of the board's that the
+answer carries has the session taken out of it.
+
+- **Sent once.** The write goes on a connection of its own that is not kept
+  (`keepalive: false`), with `authorization: Bearer <key>` and `cc-protocol: 1`, follows
+  no redirect, and waits at most 10 seconds for its whole answer. It is never sent again,
+  on no answer, a 5xx or anything else: a decision sent twice meets "already decided".
+  The core sends one write at a time, to any board: a `board.write` that comes while one
+  is on its way is answered `failed`, not sent.
+- **Within the board's routes and budget.** Its URL is checked as every read's is, under
+  `/v1/<tenant>/<repo>/` and never `/v1/mcp`. It counts against the board's 60 requests a
+  minute; with that spent, the answer is the error `over_budget`, and nothing was sent.
+  Nothing is sent while the board refuses the key or asks to be left alone, either: that
+  is `failed`, with `sent: false`.
+- **The answer.**
+  - `done`, when the board answers 2xx with `ok: true`, with `recorded_by`, the name it
+    recorded, when its answer carries one: for `access.decide`, the email of whoever paired
+    the key, which the app has no other way to learn. The board's next full read comes as
+    soon as the reader's floor allows, and the board's access requests' page and the page
+    of the request's task read again, so the next read shows the decision.
+  - `refused`, when the board answers a 4xx: `http`, its status, and `message`, the
+    board's own words, whole up to 2,000 characters: every message of its `failures`
+    joined by a space, as the console joins them, or its `error`. On a board with more
+    than one member, `access.decide` is refused with 403 and the board's own sentence,
+    which runs past the 500 characters other messages have.
+  - `failed`, with `sent` and the core's `message`: `sent: false` when nothing left this
+    Mac; `sent: true` when the request went and no answer the core can take came back (no
+    answer within 10 seconds, a 5xx, a redirect, a web page, an answer without the
+    `cc-protocol` header, or one it cannot read). Then the board may have done it, and the
+    next read shows whether it did.
+- **The request's `timeout_ms`** is more than the write's 10 seconds, so the core's own
+  answer comes first. A `timeout` error, or a core that exited, leaves the write's fate
+  to the next read, as `failed` with `sent: true` does.
+- **The log** says which board, which action, how it ended and how long it took: never
+  the key, the fields or the board's words.
+
+### A task before the gate, and asking for access (CC-38)
+
+The table's rows after `access.decide`, each sent as it is: once, on its own connection,
+within the board's routes and budget, one write at a time, and never again. The app's
+confirmation sheet, behind Touch ID or the Mac's password, sends each.
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| A new task, `task.create` | `title` (300); `requested_by?`, an address (100) | `POST tasks` with `{"title", "requested_by"?}` | Files a task in Triage, unscoped, and drafts its four answers later by itself when the deployment has a model (auto-triage). It records `requested_by` as sent, or "unknown": the app sends the address of whoever paired the Mac only when it knows it (routes/tasks.ts:255-299). |
+| File a task on a plan's item, `task.file` | `plan`, `item`, ids; `title?` (300) | `POST plans/<plan>/items/<item>/tasks` with `{"title"?}` | Files a task in Triage on an active plan's item, named after the item without a title, asked by whoever paired the key; refuses a draft plan (409) and an item it has not (404) (routes/plans.ts:458-463, plans.ts:190-222). |
+| Scope a task, `task.scope` | `task`; and only the fields a person changed, at least one: `goal` (3,000), `non_goals` (3,000, empty to clear), `acceptance_criteria` (40 × 500), `affected_zones` (30 `{id, mode}`), `quality_gate` (100), `mode` (`standard` or `spike`), `topics` (12 × 100), `priority` | `PUT tasks/<task>` with those fields | Writes the four answers and their properties. It refuses a zone it does not hold, criteria that are not sentences, and, after the gate, a change to what the gate checked or to what the task was started to do (routes/tasks.ts:318-373). |
+| Triage to Todo, `task.todo` | `task` | `POST tasks/<task>/transition` with `{"to": "Todo"}` | Moves the task, or refuses with the moves it allows (gate.ts:526-542). |
+| Draft the four answers, `task.interview` | `request`, one line (2,000) | `POST interview` with `{"request"}` | Drafts the four answers from the line, and writes nothing on the board. Without a model it answers 501 with its sentence; with one that does not answer, 503 (routes/drafting.ts:23-48). |
+| Ask for access, `access.request` | `task`, `zone`, ids; `mode`, `read` or `write`; `reason`, `alternative` (500 each) | `POST access-requests` with `{"task_id", "zone_id", "mode", "reason", "alternative"}` | Makes a pending access request in the name of whoever paired the key, or answers the one already pending for that task, zone and mode; refuses a task or zone it has not, and a reason or an alternative under four words (routes/access.ts:21-51, escalation.ts:53-149). |
+
+What the core checks of the fields is what the request is built from: ids that a path can
+hold, texts that are not empty and not past their length, the closed lists. It never
+checks what the board's rules are about (a zone's risk, whether a task may move, how many
+words a reason has): the board says, in its own words.
+
+- **`done`** carries what the board made, each from its own answer, which for most of
+  these has no `ok: true`: `task`, the task's id (all but the interview and an access
+  request's; there, the request's task); `item`, the plan item a task was filed on, as
+  `P-1#2`; `request`, the access request's id; `recorded_by`, who the board recorded as
+  asking (a new task's `requested_by`, a filed task's, an access request's); `draft`, the
+  interview's draft. After a write the board's next full read comes soon, and the page of
+  the task, the access requests' page and, for a filed task, the plan's page and the plans'
+  read again. The interview writes nothing, so nothing is read again for it.
+- **`draft`** is `{refusal?, goal?, non_goals?, acceptance_criteria, affected_zones,
+  quality_gate?, topics, priority?, unknowns, notice?}`: the drafter's sentence when it would
+  not draft, the four answers and their properties, what it could not answer, and the
+  board's own line to show with it (the rules' draft says no model wrote it). Goals and
+  non-goals 1,000, criteria, reasons why a zone is suggested and unknowns 300, the notice
+  500; 10 criteria, 10 zones, 12 topics, 5 unknowns. Only zones whose ids a path can hold.
+- **`refused`** carries `failures?` beside `message`: the board's words field by field
+  (10), as its `failures`, or the interview's `problems`, have them, for the app to put
+  under its fields. `message` joins them as the console does; without them it is the
+  board's `error`, else its `message`. The interview's 5xx with the board's words (501,
+  no model) is its refusal too, `http` up to 599: it wrote nothing, so no answer from it
+  never means the board may have done something, and its `failed` says so.
+
+Beside `board.write`'s one fixture, `core/protocol/fixtures/board.write/` holds a request and
+its result for each of these actions, which both sides decode: sent in order to a core
+reading the stub board, each is answered as its result says (a new task, a task filed on
+P-1#2, a scope the board refuses for a zone it does not hold, Triage to Todo, the rules'
+draft, and an access request).
+### Moving a task (CC-40)
+
+The moves of a task are rows of their own in `WRITES`, after CC-37's and before CC-39's
+plans and an owner's administration (`core/src/board/move-writes.ts`, `MOVE_WRITES`), sent
+as the decision is: once, within the
+budget, one at a time, never again. Six go with the board's machine key; a reviewer's two,
+which the board refuses to a machine key, go with the session of the person signed in on
+this Mac. Each is a person's decision, confirmed in the app's sheet behind Touch ID or the
+Mac's password; the core sends no move on its own, and none of them starts a session.
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| Start, `task.start` | `task`; `branch`, when given, the branch the session will use, without a space or a control character; `checkout`, when given, the folder it works in, a path from the root | `POST /v1/<tenant>/<repo>/tasks/<task>/transition` with `{"to": "In Progress"}`, and `"branch"` and `"holder_path"` when given | Runs the gate: the spec, the owner's approvals, the plan. It binds the branch named, or the task's own, or the one it derives (`task/<id>-<slug of the title>`, `spike/` for a spike), and issues the grant, which names the checkout as its holder when one was given (`apps/api/src/gate.ts:585-748`). |
+| Pause, `task.pause` | `task`; `reason`, what it waits for | `… /transition` with `{"to": "Todo", "reason"}` | Moves work In Progress back to Todo and takes its grant back. |
+| Cancel, `task.cancel` | `task`; `reason`, why it is dropped | `… /transition` with `{"to": "Canceled", "reason"}` | Drops a task in Triage, Todo or In Progress; a running one's grant goes back. A task on a plan's item that the rest of the item would stand for without it is a person's to cancel: the board refuses a machine key with 403. |
+| Hand in, `task.hand_in` | `task`; `note`, the final report, up to 20,000 characters | `… /transition` with `{"to": "In Review", "note"}` | Moves work In Progress to In Review, takes the grant back, and keeps the note on the ticket. |
+| Renew the grant, `task.renew` | `task` | `POST /v1/<tenant>/<repo>/tasks/<task>/grant/renew` with `{}` | Gives the grant of work In Progress the gate's time again, re-asking the owner's approvals. Only on a board with one member: on any other it refuses (`apps/api/src/routes/tasks.ts:506-546`). |
+| Send back, `task.send_back` | `task`; `reason`, what has to change | `… /transition` with `{"to": "In Progress", "reason"}` | Moves work In Review back to In Progress through the gate again, on the task's branch, with a new grant. |
+| Check a criterion, `task.check`: a person's | `task`; `criterion`, its place, from 1; `checked`, true or false | `PUT /v1/<tenant>/<repo>/tasks/<task>/criteria/<criterion>` with `{"checked"}`, and the person's session | Checks the criterion, or checks it no more, in the person's name, bound to its words: a re-scope in between refuses it with 409 (`apps/api/src/routes/tasks.ts:663-690`). |
+| Close, `task.close`: a person's | `task`; `evidence`, at most 20 `http(s)` links; `override`, when given, why the closing gate's refusal does not stand, at least four words | `POST /v1/<tenant>/<repo>/tasks/<task>/close` with `{"evidence"}`, and `"override": {"reason"}` when given, and the person's session | Closes work In Review through the closing gate, against the hand-in's recorded diff and a merge GitHub confirmed, with the reviewer's evidence. An override is recorded as one, signed with the person's address by the board (`routes/tasks.ts:124-260`). |
+
+- **The fields.** A reason and a note say something: the core sends them trimmed, and
+  refuses one that is empty, with `invalid_params`, before anything is sent. A move never
+  carries an `actor`, a state or a grant's hours: the board names who moved it from the
+  key (whoever paired it), and the gate decides the rest.
+- **The gate's rules are the board's.** Which moves a state allows, which need a reason,
+  and what a branch may be are not checked here: the board refuses, `refused` with 422
+  and its own words, every failure joined in `message` and each in `failures`, with the
+  field it is about, as CC-38's writes are refused. An illegal move is answered so too, as
+  `A task in "Todo" can only move to In Progress or Canceled — not Todo.` or
+  `"Canceled" is final. Nothing moves out of it.`, about the field `state`.
+- **The answer.** `done` adds what the board's answer says: `task`, the task it moved;
+  for a start, a send-back and a renewal, `branch`, the branch the grant binds, and
+  `expires`, when the grant ends; for a start and a send-back, `recorded_by`, whom the
+  board recorded as issuing the grant; for a hand-in, `note_kept`, whether the board kept
+  the note (the move stands when it did not). The board's next full read comes soon, and
+  the task's page reads again.
+- **A reviewer's two.** The board refuses a check and a close to a machine key ("Checking
+  a criterion is a reviewer’s act — sign in to do it."), so they carry the session of the
+  person signed in on this Mac, which the app hands the core in `session.set` (see
+  "Signing in"), as CC-37's `access.decide.person` does. While the core holds none for the
+  board's service, they are not sent: `failed`, `sent: false`, `This Mac is not signed in at
+  <host>, so nothing was sent.` The machine key never goes in a session's place. The board's
+  401 to the session is `refused` in its words, and the core forgets the session.
+- **A close the closing gate refuses** comes back `refused` with 422 and its `failures`, each
+  about its field: `prs` (a pull request still open, or no merge GitHub confirmed),
+  `manifest`, `evidence`, a zone's, or `events`, when files of the diff have no mutation
+  event while others do. That last one is what an override is for: the same close again,
+  with `override` saying why, which the board records as an override signed with the
+  person's address, never as a pass.
+
+`core/protocol/fixtures/moves/` holds a request and its answer for each move, in an
+order the stub board answers them in, and an illegal move with the board's refusal. A
+reviewer's two answer as they do without a person's session; core/test/board/move-writes.test.ts
+sends them with one.
+
+### Plans
+
+CC-39 adds the writes of plans to the same table, after CC-40's moves
+(`core/src/board/plan-writes.ts`, `PLAN_WRITES`, which `WRITES` spreads at its end), each
+sent once as every write is, and each naming the credential it carries. The board's routes
+are pow/commitcycle `apps/api/src/routes/plans.ts`. With the machine key:
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| A new plan from Markdown, `plan.create` | `markdown`, what the person wrote, at most 200,000 characters; `title?` | `POST plans` with `{"markdown", "title"?, "state": "draft"}` | Reads the plan from its "## Phase" headings and "- item" bullets and makes it a draft, until a person activates it, recorded as made by whoever paired the key. It refuses Markdown with no items (422) and a plan with no title (400). |
+| Change a draft, `plan.change` | `plan`; `base_rev`, the revision the person read; `title`; `body`; `note?`, why | `PUT plans/<plan>` with `{"base_rev", "title", "body", "note"?}` | Makes the next revision. It refuses a change made against an older revision (409, saying what moved), a closed plan (409) and an active plan's change from a machine (403: a person's act). |
+| Propose a change, `plan.propose` | `plan`; `text`, the person's words, at most 2,000 characters | `POST plans/<plan>/proposals` with `{"text"}` | Opens a proposal on a draft or an active plan, by whoever paired the key, for a person to decide. |
+| Link a task, `plan.link` | `task`; `plan`; `item?`, the item's key; none: the plan's unplanned work | `PUT tasks/<task>/plan` with `{"plan": "P-n#item"}` or `{"plan": "P-n"}` | Puts the task on the item, or on the plan as unplanned work. Finished work on an item, and a held task, are a person's call (403, in the board's words). |
+| Take a task out, `plan.unlink` | `task` | `PUT tasks/<task>/plan` with `{"plan": null}` | Takes the task out of its plan, unless it is held (403). |
+
+And a person's, with the session of the person signed in at the board's service, which
+`session.set` hands the core (CC-37, "Signing in"), never the machine key. Without one, each
+is answered `failed` with `sent: false`, "This Mac is not signed in at <host>, so nothing was
+sent.", and nothing leaves the Mac; the board's 401 to one means the session is no longer
+live, and the core forgets it, as it does for `access.decide.person`:
+
+| Action | Fields | The request |
+| --- | --- | --- |
+| Change a draft or an active plan, `plan.change.person` | as `plan.change`, and `decisions?`, what the person chose for each task the change touches: `{task, do, to?}`, `do` one of the board's consequences and `to` the item a `move` goes to | `PUT plans/<plan>` with `{"base_rev", "title", "body", "note"?, "decisions"?}`, the decisions as the board's map |
+| Activate a draft, `plan.activate` | `plan`, `base_rev` | `POST plans/<plan>/activate` with `{"base_rev"}` |
+| Close a plan, `plan.close` | `plan`; `outcome`, `achieved` or `abandoned`; `summary?` | `POST plans/<plan>/close` with `{"outcome", "summary"?}` |
+| Check an exit criterion, `plan.exit` | `plan`; `phase`, its key; `hash`, the criterion's, from the plan's page; `checked` | `PUT plans/<plan>/exit/<phase>/<hash>` with `{"checked"}` |
+| Decide a proposal, `plan.decide` | `plan`; `proposal`, its number; `decision`, `accept` or `reject`; `reason?`, which a rejection needs | `PUT plans/<plan>/proposals/<proposal>` with `{"decision", "reason"?}` |
+| Confirm finished work, `plan.confirm` | `task` | `PUT tasks/<task>/plan` with `{"confirm": true}` |
+| Settle a hold, or place finished work, `plan.link.person` | as `plan.link` | `PUT tasks/<task>/plan` with `{"plan": "P-n#item"}` or `{"plan": "P-n"}` |
+| Settle a hold by taking the task out, `plan.unlink.person` | `task` | `PUT tasks/<task>/plan` with `{"plan": null}` |
+
+The app writes no plan text for the person: every text is what they wrote, sent as it is.
+The core checks each field again against the board's own limits (a title 200 characters, a
+goal 4,000, an item, an exit criterion or a line of not yet 600, 30 phases, 100 items in a
+phase and 300 in all, 30 exit criteria and 30 lines of not yet a phase, a note 2,000) and
+refuses fields past them with `invalid_params`, never cutting one.
+
+- **`done`** carries, besides `recorded_by`: `plan` and `rev`, the plan a write made or
+  changed and its revision now; `proposal`, the number of the proposal it made or decided;
+  `task`, the task it linked, took out or confirmed; and `failed` (10), `{task_id,
+  message}`, each task whose consequence of a change could not land, in the board's words.
+  After a plan write the board's plans' page and each plan's page read again. A plan
+  write's `refused` is CC-29's: the board's words whole, without `failures`.
+- **A change is previewed first.** **`board.preview`** `{board, action, fields}`, with
+  `plan.change` or `plan.change.person` and the change's fields (no `note`, no
+  `decisions`), sends the same request with `"preview": true`, which the board answers and
+  writes nothing for. It goes as a write does: once, one at a time with the writes, within
+  the budget, logged the same way, and a person's is not sent without the person's session.
+  It is not confirmed behind Touch ID: the change it shows is, when the person sends it.
+  The answer: `preview`, with the plan's `rev`; `changes` (60), a line for each thing the
+  change does to the plan, `{what, key?, phase?, text?, before?, after?}`, `what` one of
+  `title`, `goal`, `stage_gate`, `item_added`, `item_removed`, `item_changed`,
+  `item_moved`, `phase_added`, `phase_removed`, `phase_renamed`, `exit_added`,
+  `exit_removed`, `not_yet_added`, `not_yet_removed`, `plan_not_yet_added` or
+  `plan_not_yet_removed`, each text 300 characters; and `impact` (60), each task it
+  touches, `{task_id, title, state, item, why, before, after?, options, default}`: its item
+  `removed` or `changed`, the item's text before and after, the consequences the board
+  offers and the one it takes when the person chooses none. A draft's impact is always
+  empty: a draft has no work to protect. Or `unchanged`, for a body the plan already has;
+  or `refused` and `failed`, as a write's.
+- **A plan's body whole.** A page cuts its texts and its rows, so a change is made from
+  **`plan.body`** `{board, plan}`, one `GET plans/<plan>` within the pages' budget, never
+  held once answered: `content`, with the plan's `rev`, `state`, `title` and `body`
+  `{goal?, stage_gate, not_yet, phases}`, each phase `{key, title, goal?, exit, not_yet,
+  items}` and each item `{key, text, consumer?}`, every text as the board holds it. A plan
+  with a text past the board's limits, or one this core would redact as a key, answers
+  `refused`, and the person changes it in the console; so does an answer over 512 KiB.
+- **An exit criterion's `hash`.** The plan's page gives each exit criterion the board's
+  `hash` of its whole text, `hash?` in its row, which `plan.exit` names it by.
+- **Fixtures.** `board.write/plan.requests.json` holds a request for each plan action,
+  `board.write/plan.results.json` the answers a plan write has, and
+  `board.preview/impact.result.json` a person's preview that touches two tasks.
+
+## Signing in
+
+The app can sign a person in at the board's service with a code the board mails them,
+and keep the session the board makes in its Keychain (CC-37), so that a decision on a
+board with more than one member can be made as that person: the zone's owner, with their
+own session, never with a key the agent holds too. Nothing else: no password, no other
+way in, and nothing of the board's sign-in changes.
+
+**The requests.** A module of its own (`core/src/auth/sessions.ts`) sends these, to the
+service's `/v1/auth/` routes and nowhere else, never to a board's routes or `/v1/mcp`:
+
+| Method | The request | What the board does |
+| --- | --- | --- |
+| Ask for a code, `auth.code` | `POST /v1/auth/request-code` with `{"email"}` | Mails a six-digit code to the address, good for 10 minutes and five attempts, and answers 202 whatever the address (pow/commitcycle `apps/api/src/auth.ts:97-205`). |
+| Sign in, `auth.verify` | `POST /v1/auth/verify` with `{"email", "code", "label": "mac"}` | Takes the code once and makes a session for 30 days, labelled `mac`, which it hands over once (`auth.ts:272-335`). Every code it does not take, wrong, expired or spent, gets the same 401 and the same words. |
+| Sign out, `auth.logout` | `POST /v1/auth/logout` with the session | Ends the session. |
+| List the sessions, `session.list` | `GET /v1/auth/sessions` with the session | The person's sessions, by the twelve characters of each one's hash, with their label and times, and which is the one asking (`routes/identity.ts:296-317`). |
+| Revoke a session, `session.revoke` | `DELETE /v1/auth/sessions/<id>` with the session | Ends another of the person's sessions. It refuses to end the one asking: that is signing out (422). |
+
+- **Sent once.** Each goes on a connection of its own that is not kept, with
+  `cc-protocol: 1` and, after verify, `authorization: Bearer <session>`, follows no
+  redirect, and waits at most 10 seconds for its whole answer. None is sent again on its
+  own: a code is single use, and the first two share the board's door with pairing, ten
+  a minute from one address, whose 429 comes back `refused` in the board's words.
+- **The session.** The board hands it over once, in verify's answer, and the core hands
+  it on, once, in `auth.verify`'s answer, keeping nothing of it. The app keeps it in its
+  Keychain, an item of its own, and hands it back in `session.set`: after `boards.set` and
+  `hello` when a core starts, and whenever it changes. `session.set` replaces what the core
+  held, one session for a service at most. The core holds sessions in memory only and
+  sends one only to its service, on the requests above that take it and on the writes
+  whose credential is the person's session (see "Writes").
+- **Never anywhere else.** A session has no prefix the core's redaction recognises, so
+  every word of the board's that an answer carries has the session the request carried
+  taken out of it; the log says which service, which request and how it ended, never a
+  session, an address or a code; and an answer whose shape the app cannot read is never
+  quoted in the app's error.
+- **The answers.** `refused`, when the board answers a 4xx, with its `http` status and its
+  own words, cut to 500 characters: for `auth.verify`, "That code is not valid. Ask for a
+  new one." whatever was wrong with the code. `failed`, with the core's `message`, when no
+  answer the core can take came back: none within 10 seconds, a 5xx (in the board's words
+  when it gave some, as it does when it cannot send mail), a redirect, a web page, no
+  `cc-protocol` header, or a shape it cannot read. `signed_out`, from `session.list` and
+  `session.revoke`, when the core holds no session for the service, or when the board
+  answers 401: the session was revoked or expired, and the core forgets it.
+- **`auth.verify`'s answer** carries `email`, the address the board signed in, and
+  `organizations`, each `{id, role}` with `role` `owner` or `member`: which boards the
+  person decides on, and whether they answer for a zone whose owner is a placeholder. It
+  never passes on the code the board answers with on a deployment that sends no mail.
+- **`auth.logout`** forgets the session at once, whatever the board answers: this Mac is
+  signed out. `failed` says the board may not have ended it, so it stays live until it is
+  revoked from another of the person's sessions, or for its 30 days.
+
+## An owner's administration
+
+What an owner changes in the console's Settings, Members and Connect a machine, the app
+changes too (CC-41), each change confirmed by the person behind Touch ID or the Mac's
+password, one at a time, as every write is. Each goes with a **person's session**, never the
+Mac's key: the board takes the key for none of them. The settings routes answer a machine
+with "… is a person’s decision — sign in to change it." (pow/commitcycle
+`apps/api/src/routes/board-config.ts:353-470`), and the identity routes under `/v1` with
+"Sign in first." (`routes/identity.ts:250`). Their rows' credential is the person's session,
+the one the app hands the core in `session.set` once the person signed in (see "Signing in",
+CC-37); while the core holds none for the board's service, every one of these answers that
+it was not sent, and why: `failed`, `sent: false`, "Sign in to change pow/cc-app's settings: this
+Mac's key cannot, so nothing was sent." Whether the person may is the board's to decide: the
+settings, the members and another person's machine are an owner's (`ownersOnly`,
+`routes/identity.ts:31-32`), and its refusal is answered word for word: "The repository mode
+is an owner’s decision — ask an owner of this organization."
+
+They are rows of the same table, `WRITES`, after CC-38's, CC-37's, CC-40's and CC-39's, the
+last, in their own module (`core/src/board/admin-writes.ts`), and a test pins them whole. `board.write` sends the
+first ten; **`board.mint`** `{board, action, fields}` the last two, whose answer is secret: it
+carries what they made.
+
+| Action | Fields | The request | What the board does |
+| --- | --- | --- | --- |
+| Choose the repository's mode, `settings.mode` | `mode`, `memory` or `governance` | `PUT /v1/<tenant>/<repo>/mode` with `{"mode": …}` | Stores what the hook enforces (board-config.ts:353-359). |
+| Choose the failure policy, `settings.failure_policy` | `policy`: `open`, `closed`, `reads` or `journal` | `PUT …/failure-policy` with `{"policy": …}` | Stores what the hook does when it cannot reach its core (board-config.ts:416-426). |
+| Change the PR policy, `settings.pr_policy` | Any of `pr_open`, true or false; `github_repo`, `owner/name`; `credential`, the name of a `CC_*` binding, never a secret | `PUT …/pr-policy` with only the fields given | Stores each, and refuses a GitHub repository another board holds, or one that does not name this board, in its own words (board-config.ts:467-588). |
+| Change where a verifier looks, `settings.proof` | Any of `notes` (1,000); `ci_required` (10, 100 each); `add_url` `{label, url}`, https; `remove_url`, a label | `GET …/proof-config` with the key, then `PUT …/proof-config` with the whole, the change made | Replaces the proof settings whole (board-config.ts:389-401): the core reads them first and keeps every address the change does not name, which the app never holds. |
+| Change a zone of the board's copy of the zone map, `zones.edit` | `zone`, its id; any of `risk`, `default_policy`, `owner`, an email; `add_paths` and `remove_paths`, 12 globs each | `GET …/zones` with the key, then `PUT …/zones` with the whole map, the one zone changed | Replaces the map whole (board-config.ts:293-330), and answers `{count}`. A member's change that loosens it is refused. With the zone gone from the map, or nothing to change, nothing is sent. The repository's `.zones/zones.yml` is the map's source: the next `cycle sync` puts it back over the board's copy (pow/commitcycle `packages/cli/src/sync.ts:281-296`). |
+| Add a member, `member.add` | `email`; `role`, `owner` or `member` | `POST /v1/members/<tenant>` with `{"email", "role"}` | Adds them (identity.ts:474-511). Somebody already in is `done`, with the `note` that nothing changed. |
+| Change a member's role, `member.role` | `member`, their user id; `role` | `PUT /v1/members/<tenant>/<member>` with `{"role"}` | Changes it, but never the last owner's (identity.ts:513-536). |
+| Remove a member, `member.remove` | `member` | `DELETE /v1/members/<tenant>/<member>` | Removes them, and revokes every machine they paired: the `note` says how many (identity.ts:538-561). |
+| Revoke a machine, `machine.revoke` | `machine`, its id in the list: 12 hex digits | `DELETE /v1/machines/<tenant>/<repo>/<machine>` | Revokes its key: one a person paired is theirs or an owner's to revoke (identity.ts:440-457). |
+| Confirm a pairing code, `pair.approve` | `code`, `XXXX-XXXX`; `base`, the board's service, while this Mac pairs with a board the core holds no key for | `POST /v1/pair/<code>/approve` with `{"tenant", "repo"}` | Confirms the code into the board, as Connect does in the console (identity.ts:420-427, pairing.ts:109-135): the machine waiting on it collects its key. |
+| Make an invite ticket, `pair.invite` | `label` (80) | `POST /v1/pair/invite` with `{"tenant", "repo", "label"}` | A pairing approved as it is made: `cycle connect <ticket>` collects its key, once, within 10 minutes (identity.ts:382-397). |
+| Make a connector, `pair.connector` | `label` (80) | `POST /v1/pair/connector` with `{"tenant", "repo", "label"}` | A machine of the board's, as one URL that carries its key: it is listed with the machines, and revoked there (identity.ts:399-417). |
+
+- **Sent as every write is**: once, on a connection that is not kept, with no redirect
+  followed, within 10 seconds, against the board's budget, and one write at a time. The two
+  rows that read first read with the key, as the zone map's page does, and that read counts
+  against the budget as every read does. The URL is checked twice: under the board, or one
+  of these identity routes naming the board's own tenant and repository, and never `/v1/mcp`.
+- **The answer** is `done` on a 2xx with `ok: true` (`{count}` for the zone map), `refused`
+  with the board's words on a 4xx, `failed` otherwise, as for `board.write`. The session the
+  request carried is taken out of the board's words, and a 401 means the board no longer
+  takes it: the core forgets it, as for CC-37's decision. A done change
+  to the settings reads the board's Settings page again, and one to the zone map its page.
+- **What `board.mint` made goes back in its answer, and nowhere else**: not in a log line,
+  not in the core's memory once answered. The ticket is a poll token, and the connector's
+  URL carries a machine key: each opens the board. The app shows it once, with Copy, and
+  forgets it when the sheet closes.
+
+**`admin.read`** `{board, list}` reads one list with the person's session, once each time the
+app asks, never retried, within 10 seconds and against the board's budget: the key is never
+sent there, since the board answers it "Sign in first." and that 401 would say nothing of the
+key. A 401 to the session comes back `refused`, and the core forgets the session.
+
+- `members`: `GET /v1/members/<tenant>` (identity.ts:459-472). `{rows, left_out}` of
+  `{user_id, email, role, joined?}`, 200 at most, and `seats`, the board's count.
+- `entitlement`: `GET /v1/<tenant>/<repo>/entitlement`, the organization's plan (CC-42), in
+  "A task's mentions and the organization's plan" below.
+- `machines`: `GET /v1/machines/<tenant>/<repo>` (identity.ts:429-438). `{rows, left_out}` of
+  `{id, label, paired_by?, paired_at?, last_seen_at?}`, 200 at most: `id` is the first 12
+  hex digits of the key's hash, as the board gives it, never the key; `paired_by` the user id
+  of the member who paired it, which the app names from the members list. A revoked machine
+  reads nothing, and is left out, as the console leaves it out.
+
+## A task's mentions and the organization's plan (CC-42)
+
+Two more reads, each of what the console's board keeps and the app did not show: what other
+tasks told a task, and what the organization pays for. The app reads them and decides nothing
+with them. It sends no mention and acknowledges none: a mention is one agent's word to
+another, and sending or discharging one is orchestration, which stays out.
+
+### A task's mentions
+
+A mention is a fact one task's agent tells another task, through the board: an event on the
+task it is addressed to, `result` `unacknowledged`, its `reason` the board's own sentence,
+`<from> → <to>: <fact>`, then ` · zone <zone>` and ` · claims checkout <path>` when the
+sender named them (pow/commitcycle `apps/api/src/mention.ts`, `renderMention`, `mention`).
+An acknowledgement by the task it was addressed to is a second event, `mention_ack`, never an
+erasure. `GET tasks/<id>/mentions` (`routes/tasks.ts:830-834`) answers `{mentions}`, those no
+acknowledgement discharged, `{t, to_task, zone, actor, reason}` in the order written
+(`unacknowledged`), and takes the Mac's machine key: it is advisory, and the board answers it
+for a task it does not have with none.
+
+A task's page asks it after each of its reads that worked, the first, a full read and a read
+of its parts once a minute (above), as one GET with the board's key, in the room beyond the
+pages' five as its related tasks go (CC-35): never in their share, so a page opened after it
+shows first. Owed both, a page asks its related tasks first, and its mentions go only while
+that room has two requests left, so one is always left for what a person asks next, a Done
+task's audit record or an older page of its history. Until the first ends, the page shows
+with `mentions` `{"state": "unread"}`. What it meets is the mentions' alone: the page keeps
+its state. A refusal, a 404 (a board older than the route: "pow/cc-app has no mentions route
+to read."), or an answer in another shape is `{"state": "failed", "message"}`, in the board's
+words where it gave some; no answer, a 5xx after the retries or something in front of the
+board keeps what the last read of them found. One the board's pause, a refused key or the
+budget stopped is asked again once the board takes requests again.
+
+`mentions` `{"state": "read", "rows"}` holds 10 at most, newest first, `{at?, from_task?,
+words, by?}`: `at`, when the board wrote it; `from_task`, the task that sent it, from the head
+of the board's sentence when it names this task as the one addressed and is an id the app can
+open; `words`, the rest of the sentence, word for word, the fact, its zone and the checkout
+the sender claims (the board's own "claims": a checkout it never checked), cut to 1,000 and
+redacted; `by`, who the board stamped it as, a person's address or `machine:<label>`, 100. A
+sentence in another shape is kept whole in `words`, with no `from_task`. A row with no
+sentence, and those past the ten, are counted in `left_out`. The board keeps a fact to 500
+characters and a checkout to 300 (`mention.ts:164-165`). A page gives up its oldest mentions
+last to fit its line, one at a time into `left_out`, and says it was `cut` (above).
+
+### The organization's plan
+
+`GET /v1/<tenant>/<repo>/entitlement` (`routes/board-reads.ts:382-397`,
+`apps/api/src/entitlement.ts`) answers a person the organization's plan, and a machine's key
+403, on purpose: "The plan is a person’s to read — sign in. A machine token is refused here on
+purpose: nothing may carry billing state down to where the hook reads (D-10)." So the core
+never sends it the key. `admin.read` `{board, list: "entitlement"}` reads it with the person's
+session, as the other lists, under the same rules (above): once each time the app asks, never
+retried, within 10 seconds and against the board's budget. With no session it answers
+`signed_out`, "Sign in to see pow's plan: the board shows it to a person, never to this Mac's
+key.", and sends nothing; a 401 comes back `refused`, and the core forgets the session.
+
+Read, `entitlement` is `{plan, team, free, notice?}`, as the board gives it, cut:
+
+- `plan`: `solo` (Solo mode, the free tier, which an organization that never paid is in),
+  `team` (the Team plan), or `lapsed` (a Team plan not paid again). Any other is `failed`.
+- `team` (10): each capability of the Team plan, `{capability, open}`, in the board's order:
+  `members-past-the-first`, `cross-person-approvals`, `audit-across-people`, `required-check`.
+  `solo` and `lapsed` open none.
+- `free` (12): what no plan stands in front of, by the board's names: `board`, `cycle-start`,
+  `grant-issue`, `layer-2-enforcement`, `layer-3-advisory`, `agent-to-human-approvals`,
+  `audit-record`.
+- `notice?`, on a lapse only, the board's banner, word for word: `{headline, changed,
+  unchanged, action}`, each 600. One the board gives in part is left out.
+
+Names are 60 at most, redacted. The app shows the plan on the Settings page while a person
+is signed in; signed out, the page says how to sign in, and the core is not asked.
+
+`core/protocol/fixtures/admin/` holds `admin.read.request.entitlement`, and its answers on
+the Team plan, on a lapse and signed out; `page.view.result.json`'s task carries a mention.
