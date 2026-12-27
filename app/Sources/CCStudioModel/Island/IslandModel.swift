@@ -56,6 +56,10 @@ public protocol IslandViewModel: AnyObject {
     func openSelected()
     /// A click on a row: its page opens inside the app, and the Island closes.
     func open(_ row: IslandRow.Key)
+    /// What the Studio holds changed. Open, the Island draws it again; closed, it draws its
+    /// glance again where that changed (CC-78), as the wings beside the notch come and go with
+    /// what waits.
+    func studioChanged()
     /// Called after every change of what the Island shows: the panel's, to draw it again.
     var onChange: (@MainActor () -> Void)? { get set }
 }
@@ -75,6 +79,9 @@ public final class IslandModel: IslandViewModel {
 
     private let source: @MainActor () -> IslandScreen
     private let openPlace: @MainActor (Place) -> Void
+    /// The glance the closed Island was last told to draw for a change of the Studio: nil until
+    /// then, and while it is open.
+    private var glance: IslandCollapsed?
 
     /// A model that shows what `screen` makes now, the Studio's state through the presenter,
     /// and opens a row's place through `open`, the Studio's own action.
@@ -148,9 +155,18 @@ public final class IslandModel: IslandViewModel {
     }
 
     /// What the Studio holds changed: an open Island draws it again. A chosen row it no longer
-    /// shows is let go of; from the keyboard, the first row is chosen in its place.
+    /// shows is let go of; from the keyboard, the first row is chosen in its place. Closed, it
+    /// draws its glance again when the glance is not the one it last drew for such a change
+    /// (CC-78): the count beside the notch, or whether anything waits at all.
     public func studioChanged() {
-        guard state.isOpen else { return }
+        guard state.isOpen else {
+            let collapsed = screen.collapsed
+            guard collapsed != glance else { return }
+            glance = collapsed
+            onChange?()
+            return
+        }
+        glance = nil
         let keys = screen.rows.map(\.key)
         if let selected = state.selected, !keys.contains(selected) {
             let next = state.openedBy == .keyboard ? keys.first : nil
