@@ -78,9 +78,12 @@ mkdir -p "$home/log"
 printf '%s CANARY-LOG %s\n' "$(date +%s)" "$prompt" >>"$home/log/codex-tui.log"
 [ "$history" = '"none"' ] || printf '{"session_id":"%s","text":"CANARY-HISTORY %s"}\n' "$thread" "$prompt" >>"$home/history.jsonl"
 if [ "$ephemeral" = 0 ]; then
-  mkdir -p "$home/sessions/2026/12/27"
+  # Named as Codex names a rollout, by the day and time its session began: here a day and time
+  # in another century, which no clock of the run's own records (CC-71). test.sh looks for both
+  # in the results, as fixture_day and fixture_time.
+  mkdir -p "$home/sessions/1999/01/02"
   id="$(printf '%08x-%04x-4%03x-8%03x-%012x' "$RANDOM$RANDOM" "$RANDOM" "$((RANDOM % 4096))" "$((RANDOM % 4096))" "$RANDOM$RANDOM$RANDOM")"
-  printf '{"CANARY":"%s"}\n' "$prompt" >"$home/sessions/2026/12/27/rollout-2026-12-27T10-00-00-$id.jsonl"
+  printf '{"CANARY":"%s"}\n' "$prompt" >"$home/sessions/1999/01/02/rollout-1999-01-02T03-04-05-$id.jsonl"
 fi
 [ ! -e "$state/touch-config" ] || printf 'model = "CANARY-SETTING"\n' >>"$home/config.toml"
 

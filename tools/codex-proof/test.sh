@@ -13,9 +13,11 @@
 # in the scratch folder, with notify given by -c only to the runs that get it, and each TUI
 # session under herdr-core the same way; that it records what each kind of run brings, the
 # terminal states herdr-core keeps among it; that it keeps no value, no canary, thread id
-# or path, in anything it wrote; that it changes no setting in Codex's home and finds one
-# that changes; that it leaves the home folder, /tmp and the process table as it found
-# them; and that SIGTERM to run.sh ends the session it runs and still writes the report.
+# or path, in anything it wrote, by a check that finds each one planted in a copy and never
+# takes the run's own start for one, at any hour; that it changes no setting in Codex's
+# home and finds one that changes; that it leaves the home folder, /tmp and the process
+# table as it found them; and that SIGTERM to run.sh ends the session it runs and still
+# writes the report.
 #
 #   tools/codex-proof/test.sh
 #
@@ -90,6 +92,14 @@ proof() { env "${proof_env[@]}" "${run_sh[@]}" "$@"; }
 
 latest() { cat "$work/results/latest"; }
 
+# The day and the time in the name of each session file the stand-in writes to Codex's home,
+# named as Codex names a rollout: sessions/<day>/rollout-<time>-<id>.jsonl (standin-codex.sh).
+# Both are in another century, which no clock of the run's own records (CC-71). Looked for as
+# "2026-12-27T10", the check took the run's own start, in meta.json and report.md, for one in
+# every run from 10:00 to 10:59 UTC on 2026-12-27.
+fixture_day="1999/01/02"
+fixture_time="1999-01-02T03-04-05"
+
 # Nothing a session carried, in anything the run wrote: no canary, no thread id, no path,
 # no date from a file's name. harness.log names the private folder as its own setting, so
 # the paths are looked for in the rest. The person's notify program is named by its file
@@ -102,13 +112,22 @@ keeps_no_values() {
   fi
   for file in "$results"/*; do
     [ "$(basename "$file")" != harness.log ] || continue
-    if grep -qF -e "$work/p" -e "$work/home" -e "someone" -e "2026-12-27T10" "$file"; then
+    if grep -qF -e "$work/p" -e "$work/home" -e "someone" -e "$fixture_day" -e "$fixture_time" "$file"; then
       echo "    $(basename "$file") holds a path or a name"
       return 1
     fi
   done
   return 0
 }
+
+# A copy of a run's results, with one line added to one of its files: keeps_no_values must find
+# each value a session carried that is planted so, and nothing of the run's own.
+planted="$work/copy"
+plant() { # results file line
+  rm -rf "${planted:?}"
+  cp -R "$1" "$planted" && printf '%s\n' "$3" >>"$planted/$2"
+}
+finds_the_value() { ! keeps_no_values "$planted" >/dev/null; }
 
 calls_are_sessions_as_specified() {
   # Every call but --version: the subcommand and flags of its kind, the two -c every session
@@ -245,6 +264,34 @@ check "the listener is gone, and its socket" test ! -e "$work/p/l.sock"
 check "the scratch core is stopped, its runtime folder gone" test "$(runtimes)" = "$runtimes_before"
 check "no process of the run is left" no_process_left
 check "the home folder holds only Codex's home and the stand-in's" test "$(cd "$work/home" && find . -mindepth 1 -maxdepth 1 | sort | tr '\n' ' ')" = "./.codex ./.standin "
+
+echo "# what the check of values finds, in copies of the full run's results"
+plant "$results" codex-home.jsonl "{\"name\":\"sessions/$fixture_day/rollout-$fixture_time-0199a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b.jsonl\"}"
+check "a session file's name, its day and time in it, is found" finds_the_value
+plant "$results" meta.json "{\"began\":\"$fixture_time\"}"
+check "its time alone is found" finds_the_value
+plant "$results" report.md "| Kept | sessions/$fixture_day |"
+check "its day alone is found" finds_the_value
+plant "$results" events.jsonl '{"last-assistant-message":"CANARY-REPLY: the folder holds one entry."}'
+check "a canary is found" finds_the_value
+plant "$results" runs.jsonl "{\"cwd\":\"$work/p/scratch\"}"
+check "the private folder is found" finds_the_value
+plant "$results" own-notify.json '{"program":"/home/someone/bin/their-notify.sh"}'
+check "the folder of the person's notify program is found" finds_the_value
+# The run's start as meta.json and report.md record it, at every hour of the day the check
+# failed and of today: never taken for a value from a session.
+found_at=""
+days="2026-12-27"
+[ "$(date -u +%Y-%m-%d)" = 2026-12-27 ] || days="$days $(date -u +%Y-%m-%d)"
+for day in $days; do
+  for hour in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23; do
+    plant "$results" meta.json "{\"started\":\"${day}T$hour:30:00Z\"}"
+    printf '| Started (UTC) | %sT%s:30:00Z |\n' "$day" "$hour" >>"$planted/report.md"
+    keeps_no_values "$planted" >/dev/null || found_at="$found_at ${day}T$hour"
+  done
+done
+check "the run's own start, at any hour, is no value from a session" test -z "$found_at"
+[ -z "$found_at" ] || echo "    taken for one at:$found_at"
 
 echo "# a setting that changes is found"
 fresh
