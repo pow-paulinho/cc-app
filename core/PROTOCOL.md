@@ -1735,7 +1735,9 @@ of the named host whose last read ended longest ago, once it ended 10 seconds ag
 unless a read is under way: one host at a time, never two reads at once. The answer waits
 1.5 seconds at most for that read; a read still under way lands in a later answer. The app
 asks every 2 seconds while its window is open, and not at all while it is closed, so a host
-is read about every 10 seconds while the window is open.
+is read about every 10 seconds while the window is open, and never more often. It is read
+less often when more than five hosts are named, as a request starts one read at most, and
+while another host's read runs to its 15 seconds.
 
 **How.** The core runs `/usr/bin/ssh` by that path, from `/`, with stdin closed and an
 environment it builds whole: `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, and `HOME` and
