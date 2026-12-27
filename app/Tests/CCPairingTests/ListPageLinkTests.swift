@@ -106,11 +106,13 @@ import Testing
         await link.pagesHanded()
         try await until { core.listsAsked == ["-"] }
         model.turn(.column(ccApp, .done, page: 2))
+        #expect(model.screen.page?.lastRead == "Updating…")
         await link.pagesHanded()
         #expect(core.listsAsked == ["-", "2"])
-        // The answer is the page turned to, so the Board page is no longer being read again.
+        // The answer is the page turned to, so the Board page no longer says it is updating.
         try await until { model.state.lists[ccApp]?.pages == BoardList.Pages(done: 2) }
         #expect(model.state.pages(of: ccApp) == BoardList.Pages(done: 2))
+        #expect(model.screen.page?.lastRead == "Not read yet")
 
         // Once the window closes, a turn asks nothing.
         await link.events.closed()
