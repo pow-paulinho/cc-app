@@ -18,6 +18,9 @@ import Testing
         #expect(AccountFixtures.all.map(\.name) == [
             "email", "email-typed", "asking-for-code", "code-sent", "wrong-code", "expired-code", "verifying", "signed-in",
             "revoking", "reading-sessions", "revoked", "signed-out",
+            // CC-75: the person's projects, and the forms of a new project and a new repository.
+            "projects", "reading-projects", "projects-failed", "new-project", "new-project-proposed", "new-project-wrong",
+            "new-repository", "new-repository-refused",
         ])
         for state in AccountFixtures.all {
             let screen = state.screen

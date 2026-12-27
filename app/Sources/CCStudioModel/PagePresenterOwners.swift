@@ -6,8 +6,8 @@ import Foundation
 // apps/dashboard/src/views/Zones.vue, Owners.vue, settings/SettingsAccess.vue and
 // settings/SettingsGates.vue, with the owners' sentences of lib/zone-owners.ts. Read-only:
 // a row that names a task opens its page, a zone the zone map and an owner the owners'
-// page, all inside the app, and nothing here writes. What only an owner changes, the pages
-// say is changed in the console, and link nowhere.
+// page, all inside the app, and nothing here writes. Who is a member is changed on the board's
+// Members page, under its Settings here (CC-75), and the pages link nowhere else.
 extension PagePresenter {
     // MARK: - The zone map
 
@@ -154,7 +154,7 @@ extension PagePresenter {
                 "\(unanswerable.count) \(one ? "zone routes" : "zones route") approvals to somebody who cannot answer: "
                     + "\(unanswerable.joined(separator: ", ")). Nothing is blocked by it — the gate refuses and grants exactly as before — "
                     + "but a request filed against \(one ? "it" : "them") waits on nobody. Add the address on the board's Members page, "
-                    + "or re-own the zone in .zones/zones.yml and run cycle sync.")
+                    + "under its Settings here, or re-own the zone in .zones/zones.yml and run cycle sync.")
         }
         if !placeholders.isEmpty {
             let one = placeholders.count == 1
@@ -184,7 +184,7 @@ extension PagePresenter {
                     blocks: [
                         .text(
                             "\(lead) not a member of this organization, so nothing routed to them can be answered: "
-                                + "\(strangers.joined(separator: ", ")). Add the address on the board's Members page, or re-own "
+                                + "\(strangers.joined(separator: ", ")). Add the address on the board's Members page, under its Settings here, or re-own "
                                 + "those zones in .zones/zones.yml and run cycle sync. Nothing is blocked by it — the gate refuses and grants "
                                 + "exactly as before.")
                     ]))

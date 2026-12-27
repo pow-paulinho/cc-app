@@ -5,7 +5,9 @@ import Foundation
 // The Account window's work (CC-37): ask the board's service for a code, trade it for a
 // session labelled mac, keep the session in the Keychain and hand it to the core, list and
 // revoke the person's sessions, and sign out. Every request goes through the core, to the
-// service's /v1/auth/ routes: the app talks to no network itself.
+// service's /v1/auth/ routes: the app talks to no network itself. Since CC-75, while the window
+// shows, who the person is as the board holds them now (GET /v1/me, through the core), and the
+// form of a new project or repository, whose write the Studio's sheet confirms behind Touch ID.
 
 /// What signing in needs of the core: its six sign-in methods, and session.set again once a
 /// session is kept or forgotten. The app's ``CCCoreLink/CoreSupervisor`` is one; the tests
@@ -18,6 +20,8 @@ public protocol AccountCore: Sendable {
     func authLogout(base: String, timeout: Duration) async throws -> AuthLogout.Result
     /// Hands the core every session the app keeps again, from the session store.
     func sessionsChanged(timeout: Duration) async throws -> [String]
+    /// CC-75: who the person signed in at `base` is, as the board holds them now.
+    func accountRead(base: String, timeout: Duration) async throws -> AccountRead.Answer
 }
 
 extension CoreSupervisor: AccountCore {}
@@ -35,6 +39,36 @@ public final class AccountFlow: AccountViewModel {
     /// Called after every change, as ``onChange`` is: the menu's, which names who is signed in.
     private var observers: [@MainActor () -> Void] = []
 
+    // CC-75: the person's projects.
+
+    /// The person's projects as the board last answered them, and the form of a new one.
+    public private(set) var projects = AccountProjects() {
+        didSet {
+            guard projects != oldValue else { return }
+            changed()
+        }
+    }
+    /// The boards this Mac holds a key for, as the Studio last said: the list marks them.
+    private var paired: Set<BoardName> = [] {
+        didSet {
+            guard paired != oldValue else { return }
+            changed()
+        }
+    }
+    /// Proposes a write to the Studio's desk, which its sheet confirms behind Touch ID: true
+    /// when the desk took it, and then `closed` is called once the sheet closes. The app's.
+    public var propose: (@MainActor (ProposedWrite, @escaping @MainActor (WriteOutcome?) -> Void) -> Bool)?
+    /// How often the projects are asked for while the window shows: the core reads the board
+    /// at most once in 30 seconds, and answers its last read between.
+    private let pollEvery: Duration
+    /// Whether the window shows: the projects are asked for only then.
+    private var visible = false
+    private var poll: Task<Void, Never>?
+    /// A read of the projects is on its way.
+    private var readingProjects = false
+    /// Who the person is now, when the Keychain did not keep it: kept again at the next read.
+    private var unkept: SignedInPerson?
+
     /// The service's address: https://dash.commitcycle.com in the app.
     public let base: String
     private let core: any AccountCore
@@ -51,8 +85,9 @@ public final class AccountFlow: AccountViewModel {
     public init(
         core: any AccountCore, store: any SessionStore, base: String, studio: StudioModel?,
         clock: @escaping @MainActor () -> Date = { Date() }, locale: Locale = .autoupdatingCurrent,
-        timeZone: TimeZone = .autoupdatingCurrent
+        timeZone: TimeZone = .autoupdatingCurrent, pollEvery: Duration = .seconds(10)
     ) {
+        self.pollEvery = pollEvery
         self.core = core
         self.store = store
         self.base = base
@@ -82,7 +117,9 @@ public final class AccountFlow: AccountViewModel {
     }
 
     public var screen: AccountScreen {
-        AccountPresenter.screen(phase, host: host, context: StudioContext(now: clock(), locale: locale, timeZone: timeZone, links: links))
+        AccountPresenter.screen(
+            phase, host: host, context: StudioContext(now: clock(), locale: locale, timeZone: timeZone, links: links), projects: projects,
+            paired: paired)
     }
 
     /// Calls `observer` after every change, from now on.
@@ -90,9 +127,19 @@ public final class AccountFlow: AccountViewModel {
         observers.append(observer)
     }
 
-    /// The window opened: signed in, the sessions are read again.
+    /// The window opened: signed in, the sessions are read again, and the projects are asked
+    /// for while it shows (CC-75).
     public func shown() {
         if case .signedIn = phase { readSessions() }
+        visible = true
+        startPolling()
+    }
+
+    /// The window closed (CC-75): the projects are asked for no more until it shows again.
+    public func hidden() {
+        visible = false
+        poll?.cancel()
+        poll = nil
     }
 
     public func perform(_ action: AccountAction) {
@@ -120,6 +167,167 @@ public final class AccountFlow: AccountViewModel {
             revoke(id)
         case .signOut:
             signOut()
+        // CC-75
+        case .readProjects:
+            readProjects(manual: true)
+        case .newProject:
+            openForm(AccountForm(kind: .newProject))
+        case .newRepository(let id):
+            if let project = projects.projects?.first(where: { $0.id == id }) {
+                openForm(AccountForm(kind: .newRepository(project: id, name: project.name)))
+            }
+        case .setProjectName(let text):
+            if var form = projects.form, !form.isProposed, form.name != text {
+                form.name = text
+                form.note = nil
+                projects.form = form
+            }
+        case .setRepository(let text):
+            if var form = projects.form, !form.isProposed, form.repo != text {
+                form.repo = text
+                form.note = nil
+                projects.form = form
+            }
+        case .proposeProject:
+            proposeProject()
+        case .closeForm:
+            if projects.form?.isProposed == false { projects.form = nil }
+        }
+    }
+
+    // MARK: - The person's projects (CC-75)
+
+    /// Asks for the projects now, then again every ``pollEvery`` while the window shows.
+    private func startPolling() {
+        guard poll == nil else { return }
+        let every = pollEvery
+        poll = Task { [weak self] in
+            while !Task.isCancelled, self?.pollOnce() == true {
+                try? await Task.sleep(for: every)
+            }
+        }
+    }
+
+    /// One round of the poll: false once the window no longer shows.
+    private func pollOnce() -> Bool {
+        guard visible else { return false }
+        readProjects(manual: false)
+        return true
+    }
+
+    /// Asks the core who the person is. The poll's asking says nothing on the window: only the
+    /// first read, and Read again, show that one is on its way.
+    private func readProjects(manual: Bool) {
+        paired = Set(studio?.state.paired ?? [])
+        guard !readingProjects, case .signedIn(let person, _, _) = phase else { return }
+        readingProjects = true
+        if manual || projects.projects == nil { projects.isReading = true }
+        let core = core
+        let base = base
+        Task { [weak self] in
+            let answer: Result<AccountRead.Answer, any Error>
+            do {
+                answer = .success(try await core.accountRead(base: base, timeout: .seconds(15)))
+            } catch {
+                answer = .failure(error)
+            }
+            await self?.projectsRead(person, answer)
+        }
+    }
+
+    private func projectsRead(_ person: SignedInPerson, _ answer: Result<AccountRead.Answer, any Error>) async {
+        readingProjects = false
+        // Read for a person who signed out since: nothing of it is kept.
+        guard case .signedIn(let now, _, _) = phase, now.base == person.base, now.email == person.email else { return }
+        var next = projects
+        next.isReading = false
+        switch answer {
+        case .success(let result) where result.status == .read:
+            let list = result.projects?.rows ?? []
+            next.projects = list
+            next.leftOut = result.projects?.leftOut ?? 0
+            next.readAt = result.readAt.flatMap(PairingPresenter.date)
+            next.note = nil
+            projects = next
+            refresh(now, list, leftOut: next.leftOut)
+        case .success(let result) where result.status == .signedOut:
+            projects = next
+            await forget(now, said: result.message)
+        case .success(let result):
+            let words = result.status == .refused ? "\(host) did not list your projects, in its words:" : "Your projects could not be read."
+            next.note = AccountNote(tone: .warning, text: words, detail: result.message)
+            projects = next
+        case .failure(let error):
+            next.note = AccountNote(tone: .warning, text: "Your projects could not be read.", detail: CoreTrouble.describe(error))
+            projects = next
+        }
+    }
+
+    /// Who the person is now: their projects and roles as the board read them, which the
+    /// Studio decides by and the Keychain keeps with their session. Not while the sessions are
+    /// read or one is revoked, whose answers are for the person as they were: the next read does it.
+    private func refresh(_ person: SignedInPerson, _ list: [AccountRead.Project], leftOut: Int) {
+        guard !working, case .signedIn(_, let sessions, let note) = phase else { return }
+        let updated = person.reading(list, leftOut: leftOut)
+        if let updated {
+            studio?.signedIn(updated)
+            phase = .signedIn(updated, sessions: sessions, note: note)
+        }
+        guard let keep = updated ?? unkept else { return }
+        do {
+            try store.update(keep)
+            unkept = nil
+        } catch {
+            unkept = keep
+            projects.note = AccountNote(
+                tone: .warning, text: "CC could not keep your projects in the Keychain: it reads them again each time this window opens.",
+                detail: "\(error)")
+        }
+    }
+
+    private func openForm(_ form: AccountForm) {
+        guard case .signedIn = phase, projects.form?.isProposed != true else { return }
+        projects.form = form
+    }
+
+    /// The form's button: proposes its write to the Studio's desk, whose sheet confirms it behind
+    /// Touch ID, once. The form waits until the sheet closes.
+    private func proposeProject() {
+        guard case .signedIn(let person, _, _) = phase, var form = projects.form, !form.isProposed,
+            let write = form.write(base: base, as: person, projects: projects.projects ?? [])
+        else { return }
+        form.isProposed = true
+        form.note = nil
+        projects.form = form
+        let taken = propose?(write) { [weak self] outcome in self?.proposalClosed(outcome) } ?? false
+        if !taken, var waiting = projects.form, waiting.isProposed {
+            waiting.isProposed = false
+            waiting.note = AccountNote(tone: .warning, text: "Another decision is open in CC's window: finish it, then try again.")
+            projects.form = waiting
+        }
+    }
+
+    /// The sheet of the form's write closed: done, the list again, read at once; cancelled,
+    /// the form as it was typed; refused or failed, the form, with the board's words.
+    private func proposalClosed(_ outcome: WriteOutcome?) {
+        guard var form = projects.form, form.isProposed else { return }
+        form.isProposed = false
+        switch outcome {
+        case nil:
+            projects.form = form
+        case .refused(_, let message, _)?:
+            form.note = AccountNote(tone: .danger, text: "\(host) refused it, in its words:", detail: message)
+            projects.form = form
+        case .failed(let message, let sent)?:
+            form.note =
+                sent
+                ? AccountNote(tone: .warning, text: "No answer came back that CC can read: your projects say whether the board did it.", detail: message)
+                : AccountNote(tone: .danger, text: "Nothing was sent.", detail: message)
+            projects.form = form
+            if sent { readProjects(manual: false) }
+        case .done?, .changed?, .made?, .ran?:
+            projects.form = nil
+            readProjects(manual: false)
         }
     }
 
@@ -230,11 +438,14 @@ public final class AccountFlow: AccountViewModel {
             sent.note = AccountNote(
                 tone: .danger,
                 text: "CC could not keep your session in the Keychain, so you are not signed in on this Mac.",
-                detail: "\(error) The session the board made is listed in your sessions as mac: revoke it from the console if you like.")
+                detail:
+                    "\(error) The board made a session for this Mac all the same, labelled mac: once you are signed in, revoke it under Your sessions here, or from another of your sessions.")
             phase = .codeSent(sent)
             return
         }
         studio?.signedIn(person)
+        projects = AccountProjects()
+        unkept = nil
         phase = .signedIn(person, sessions: .reading, note: nil)
         do {
             _ = try await core.sessionsChanged(timeout: .seconds(10))
@@ -248,6 +459,8 @@ public final class AccountFlow: AccountViewModel {
         }
         working = false
         readSessions()
+        // CC-75: the core holds the session now: who the person is, while the window shows.
+        if visible { readProjects(manual: false) }
     }
 
     // MARK: - Signed in
@@ -383,6 +596,8 @@ public final class AccountFlow: AccountViewModel {
                 tone: .danger, text: note.text, detail: "CC could not delete the session from the Keychain: \(error)")
         }
         studio?.signedIn(nil)
+        projects = AccountProjects()
+        unkept = nil
         phase = .signedOut(email: email, note: note)
         _ = try? await core.sessionsChanged(timeout: .seconds(10))
     }
