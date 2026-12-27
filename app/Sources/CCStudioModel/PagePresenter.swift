@@ -354,9 +354,10 @@ public enum PagePresenter {
     // MARK: A task
 
     /// A task's parts in the console's order (CC-35): its facts, the plan it serves and what
-    /// auto-triage drafted; its code; how we know it is done; the hand-in and what the board
-    /// saw (CC-51); the scope; the risky areas; the mentions waiting on it (CC-42) and the tasks
-    /// related to it; a Done task's audit records (CC-33); and its history.
+    /// auto-triage drafted; its code, and the open tasks that expect the same files (CC-73); how
+    /// we know it is done; the hand-in and what the board saw (CC-51); the scope; the risky
+    /// areas; the mentions waiting on it (CC-42) and the tasks related to it; a Done task's audit
+    /// records (CC-33); and its history.
     /// `canMove`: the app can send a move now, the core running (CC-40). `signedIn`: the person
     /// signed in (CC-37), whose session a reviewer's move goes with.
     static func taskSections(
@@ -368,9 +369,11 @@ public enum PagePresenter {
         if canMove, let moves = moves(task, board: board, context: context, reviewer: reviewer) { sections.append(moves) }
         if let plan = planContext(task, board: board, context: context) { sections.append(plan) }
         if let suggestion = suggestion(task, context: context) { sections.append(suggestion) }
-        sections.append(pullRequests(task, context: context))
+        sections.append(pullRequests(task, board: board, context: context))
         sections.append(files(task, board: board, context: context))
         sections.append(expectedFiles(task, context: context))
+        // CC-73: the open tasks that expect or touched the same files (TaskPageComplete.swift).
+        if let overlaps = overlaps(task, board: board, context: context) { sections.append(overlaps) }
         sections.append(criteria(task, context: context, checks: canMove ? board : nil, reviewer: reviewer))
         sections.append(note(task, context: context))
         // CC-51: what the board saw, after the hand-in (TaskReviewPresenter.swift).
@@ -494,9 +497,8 @@ public enum PagePresenter {
         }
         let total = task.files.rows.count + task.files.leftOut
         var blocks: [PageBlock] = [rows.isEmpty ? .empty("The task has touched no files yet.") : .rows(rows)]
-        if task.files.leftOut > 0 {
-            blocks.append(.more("\(StudioPresenter.number(task.files.leftOut, context)) more files not listed here"))
-        }
+        // CC-73: every file, a page at a time.
+        blocks += window(task.files, of: .files, noun: "files", place: .task(board, task.id), context: context)
         return PageSection(id: "files", title: "Files touched", count: total == 0 ? nil : StudioPresenter.number(total, context), blocks: blocks)
     }
 
@@ -552,15 +554,17 @@ public enum PagePresenter {
 
     /// The task's pull requests, whether GitHub confirmed each, and why the closing gate
     /// refused a merge (CC-35); with none, the console's words. CC-51: in review, the console's
-    /// next step on them first; and where the task left main, before the gate's refusal.
-    static func pullRequests(_ task: PageView.TaskPage, context: StudioContext) -> PageSection {
+    /// next step on them first; and where the task left main, before the gate's refusal. CC-73:
+    /// each that is a pull request of the board's repository on github.com opens there.
+    static func pullRequests(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> PageSection {
         var rows = task.prs.rows.map { pr in
             let state = pr.state.rawValue.uppercasedFirst
             let tone: PageTone = pr.state == .merged ? .success : pr.state == .open ? .primary : .neutral
             let lines = [unverified(pr)].compactMap { $0 }
             return PageRow(
                 id: "pr-\(pr.number)", eyebrow: "#\(pr.number)", title: pr.title, lines: lines, chip: Chip(text: state, tone: tone),
-                voiceOver: (["Pull request \(pr.number), \(pr.title), \(state)"] + lines).joined(separator: ", "))
+                voiceOver: (["Pull request \(pr.number), \(pr.title), \(state)"] + lines).joined(separator: ", "),
+                links: pullRequestLink(pr, of: task, board: board))
         }
         let step = reviewStep(task, context: context)
         let left = leftMain(task)
@@ -588,7 +592,9 @@ public enum PagePresenter {
             let lines = [line.note, by.isEmpty ? nil : by].compactMap { $0 }
             return PageRow(id: "event-\(index)", title: line.head, lines: lines, voiceOver: ([line.head] + lines).joined(separator: ", "))
         }
-        var blocks: [PageBlock] = [rows.isEmpty ? .empty("Nothing has happened to the task yet.") : .rows(rows)]
+        // CC-73: over them, once the page paged back past its newest events, that they are not listed.
+        var blocks = newerEvents(task, board: board)
+        blocks.append(rows.isEmpty ? .empty("Nothing has happened to the task yet.") : .rows(rows))
         blocks += earlierEvents(task, board: board, shown: rows.count, context: context)
         return PageSection(id: "history", title: "History", blocks: blocks)
     }

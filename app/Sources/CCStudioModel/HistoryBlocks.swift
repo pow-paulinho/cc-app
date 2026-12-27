@@ -91,11 +91,27 @@ public struct PagePager: Equatable, Sendable {
     public let previous: Place?
     /// The page after; nil on the last.
     public let next: Place?
+    /// CC-73: of a list a page shows a page of, what Previous and Next ask in place of a place:
+    /// the core shows the page before or after. Nil on the first page, or the last, and for a
+    /// list whose pages are places.
+    public let showPrevious: StudioAction?
+    public let showNext: StudioAction?
 
     public init(label: String, previous: Place?, next: Place?) {
         self.label = label
         self.previous = previous
         self.next = next
+        showPrevious = nil
+        showNext = nil
+    }
+
+    /// CC-73: the pager of a list a page shows a page of.
+    public init(label: String, showPrevious: StudioAction?, showNext: StudioAction?) {
+        self.label = label
+        previous = nil
+        next = nil
+        self.showPrevious = showPrevious
+        self.showNext = showNext
     }
 }
 

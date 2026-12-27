@@ -51,12 +51,14 @@ import Testing
         // The access requests' page is drawn on a team board besides (CC-37).
         #expect(PageFixtures.names(.requests) == PageFixtures.stateNames + ["team-refused", "team-signed-in"])
         // The pages of CC-33 have their own states after the eight, which HistoryPagesTests
-        // checks, and a task's page its own (CC-35).
+        // checks, and a task's page its own (CC-35), and those of the task page complete after
+        // them (CC-73).
         for kind in PageFixtures.Kind.allCases where kind != .plan && kind != .requests {
             let own = kind == .task ? PageFixtures.taskStateNames : []
-            #expect(PageFixtures.names(kind) == PageFixtures.stateNames + own + PageFixtures.historyStateNames(kind), "\(kind)")
+            let complete = kind == .task ? PageFixtures.completeTaskStateNames : []
+            #expect(PageFixtures.names(kind) == PageFixtures.stateNames + own + PageFixtures.historyStateNames(kind) + complete, "\(kind)")
         }
-        #expect(PageFixtures.names(.task) == PageFixtures.stateNames + PageFixtures.taskStateNames)
+        #expect(PageFixtures.names(.task) == PageFixtures.stateNames + PageFixtures.taskStateNames + PageFixtures.completeTaskStateNames)
     }
 
     // MARK: An active plan

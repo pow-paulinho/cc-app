@@ -89,4 +89,58 @@ import Testing
 
         await link.events.closed()
     }
+
+    /// The boards' search (CC-73): typing sends the board nothing, choosing the line sends the
+    /// words to its search once, GET related?q=, and what it found shows in its words, each task
+    /// opening its page in the app.
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func theLineSendsTheWordsToTheBoardsSearchOnlyWhenChosenAndATaskFoundOpensItsPage() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let credential = stub.credential
+        let supervisor = CoreSupervisor(
+            executable: try #require(Fixtures.realCore), policy: CoreSupervisor.Policy(startTimeout: .seconds(20)),
+            boards: { [credential] })
+        await supervisor.start()
+        defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
+        let link = StudioLink(
+            reader: BoardViewPoller(core: supervisor, interval: .milliseconds(200), followInterval: .milliseconds(200)),
+            handOvers: supervisor.handOvers)
+        let record = Record()
+        let studio = StudioModel(
+            links: StudioLinks(base: "https://dash.commitcycle.com")!, appearance: AppearanceStore(holding: .system),
+            actions: link.actions(open: { record.did.append("open \($0)") }, showPairing: {}, setAppearance: { _ in }),
+            state: StudioState(paired: [board], core: .running(version: "0.1.0")))
+        link.feed(studio)
+        let find = FindLink.model(asking: supervisor, studio: studio, close: { record.did.append("close") })
+        await link.events.opened()
+        find.opened()
+        try await until { find.screen.rows.count == 4 }
+        let searched = { try await stub.requests().filter { $0.path.hasPrefix("/v1/pow/cc-app/related") } }
+
+        // Typed: the line, after the core's match, and not chosen for the person.
+        find.type("window")
+        try await until { find.state.answeredQuery == "window" }
+        let line = try #require(find.screen.search)
+        #expect(line.title == "“window” on pow/cc-app" && line.detail == "Sends your words")
+        #expect(find.screen.selected == find.screen.rows.first?.key && find.screen.selected != line.key)
+        #expect(try await searched().isEmpty)
+
+        // Chosen: one GET related?q= with the words, and what the board found, in its words.
+        find.open(line.key)
+        try await until { find.state.boardSearch?.answer != nil }
+        #expect(find.screen.boardLines == [FindBoardLine(text: "pow/cc-app found 1 task, by meaning, files and words", failed: false)])
+        #expect(find.screen.boardRows.map(\.place) == [.task(board, "CC-4")])
+        #expect(find.screen.boardRows.first?.why == "Shares app/Sources/Studio.swift")
+        #expect(try await searched().map(\.path) == ["/v1/pow/cc-app/related?q=window&limit=10"])
+        #expect(record.did.isEmpty && find.isOpen)
+
+        // Return opens the task found, in the app.
+        #expect(find.screen.selected == find.screen.boardRows.first?.key)
+        find.openSelected()
+        #expect(record.did == ["close", "open \(Place.task(board, "CC-4"))"])
+        #expect(try await searched().count == 1)
+        #expect(try await stub.requests().allSatisfy { $0.method == "GET" })
+        await link.events.closed()
+    }
 }

@@ -42,10 +42,17 @@ extension FindViewModel {
 /// answer, and then only the latest of those typed meanwhile is asked, so typing never asks
 /// the core more than once per answer it gives. While the core is not running, the panel
 /// says so and nothing is asked.
+///
+/// CC-73: with `askBoards`, a line after the rows sends the field's words to the boards' own
+/// search, only when the person chooses it, one search at a time; new words drop what the
+/// boards found for the old ones, and an answer to words no longer in the field.
 @MainActor
 public final class FindModel: FindViewModel {
     /// Asks the core: the query, and how many matches.
     public typealias Ask = @Sendable (_ query: String, _ limit: Int) async throws -> Find.Answer
+    /// CC-73: asks the core to send the words to each board's search. A ``FindBoardRefusal``
+    /// it throws carries the core's words.
+    public typealias AskBoards = @Sendable (_ query: String, _ boards: [String]) async throws -> FindBoard.Answer
 
     public private(set) var state = FindState() {
         didSet {
@@ -74,15 +81,20 @@ public final class FindModel: FindViewModel {
     /// Asked to search again, for what the core read since, while a find was under way: once
     /// it answers, the latest query is asked once more.
     private var again = false
+    /// CC-73: the boards' search, and the sequence number of the one under way: a change of the
+    /// words, or the panel's opening or closing, drops its answer.
+    private let askBoards: AskBoards?
+    private var boardSequence = 0
 
     /// A model that asks the core through `ask`, reads the core's state through `core` and the
     /// locale through `context`, opens places through `actions`, and closes the panel through
     /// `close`. `mac`: what a session's start needs on this Mac (CC-60). `sessions`: the sessions
-    /// the Studio holds (CC-69); none by default.
+    /// the Studio holds (CC-69); none by default. `askBoards`: the boards' search (CC-73); with
+    /// none, the panel offers no line that sends the words.
     public init(
         ask: @escaping Ask, core: @escaping @MainActor () -> StudioCore, context: @escaping @MainActor () -> StudioContext,
         actions: StudioActions, close: @escaping @MainActor () -> Void, mac: @escaping @MainActor () -> MacSetup = { MacSetup() },
-        sessions: @escaping @MainActor () -> FindSessions = { FindSessions() }
+        sessions: @escaping @MainActor () -> FindSessions = { FindSessions() }, askBoards: AskBoards? = nil
     ) {
         self.ask = ask
         self.core = core
@@ -91,16 +103,23 @@ public final class FindModel: FindViewModel {
         self.dismiss = close
         self.mac = mac
         self.sessions = sessions
+        self.askBoards = askBoards
     }
 
     public var screen: FindScreen {
-        FindPresenter.screen(state, core: core(), context: context(), mac: mac(), sessions: sessions())
+        screen(of: state)
+    }
+
+    /// The panel for `state`, with the line that sends the words while the boards can be searched.
+    private func screen(of state: FindState) -> FindScreen {
+        FindPresenter.screen(state, core: core(), context: context(), mac: mac(), sessions: sessions(), searchesBoards: askBoards != nil)
     }
 
     /// The panel opened: an empty field, and what waits for the owner listed under it.
     public func opened() {
         isOpen = true
         latest += 1
+        boardSequence += 1
         state = FindState()
         askLatest()
     }
@@ -110,12 +129,19 @@ public final class FindModel: FindViewModel {
         guard isOpen, query != state.query else { return }
         latest += 1
         state.query = query
+        // CC-73: what the boards found answered other words, and the line sends these only once
+        // the person chooses it again.
+        if state.boardSearch != nil {
+            boardSequence += 1
+            state.boardSearch = nil
+        }
+        if state.selected?.kind == .search { state.selected = nil }
         askLatest()
     }
 
     public func move(_ direction: FindMove) {
         let screen = screen
-        let keys = screen.rows.map(\.key)
+        let keys = screen.allRows.map(\.key)
         guard !keys.isEmpty else { return }
         let index = screen.selectedIndex
         let next =
@@ -127,7 +153,7 @@ public final class FindModel: FindViewModel {
     }
 
     public func select(_ row: FindRow.Key) {
-        guard screen.rows.contains(where: { $0.key == row }) else { return }
+        guard screen.allRows.contains(where: { $0.key == row }) else { return }
         state.selected = row
     }
 
@@ -137,7 +163,12 @@ public final class FindModel: FindViewModel {
     }
 
     public func open(_ row: FindRow.Key) {
-        guard let found = screen.rows.first(where: { $0.key == row }) else { return }
+        guard let found = screen.allRows.first(where: { $0.key == row }) else { return }
+        // CC-73: the search line sends the words, and the panel stays open to show what came back.
+        if let boards = found.asks {
+            searchBoards(boards)
+            return
+        }
         close()
         // CC-60: a session's start goes to the confirmation sheet, which sends nothing itself.
         if let offer = found.offer {
@@ -151,6 +182,7 @@ public final class FindModel: FindViewModel {
         guard isOpen else { return }
         isOpen = false
         latest += 1
+        boardSequence += 1
         again = false
         state = FindState()
         dismiss()
@@ -210,12 +242,8 @@ public final class FindModel: FindViewModel {
         // found with it do. Until they choose one, the selection is the first row of each
         // answer, the best match; a choice the answer no longer holds is forgotten, and the
         // first row is selected again.
-        let running = core().isRunning
-        if let selected = state.selected,
-            !FindPresenter.rows(
-                answer, query: query, mac: running ? mac() : nil, sessions: running ? sessions() : FindSessions(), context: context()
-            ).contains(where: { $0.key == selected })
-        {
+        // CC-73: the search line and what the boards found are rows too.
+        if let selected = state.selected, !screen(of: next).allRows.contains(where: { $0.key == selected }) {
             next.selected = nil
         }
         state = next
@@ -223,6 +251,47 @@ public final class FindModel: FindViewModel {
             again = false
             askLatest()
         }
+    }
+
+    // MARK: - The boards' search (CC-73)
+
+    /// The person chose the search line: the field's words go to the boards it names, once, and
+    /// the panel stays open. Nothing is sent while the same words are being searched, or while
+    /// the core cannot be asked.
+    private func searchBoards(_ boards: [String]) {
+        guard isOpen, let askBoards, core().isRunning else { return }
+        let query = state.query
+        if let search = state.boardSearch, search.query == query, search.isAsking { return }
+        boardSequence += 1
+        let sequence = boardSequence
+        state.boardSearch = FindBoardSearch(query: query, boards: boards)
+        Task { [weak self] in
+            let result: Result<FindBoard.Answer, FindBoardRefusal>
+            do {
+                result = .success(try await askBoards(query, boards))
+            } catch let refusal as FindBoardRefusal {
+                result = .failure(refusal)
+            } catch {
+                result = .failure(FindBoardRefusal(message: FindBoardRefusal.noAnswer))
+            }
+            self?.boardsAnswered(sequence, result)
+        }
+    }
+
+    /// The boards answered: shown if the words are still the field's, and with the line chosen,
+    /// the first task found is chosen in its place, which Return opens.
+    private func boardsAnswered(_ sequence: Int, _ result: Result<FindBoard.Answer, FindBoardRefusal>) {
+        guard isOpen, sequence == boardSequence, var search = state.boardSearch else { return }
+        switch result {
+        case .success(let answer): search.answer = answer
+        case .failure(let refusal): search.failure = refusal.message
+        }
+        var next = state
+        next.boardSearch = search
+        if next.selected == FindPresenter.searchKey, let first = FindPresenter.boardRows(search).first {
+            next.selected = first.key
+        }
+        state = next
     }
 
     /// A query cut to what the core takes, ``Find/queryLength`` UTF-16 code units, never

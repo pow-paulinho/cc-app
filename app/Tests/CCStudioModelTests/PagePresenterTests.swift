@@ -158,8 +158,10 @@ import Testing
         for kind in PageFixtures.Kind.allCases {
             await Task.yield()
             #expect(PageFixtures.named(kind).map(\.name) == PageFixtures.names(kind))
-            // CC-35: the task page's own states come after those every page has.
-            if kind == .task { #expect(PageFixtures.names(kind) == PageFixtures.stateNames + PageFixtures.taskStateNames) }
+            // CC-35: the task page's own states come after those every page has, and CC-73's after them.
+            if kind == .task {
+                #expect(PageFixtures.names(kind) == PageFixtures.stateNames + PageFixtures.taskStateNames + PageFixtures.completeTaskStateNames)
+            }
             let loading = try screen(kind, "loading")
             #expect(loading.loading?.isBusy == true && loading.sections.isEmpty && loading.lastRead == "Updating…", "\(kind)")
             let content = try screen(kind, "content")
@@ -328,7 +330,14 @@ import Testing
         #expect(headings == ["Done", "Beyond the ask", "Different from the ask", "Verification", "Review against the ask", "Merge danger"])
         #expect(note.blocks.contains(.more("8 more not listed here")))
         let files = try #require(page.sections.first { $0.id == "files" })
-        #expect(files.count == "140" && files.blocks.last == .more("40 more files not listed here"))
+        // CC-73: every file, a page at a time: Next asks the core for the page from the 101st.
+        #expect(
+            files.count == "140"
+                && files.blocks.last
+                    == .pager(
+                        PagePager(
+                            label: "1–100 of 140 files", showPrevious: nil,
+                            showNext: .showMore(.task(StudioFixtures.ccApp, "CC-14"), .rows(.files, from: 100)))))
         let history = try #require(page.sections.last)
         // The board holds older events: Show earlier events reads the next page (CC-33).
         #expect(history.blocks.last == .button(PageButton(label: "Show earlier events", action: .showMore(.task(StudioFixtures.ccApp, "CC-14"), .history))))

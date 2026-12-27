@@ -6,22 +6,26 @@ import Foundation
 /// to see each: matches of every kind on two boards, what waits for an empty query, a query
 /// that finds nothing, a board not read yet, a board searched in its last good read, a long
 /// title, and the core stopped; then sessions found beside the core's matches (CC-69), this
-/// Mac's and the SSH hosts', by a task's id and by their branch. Foundation only: the catalog
-/// draws them, and the link test walks them on Linux.
+/// Mac's and the SSH hosts', by a task's id and by their branch; then the line that sends the
+/// words to the boards' search, the search under way, and what three boards answered (CC-73).
+/// Foundation only: the catalog draws them, and the link test walks them on Linux.
 public enum FindFixtures {
     /// One state: its name, what the panel holds, the core's state, and the sessions the
-    /// Studio holds (CC-69).
+    /// Studio holds (CC-69). CC-73: and whether it offers the line that sends the words to the
+    /// boards' search, as the app's panel does.
     public struct State: Sendable {
         public let name: String
         public let state: FindState
         public let core: StudioCore
         public let sessions: FindSessions
+        public let searchesBoards: Bool
 
-        init(name: String, state: FindState, core: StudioCore, sessions: FindSessions = FindSessions()) {
+        init(name: String, state: FindState, core: StudioCore, sessions: FindSessions = FindSessions(), searchesBoards: Bool = false) {
             self.name = name
             self.state = state
             self.core = core
             self.sessions = sessions
+            self.searchesBoards = searchesBoards
         }
     }
 
@@ -120,6 +124,38 @@ public enum FindFixtures {
     public static let codexSessions = FindSessions(
         SessionsFixtures.machines(SessionsFixtures.page(SessionsFixtures.withCodex, showing: StudioFixtures.ccApp), [SessionsFixtures.buildBoxRead]))
 
+    // MARK: - The boards' search (CC-73)
+
+    /// 'budget' on three boards: a plan and a task the core's find holds, then what the boards'
+    /// own search found for the words once the person chose the line: pow/cc-app's, by meaning,
+    /// files and words; pow/website's, whose search by meaning is off; and pow/commitcycle's
+    /// refusal, in its words.
+    public static let budget = Find.Answer(
+        matches: [
+            Find.Match(board: commitcycle, kind: .plan, id: "P-3", title: "The board reader's budget"),
+            task(ccApp, "CC-45", "Keep the reader's reads under the board's budget", "Done"),
+        ],
+        paired: [ccApp, commitcycle, website])
+
+    public static let budgetFound = FindBoard.Answer(results: [
+        .found(
+            board: ccApp,
+            rows: [
+                PageView.RelatedTask(
+                    taskId: "CC-13", title: "The board reader: the core reads each paired board while a window shows it", state: "Done",
+                    why: "Its reads count against the same budget.", via: [.meaning, .words]),
+                PageView.RelatedTask(
+                    taskId: "CC-33", title: "The audit trail and the files' history", state: "Done", shared: ["core/src/board/pages.ts"],
+                    via: [.files]),
+                PageView.RelatedTask(taskId: "CC-35", title: "The task page: every part the console's drawer shows", state: "Done", via: [.meaning]),
+            ], meaning: true),
+        .failed(board: commitcycle, message: "pow/commitcycle is rate limited; reading it again in 60 s."),
+        .found(
+            board: website,
+            rows: [PageView.RelatedTask(taskId: "CC-210", title: "The pricing page names each plan's read budget", state: "Todo", via: [.words])],
+            meaning: false),
+    ])
+
     public static let all: [State] = [
         State(
             name: "matches", state: FindState(query: "reader", answer: matches, answeredQuery: "reader"), core: running),
@@ -145,6 +181,23 @@ public enum FindFixtures {
         State(
             name: "sessions-codex", state: FindState(query: "main", answer: sessionsOnMain, answeredQuery: "main"), core: running,
             sessions: codexSessions),
+        // CC-73: the line after the rows that sends the words to the boards, as the app offers it;
+        // chosen, while the boards are asked; and what they found.
+        State(
+            name: "board-search", state: FindState(query: "reader", answer: matches, answeredQuery: "reader"), core: running,
+            searchesBoards: true),
+        State(
+            name: "board-searching",
+            state: FindState(
+                query: "budget", answer: budget, answeredQuery: "budget", selected: FindPresenter.searchKey,
+                boardSearch: FindBoardSearch(query: "budget", boards: budget.paired)),
+            core: running, searchesBoards: true),
+        State(
+            name: "board-results",
+            state: FindState(
+                query: "budget", answer: budget, answeredQuery: "budget", selected: FindRow.Key(board: ccApp, kind: .related, id: "CC-13"),
+                boardSearch: FindBoardSearch(query: "budget", boards: budget.paired, answer: budgetFound)),
+            core: running, searchesBoards: true),
     ]
 
     /// The state of this name.
@@ -159,7 +212,7 @@ public enum FindFixtures {
 
     /// The screen of a state, at the fixtures' locale.
     public static func screen(_ state: State) -> FindScreen {
-        FindPresenter.screen(state.state, core: state.core, context: context, sessions: state.sessions)
+        FindPresenter.screen(state.state, core: state.core, context: context, sessions: state.sessions, searchesBoards: state.searchesBoards)
     }
 }
 
@@ -171,15 +224,17 @@ public final class FindFixtureModel: FindViewModel {
     private var state: FindState
     private let core: StudioCore
     private let sessions: FindSessions
+    private let searchesBoards: Bool
 
     public init(_ fixture: FindFixtures.State) {
         state = fixture.state
         core = fixture.core
         sessions = fixture.sessions
+        searchesBoards = fixture.searchesBoards
     }
 
     public var screen: FindScreen {
-        FindPresenter.screen(state, core: core, context: FindFixtures.context, sessions: sessions)
+        FindPresenter.screen(state, core: core, context: FindFixtures.context, sessions: sessions, searchesBoards: searchesBoards)
     }
 
     public func type(_ query: String) {
@@ -189,14 +244,15 @@ public final class FindFixtureModel: FindViewModel {
 
     public func move(_ direction: FindMove) {
         let screen = screen
-        guard !screen.rows.isEmpty else { return }
+        let rows = screen.allRows
+        guard !rows.isEmpty else { return }
         let index = screen.selectedIndex ?? 0
         let next =
             switch direction {
             case .up: max(index - 1, 0)
-            case .down: min(index + 1, screen.rows.count - 1)
+            case .down: min(index + 1, rows.count - 1)
             }
-        state.selected = screen.rows[next].key
+        state.selected = rows[next].key
         onChange?()
     }
 

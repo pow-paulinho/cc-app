@@ -172,10 +172,11 @@ public struct CoreWriter: WriteSending {
             // CC-38: what a task's write made, when its answer says it; CC-40: what a move moved,
             // the branch its grant binds and when the grant ends; CC-39: what a plan's write made
             // or changed.
-            let made = WriteMade(
+            var made = WriteMade(
                 task: answer.task, item: answer.item, request: answer.request, draft: answer.draft, branch: answer.branch,
                 expires: answer.expires, noteKept: answer.noteKept, plan: answer.plan, rev: answer.rev, proposal: answer.proposal,
                 failed: answer.failed ?? [])
+            made.overlaps = answer.overlaps  // CC-73
             return .done(recordedBy: answer.recordedBy, made: made.isEmpty ? nil : made)
         case .refused:
             return .refused(

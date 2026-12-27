@@ -455,6 +455,9 @@ public enum BoardWrite: Sendable {
         public var expiresAt: String?
         /// board.mint's pair.connector, done: the connector's URL, which carries a machine key.
         public var url: String?
+        /// CC-73: task.create's and task.scope's, done: the open tasks that expect or touched the
+        /// files the task expects, as the board's answer names them; nil when it names none.
+        public var overlaps: BoardView.Rows<PageView.OverlapTask>? = nil
 
         public init(
             board: String, action: Action, status: Status, recordedBy: String? = nil, http: Int? = nil, message: String? = nil,
@@ -498,6 +501,7 @@ public enum BoardWrite: Sendable {
             // CC-39.
             case plan, rev, proposal, failed
             case expiresAt = "expires_at"
+            case overlaps  // CC-73
         }
 
         public var description: String {

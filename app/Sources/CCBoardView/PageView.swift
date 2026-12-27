@@ -250,6 +250,11 @@ public enum PageView: Sendable {
         public var recordState: String?
         /// CC-51: what the board saw (ReviewPacket.swift); nil from a board, or a core, before the packet.
         public var packet: ReviewPacket?
+        /// CC-73: the board's repository on GitHub, `owner/name`, when a pull request links to it
+        /// (TaskPageComplete.swift).
+        public var repo: String? = nil
+        /// CC-73: the open tasks that expect or touched the files it expects; nil from a core before them.
+        public var overlaps: Overlaps? = nil
 
         public init(
             id: String, title: String, state: String, priority: BoardView.Priority, topics: Rows<String> = .init(rows: []),
@@ -332,6 +337,7 @@ public enum PageView: Sendable {
             case planItem = "plan_item"
             case createdAt = "created_at"
             case updatedAt = "updated_at"
+            case repo, overlaps  // CC-73
         }
     }
 
@@ -448,12 +454,16 @@ public enum PageView: Sendable {
         public var state: State
         /// Whether GitHub confirmed it, as the console's "not verified" says (CC-35).
         public var verified: Bool?
+        /// CC-73: its address is that number's pull request of the board's repository, on
+        /// github.com: the page's `repo` and the number make its link.
+        public var linked: Bool?
 
-        public init(number: Int, title: String, state: State, verified: Bool? = nil) {
+        public init(number: Int, title: String, state: State, verified: Bool? = nil, linked: Bool? = nil) {
             self.number = number
             self.title = title
             self.state = state
             self.verified = verified
+            self.linked = linked
         }
     }
 
@@ -462,15 +472,16 @@ public enum PageView: Sendable {
     public struct History: Codable, Sendable, Equatable {
         public var rows: [HistoryLine]
         public var more: Bool
-        /// The page holds as much history as it can: no older page is read (CC-33).
-        public var full: Bool?
+        /// CC-73: events newer than these are not listed: the page pages back to the task's
+        /// first event, 200 lines at a time, and shows its newest again when asked.
+        public var newer: Bool?
         /// An older page is being read (CC-33).
         public var reading: Bool?
 
-        public init(rows: [HistoryLine], more: Bool, full: Bool? = nil, reading: Bool? = nil) {
+        public init(rows: [HistoryLine], more: Bool, newer: Bool? = nil, reading: Bool? = nil) {
             self.rows = rows
             self.more = more
-            self.full = full
+            self.newer = newer
             self.reading = reading
         }
     }

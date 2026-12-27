@@ -247,7 +247,7 @@ extension PagePresenter {
     /// The tasks the board's search found related to this one, asked once when the page
     /// opened: each opens its page in the app.
     static func related(_ task: PageView.TaskPage, board: BoardName, context: StudioContext) -> PageSection {
-        let blocks: [PageBlock]
+        var blocks: [PageBlock]
         var count: String?
         switch task.related {
         case .unread:
@@ -266,6 +266,8 @@ extension PagePresenter {
                     place: .task(board, found.taskId))
             }
             blocks = rows.isEmpty ? [.empty("No related task on \(board).")] : [.rows(rows)]
+            // CC-73: every related task the board answers, a page at a time.
+            if !rows.isEmpty { blocks += window(related, of: .related, noun: "related tasks", place: .task(board, task.id), context: context) }
             if related.total > 0 { count = StudioPresenter.number(related.total, context) }
         }
         return PageSection(id: "related", title: "Related tasks", count: count, blocks: blocks)

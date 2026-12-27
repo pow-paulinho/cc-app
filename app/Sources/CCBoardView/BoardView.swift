@@ -102,11 +102,15 @@ public enum BoardView: Sendable {
         /// The ids of the rows left out, in order, at most 100: nil when none was left out,
         /// and for a list that carries none.
         public var leftOutIds: [String]?
+        /// CC-73: where these rows start among every row the core holds, from 0, when they are
+        /// a page of a list past its first; `leftOut` then counts the rows before them too.
+        public var from: Int?
 
-        public init(rows: [Row], leftOut: Int = 0, leftOutIds: [String]? = nil) {
+        public init(rows: [Row], leftOut: Int = 0, leftOutIds: [String]? = nil, from: Int? = nil) {
             self.rows = rows
             self.leftOut = leftOut
             self.leftOutIds = leftOutIds
+            self.from = from
         }
 
         /// Every row the board holds: those here, and those left out.
@@ -120,6 +124,7 @@ public enum BoardView: Sendable {
             case rows
             case leftOut = "left_out"
             case leftOutIds = "left_out_ids"
+            case from  // CC-73
         }
     }
 
@@ -465,3 +470,6 @@ public enum BoardView: Sendable {
         }
     }
 }
+
+/// CC-73: a list hashes when its rows do, as the overlaps a write's answer names are kept.
+extension BoardView.Rows: Hashable where Row: Hashable {}

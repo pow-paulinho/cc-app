@@ -100,13 +100,13 @@ extension WriteSheetPresenter {
             let id = made?.task.map { " as \($0)" } ?? ""
             return WriteSheetStatus(
                 tone: .success, text: "\(board) filed it\(id). It is in Triage on the board.",
-                detail: "It lands unscoped: the four questions come later, at the gate.")
+                detail: withOverlaps("It lands unscoped: the four questions come later, at the gate.", made))
         case .file(let plan, let item, _, _):
             let id = made?.task.map { " as \($0)" } ?? ""
             return WriteSheetStatus(
                 tone: .success, text: "Filed on \(made?.item ?? "\(plan)#\(item)")\(id). It is in Triage on the board.", detail: shows)
         case .scope(_, let fields):
-            return WriteSheetStatus(tone: .success, text: "\(board) saved the spec of \(fields.task).", detail: shows)
+            return WriteSheetStatus(tone: .success, text: "\(board) saved the spec of \(fields.task).", detail: withOverlaps(shows, made))
         case .todo(let id, _):
             return WriteSheetStatus(tone: .success, text: "\(board) moved \(id) to Todo.", detail: shows)
         case .interview:
@@ -120,5 +120,29 @@ extension WriteSheetPresenter {
             return WriteSheetStatus(
                 tone: .success, text: "\(id) pending on \(board): the zone's owner decides it.", detail: shows)
         }
+    }
+}
+
+// MARK: - The overlaps an answer names (CC-73)
+
+extension WriteSheetPresenter {
+    /// A new task's or a scoping's detail, and after it the open tasks the board's answer says
+    /// expect or touched the same files, in the words `cycle start` prints them: 'CC-12 · In
+    /// Progress · expected app/x.swift · its title'. The detail alone when the answer names none.
+    static func withOverlaps(_ detail: String, _ made: WriteMade?) -> String {
+        guard let overlaps = made?.overlaps, overlaps.total > 0 else { return detail }
+        let count = overlaps.total
+        var lines = [
+            detail, "",
+            "\(count) open \(count == 1 ? "task expects" : "tasks expect") or touched the same files: check with "
+                + "\(count == 1 ? "it" : "them") before you start.",
+        ]
+        lines += overlaps.rows.map { overlap in
+            let paths = overlap.paths.rows.joined(separator: ", ") + (overlap.paths.leftOut > 0 ? " and \(overlap.paths.leftOut) more" : "")
+            return [overlap.taskId, overlap.state, paths.isEmpty ? nil : "\(overlap.how.rawValue) \(paths)", overlap.title]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        if overlaps.leftOut > 0 { lines.append("and \(overlaps.leftOut) more: the task's page lists them.") }
+        return lines.joined(separator: "\n")
     }
 }

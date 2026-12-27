@@ -34,10 +34,26 @@ public struct FindScreen: Equatable, Sendable {
     public let notice: String?
     /// What VoiceOver says once an answer is shown: '3 matches'. Nil before the first answer.
     public let summary: String?
+    // CC-73: the boards' own search, which only the person's choice asks (FindBoardSearch.swift).
+    /// After the rows, while the field holds words and the core runs: the line that sends them
+    /// to the boards' search. Nothing selects it but the person. Nil when there is no line.
+    public var search: FindRow? = nil
+    /// Under that line, once the boards answered: one line a board, what it found or why it
+    /// could not, in its words.
+    public var boardLines: [FindBoardLine] = []
+    /// What the boards found, board by board in the order they were asked, each best first: each
+    /// opens its task's page.
+    public var boardRows: [FindRow] = []
 
-    /// The selected row's position among the rows.
+    /// Every row Up and Down move through, in the panel's order: the rows, the search line and
+    /// what the boards found.
+    public var allRows: [FindRow] {
+        rows + (search.map { [$0] } ?? []) + boardRows
+    }
+
+    /// The selected row's position among every row.
     public var selectedIndex: Int? {
-        selected.flatMap { key in rows.firstIndex { $0.key == key } }
+        selected.flatMap { key in allRows.firstIndex { $0.key == key } }
     }
 }
 
@@ -53,6 +69,10 @@ public struct FindRow: Equatable, Sendable, Identifiable {
         case task, zone, plan, request
         /// This Mac's session, or an SSH host's.
         case session
+        /// CC-73: the line that sends the field's words to the boards' search.
+        case search
+        /// CC-73: a task a board's search found.
+        case related
 
         /// The kind of one of the core's matches.
         public init(_ kind: Find.Kind) {
@@ -107,6 +127,13 @@ public struct FindRow: Equatable, Sendable, Identifiable {
     /// 'Claude Code on this Mac', 'Codex on build-box · Started by Lead, not by you'. Nil for
     /// the core's matches.
     public var runs: String? = nil
+    /// CC-73: under a task a board's search found, why it is related, in the board's words: its
+    /// reason, or the files the two share. Nil for any other row.
+    public var why: String? = nil
+    /// CC-73: the search line's boards, `tenant/repo`: Return or a click sends the field's words
+    /// to their search in place of opening ``place``, the first board's room, and the panel
+    /// stays open to show what each found. Nil for any other row.
+    public var asks: [String]? = nil
 
     public var id: Key { key }
 }
@@ -131,16 +158,20 @@ public struct FindState: Equatable, Sendable {
     public var selected: FindRow.Key?
     /// The core did not answer the latest query: an error, or its five seconds passed.
     public var failed: Bool
+    /// CC-73: the boards' search the person chose for the words in the field, and what it
+    /// brought; nil until they choose the line, and again once the words change.
+    public var boardSearch: FindBoardSearch?
 
     public init(
         query: String = "", answer: Find.Answer? = nil, answeredQuery: String? = nil, selected: FindRow.Key? = nil,
-        failed: Bool = false
+        failed: Bool = false, boardSearch: FindBoardSearch? = nil
     ) {
         self.query = query
         self.answer = answer
         self.answeredQuery = answeredQuery
         self.selected = selected
         self.failed = failed
+        self.boardSearch = boardSearch
     }
 }
 
@@ -159,9 +190,11 @@ public enum FindPresenter {
     /// The panel. `core`: the core's state, which decides whether it can be asked. `mac`: what a
     /// session's start needs on this Mac, whose offer follows each task in Todo while the core
     /// runs (CC-60). `sessions`: the sessions the Studio holds, found among the core's matches
-    /// while the core runs (CC-69).
+    /// while the core runs (CC-69). `searchesBoards`: the panel can send the field's words to the
+    /// boards' search, after its rows, when the person chooses to (CC-73).
     public static func screen(
-        _ state: FindState, core: StudioCore, context: StudioContext, mac: MacSetup? = nil, sessions: FindSessions = FindSessions()
+        _ state: FindState, core: StudioCore, context: StudioContext, mac: MacSetup? = nil, sessions: FindSessions = FindSessions(),
+        searchesBoards: Bool = false
     ) -> FindScreen {
         let answer = state.answer
         let query = state.answeredQuery ?? state.query
@@ -170,9 +203,17 @@ public enum FindPresenter {
             Self.found($0, query: query, mac: running ? mac : nil, sessions: running ? sessions : FindSessions(), context: context)
         }
         let rows = found?.rows ?? []
-        let selected = state.selected.flatMap { key in rows.contains { $0.key == key } ? key : nil } ?? rows.first?.key
+        // CC-73: the line that sends the words to the boards, and what they found.
+        let search = searchesBoards ? searchLine(state, core: core) : nil
+        let boards = search == nil ? nil : state.boardSearch
+        let boardRows = boards.map { Self.boardRows($0) } ?? []
+        let every = rows + (search.map { [$0] } ?? []) + boardRows
+        // Until the person chooses a row, the first: never the search line, which only their
+        // choice sends.
+        let selected =
+            state.selected.flatMap { key in every.contains { $0.key == key } ? key : nil } ?? (rows.first ?? boardRows.first)?.key
         let isEmptyQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return FindScreen(
+        var screen = FindScreen(
             query: state.query, placeholder: placeholder, fieldLabel: fieldLabel,
             caption: answer != nil && isEmptyQuery && !rows.isEmpty ? waitingCaption : nil,
             rows: rows, selected: selected,
@@ -181,7 +222,15 @@ public enum FindPresenter {
             unread: answer?.unread.map(unreadLine) ?? [],
             stale: answer?.stale.map(staleLine) ?? [],
             notice: notice(core, failed: state.failed),
-            summary: found.map { summary($0, context: context) })
+            summary: found.map { found in
+                // CC-73: and what the boards found, once they answered.
+                let said = boards.flatMap { boardSummary($0, context: context) }
+                return [summary(found, context: context), said].compactMap { $0 }.joined(separator: ". ")
+            })
+        screen.search = search
+        screen.boardLines = boards.map { boardLines($0, context: context) } ?? []
+        screen.boardRows = boardRows
+        return screen
     }
 
     /// The rows of an answer, in its order: a match on a board that is not `tenant/repo`, which
@@ -331,6 +380,9 @@ public enum FindPresenter {
         case .plan: "Plan"
         case .request: "Access request"
         case .session: "Session"
+        // CC-73
+        case .search: "Search the boards"
+        case .related: "Found by a board's search"
         }
     }
 

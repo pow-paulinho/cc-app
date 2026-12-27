@@ -260,7 +260,7 @@ import Testing
         state.receive(read)
         let tasks = try section(try page(state), "tasks")
         #expect(rows(tasks).count == 6)
-        #expect(mores(tasks) == ["4 more tasks on this page not listed here: the console lists them."])
+        #expect(mores(tasks) == ["4 more tasks on this page not listed here: they did not fit in the core's answer."])
         #expect(pager(tasks)?.label == "1–10 of 10 tasks")
     }
 
@@ -309,7 +309,12 @@ import Testing
         let long = try section(try self.page(.file, "long"), "tasks")
         #expect(rows(long).count == 40 && long.count == "52")
         #expect(rows(long)[0].lines.contains("4 more files not listed here"))
-        #expect(mores(long) == ["12 more tasks on this page not listed here: the console lists them."])
+        // CC-73: every task, a page at a time: the next page is the core's to show.
+        #expect(mores(long).isEmpty)
+        #expect(
+            pager(long)
+                == PagePager(
+                    label: "1–40 of 52 tasks", showPrevious: nil, showNext: .showMore(.file(lists, PageFixtures.folder), .rows(.tasks, from: 40))))
         let empty = try self.page(.file, "empty")
         #expect(empty.empty?.title == "No task has recorded touching apps/dashboard/src/views/ or anything under it")
         #expect(empty.empty?.text == "Files are recorded at the hand-in and the close: cycle submit, cc_submit with files, and the close.")
@@ -345,10 +350,19 @@ import Testing
         let reading = try section(try page(PageFixtures.state(.taskHistory, "reading")), "history")
         #expect(buttons(reading).map(\.label) == ["Loading…"] && buttons(reading).allSatisfy(\.isBusy))
         #expect(buttons(reading).first?.voiceOver == "Loading earlier events")
-        // Full: no button, and the console shows the rest.
-        let full = try section(try page(.taskHistory, "long"), "history")
-        #expect(buttons(full).isEmpty && rows(full).count == 200)
-        #expect(mores(full) == ["The newest 200 events: the page holds no more of them. The console shows the whole history."])
+        // CC-73: 200 events paged back from the newest: over them, that newer ones are not listed
+        // and the button that shows them again; under them, the button that pages back further.
+        let paged = try section(try page(.taskHistory, "long"), "history")
+        #expect(rows(paged).count == 200)
+        #expect(
+            buttons(paged) == [
+                PageButton(label: "Show the newest events", action: .showMore(place, .newest)),
+                PageButton(label: "Show earlier events", action: .showMore(place, .history)),
+            ])
+        #expect(mores(paged) == ["Events newer than these are not listed here."])
+        #expect(paged.blocks.first == .more("Events newer than these are not listed here."))
+        // No word of the console: the app pages back to the first event.
+        #expect(paged.blocks.allSatisfy { "\($0)".range(of: "console") == nil })
         // A task whose every event is shown: nothing under them.
         let content = try section(try page(.task, "content"), "history")
         #expect(buttons(content).isEmpty && mores(content).isEmpty)
@@ -356,18 +370,20 @@ import Testing
         #expect(buttons(try section(try page(.task, "long"), "history")).map(\.label) == ["Show earlier events"])
     }
 
-    @Test func aPageTheCoreCutToFitSaysTheConsoleShowsTheRest() throws {
+    @Test func aPageTheCoreCutToFitShowsItsNewestEventsAgainWhenAsked() throws {
+        // CC-73: the core cut the newest events to fit its line, and says newer ones are not listed.
         var task = PageFixtures.doneTaskPage()
-        task.history = PageView.History(rows: task.history.rows, more: false, full: true)
+        task.history = PageView.History(rows: task.history.rows, more: false, newer: true)
         task.cut = true
         let state = PageFixtures.state(.taskHistory, "content")
         var cut = state
-        let address = try #require(Place.task(app, PageFixtures.doneTask).page)
+        let place = Place.task(app, PageFixtures.doneTask)
+        let address = try #require(place.page)
         cut.receive(
             PageView.Snapshot(page: "page-1", board: address.board, place: address.place, state: .content, lastOkAt: StudioFixtures.iso(-9), task: task))
         let history = try section(try page(cut), "history")
-        #expect(buttons(history).isEmpty)
-        #expect(mores(history) == ["The newest 4 events: the page holds no more of them. The console shows the whole history."])
+        #expect(buttons(history) == [PageButton(label: "Show the newest events", action: .showMore(place, .newest))])
+        #expect(mores(history) == ["Events newer than these are not listed here."])
     }
 
     @Test func aDoneTasksAuditRecordIsReadOnlyWhenAskedAndShownWhole() throws {
@@ -399,17 +415,25 @@ import Testing
 
     @MainActor final class Asked {
         var lines: [String] = []
+        var parts: [MoreOfPage] = []
     }
 
     @Test func theButtonsAskForMoreAndOpenNothing() {
         let asked = Asked()
         let actions = StudioActions(
             open: { asked.lines.append("open \($0)") }, readAgain: { _ in }, showPairing: {}, setAppearance: { _ in },
-            showMore: { place, part in asked.lines.append("more \(part.rawValue) of \(place)") })
+            showMore: { place, part in
+                asked.lines.append("more of \(place)")
+                asked.parts.append(part)
+            })
         let place = Place.task(app, PageFixtures.doneTask)
         actions.perform(.showMore(place, .audits))
         actions.perform(.showMore(place, .history))
-        #expect(asked.lines == ["more audits of \(place)", "more history of \(place)"])
+        // CC-73: the newest events, and a page of a list.
+        actions.perform(.showMore(place, .newest))
+        actions.perform(.showMore(place, .rows(.files, from: 100)))
+        #expect(asked.lines == Array(repeating: "more of \(place)", count: 4))
+        #expect(asked.parts == [.audits, .history, .newest, .rows(.files, from: 100)])
         // The default does nothing: a model built without it reads nothing more.
         StudioActions.none.perform(.showMore(place, .history))
     }
