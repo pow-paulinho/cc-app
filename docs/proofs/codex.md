@@ -141,7 +141,9 @@ own start would drift from the wall clock as the system corrects it.
   gives such a figure as negative.
 - **The turn's end to the listener**, under herdr-core: from herdr-core's own time of the
   terminal state changing to `done` (`status_ms`, the core's wall clock in milliseconds,
-  not the time the runner read it) to the listener's receipt.
+  not the time the runner read it) to the listener's receipt. Nobody marks the screen, as
+  the owner did in CC-9's proof: the core's own time of the state changing stands in for
+  the mark, so the owner drives no run.
 
 ### What is never recorded
 
