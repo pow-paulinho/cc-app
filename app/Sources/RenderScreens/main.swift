@@ -455,7 +455,8 @@ enum RenderScreens {
         let state: String
         /// As many Tabs as this, or, with none, round the window's controls once: until focus
         /// is back on the control it was on as the window opened, or, with none then, on the
-        /// first the first Tab reached.
+        /// first the first Tab reached. That control is back where it was in the window, or
+        /// where it was in the content of the scroll view it lies in, however far that scrolled.
         var tabs: Int?
         /// The Tabs its round takes, counted from its fixture: the most it may take before it
         /// fails for not coming back to its first stop. With none, ``RenderScreens/roundLimit``.
@@ -484,7 +485,8 @@ enum RenderScreens {
         // The pairing view's buttons on the pair step, and Back.
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "pair-code"),
         // CC-68: the tools' three Choose… on their card, claude's, codex's (CC-65) and cycle's,
-        // then Back and Continue.
+        // then Back and Continue. The card scrolls cycle's into sight, so the round comes back
+        // to claude's higher in the window, where the card's content still holds it (CC-79).
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "tools-not-found"),
         // CC-68: the four world cards, the three appearance cards, Back and Open CC.
         FocusWalk(screen: CCOnboardingPage.screen.id, state: "world-rooms"),
@@ -608,6 +610,9 @@ enum RenderScreens {
             return "\(name)-focus-\(tabs).png: focus at \(describe(focus)) lies outside the window, which shows \(describe(content.bounds))"
         }
         var first = focusFrame(in: window)
+        // The first stop where its scroll view's content holds it, which a scroll does not move:
+        // a round that scrolled the content brings it back higher in the window (CC-79).
+        var firstPlace = first.map { place(of: $0, in: window) }
         let openedWithFocus = first != nil
         var before = (frame: first, responder: window.firstResponder.map { ObjectIdentifier($0) })
         if let problem = inSight(first, 0) { problems.append(problem) }
@@ -627,14 +632,16 @@ enum RenderScreens {
             tabs += 1
             let focus = focusFrame(in: window)
             let responder = window.firstResponder.map { ObjectIdentifier($0) }
-            guard focus != nil else {
+            guard let shown = focus else {
                 problems.append("\(name)-focus-\(tabs).png: Tab left nothing with focus")
                 break
             }
             if first == nil {
-                first = focus
-            } else if walk.tabs == nil, focus == first {
-                say("\(name): Tab \(tabs) brought focus back to its first stop, a round of \(openedWithFocus ? tabs : tabs - 1)")
+                first = shown
+                firstPlace = place(of: shown, in: window)
+            } else if walk.tabs == nil, shown == first || (firstPlace.map { place(of: shown, in: window).isSame(as: $0) } ?? false) {
+                let moved = shown == first ? "" : ", at \(describe(shown)) in the window: its scroll view moved it from \(describe(first))"
+                say("\(name): Tab \(tabs) brought focus back to its first stop\(moved), a round of \(openedWithFocus ? tabs : tabs - 1)")
                 break
             }
             // The same responder in the same place: a scroll view that brought the next stop
@@ -706,20 +713,24 @@ enum RenderScreens {
     /// window's top left: the clip view of the AppKit scroll view a SwiftUI one stands on,
     /// the responder's own or else the one it lies over. Nil when it lies in none.
     static func scrollSight(in window: NSWindow, around focus: CGRect) -> CGRect? {
-        guard let content = window.contentView else { return nil }
-        func sight(_ scrollView: NSScrollView) -> CGRect {
-            let clip = scrollView.contentView
-            let frame = clip.convert(clip.bounds, to: nil)
-            return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
-        }
+        guard let content = window.contentView, let scroller = enclosingScrollView(in: window, around: focus) else { return nil }
+        return sight(of: scroller, in: content)
+    }
+
+    /// The AppKit scroll view a SwiftUI one stands on, round the control that has focus: the
+    /// responder's own, or else the one whose clip view it lies over. Nil when it lies in none.
+    static func enclosingScrollView(in window: NSWindow, around focus: CGRect) -> NSScrollView? {
         if let view = window.firstResponder as? NSView, let scrollView = view.enclosingScrollView {
-            return sight(scrollView)
+            return scrollView
         }
-        var found: CGRect?
+        guard let content = window.contentView else { return nil }
+        var found: NSScrollView?
         func search(_ view: NSView) {
             for child in view.subviews where found == nil {
-                if let scrollView = child as? NSScrollView, sight(scrollView).contains(CGPoint(x: focus.midX, y: focus.midY)) {
-                    found = sight(scrollView)
+                if let scrollView = child as? NSScrollView,
+                    sight(of: scrollView, in: content).contains(CGPoint(x: focus.midX, y: focus.midY))
+                {
+                    found = scrollView
                 } else {
                     search(child)
                 }
@@ -727,6 +738,43 @@ enum RenderScreens {
         }
         search(content)
         return found
+    }
+
+    /// Where a scroll view shows its content, its clip view, from the window's top left.
+    static func sight(of scrollView: NSScrollView, in content: NSView) -> CGRect {
+        let clip = scrollView.contentView
+        let frame = clip.convert(clip.bounds, to: nil)
+        return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// Where a stop lies as a round tells it again: in the content of the scroll view it lies
+    /// in, or in the window where it lies in none. A scroll moves the control in the window and
+    /// the content with it, so its place in the content stays where it was (CC-79).
+    struct StopPlace {
+        /// The scroll view it lies in, or nil for the window.
+        let scrollView: ObjectIdentifier?
+        /// Its frame in that scroll view's document view, or in the window from its top left.
+        let frame: CGRect
+
+        /// The same place: in the same scroll view, or in none, and the same frame to a pixel,
+        /// for frames that land between two.
+        func isSame(as other: StopPlace) -> Bool {
+            guard scrollView == other.scrollView else { return false }
+            let slack = 1 / CGFloat(CCPicture.scale)
+            return abs(frame.minX - other.frame.minX) <= slack && abs(frame.minY - other.frame.minY) <= slack
+                && abs(frame.width - other.frame.width) <= slack && abs(frame.height - other.frame.height) <= slack
+        }
+    }
+
+    /// The place of the stop at `focus`, a frame from the window's top left as ``focusFrame(in:)``
+    /// gives it.
+    static func place(of focus: CGRect, in window: NSWindow) -> StopPlace {
+        guard let content = window.contentView, let scroller = enclosingScrollView(in: window, around: focus),
+            let document = scroller.documentView
+        else { return StopPlace(scrollView: nil, frame: focus) }
+        // Back to the window's own coordinates, from its bottom left, as focusFrame had it.
+        let inWindow = CGRect(x: focus.minX, y: content.bounds.height - focus.maxY, width: focus.width, height: focus.height)
+        return StopPlace(scrollView: ObjectIdentifier(scroller), frame: document.convert(inWindow, from: nil))
     }
 
     /// The focus outline cut by the scroll view the control lies in: its top or its bottom,
