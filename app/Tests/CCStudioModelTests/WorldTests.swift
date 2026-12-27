@@ -385,7 +385,8 @@ private let nb = "\u{00A0}"
 
     /// Criterion 1 of CC-67, in every world: each world's own summary of what waits counts it as
     /// the Island does, the questions among it. The Office's wall, Orbit's top bar and its person,
-    /// and the Terminal's top bar, at the window's smallest and at the catalog's wide size.
+    /// and the Terminal's top bar, its Waiting on you and its running line, at the window's
+    /// smallest and at the catalog's wide size.
     @Test func eachWorldCountsWhatWaitsAsTheIslandDoesItsQuestionsAmongIt() throws {
         var questions = 0
         for (name, state) in everyState() {
@@ -412,10 +413,33 @@ private let nb = "\u{00A0}"
                 let grid = TerminalLayout(world, cells: cells)
                 #expect(grid.summary == island.collapsed.count ?? world.waiting.voiceOver, "\(name) at \(cells)")
                 #expect(grid.parts == world.waiting.parts && grid.summaryVoiceOver == world.waiting.voiceOver, "\(name) at \(cells)")
+                // Waiting on you holds what the top bar counts, those the boards' views left out
+                // among them, and nothing else: a Lead's session that waits is in the table alone.
+                #expect(grid.waiting.count.map { "\($0) waiting" } == world.waiting.count, "\(name) at \(cells)")
+                #expect(grid.waiting.lines.count + leftOut(grid.waiting.more) == world.waiting.total, "\(name) at \(cells)")
+                let sessions = grid.waiting.lines.compactMap { line -> WorldSession.Key? in
+                    guard case .waitingSession(let key) = line.stop else { return nil }
+                    return key
+                }
+                let asking = world.waiting.questions.map { WorldSession.Key(board: $0.board, id: $0.key.id) }
+                #expect(sessions == Array(asking.prefix(sessions.count)), "\(name) at \(cells)")
+                // The running line says how many sessions need the person: the questions alone.
+                let needs = world.waiting.questions.count
+                #expect(grid.running != nil || needs == 0, "\(name) at \(cells)")
+                if let running = grid.running {
+                    let end = needs == 0 ? " running" : " running · \(needs) \(needs == 1 ? "needs" : "need") you"
+                    #expect(running.hasSuffix(end), "\(name) at \(cells): \(running)")
+                }
             }
             questions += world.waiting.questions.count
         }
         #expect(questions > 10, "\(questions)")
+    }
+
+    /// How many a note under a list says it leaves out: 8 for '8 more not listed here', 0 for none.
+    func leftOut(_ note: TerminalLayout.Note?) -> Int {
+        guard let note else { return 0 }
+        return Int(String(note.text.prefix { !$0.isWhitespace }.filter { $0.isNumber })) ?? -1
     }
 
     /// The sizes Orbit's picture is made of, as the catalog's tests check them on the Mac.

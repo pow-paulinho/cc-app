@@ -101,7 +101,8 @@ public struct TerminalLayout: Equatable, Sendable {
     public enum Stop: Hashable, Sendable {
         /// A pending access request, or a task In Review, above the table.
         case waiting(WorldItem.Key)
-        /// A session waiting on the person, above the table.
+        /// A question (CC-67), above the table: a session the person started, or the app did,
+        /// that waits on them.
         case waitingSession(WorldSession.Key)
         /// A session's row in the table.
         case session(WorldSession.Key)
@@ -130,7 +131,8 @@ public struct TerminalLayout: Equatable, Sendable {
         public let place: Place
         /// The board it is on, whose pages b, r and s open.
         public let board: BoardName
-        /// The task it names, whose page t opens: nil for a Lead's session, which names none.
+        /// The task it names, whose page t opens: nil for a session on a branch that binds no task,
+        /// a Lead among them, and for its question.
         public let task: String?
 
         /// What pressing it emits.
@@ -259,12 +261,13 @@ public struct TerminalLayout: Equatable, Sendable {
     public let parts: String?
     /// What VoiceOver reads for the summary: '7 waiting, 2 requests, 5 in review'.
     public let summaryVoiceOver: String
-    /// The sessions in a few words, beside the summary: '6 sessions running · 1 needs you'. Nil
-    /// while they are not read.
+    /// The sessions in a few words, beside the summary: '6 sessions running · 1 needs you', what
+    /// needs the person being the questions the top bar counts (CC-67). Nil while they are not
+    /// read.
     public let running: String?
-    /// What waits on the person, first: the pending access requests, then the sessions waiting
-    /// on a permission, an answer, a plan or a form, each question among them in the room's words
-    /// (CC-67), then the tasks In Review.
+    /// What waits on the person, first, as the top bar counts it: the pending access requests,
+    /// then the questions of the sessions the person started (CC-67) in the room's words, then
+    /// the tasks In Review. A Lead's session that waits is no question: it waits in the table.
     public let waiting: Section
     /// The sessions' table: a row for each session.
     public let sessions: Section
@@ -326,7 +329,7 @@ public struct TerminalLayout: Equatable, Sendable {
         summary = screen.waiting.count ?? screen.waiting.voiceOver
         parts = screen.waiting.parts
         summaryVoiceOver = screen.waiting.voiceOver
-        running = Self.running(screen.sessions, locale: screen.locale)
+        running = Self.running(screen.sessions, questions: screen.waiting.questions.count, locale: screen.locale)
         waiting = Self.waiting(screen, cells: cells, several: several)
         let table = Self.table(screen.sessions, cells: cells, several: several, locale: screen.locale)
         sessions = table.section
@@ -337,26 +340,27 @@ public struct TerminalLayout: Equatable, Sendable {
     }
 
     /// '6 sessions running · 1 needs you', or nil while the sessions are not read: while the
-    /// core does not run, or has not reported them.
-    static func running(_ sessions: WorldSessions, locale: Locale) -> String? {
+    /// core does not run, or has not reported them. What needs the person is the `questions`
+    /// (CC-67), as the top bar and the Island count them: a Lead's session that waits is none.
+    static func running(_ sessions: WorldSessions, questions: Int, locale: Locale) -> String? {
         if let line = sessions.line, line.isReading || line.tone != nil { return nil }
         let running = sessions.rows.filter(\.isRunning).count
-        let needs = sessions.rows.filter(\.waitsOnPerson).count
         let count =
             switch running {
             case 0: "No sessions"
             case 1: "1 session"
             default: "\(number(running, locale)) sessions"
             }
-        guard needs > 0 else { return "\(count) running" }
-        return "\(count) running · \(number(needs, locale)) \(needs == 1 ? "needs" : "need") you"
+        guard questions > 0 else { return "\(count) running" }
+        return "\(count) running · \(number(questions, locale)) \(questions == 1 ? "needs" : "need") you"
     }
 
-    /// What waits on the person: the requests, the sessions waiting on them, then the tasks In
-    /// Review, at most ``waitingShown``, and how many more wait, those the boards' views left
-    /// out among them. A session that is a question (CC-67) is the room's row for it, its words,
-    /// VoiceOver's and its place, the session's; any other, a Lead's, its row's on its sessions
-    /// page, as before.
+    /// What waits on the person, as the top bar and the Island count it: the requests, the
+    /// questions of the sessions the person started (CC-67), then the tasks In Review, at most
+    /// ``waitingShown``, and how many more wait, those the boards' views left out among them. A
+    /// question is the room's row for it, its words, VoiceOver's and its place, the session's, in
+    /// the room's order. A Lead's session that waits is none: the table lists it, with its state
+    /// and what it waits for, as its sessions page does.
     static func waiting(_ screen: WorldScreen, cells: Int, several: Bool) -> Section {
         typealias Entry = (
             stop: Stop, ink: PageTone, board: BoardName, task: String?, what: String, when: String, voiceOver: String, place: Place
@@ -365,29 +369,20 @@ public struct TerminalLayout: Equatable, Sendable {
             (.waiting(item.key), item.kind == .request ? .warning : .info, item.board, item.task, item.title, item.detail ?? "",
              item.voiceOver, item.place)
         }
-        let questions = Dictionary(
-            screen.waiting.questions.map { (WorldSession.Key(board: $0.board, id: $0.key.id), $0) },
-            uniquingKeysWith: { first, _ in first })
-        let waits = screen.sessions.rows.filter(\.waitsOnPerson)
-        let sessions = waits.map { session -> Entry in
-            if let question = questions[session.key] {
-                return (
-                    .waitingSession(session.key), .warning, session.board, session.task, question.title, question.detail ?? "",
-                    question.voiceOver, question.place
-                )
-            }
+        // A question's line is its session's, and names the session's task, which t opens: none
+        // for a session on a branch that binds no task.
+        let tasks = Dictionary(screen.sessions.rows.map { ($0.key, $0.task) }, uniquingKeysWith: { first, _ in first })
+        let question = { (item: WorldItem) -> Entry in
+            let key = WorldSession.Key(board: item.board, id: item.key.id)
             return (
-                .waitingSession(session.key), .warning, session.board, session.task,
-                "\(session.agent) waits for \(session.waitingFor ?? "you")", session.waitingSince ?? "", session.voiceOver,
-                session.place
+                .waitingSession(key), .warning, item.board, tasks[key] ?? nil, item.title, item.detail ?? "", item.voiceOver, item.place
             )
         }
-        let entries = screen.waiting.requests.map(item) + sessions + screen.waiting.review.map(item)
+        let entries = screen.waiting.requests.map(item) + screen.waiting.questions.map(question) + screen.waiting.review.map(item)
         let shown = Array(entries.prefix(waitingShown))
-        // What the boards' views left out, which the summary counts and no list names. The
-        // summary counts the questions too, each of which is a session's line here.
-        let asking = waits.filter { questions[$0.key] != nil }.count
-        let unheld = max(screen.waiting.total - screen.waiting.requests.count - asking - screen.waiting.review.count, 0)
+        // What the boards' views left out, which the top bar counts and no list names: the count
+        // is the top bar's.
+        let unheld = max(screen.waiting.total - entries.count, 0)
         let unlisted = entries.count - shown.count + unheld
         let total = entries.count + unheld
         // Kind, board, task, what, when.
