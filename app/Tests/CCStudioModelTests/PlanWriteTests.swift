@@ -54,15 +54,6 @@ import Testing
         }
     }
 
-    func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     func page(_ kind: PageFixtures.Kind, _ name: String) throws -> PageScreen {
         try #require(StudioPresenter.screen(PageFixtures.state(kind, name), appearance: .system, context: Self.context).page)
     }

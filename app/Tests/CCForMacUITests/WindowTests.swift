@@ -72,12 +72,12 @@ import os
         let canary = try #require(show(CCCanary.entry, with: controller))
         #expect(controller.openScreens == ["canary", "specimen"])
         CCScreenRenderer.nested { specimen.performClose(nil) }
-        _ = await poll(within: .seconds(2)) { !specimen.isVisible }
+        _ = await poll(within: waitLimit) { !specimen.isVisible }
         #expect(!specimen.isVisible)
         #expect(controller.openScreens == ["canary"])
         #expect(application.activationPolicy() == .regular)
         CCScreenRenderer.nested { canary.performClose(nil) }
-        _ = await poll(within: .seconds(2)) { !canary.isVisible }
+        _ = await poll(within: waitLimit) { !canary.isVisible }
         #expect(controller.openScreens.isEmpty)
         #expect(application.activationPolicy() == .accessory)
 
@@ -99,7 +99,7 @@ import os
         let isKey = await keys.makeKey()
         try #require(isKey, "the canary's window never became key: \(keys.diagnosis)")
         // The title field has focus when the window opens.
-        _ = await poll(within: .seconds(3)) { keys.focus.text == model.title }
+        _ = await poll(within: waitLimit) { keys.focus.text == model.title }
         try #require(keys.focus.text == model.title, "\(keys.diagnosis)")
         #expect(keys.focus.element == "text field")
 
@@ -109,7 +109,7 @@ import os
 
         #expect(model.saves == 0)
         await keys.press(.return)
-        _ = await poll(within: .seconds(2)) { model.saves > 0 }
+        _ = await poll(within: waitLimit) { model.saves > 0 }
         #expect(model.saves == 1, "Return did not press Save once: \(model.saves) saves; \(keys.diagnosis)")
     }
 

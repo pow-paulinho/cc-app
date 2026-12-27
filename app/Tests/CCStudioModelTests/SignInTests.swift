@@ -211,15 +211,6 @@ import Testing
         return String(decoding: try encoder.encode(params), as: UTF8.self)
     }
 
-    func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     @Test func theActionNamesTheCredentialAndAnApprovalCarriesItsTimeBox() throws {
         #expect(BoardWrite.Action.accessDecide.credential == .machine)
         #expect(BoardWrite.Action.accessDecidePerson.credential == .person)

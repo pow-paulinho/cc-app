@@ -32,7 +32,7 @@ import Testing
 
         flow.boardText = "cycle connect \(ticket)"
         flow.submit()
-        try await waitUntil(flow, within: .seconds(20)) { if case .paired = $0 { true } else { false } }
+        try await waitUntil(flow) { if case .paired = $0 { true } else { false } }
         #expect(flow.phase == .paired(board, typed: board, replaced: 0))
         let key = try #require(store.values["pow/cc-app"])
         #expect(try await stub.opens(key))
@@ -42,7 +42,7 @@ import Testing
         flow.perform(.pairAnother)
         flow.boardText = ticket
         flow.submit()
-        try await waitUntil(flow, within: .seconds(20)) { if case .ticketRefused = $0 { true } else { false } }
+        try await waitUntil(flow) { if case .ticketRefused = $0 { true } else { false } }
         guard case .ticketRefused(_, let used) = flow.phase else { return }
         #expect(used)
         #expect(store.values == ["pow/cc-app": key])

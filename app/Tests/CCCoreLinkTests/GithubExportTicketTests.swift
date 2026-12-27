@@ -86,7 +86,7 @@ import Testing
         #expect(try await supervisor.readerVisible(true) == true)
 
         let page = try await supervisor.openPage(.github, on: stub.board)
-        let deadline = ContinuousClock.now + .seconds(20)
+        let deadline = ContinuousClock.now + waitLimit
         var view = try #require(try await supervisor.pageView(page).view)
         while view.state == .loading {
             try #require(ContinuousClock.now < deadline, "the GitHub page never got read")

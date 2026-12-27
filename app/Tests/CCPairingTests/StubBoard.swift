@@ -200,7 +200,7 @@ final class Lines: @unchecked Sendable {
     }
 
     /// The next line, waiting up to `limit` for it.
-    func next(within limit: Duration = .seconds(10)) async throws -> Data {
+    func next(within limit: Duration = waitLimit) async throws -> Data {
         let deadline = ContinuousClock.now + limit
         while true {
             if let line = lock.locked({ lines.isEmpty ? nil : lines.removeFirst() }) { return line }
