@@ -30,12 +30,12 @@ import Testing
         let places: [Place] = [
             .room(board), .task(board, "CC-1"), .requests(board), .zones(board), .plans(board), .plan(board, "P-1"),
             .board(board), .audit(board), .files(board), .file(board, "app/"), .owners(board), .settings(board),
-            .github(board), .members(board), .machines(board), .sessions(board),
+            .github(board), .members(board), .machines(board), .sessions(board), .session(board, "CC-60"),
         ]
         for place in places {
             switch place {
             case .room, .task, .requests, .zones, .plans, .plan, .board, .audit, .files, .file, .owners, .settings, .github,
-                .members, .machines, .sessions:
+                .members, .machines, .sessions, .session:
                 #expect(place.isInApp, "\(place)")
             case .githubLink:
                 Issue.record("\(place) is github.com's")
@@ -207,6 +207,10 @@ import Testing
             case .machines: kinds.insert("machines")
             // CC-57
             case .sessions: kinds.insert("sessions")
+            // CC-60
+            case .session(_, let task):
+                kinds.insert("session")
+                #expect(!task.isEmpty, "\(source): a session with no task")
             }
             #expect(place.isInApp == (place.githubLink == nil), "\(source): \(place)")
         }
@@ -215,7 +219,7 @@ import Testing
             "room", "task", "requests", "zones", "plans", "plan", "board",
             "audit", "files", "file", "owners", "settings",
             "github", "github pullRequest", "github commit",
-            "members", "machines", "sessions",
+            "members", "machines", "sessions", "session",
         ] {
             #expect(kinds.contains(kind), "no presenter opens \(kind): \(kinds.sorted())")
         }
@@ -310,7 +314,7 @@ import Testing
             case .requests: kinds.insert("requests")
             case .zones, .plans, .plan, .board, .audit, .files, .file:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
-            case .owners, .settings, .members, .machines, .sessions:
+            case .owners, .settings, .members, .machines, .sessions, .session:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")
             case .github, .githubLink:
                 Issue.record("\(source): a notification opens \(place), not a task, the requests or the room")

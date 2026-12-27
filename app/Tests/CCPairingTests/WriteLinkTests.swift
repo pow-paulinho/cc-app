@@ -252,11 +252,43 @@ import Testing
         // The writer sends only what it is handed: a confirmed write.
         let writer = try #require(try Self.files().first { $0.path == "CCPairing/WriteLink.swift" }?.text)
         #expect(writer.contains("public func send(_ write: ConfirmedWrite) async -> WriteOutcome {"))
-        #expect(writer.contains("try await core.sendWrite(write.params)"))
+        // What the confirmed write says to do (CC-60): a board's write goes as its params, alone.
+        #expect(writer.contains("switch write.call {"))
+        let branch = try #require(writer.range(of: "case .boardWrite(let params):"))
+        let call = try #require(writer.range(of: "try await core.sendWrite(params)"))
+        #expect(branch.upperBound <= call.lowerBound && !writer[branch.upperBound..<call.lowerBound].contains("case "))
         #expect(writer.components(separatedBy: "sendWrite(").count == 2)
         // And nothing else sends: the writer is the only one there is.
         let senders = try Self.naming(#"\b(struct|class|enum|actor|extension)\s+[A-Za-z_][A-Za-z0-9_.]*\s*(<[^>]*>)?\s*:[^{]*\bWriteSending\b"#)
         #expect(senders == ["CCPairing/WriteLink.swift"])
+    }
+
+    /// CC-60: a session's start reaches the core's `session.start` only from the writer of a
+    /// confirmed write, in the branch of a confirmed start, as a board's write reaches `board.write`.
+    @Test func theCoresSessionStartIsCalledOnlyByTheWriterOfAConfirmedWrite() throws {
+        // Not \b: Unicode's word boundaries keep "core.startSession" one word.
+        let calls = try Self.naming(#"(^|[^A-Za-z0-9_])startSession\s*\("#)
+        #expect(calls == ["CCCoreLink/SessionStart.swift", "CCPairing/WriteLink.swift"])
+        let method = try Self.naming(#"SessionStart\.self"#)
+        #expect(method == ["CCCoreLink/Messages.swift", "CCCoreLink/SessionStart.swift"])
+        let name = try Self.naming(#""session\.start""#)
+        #expect(name == ["CCCoreLink/SessionStart.swift"])
+        // The core's link calls the method with what it is handed, and nothing calls the link but the writer.
+        let link = try #require(try Self.files().first { $0.path == "CCCoreLink/SessionStart.swift" }?.text)
+        #expect(link.contains("try await call(SessionStart.self, params, timeout: timeout)"))
+        #expect(link.components(separatedBy: "call(").count == 2)
+        let writer = try #require(try Self.files().first { $0.path == "CCPairing/WriteLink.swift" }?.text)
+        #expect(writer.components(separatedBy: "startSession(").count == 2)
+        let send = try #require(writer.range(of: "public func send(_ write: ConfirmedWrite) async -> WriteOutcome {"))
+        let choice = try #require(writer.range(of: "switch write.call {"))
+        let branch = try #require(writer.range(of: "case .sessionStart(let start):"))
+        let call = try #require(writer.range(of: "try await core.startSession(start)"))
+        #expect(send.upperBound <= choice.lowerBound && choice.upperBound <= branch.lowerBound && branch.upperBound <= call.lowerBound)
+        #expect(!writer[branch.upperBound..<call.lowerBound].contains("case "))
+        // A start is a write the confirmation proposes and confirms like any other: the one
+        // ConfirmedWrite carries it, and the Studio's model is the only one that says what it starts.
+        let calling = try Self.naming(#"\.sessionStart\("#)
+        #expect(calling == ["CCPairing/WriteLink.swift", "CCStudioModel/Decisions/WriteConfirmation.swift"])
     }
 
     @Test func onlyTheConfirmationMakesAConfirmedWriteAndOnlyOnceTouchIDPassed() throws {

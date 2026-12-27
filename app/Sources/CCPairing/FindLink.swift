@@ -20,7 +20,8 @@ public enum FindLink {
                 guard let core else { throw CancellationError() }
                 return try await core.find(query, limit: limit)
             },
-            core: { studio.state.core }, context: { studio.context }, actions: studio.actions, close: close)
+            core: { studio.state.core }, context: { studio.context }, actions: studio.actions, close: close,
+            mac: { studio.state.mac })
         studio.observe { [weak model] in model?.studioChanged() }
         return model
     }

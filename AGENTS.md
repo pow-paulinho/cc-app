@@ -91,6 +91,12 @@ These hold in every task, whatever it touches.
   bun CLI, and `BUN_OPTIONS` runs code before it, both under the core's own signature.
   The core builds whole the environment of each program it starts, by its absolute path:
   herdr-core, `/usr/bin/git`, `/bin/ps` and the claude the app names (CC-52).
+- **`SSH_AUTH_SOCK` is in `CoreEnvironment`'s allowlist as an absolute path, and the core
+  gives it to these programs and no other: `/usr/bin/git`'s fetch of origin's main (CC-60).**
+  That fetch alone reads the person's own git settings, for their credentials; it never asks
+  (`GIT_TERMINAL_PROMPT=0`, and the core has no terminal for ssh to ask in), and it stops at a
+  time limit. No git the core runs runs a hook: each gets `core.hooksPath=/dev/null` and
+  `core.fsmonitor=false`.
 - **The app finds claude and cycle in fixed places**: `~/.local/bin`, `~/.claude/local`,
   `/opt/homebrew/bin`, `/usr/local/bin` and `~/.bun/bin`, or a file the person chooses in an
   open panel, told with a stat and never run to find out. It runs no shell and reads no profile

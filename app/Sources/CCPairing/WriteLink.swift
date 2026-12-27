@@ -6,7 +6,8 @@ import Foundation
 /// The confirmation's link to the core (CC-29): the one place in the app that calls the
 /// core's `board.write`, and only with a ``ConfirmedWrite``, which only the confirmation
 /// makes, once the person's Touch ID or the Mac's password passed. A test reads every
-/// source file of the app to hold it so.
+/// source file of the app to hold it so. Since CC-60 it is also the one place that calls the
+/// core's `session.start`, the same way.
 public struct CoreWriter: WriteSending {
     private let core: (any CoreCalling)?
 
@@ -17,10 +18,50 @@ public struct CoreWriter: WriteSending {
 
     public func send(_ write: ConfirmedWrite) async -> WriteOutcome {
         guard let core else { return .failed(message: "CC's core is not running, so nothing was sent.", sent: false) }
-        do {
-            return Self.outcome(try await core.sendWrite(write.params))
-        } catch {
-            return Self.outcome(of: error)
+        switch write.call {
+        case .boardWrite(let params):
+            do {
+                return Self.outcome(try await core.sendWrite(params))
+            } catch {
+                return Self.outcome(of: error)
+            }
+        case .sessionStart(let start):
+            // CC-60: the core starts it on this Mac, and answers how it ended.
+            do {
+                return Self.started(try await core.startSession(start))
+            } catch {
+                return Self.startOutcome(of: error)
+            }
+        }
+    }
+
+    // MARK: - A session's start (CC-60)
+
+    /// What the core's answer to a start means: whatever it says, the core answered, and the
+    /// sheet words it from the answer.
+    static func started(_ answer: SessionStart.Result) -> WriteOutcome {
+        var made = WriteMade()
+        made.session = answer
+        return .done(recordedBy: nil, made: made)
+    }
+
+    /// What an error a start's call met means: whether the core may have started it.
+    static func startOutcome(of error: any Error) -> WriteOutcome {
+        let mayHave = "The session may have started: Agent sessions shows it if it did."
+        switch error {
+        case CoreProcess.Failure.refused(let refusal):
+            switch refusal.code {
+            case .timeout, .internal:
+                return .failed(message: "\(refusal.message) \(mayHave)", sent: true)
+            default:
+                // The core refused the request before it ran anything: params it does not take.
+                return .failed(message: refusal.message, sent: false)
+            }
+        case CoreProcess.Failure.notStarted, CoreSupervisor.Failure.notStarted, CoreSupervisor.Failure.notReady:
+            return .failed(message: "\(CoreTrouble.describe(error)) Nothing ran.", sent: false)
+        default:
+            // The core went away, or did not answer, while it held the start.
+            return .failed(message: "\(CoreTrouble.describe(error)) \(mayHave)", sent: true)
         }
     }
 

@@ -205,7 +205,9 @@ import Testing
     typealias Authenticator = WriteConfirmationTests.Authenticator
     typealias Sender = WriteConfirmationTests.Sender
 
-    func json(_ params: BoardWrite.Params) throws -> String {
+    /// A board's write as JSON; a write that is none (CC-60's start of a session) fails.
+    func json(_ params: BoardWrite.Params?) throws -> String {
+        let params = try #require(params)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return String(decoding: try encoder.encode(params), as: UTF8.self)

@@ -1,4 +1,5 @@
 import CCBoardView
+import CCSessions
 import Foundation
 
 // The one place a decision made in the app goes through (CC-29). A press of Approve or Deny
@@ -9,13 +10,16 @@ import Foundation
 //
 // Nothing else in the app can send a write. The core's write takes a ``ConfirmedWrite``,
 // through ``WriteSending``, and only this file makes one, and only after the person's
-// authentication passed. A test reads every source file of the app to hold it so.
+// authentication passed. A test reads every source file of the app to hold it so. Since CC-60
+// the same holds for a session's start on this Mac: the core's `session.start` takes a
+// confirmed write too, and nothing else.
 
 /// A write a person proposed from a page, before anything is sent: approve or deny one
 /// access request on one board; or, since CC-38, one of a task's writes before the gate, or
 /// an access request (``TaskWrite``); since CC-40, one move of a task (``TaskMove``); since
-/// CC-39, one of a plan's writes (``PlanWrite``); or one change of an owner's administration
-/// (CC-41).
+/// CC-39, one of a plan's writes (``PlanWrite``); one change of an owner's administration
+/// (CC-41); or, since CC-60, a scoped task's session to start on this Mac through the gate
+/// (``SessionStartWrite``), which the core makes and the board does not.
 public struct ProposedWrite: Hashable, Sendable {
     /// The access request, as the page read it.
     public struct Request: Hashable, Sendable {
@@ -83,6 +87,18 @@ public struct ProposedWrite: Hashable, Sendable {
         case plan(PlanWrite)
         /// One change of an owner's administration, with the person's session (CC-41).
         case admin(AdminChange)
+        /// A scoped task's session, started on this Mac through the gate (CC-60): the core's
+        /// `session.start`, never a write to the board.
+        case session(SessionStartWrite)
+    }
+
+    /// What the core is asked to do with a confirmed write (CC-60): send it to the board, or
+    /// start a session on this Mac. Never a method or a path.
+    public enum Call: Hashable, Sendable {
+        /// The board's write: the action and its fields. The action names the credential.
+        case boardWrite(BoardWrite.Params)
+        /// A session's start through the gate, on this Mac.
+        case sessionStart(SessionStart.Params)
     }
 
     public var board: BoardName
@@ -140,6 +156,15 @@ public struct ProposedWrite: Hashable, Sendable {
         self.timeBox = ProposedWrite.defaultTimeBox
     }
 
+    /// A scoped task's session, started on this Mac through the gate (CC-60). The board decides
+    /// nothing from the app: cycle asks it, as the person's own login, so no decider is recorded.
+    public init(board: BoardName, session: SessionStartWrite) {
+        self.board = board
+        self.kind = .session(session)
+        self.decider = .pairedMac
+        self.timeBox = ProposedWrite.defaultTimeBox
+    }
+
     /// The access request a decision is of; nil for a task's write, a move or a plan's write.
     public var request: Request? {
         guard case .decide(let request, _) = kind else { return nil }
@@ -169,28 +194,39 @@ public struct ProposedWrite: Hashable, Sendable {
         return plan.fields.isPerson
     }
 
-    /// What the core is asked to send: the action and its fields, never a method or a path.
-    /// The action names the credential: the machine key, or the signed-in person's session.
-    public var params: BoardWrite.Params {
+    /// What the core is asked to do: send the board a write, its action and its fields, or
+    /// start a session on this Mac (CC-60). The action names the credential: the machine key, or
+    /// the signed-in person's session.
+    public var call: Call {
         switch kind {
         case .decide(let request, let decision):
             switch decider {
             case .pairedMac:
-                return .decide(board: board.description, request: request.id, decision: decision)
+                return .boardWrite(.decide(board: board.description, request: request.id, decision: decision))
             case .person:
-                return .decideAsPerson(
-                    board: board.description, request: request.id, decision: decision,
-                    timeBox: decision == .approved ? timeBox : .untilClose)
+                return .boardWrite(
+                    .decideAsPerson(
+                        board: board.description, request: request.id, decision: decision,
+                        timeBox: decision == .approved ? timeBox : .untilClose))
             }
         case .task(let task):
-            return task.params(board: board)
+            return .boardWrite(task.params(board: board))
         case .move(let move):
-            return move.params(board: board)
+            return .boardWrite(move.params(board: board))
         case .plan(let plan):
-            return .plan(board: board.description, plan.fields)
+            return .boardWrite(.plan(board: board.description, plan.fields))
         case .admin(let admin):
-            return admin.params(board: board)
+            return .boardWrite(admin.params(board: board))
+        case .session(let session):
+            return .sessionStart(session.params)
         }
+    }
+
+    /// What the core is asked to send to the board: the action and its fields, never a method
+    /// or a path. Nil for a session's start, which is no write to the board (CC-60).
+    public var params: BoardWrite.Params? {
+        guard case .boardWrite(let params) = call else { return nil }
+        return params
     }
 
     /// Whether the person chooses a time box: an approval made as a person.
@@ -220,6 +256,8 @@ public struct ProposedWrite: Hashable, Sendable {
             let reason = admin.authenticationReason(board: board)
             guard let email = decider.email else { return reason }
             return "\(reason) as \(email)"
+        case .session(let session):
+            return session.authenticationReason(board: board)
         }
     }
 
@@ -235,6 +273,8 @@ public struct ProposedWrite: Hashable, Sendable {
         case .plan(let plan): !plan.fields.isPerson || decider != .pairedMac
         // CC-41: a change goes only as the person signed in, whose session it goes with.
         case .admin: decider != .pairedMac
+        // CC-60: the sheet names everything a start needs before it is offered.
+        case .session: true
         }
     }
 
@@ -341,8 +381,11 @@ public struct ConfirmedWrite: Sendable, Equatable {
         self.write = write
     }
 
-    /// What the core is asked to send.
-    public var params: BoardWrite.Params { write.params }
+    /// What the core is asked to do: send the board's write, or start a session (CC-60).
+    public var call: ProposedWrite.Call { write.call }
+
+    /// What the core is asked to send to the board: nil for a session's start (CC-60).
+    public var params: BoardWrite.Params? { write.params }
 }
 
 /// How a write ended, as the app shows it.
@@ -424,6 +467,14 @@ public protocol WriteConfirmationViewModel: AnyObject {
     func edit(_ field: TaskMove.Field, _ text: String)
     /// Copy, beside a credential the board made: onto the pasteboard, once more (CC-41).
     func copyMade()
+    /// The place a write that ended opens, as the sheet's ``WriteSheet/opens`` offers it: a
+    /// session started, which the sheet closes onto (CC-60).
+    func openPlace()
+}
+
+extension WriteConfirmationViewModel {
+    /// A sheet that offers no place opens none.
+    public func openPlace() {}
 }
 
 extension WriteConfirmationViewModel {
@@ -464,6 +515,9 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
     public var onOutcome: (@MainActor (WriteOutcome) -> Void)?
     /// Called once, as the sheet closes: with the write's outcome, or nil when nothing was sent.
     public var onClose: (@MainActor (WriteOutcome?) -> Void)?
+    /// Called with the place the sheet's Open… opens, just before it closes (CC-60): the
+    /// Studio's, which shows it.
+    public var onOpenPlace: (@MainActor (Place) -> Void)?
 
     /// The name the board will record, when the app knows it.
     public let recorder: String?
@@ -523,7 +577,20 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
             let outcome = await sender.send(ConfirmedWrite(write))
             self.outcome = outcome
             switch outcome {
-            case .done(let recordedBy, let made): state = .done(recordedBy: recordedBy, made: made)
+            case .done(let recordedBy, let made):
+                // CC-60: git's fetch of origin's main failed, and nothing was made. The sheet waits
+                // again with git's words, offering the origin/main the checkout already has:
+                // nothing starts unless the person confirms that too, behind Touch ID again.
+                if case .session(var session) = write.kind, session.params.kind == .start,
+                    let failure = SessionStartWrite.FetchFailure(made?.session)
+                {
+                    session.fetchFailure = failure
+                    session.params.kind = .fromHeldMain
+                    write.kind = .session(session)
+                    state = .ready(note: nil)
+                } else {
+                    state = .done(recordedBy: recordedBy, made: made)
+                }
             case .refused(let http, let message, let failures):
                 // CC-40: the closing gate refused a close because files avoided the hook, which is
                 // what an override is for: the sheet waits again, with the board's words and the
@@ -579,6 +646,14 @@ public final class WriteConfirmation: WriteConfirmationViewModel {
         onClose?(outcome)
     }
 
+    /// The place the sheet offers once a write ended (CC-60): the session a start started. It
+    /// closes the sheet, as Close does, and the Studio opens the place.
+    public func openPlace() {
+        guard state.isOver, state != .cancelled, let place = screen.opens?.place else { return }
+        onOpenPlace?(place)
+        cancel()
+    }
+
     /// What the person typed into one of a move's fields, while the sheet waits for them: it
     /// goes into the write that Touch ID confirms, and nowhere else (CC-40).
     public func edit(_ field: TaskMove.Field, _ text: String) {
@@ -632,6 +707,7 @@ public final class WriteDesk {
         let recorder = proposed.decider.email ?? studio?.state.decisions[write.board]?.recordedBy
         let confirmation = WriteConfirmation(proposed, recorder: recorder, authenticator: authenticator, sender: sender)
         confirmation.pasteboard = pasteboard  // CC-41: a credential the board made, copied once
+        confirmation.onOpenPlace = { [weak self] place in self?.studio?.open(place) }  // CC-60: the session started
         confirmation.onOutcome = { [weak self, weak confirmation, proposed] outcome in
             self?.studio?.wrote(confirmation?.write ?? proposed, outcome)
         }

@@ -427,7 +427,7 @@ import Testing
         #expect(pending.allSatisfy { $0.decisions.count == 2 })
         let approve = try #require(pending.first?.decisions.first)
         #expect(approve.write.decider == .person(email: "owner@example.com", ownsOrganization: true))
-        #expect(approve.write.params.action == .accessDecidePerson)
+        #expect(approve.write.params?.action == .accessDecidePerson)
         #expect(approve.write.request?.zoneOwner == "owner@example.com")
 
         var outsider = WriteFixtures.teamBoardRequests()
