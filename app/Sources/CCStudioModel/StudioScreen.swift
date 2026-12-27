@@ -126,6 +126,9 @@ public struct Room: Equatable, Sendable {
     public let github: LinkRow?
     /// Export: the board's export saved to a file the person chooses (CC-36).
     public let export: RoomExport?
+    /// '2 sessions · Agent sessions', or 'Agent sessions': this Mac's sessions in the board's
+    /// checkouts, and its checkout on this Mac (CC-57).
+    public var sessions: LinkRow? = nil
 }
 
 /// A room with nothing read yet: what it waits for, and whether a read is under way.
@@ -226,6 +229,10 @@ public struct ThisMacCard: Equatable, Sendable {
     public let pair: String
     /// Notifications…, which opens the Notifications window (CC-7).
     public let notifications: String
+    /// '3 sessions · 2 terminals kept running when you close the window': this Mac's sessions,
+    /// and the terminals the app's herdr-core keeps (CC-57). Nil while the core is not running
+    /// or has not reported them.
+    public var sessions: String? = nil
 }
 
 /// The room's place while no board is paired: what will be here, and how to start.

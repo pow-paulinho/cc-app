@@ -1,0 +1,350 @@
+import CCBoardView
+import CCFixtures
+import Foundation
+import Testing
+
+@testable import CCStudioModel
+
+/// The agent sessions page (CC-57): this Mac's sessions in a board's checkouts, those with a
+/// task first, then the Leads, apart, marked No task; a session a Lead started says so, found
+/// through herdr-core's parent terminal or through the processes' parents; a session in no
+/// board's folder is on no board's list; herdr-core stopped is said in words; and the board's
+/// checkout, claude and cycle each have Choose…, a refused choice said in words. Every row that
+/// leads somewhere opens a page in the app: a task's, or another board's sessions.
+@Suite @MainActor struct SessionsPresenterTests {
+    static let context = StudioFixtures.model(StudioState()).context
+    static let ccApp = SessionsFixtures.ccApp
+    static let commitcycle = SessionsFixtures.commitcycle
+    static let noBreak = "\u{00A0}"
+
+    func screen(_ state: StudioState) -> StudioScreen {
+        StudioPresenter.screen(state, appearance: .system, context: Self.context)
+    }
+
+    func page(named name: String) throws -> PageScreen {
+        let state = try #require(SessionsFixtures.state(named: name), "no state \(name)")
+        return try #require(screen(state).page)
+    }
+
+    func section(_ page: PageScreen, _ id: String) throws -> PageSection {
+        try #require(page.sections.first { $0.id == id }, "no part \(id) in \(page.sections.map(\.id))")
+    }
+
+    func rows(_ section: PageSection) -> [PageRow] {
+        section.blocks.flatMap { block -> [PageRow] in
+            if case .rows(let rows) = block { return rows }
+            return []
+        }
+    }
+
+    func facts(_ section: PageSection) -> [String: String] {
+        var facts: [String: String] = [:]
+        for block in section.blocks {
+            if case .facts(let list) = block { for fact in list { facts[fact.label] = fact.value } }
+        }
+        return facts
+    }
+
+    func texts(_ section: PageSection) -> [String] {
+        section.blocks.compactMap { block in
+            switch block {
+            case .text(let text), .empty(let text), .more(let text), .subheading(let text): text
+            default: nil
+            }
+        }
+    }
+
+    /// Every place the page leads to, from its rows, facts and buttons.
+    func places(_ page: PageScreen) -> [Place] {
+        var places: [Place] = []
+        for block in page.sections.flatMap(\.blocks) {
+            switch block {
+            case .rows(let rows):
+                places += rows.compactMap(\.place)
+                places += rows.flatMap(\.links).map(\.place)
+                for button in rows.flatMap(\.actions) { if case .open(let place) = button.action { places.append(place) } }
+            case .facts(let facts): places += facts.compactMap(\.place)
+            default: break
+            }
+        }
+        return places
+    }
+
+    // MARK: - No session
+
+    @Test func withNoSessionThePageSaysSoAndStillOffersTheCheckoutClaudeAndCycle() throws {
+        let page = try page(named: "sessions-none")
+        #expect(page.eyebrow == "pow/cc-app" && page.title == "Agent sessions")
+        #expect(page.voiceOver == "pow/cc-app. Agent sessions")
+        #expect(page.back == BackButton(text: "Back", voiceOver: "Back to pow/cc-app"))
+        #expect(page.notice == nil && page.loading == nil && page.empty == nil)
+        #expect(page.sections.map(\.id) == ["sessions", "this-mac"])
+        let sessions = try section(page, "sessions")
+        #expect(sessions.title == "Sessions" && sessions.count == "0")
+        #expect(texts(sessions) == ["No session on this Mac is in a checkout of pow/cc-app now."])
+        let mac = try section(page, "this-mac")
+        #expect(mac.title == "On this Mac")
+        #expect(
+            facts(mac) == [
+                "Terminals": "herdr-core runs, and keeps no terminal running",
+                "Hooks": "Listening for the sessions whose hooks tell CC of them",
+                "Claude Code's list": "Read every 30 s with /Users/someone/.local/bin/claude",
+            ])
+        #expect(rows(mac).map(\.title) == ["Checkout on this Mac", "claude", "cycle"])
+        #expect(rows(mac).allSatisfy { $0.place == nil && $0.actions.map(\.text) == ["Choose…"] })
+        #expect(places(page).isEmpty)
+
+        let studio = screen(try #require(SessionsFixtures.state(named: "sessions-none")))
+        #expect(studio.thisMac.sessions == "No sessions · no terminals kept running")
+        let room = SessionsPresenter.roomRow(Self.ccApp, state: try #require(SessionsFixtures.state(named: "sessions-none")), context: Self.context)
+        #expect(room == LinkRow(text: "Agent sessions", voiceOver: "Agent sessions: none on this Mac in pow/cc-app's checkouts now", place: .sessions(Self.ccApp)))
+    }
+
+    // MARK: - Workers and Leads on two boards
+
+    @Test func theSessionsWithATaskComeFirstThenTheLeadsApartEachMarkedNoTask() throws {
+        let page = try page(named: "sessions-two-boards")
+        #expect(page.sections.map(\.id) == ["with-a-task", "leads", "elsewhere", "this-mac"])
+        let withTask = try section(page, "with-a-task")
+        #expect(withTask.title == "With a task" && withTask.count == "2")
+        let workers = rows(withTask)
+        #expect(workers.map(\.title) == ["cc-15", "cc-14"])
+        #expect(workers.map(\.place) == [.task(Self.ccApp, "CC-15"), .task(Self.ccApp, "CC-14")])
+        #expect(workers.allSatisfy { $0.tag == nil })
+
+        // Its agent, its engine, its task and the task's state on the board, its own state and
+        // since when, the grant's time left, and that a Lead started it.
+        let byProcess = workers[0]
+        #expect(
+            byProcess.lines == [
+                "CC-15 · In Progress · Claude Code", "Working for 40\(Self.noBreak)s", "Grant not read yet", "Started by Lead, not by you",
+            ])
+        #expect(byProcess.code == ["/Users/someone/code/cc-app-wt/cc-15"])
+        #expect(byProcess.chip == Chip(text: "Working", tone: .primary))
+        #expect(
+            byProcess.voiceOver
+                == "cc-15, Working. CC-15, In Progress, Claude Code. Working for 40\(Self.noBreak)s. Grant not read yet. Started by Lead, not by you. Its Lead: Lead for P-1. In /Users/someone/code/cc-app-wt/cc-15"
+        )
+        let byTerminal = workers[1]
+        #expect(
+            byTerminal.lines == [
+                "CC-14 · In Progress · Claude Code", "Waiting 2\(Self.noBreak)min for your permission", "Grant · 2h 40m left",
+                "Started by Lead, not by you",
+            ])
+        #expect(byTerminal.chip == Chip(text: "Needs you", tone: .warning))
+
+        let leads = try section(page, "leads")
+        #expect(leads.title == "Leads" && leads.count == "2")
+        let leadRows = rows(leads)
+        #expect(leadRows.map(\.title) == ["cc-app", "Lead for P-1"])
+        #expect(leadRows.allSatisfy { $0.tag == Chip(text: "No task", tone: .neutral) && $0.place == nil })
+        #expect(leadRows[0].lines == ["On main · Claude Code", "Ended 7\(Self.noBreak)min ago"])
+        #expect(leadRows[0].chip == Chip(text: "Ended", tone: .neutral))
+        #expect(leadRows[1].lines == ["On main · Claude Code", "Working for 12\(Self.noBreak)min"])
+        #expect(leadRows[1].voiceOver == "Lead for P-1, Working, No task. On main, Claude Code. Working for 12\(Self.noBreak)min. In /Users/someone/code/cc-app")
+        // Nothing says what a session may write: the app cannot see whether a hook guards it.
+        let words = page.sections.flatMap { section in self.rows(section).flatMap { [$0.title, $0.voiceOver] + $0.lines } }
+        #expect(!words.contains { $0.contains("denied") || $0.contains("allowed") })
+    }
+
+    @Test func aSessionALeadStartedSaysSoWhetherHerdrCoresParentOrTheProcessesFoundIt() throws {
+        // The core found one through the Lead's terminal in the app's herdr-core, and one through
+        // the processes' parents: it says the same of both, and names the Lead.
+        #expect(SessionsFixtures.byTerminal.terminal == "t4" && SessionsFixtures.byProcess.terminal == nil)
+        let page = try page(named: "sessions-two-boards")
+        let workers = rows(try section(page, "with-a-task"))
+        for worker in workers {
+            #expect(worker.lines.last == "Started by Lead, not by you", "\(worker.id)")
+            #expect(worker.voiceOver.contains("Started by Lead, not by you. Its Lead: Lead for P-1."), "\(worker.voiceOver)")
+        }
+        // A session started through CC says so; one you started says nothing of it.
+        let other = try self.page(named: "sessions-other-board")
+        let theirs = rows(try section(other, "with-a-task"))
+        #expect(theirs.map(\.title) == ["commitcycle-CC-1431", "commitcycle-CC-1428"])
+        #expect(theirs[0].lines == ["CC-1431 · In Progress · Claude Code", "Working for 6\(Self.noBreak)min", "Grant · 3h 12m left"])
+        #expect(theirs[1].lines == ["CC-1428 · In Progress · Claude Code", "Turn ended 18\(Self.noBreak)min ago", "Grant expired", "Started through CC"])
+        #expect(theirs[1].chip == Chip(text: "Idle", tone: .neutral))
+        #expect(rows(try section(other, "leads")).map(\.title) == ["Triage the plan"])
+    }
+
+    @Test func aSessionInNoBoardsFolderIsOnNoBoardsListAndTheOtherBoardsPageListsItsOwn() throws {
+        let page = try page(named: "sessions-two-boards")
+        let listed = ["with-a-task", "leads"].flatMap { id in (try? section(page, id)).map(rows) ?? [] }.map(\.id)
+        #expect(!listed.contains("pid:47710"))
+        let elsewhere = try section(page, "elsewhere")
+        #expect(elsewhere.title == "Elsewhere on this Mac" && elsewhere.count == nil)
+        let others = rows(elsewhere)
+        #expect(others.map(\.title) == ["pow/commitcycle", "In no board's folder"])
+        #expect(others[0].lines == ["3 sessions"] && others[0].place == .sessions(Self.commitcycle))
+        #expect(others[0].voiceOver == "pow/commitcycle: 3 sessions in its checkouts")
+        #expect(others[1].lines == ["1 session"] && others[1].code == ["/Users/someone/notes"] && others[1].place == nil)
+        #expect(others[1].voiceOver == "In no board's folder: 1 session, in /Users/someone/notes")
+        // pow/commitcycle's own page lists its three, and names pow/cc-app's four elsewhere.
+        let other = try self.page(named: "sessions-other-board")
+        #expect(self.rows(try section(other, "elsewhere")).map(\.lines) == [["4 sessions"], ["1 session"]])
+    }
+
+    @Test func aBoardThisMacIsNotPairedWithIsNamedAndOpensNothing() throws {
+        var state = try #require(SessionsFixtures.state(named: "sessions-two-boards"))
+        var view = SessionsFixtures.twoBoards
+        view.sessions.rows.append(
+            SessionsFixtures.session("elsewhere-1", cwd: "/Users/someone/code/acme", branch: "main", board: BoardName("acme/site"), state: .working, ago: 30))
+        state.receiveSessions(view)
+        let others = rows(try section(try #require(screen(state).page), "elsewhere"))
+        #expect(others.map(\.title) == ["acme/site", "pow/commitcycle", "In no board's folder"])
+        #expect(others[0].lines == ["1 session · not paired with this Mac"] && others[0].place == nil)
+    }
+
+    // MARK: - The room, This Mac, and herdr-core stopped
+
+    @Test func theRoomAndThisMacNameTheSessionsAndCountTheTerminals() throws {
+        let state = try #require(SessionsFixtures.state(named: "sessions-room"))
+        let studio = screen(state)
+        let room = try #require(studio.room)
+        #expect(
+            room.sessions
+                == LinkRow(
+                    text: "3 sessions · Agent sessions", voiceOver: "Agent sessions: 3 sessions on this Mac in pow/cc-app's checkouts, 1 needs you",
+                    place: .sessions(Self.ccApp)))
+        // Seven run on this Mac, one has ended; herdr-core keeps four terminals.
+        #expect(studio.thisMac.sessions == "7 sessions · 4 terminals kept running when you close the window")
+        // Every board has the row, read or not, and This Mac says nothing until the core reported.
+        let unread = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: Self.ccApp)
+        #expect(screen(unread).room?.sessions == LinkRow(text: "Agent sessions", voiceOver: "Agent sessions: this Mac's sessions in pow/cc-app's checkouts", place: .sessions(Self.ccApp)))
+        #expect(screen(unread).thisMac.sessions == nil)
+    }
+
+    @Test func herdrCoreStoppedIsSaidOnThePageAndOnThisMacInWords() throws {
+        let page = try page(named: "sessions-herdr-stopped")
+        let why = "herdr-core did not start (exit 1): the app's herdr-core folder is not writable."
+        #expect(page.notice == Notice(tone: .warning, text: "herdr-core is not running, so this Mac's terminals are not counted. \(why)", button: nil))
+        #expect(facts(try section(page, "this-mac"))["Terminals"] == "herdr-core is not running: \(why)")
+        // The sessions are still listed: the hooks and Claude Code's list tell of them.
+        #expect(rows(try section(page, "with-a-task")).count == 2)
+        let studio = screen(try #require(SessionsFixtures.state(named: "sessions-herdr-stopped")))
+        #expect(studio.thisMac.sessions == "7 sessions · herdr-core is not running")
+        var starting = SessionsFixtures.twoBoards
+        starting.herdr = SessionsView.Herdr(status: .starting)
+        var state = try #require(SessionsFixtures.state(named: "sessions-two-boards"))
+        state.receiveSessions(starting)
+        #expect(screen(state).thisMac.sessions == "7 sessions · herdr-core is starting")
+        #expect(screen(state).page?.notice == nil)
+    }
+
+    @Test func whileTheCoreReadsOrIsStoppedThePageListsNoSessionAndKeepsItsChoices() throws {
+        let reading = try page(named: "sessions-reading")
+        #expect(reading.loading == RoomLoading(text: "Reading this Mac's sessions…", isBusy: true))
+        #expect(reading.sections.map(\.id) == ["this-mac"])
+        #expect(facts(try section(reading, "this-mac")).isEmpty)
+
+        let stopped = try page(named: "sessions-core-stopped")
+        #expect(stopped.notice == Notice(tone: .warning, text: "CC's core is not running, so this Mac's sessions are not read until it runs.", button: nil))
+        #expect(stopped.sections.map(\.id) == ["this-mac"])
+        #expect(rows(try section(stopped, "this-mac")).map(\.title) == ["Checkout on this Mac", "claude", "cycle"])
+        let studio = screen(try #require(SessionsFixtures.state(named: "sessions-core-stopped")))
+        #expect(studio.thisMac.sessions == nil)
+        #expect(studio.room == nil || studio.room?.sessions?.text == "Agent sessions")
+    }
+
+    // MARK: - The checkout, claude and cycle
+
+    @Test func theCheckoutClaudeAndCycleSayWhereTheyAreEachWithChoose() throws {
+        let page = try page(named: "sessions-two-boards")
+        let setup = rows(try section(page, "this-mac"))
+        let checkout = setup[0]
+        #expect(checkout.code == ["/Users/someone/code/cc-app"] && checkout.lines.isEmpty && checkout.chip == nil)
+        #expect(checkout.voiceOver == "Checkout on this Mac: /Users/someone/code/cc-app")
+        #expect(
+            checkout.actions
+                == [ActionButton(text: "Choose…", voiceOver: "Choose the checkout of pow/cc-app on this Mac", action: .choose(.checkout(Self.ccApp)))])
+        #expect(setup[1].code == ["/Users/someone/.local/bin/claude"] && setup[1].lines == ["Found in a usual install place"])
+        #expect(setup[1].voiceOver == "claude: /Users/someone/.local/bin/claude. Found in a usual install place")
+        #expect(setup[1].actions.map(\.action) == [.choose(.program(.claude))])
+        #expect(setup[2].code == ["/Users/someone/tools/cycle"] && setup[2].lines == ["Chosen by you"])
+        #expect(setup[2].actions.map(\.action) == [.choose(.program(.cycle))])
+
+        let checking = rows(try section(try self.page(named: "sessions-checking"), "this-mac"))[0]
+        #expect(checking.lines == ["Checking /Users/someone/code/cc-app-wt/cc-14…"] && checking.chip == Chip(text: "Checking", tone: .info))
+        #expect(checking.code == ["/Users/someone/code/cc-app"])
+
+        let none = rows(try section(try self.page(named: "sessions-not-found"), "this-mac"))
+        #expect(none[0].lines == ["Not chosen yet: the top folder of a checkout of pow/cc-app on this Mac."] && none[0].code.isEmpty)
+        #expect(none[0].voiceOver == "Checkout on this Mac: not chosen yet")
+        let places = "/Users/someone/.local/bin, /Users/someone/.claude/local, /opt/homebrew/bin, /usr/local/bin or /Users/someone/.bun/bin"
+        #expect(none[1].lines == ["Not in \(places)", "Without it, CC lists only the sessions whose hooks tell it of them."])
+        #expect(none[1].chip == Chip(text: "Not found", tone: .warning) && none[1].code.isEmpty)
+        #expect(
+            none[2].lines == [
+                "Not in \(places)",
+                "Not taken: /Users/someone/Downloads/cycle-0.1.26.tar.gz is not named cycle. Choose the program named cycle.",
+            ])
+        #expect(none[2].chip == Chip(text: "Refused", tone: .danger))
+    }
+
+    @Test func theCheckoutRefusesInWordsAFolderThatIsNotItsTopAndACheckoutOfAnotherBoard() throws {
+        let inside = rows(try section(try page(named: "sessions-refused-inside"), "this-mac"))[0]
+        #expect(
+            inside.lines == [
+                "Not taken: /Users/someone/code/cc-app/app is inside the checkout /Users/someone/code/cc-app, not its top folder. Choose /Users/someone/code/cc-app."
+            ])
+        #expect(inside.chip == Chip(text: "Refused", tone: .danger))
+        // The checkout kept before stays.
+        #expect(inside.code == ["/Users/someone/code/cc-app"])
+        #expect(inside.voiceOver.hasPrefix("Checkout on this Mac: /Users/someone/code/cc-app. Not taken: /Users/someone/code/cc-app/app is inside"))
+
+        let other = rows(try section(try page(named: "sessions-refused-other-board"), "this-mac"))[0]
+        #expect(
+            other.lines == [
+                "Not taken: /Users/someone/code/commitcycle is a checkout of pow/commitcycle, not of pow/cc-app: its .zones/board.json names pow/commitcycle."
+            ])
+
+        // Every other refusal, and a check that could not be made, in words.
+        func said(_ reason: CheckoutCheck.Refusal, path: String) -> String {
+            SessionsPresenter.refusalWords(.checkout(CheckoutCheck.Result(board: "pow/cc-app", path: path, status: .refused, reason: reason)))
+        }
+        #expect(said(.notACheckout, path: "/Users/someone/Downloads") == "/Users/someone/Downloads is not a git checkout. Choose the top folder of a checkout of pow/cc-app.")
+        #expect(said(.notAFolder, path: "/Users/someone/notes.txt") == "/Users/someone/notes.txt is not a folder. Choose the top folder of a checkout of pow/cc-app.")
+        #expect(said(.noBoard, path: "/Users/someone/code/dotfiles") == "/Users/someone/code/dotfiles names no board: it has no .zones/board.json CC can read.")
+        let failed = CheckoutCheck.Result(board: "pow/cc-app", path: "/Users/someone/code/cc-app", status: .failed, message: "git did not say where the checkout is within 5 s.")
+        #expect(SessionsPresenter.refusalWords(.checkout(failed)) == "CC could not check /Users/someone/code/cc-app: git did not say where the checkout is within 5 s.")
+        #expect(
+            SessionsPresenter.refusalWords(.unchecked(path: "/Users/someone/code/cc-app", trouble: "CC's core has not started."))
+                == "CC could not check /Users/someone/code/cc-app: CC's core has not started.")
+        #expect(SessionsPresenter.refusalWords(.program(.claude, path: "/Applications", .notAFile)) == "/Applications is not a file. Choose the claude program itself.")
+        #expect(SessionsPresenter.refusalWords(.program(.claude, path: "/tmp/claude", .notRunnable)) == "/tmp/claude is not a program this Mac user can run.")
+        #expect(SessionsPresenter.refusalWords(.program(.claude, path: "/tmp/claude", .notThere)) == "Nothing is at /tmp/claude.")
+    }
+
+    // MARK: - Places
+
+    /// Every row of every state leads to a page in the app, a task's or another board's
+    /// sessions, or nowhere; none to the console, and no web address.
+    @Test func everyPlaceIsAPageInTheAppAndNoneIsTheConsoles() throws {
+        for (name, state) in SessionsFixtures.named {
+            let studio = screen(state)
+            for place in (studio.page.map(places) ?? []) + [studio.room?.sessions?.place].compactMap({ $0 }) {
+                #expect(place.isInApp && place.githubLink == nil, "\(name): \(place)")
+                switch place {
+                case .task, .sessions: break
+                default: Issue.record("\(name): \(place)")
+                }
+            }
+            for block in studio.page?.sections.flatMap(\.blocks) ?? [] {
+                guard case .rows(let rows) = block else { continue }
+                for row in rows {
+                    #expect(!row.voiceOver.isEmpty && row.voiceOver.contains(row.title), "\(name): \(row.id)")
+                    // Nothing on the page starts, stops or types into a session: its buttons choose.
+                    for button in row.actions {
+                        guard case .choose = button.action else {
+                            Issue.record("\(name): \(row.id) has \(button.text)")
+                            continue
+                        }
+                    }
+                    let words = ([row.title, row.voiceOver] + row.lines).joined(separator: " ")
+                    for console in LinkTests.consoleWords { #expect(!words.contains(console), "\(name): \(words)") }
+                    #expect(!words.contains("http"), "\(name): \(words)")
+                }
+            }
+        }
+    }
+}

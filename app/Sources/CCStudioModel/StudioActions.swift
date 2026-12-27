@@ -4,8 +4,9 @@ import Foundation
 /// open the pairing window, set the appearance, open the Notifications window, propose a
 /// decision, read more of a task's page (CC-33), copy a task's prompt or branch (CC-35),
 /// save a board's export (CC-36), open a form that writes a task before the gate or asks for
-/// access (CC-38), and show another world (CC-50). The Studio's views get one of these from
-/// their model, and every control calls one of its twelve members. The window sends nothing
+/// access (CC-38), show another world (CC-50), and choose a checkout, claude or cycle on this
+/// Mac in an open panel (CC-57). The Studio's views get one of these from
+/// their model, and every control calls one of its thirteen members. The window sends nothing
 /// to a board itself: a decision it proposes, and a form's write, open the confirmation
 /// sheet, which sends it only once the person confirmed it behind Touch ID or the Mac's
 /// password (CC-29), and every other decision is the console's.
@@ -44,6 +45,10 @@ public struct StudioActions: Sendable {
     /// Shows another world, as the switcher and a world's own ``WorldIntent/show(_:)`` do
     /// (CC-50). The Studio's model keeps the choice in the app's defaults; nothing else changes.
     public var showWorld: @MainActor @Sendable (World) -> Void
+    /// Opens an open panel for one of the sessions page's choices, as its Choose… buttons do
+    /// (CC-57): a board's checkout on this Mac, which the core checks, or the claude or the cycle
+    /// the app names. What is chosen is kept in the app's defaults, and nothing else changes.
+    public var choose: @MainActor @Sendable (MacChoice) -> Void
 
     public init(
         open: @escaping @MainActor @Sendable (Place) -> Void,
@@ -57,7 +62,8 @@ public struct StudioActions: Sendable {
         exportBoard: @escaping @MainActor @Sendable (BoardName) -> Void = { _ in },
         compose: @escaping @MainActor @Sendable (TaskFormKind) -> Void = { _ in },
         plan: @escaping @MainActor @Sendable (PlanStep) -> Void = { _ in },
-        showWorld: @escaping @MainActor @Sendable (World) -> Void = { _ in }
+        showWorld: @escaping @MainActor @Sendable (World) -> Void = { _ in },
+        choose: @escaping @MainActor @Sendable (MacChoice) -> Void = { _ in }
     ) {
         self.open = open
         self.readAgain = readAgain
@@ -71,6 +77,7 @@ public struct StudioActions: Sendable {
         self.compose = compose
         self.plan = plan
         self.showWorld = showWorld
+        self.choose = choose
     }
 
     /// Actions that do nothing: the catalog's, whose buttons go nowhere.
@@ -91,6 +98,7 @@ public struct StudioActions: Sendable {
         case .compose(let kind): compose(kind)
         case .plan(let step): plan(step)
         case .showWorld(let world): showWorld(world)
+        case .choose(let choice): choose(choice)
         }
     }
 
@@ -100,7 +108,7 @@ public struct StudioActions: Sendable {
     }
 }
 
-/// What one control of the Studio does: one of the twelve members of ``StudioActions``.
+/// What one control of the Studio does: one of the thirteen members of ``StudioActions``.
 public enum StudioAction: Hashable, Sendable {
     case open(Place)
     case readAgain(BoardName)
@@ -120,6 +128,8 @@ public enum StudioAction: Hashable, Sendable {
     case plan(PlanStep)
     /// Another world (CC-50).
     case showWorld(World)
+    /// An open panel for a board's checkout on this Mac, or for claude or cycle (CC-57).
+    case choose(MacChoice)
 }
 
 extension WorldIntent {
@@ -200,8 +210,17 @@ public enum AppDefaults {
     public static let showIsland = "showIsland"
     /// The world a person chose (CC-50): `rooms` for now. Written once a person chooses one.
     public static let world = "world"
+    // CC-57: the sessions page's choices (``MacSetupStore``), each written once a person chose it.
+    /// Each board's checkout on this Mac, as the core accepted it: its top folder by `tenant/repo`.
+    public static let checkouts = "checkouts"
+    /// The claude a person chose in an open panel, by its absolute path.
+    public static let claudePath = "claudePath"
+    /// The cycle a person chose in an open panel, by its absolute path.
+    public static let cyclePath = "cyclePath"
     /// Every key the app owns.
-    public static let owned: Set<String> = [appearance, onboardingFinished, notifications, showIsland, world]
+    public static let owned: Set<String> = [
+        appearance, onboardingFinished, notifications, showIsland, world, checkouts, claudePath, cyclePath,
+    ]
 }
 
 /// The appearance a person chose, kept in the app's defaults under one key, `appearance`.

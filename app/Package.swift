@@ -34,7 +34,8 @@ var targets: [Target] = [
     .testTarget(name: "CCTokensTests", dependencies: ["CCTokens"]),
     // The onboarding's copy, Onboarding.strings, which OnboardingCopy reads. A bundled app
     // reads the copy make-app.sh puts in its own Resources instead.
-    .target(name: "CCStudioModel", dependencies: ["CCBoardView"], resources: [.copy("Resources/Onboarding.strings")]),
+    // CC-57: it holds this Mac's sessions too, and hands their types on (@_exported).
+    .target(name: "CCStudioModel", dependencies: ["CCBoardView", "CCSessions"], resources: [.copy("Resources/Onboarding.strings")]),
     // The catalog's fixture data, Foundation only: the pictures draw it on macOS, and the
     // link test runs every presenter over it on Linux.
     .target(name: "CCFixtures", dependencies: ["CCStudioModel", "CCBoardView"]),
