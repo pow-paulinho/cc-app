@@ -11,16 +11,24 @@
 #                   sign-and-notarize.sh, version.sh, make-app.sh, the entitlement sets and
 #                   core.set, the Info.plist template, the icons, strings and herdr-core config
 #                   make-app.sh bundles, core/package.json, tools/herdr-core/fetch.ts,
-#                   tools/mac-check.sh and .gitignore); stand-ins for the fonts and the Hugeicons
-#                   licence; and tools/herdr-proof/pins.json, this repository's pins with the
-#                   checksums of the stand-in herdr-core release below in place of Herdr's
+#                   tools/release/cask.ts, tools/mac-check.sh and .gitignore); stand-ins for the
+#                   fonts and the Hugeicons licence; and tools/herdr-proof/pins.json, this
+#                   repository's pins with the checksums of the stand-in herdr-core release below
+#                   in place of Herdr's
+#   home/.gitconfig the name and address git commits with, and https://github.com/ sent to
+#                   state/github/, so the tap a publish clones and pushes to is the fixture's own
 #   bin/            a stand-in for every command a release runs that is not a plain POSIX tool:
 #                   CC-3's app/scripts/signing/standin.sh and this folder's standin.sh; with a bash
 #                   given, bash too, so every script a release runs runs in it
 #   state/          what the stand-ins keep: calls.log, a call a line, core-needs (allow-jit), and
 #                   herdr-release/, the herdr-core release the stand-in fetch.ts takes: a stand-in
 #                   herdr-core that says it is hc <the pins' version>, its LICENSE and its
-#                   THIRD-PARTY-NOTICES
+#                   THIRD-PARTY-NOTICES; for a publish (CC-59), real-bun, the bun that runs
+#                   tools/release/cask.ts; gh/repos, the repositories the stand-in gh knows,
+#                   example-owner/cc-for-mac-releases and example-owner/homebrew-tap, both public,
+#                   open to its account and with main as their default branch; gh/releases/, the
+#                   GitHub releases it made; and github/example-owner/homebrew-tap.git, the tap, a
+#                   bare repository whose main holds a README
 #
 # Run a release in it as the tests do, with nothing of the caller's environment:
 #   (cd home/cc-app && env -i PATH="$PWD/../../bin:/usr/bin:/bin" HOME="$PWD/.." \
@@ -54,7 +62,7 @@ mkdir -p "$tree" "$bin/.cc3" "$state"
 for file in app/scripts/release.sh app/scripts/sign-and-notarize.sh app/scripts/version.sh app/scripts/make-app.sh \
   app/Info.plist app/Resources/MenuBarIcon.png app/Resources/MenuBarIcon@2x.png app/Resources/herdr-core/config.toml \
   app/Sources/CCStudioModel/Resources/Onboarding.strings core/package.json tools/herdr-core/fetch.ts \
-  tools/mac-check.sh .gitignore; do
+  tools/release/cask.ts tools/mac-check.sh .gitignore; do
   mkdir -p "$tree/$(dirname "$file")"
   cp -p "$repo/$file" "$tree/$file"
 done
@@ -129,3 +137,30 @@ if [ -n "$script_bash" ]; then ln -s "$(command -v "$script_bash")" "$bin/bash";
 echo allow-jit >"$state/core-needs"
 echo "$real_git" >"$state/real-git"
 : >"$state/calls.log"
+
+# For a publish (CC-59): the bun that runs tools/release/cask.ts, the repositories the stand-in gh
+# knows, and the tap on github.com, as a bare repository of the fixture's own that git reaches
+# through ~/.gitconfig. Its name and address are an owner's, which a publish leaves out of what it
+# writes and prints.
+# Run with no bun on PATH and no HOME, as tools/release/ runs it, the stand-in bun says it has none.
+real_bun="$(command -v bun || true)"
+echo "${real_bun:-${HOME:+$HOME/.bun/bin/bun}}" >"$state/real-bun"
+mkdir -p "$state/gh/releases" "$state/github/example-owner"
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+  example-owner/cc-for-mac-releases PUBLIC false false ADMIN main \
+  example-owner/homebrew-tap PUBLIC false false ADMIN main >"$state/gh/repos"
+tap="$state/github/example-owner/homebrew-tap.git"
+git_q init -q --bare "$tap"
+git_q init -q "$state/tap-seed"
+echo "# example-owner/homebrew-tap" >"$state/tap-seed/README.md"
+git_q -C "$state/tap-seed" add README.md
+git_q -C "$state/tap-seed" commit -q -m "a tap of the fixture's own"
+git_q -C "$state/tap-seed" push -q "$tap" main
+rm -rf "$state/tap-seed"
+cat >"$folder/home/.gitconfig" <<EOF
+[user]
+	name = Example Owner
+	email = owner@example.com
+[url "file://$state/github/"]
+	insteadOf = https://github.com/
+EOF
