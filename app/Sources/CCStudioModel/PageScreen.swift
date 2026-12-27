@@ -178,6 +178,34 @@ public enum PageBlock: Equatable, Sendable {
     /// Where a list's page is, and Previous and Next, each turning the list to its page:
     /// '31–60 of 75'.
     case listPager(ListPager)
+    // CC-82: the guided setup.
+    /// Text to read or paste, whole, as the console's snippets are: the setup prompt, with
+    /// Copy; a file a setup wrote. Never a secret.
+    case snippet(PageSnippet)
+}
+
+/// Text shown whole in a box of its own, as the console's snippets are (CC-82): the setup
+/// prompt, with Copy beside it; a file a setup wrote, in the mono face, with none. Never a
+/// secret: a credential the board made is shown in the sheet that made it, and nowhere else.
+public struct PageSnippet: Equatable, Sendable, Identifiable {
+    /// Unique within the page: `prompt`, a file's path.
+    public let id: String
+    /// The text, whole.
+    public let text: String
+    /// Whether it is code, kept to its lines in the mono face, rather than prose that wraps.
+    public let isCode: Bool
+    /// Copy, which puts the text on the pasteboard: nil where the console offers none.
+    public let copy: PageCopy?
+    /// What VoiceOver reads for the text: what it is, then the text.
+    public let voiceOver: String
+
+    public init(id: String, text: String, isCode: Bool, copy: PageCopy? = nil, voiceOver: String) {
+        self.id = id
+        self.text = text
+        self.isCode = isCode
+        self.copy = copy
+        self.voiceOver = voiceOver
+    }
 }
 
 /// One label and its value.

@@ -390,6 +390,9 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                 }
             case .button(let button):
                 if !button.isBusy { stops.append(.action(button.action)) }
+            // CC-82: a snippet's Copy.
+            case .snippet(let snippet):
+                if let copy = snippet.copy { stops.append(.action(copy.action)) }
             default:
                 break
             }

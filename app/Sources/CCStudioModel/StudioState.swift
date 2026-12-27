@@ -486,6 +486,8 @@ public struct StudioState: Equatable, Sendable {
         asked.insert(board)
         // CC-41: the members and the machines are read again too, while a page shows them.
         admin[board, default: BoardAdmin()].generation += 1
+        // CC-82: and a guided setup's wait that stopped waits again.
+        resumeSetup(board)
     }
 
     /// The ask is done: the read it started is over, or the core started none.

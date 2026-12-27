@@ -23,6 +23,7 @@
 // under /v1, each naming this board's own tenant and repository: never another, and never
 // /v1/mcp.
 
+import { createHash } from "node:crypto";
 import { cut } from "../protocol/schema.ts";
 import { redact } from "../runtime/index.ts";
 import { type BoardCredential, NAME, origin } from "./client.ts";
@@ -343,9 +344,13 @@ export function identityUrl(board: BoardCredential, path: string): string {
   return url;
 }
 
-/** What a 2xx answer means for an admin row: done, with what the board said beside it, or not the board's shape. */
+/**
+ * What a 2xx answer means for an admin row: done, with what the board said beside it, or not
+ * the board's shape. A connector made comes with its `machine` (CC-82): the id the board's
+ * machines list gives it, which is not secret.
+ */
 export type AdminDone =
-  | { kind: "done"; note?: string; minted?: { ticket: string; expires_at: string } | { url: string } }
+  | { kind: "done"; note?: string; minted?: { ticket: string; expires_at: string } | { url: string; machine: string } }
   | { kind: "unreadable" };
 
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
@@ -378,11 +383,26 @@ export function adminDone(action: AdminAction, answer: Record<string, unknown>, 
     }
     case "pair.connector": {
       const { url } = answer;
-      return typeof url === "string" && url.length <= 400 && CONNECTOR.test(url) ? { kind: "done", minted: { url } } : { kind: "unreadable" };
+      return typeof url === "string" && url.length <= 400 && CONNECTOR.test(url)
+        ? { kind: "done", minted: { url, machine: connectorMachine(url) } }
+        : { kind: "unreadable" };
     }
     default:
       return { kind: "done" };
   }
+}
+
+/**
+ * The id the board's machines list gives the connector behind a URL (CC-82): the first 12 hex
+ * digits of the SHA-256 of its token, the URL's last segment, as the board lists every machine
+ * (pow/commitcycle apps/api/src/routes/identity.ts:429-438) and the console derives it
+ * (apps/dashboard/src/lib/clients.ts, `connectorMachineId`). It is not secret: the machines
+ * list shows it to every member, and nothing about the key can be had from it. The app waits
+ * for the connector's first call by it.
+ */
+export function connectorMachine(url: string): string {
+  const token = url.slice(url.indexOf("/v1/mcp/") + "/v1/mcp/".length);
+  return createHash("sha256").update(token).digest("hex").slice(0, 12);
 }
 
 /** What the answer says when no person is signed in: what to sign in for, and that nothing went. */

@@ -313,7 +313,7 @@ export type WriteOutcome =
       proposal?: number;
       failed?: { task_id: string; message: string }[];
       note?: string;
-      minted?: { ticket: string; expires_at: string } | { url: string };
+      minted?: { ticket: string; expires_at: string } | { url: string; machine: string };
       /** CC-73: the open tasks that expect or touched the files the task expects, as the intake's and the scoping's answers name them. */
       overlaps?: Rows<OverlapRow>;
     }

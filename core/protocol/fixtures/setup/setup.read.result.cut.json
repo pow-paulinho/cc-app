@@ -1,0 +1,1 @@
+{"id":68,"result":{"board":"pow/cc-app","status":"read","zones":1,"files":{"rows":[{"path":".zones/zones.yml","content":"# CC zone map — the parts of this codebase that are dangerous to touch.\n\nversion: 1\n\nzones:\n  - id: core\n","cut":true}],"left_out":2}}}

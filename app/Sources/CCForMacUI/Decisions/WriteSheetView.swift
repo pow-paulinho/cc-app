@@ -443,7 +443,7 @@ struct WriteSheetMadeView: View {
                 }
                 .buttonStyle(.cc(.outline, size: .small))
                 .fixedSize()
-                .accessibilityLabel("\(made.copy) the \(made.label.lowercased())")
+                .accessibilityLabel(made.copyVoiceOver)
             }
             Text(made.note)
                 .ccTextStyle(.small, color: CCColor.textSecondary)

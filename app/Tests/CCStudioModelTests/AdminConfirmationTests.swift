@@ -83,23 +83,36 @@ import Testing
         let sender = Sender(.made(AdminFixtures.connector))
         let model = StudioFixtures.model(AdminFixtures.page(.machines(board), signedIn: true, answers: [AdminFixtures.machinesRead]))
         let desk = WriteDesk(authenticator: authenticator, sender: sender, studio: model)
-        desk.pasteboard = HeldPasteboard()
+        let pasteboard = HeldPasteboard()
+        desk.pasteboard = pasteboard
         let before = model.state.admin[board]?.generation ?? 0
-        let confirmation = try #require(desk.propose(AdminFixtures.write(.connector(label: AdminChange.connectorLabel))))
+        let confirmation = try #require(desk.propose(AdminFixtures.write(.connector(.claudeCode))))
         #expect(confirmation.pasteboard != nil)
         confirmation.confirm()
         try await until { authenticator.asked.count == 1 }
+        // CC-82: Touch ID names the client the connector is for.
+        #expect(authenticator.asked == ["make a connector for Claude Code on pow/commitcycle as owner@example.com"])
         authenticator.answer(.passed)
         try await until { confirmation.screen.made != nil }
-        #expect(model.state.admin[board]?.last == AdminOutcome(change: .connector(label: AdminChange.connectorLabel), ending: .made(.connector)))
+        #expect(model.state.admin[board]?.last == AdminOutcome(change: .connector(.claudeCode), ending: .made(.connector)))
         // The lists are read again: the connector is a machine of the board's now.
         #expect(model.state.admin[board]?.generation == before + 1)
+        // CC-82: the wait for its first call starts, knowing it by its machine id, which is not secret.
+        #expect(model.state.admin[board]?.setup == GuidedSetup(client: .claudeCode, machine: "dac5f172e138"))
+        // The sheet shows it inside Claude Code's command, and Copy copies that, as a secret.
+        let command = #"claude mcp add --transport http commitcycle "https://dash.commitcycle.com/v1/mcp/ccm_fixture_not_a_real_key" --scope local"#
+        #expect(confirmation.screen.made?.value == command)
+        confirmation.copyMade()
+        #expect(pasteboard.copied == [command] && pasteboard.secrets == 1)
         var dumped = ""
         dump(model.state, to: &dumped)
         dump(model.screen, to: &dumped)
+        dump(confirmation.screen, to: &dumped)
         #expect(!dumped.contains("ccm_fixture_not_a_real_key"))
+        #expect(dumped.contains("dac5f172e138"))
         confirmation.cancel()
         #expect(desk.current == nil)
+        #expect(confirmation.screen.made == nil)
     }
 
     // MARK: - The state

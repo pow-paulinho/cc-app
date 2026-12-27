@@ -473,6 +473,10 @@ public enum BoardWrite: Sendable {
         public var expiresAt: String?
         /// board.mint's pair.connector, done: the connector's URL, which carries a machine key.
         public var url: String?
+        /// board.mint's pair.connector, done (CC-82): the id the board's machines list gives the
+        /// connector, the first 12 hex digits of its key's SHA-256. Not secret: the list shows it
+        /// to every member, and nothing of the key can be had from it.
+        public var machine: String?
         /// CC-73: task.create's and task.scope's, done: the open tasks that expect or touched the
         /// files the task expects, as the board's answer names them; nil when it names none.
         public var overlaps: BoardView.Rows<PageView.OverlapTask>? = nil
@@ -482,7 +486,7 @@ public enum BoardWrite: Sendable {
             sent: Bool? = nil, task: String? = nil, item: String? = nil, request: String? = nil, draft: Draft? = nil,
             failures: [Failure]? = nil, branch: String? = nil, expires: String? = nil, noteKept: Bool? = nil,
             plan: String? = nil, rev: Int? = nil, proposal: Int? = nil, failed: [PlanFailure]? = nil, note: String? = nil,
-            ticket: String? = nil, expiresAt: String? = nil, url: String? = nil
+            ticket: String? = nil, expiresAt: String? = nil, url: String? = nil, machine: String? = nil
         ) {
             self.board = board
             self.action = action
@@ -507,10 +511,13 @@ public enum BoardWrite: Sendable {
             self.ticket = ticket
             self.expiresAt = expiresAt
             self.url = url
+            self.machine = machine
         }
 
         enum CodingKeys: String, CodingKey {
             case board, action, status, http, message, sent, note, ticket, url
+            // CC-82.
+            case machine
             case recordedBy = "recorded_by"
             case task, item, request, draft, failures
             // CC-40.

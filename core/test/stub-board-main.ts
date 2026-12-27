@@ -107,8 +107,18 @@
 //
 //   {"projects": true}                     → {"projects": [{"id", "name", "repos": ["cc-app", …]}, …]}
 //
+// And the guided setup (CC-82): a person whose session opens the members and machines routes, as
+// a test of stub-board-admin.ts names one, and a connector's first call, which the person's AI
+// client makes:
+//
+//   {"person": {"session", "email", "role"}} → {"ok": true}; the person, owner or member of the
+//                                            stub's organizations, signed in with that session
+//   {"seen": {"machine"}}                  → {"ok": true}; the board saw the machine of that id,
+//                                            as its machines list gives it, call now
+//
 // It exits when its stdin closes.
 
+import { machineId } from "./stub-board-admin.ts";
 import {
   type StubGrant,
   startStubBoard,
@@ -448,6 +458,31 @@ const answer = (line: string) => {
         collected: p.collected,
       })),
     });
+    return;
+  }
+  // CC-82: a person whose session the members and machines routes take.
+  const signedIn = command.person as Record<string, unknown> | undefined;
+  if (
+    signedIn &&
+    typeof signedIn.session === "string" &&
+    typeof signedIn.email === "string" &&
+    (signedIn.role === "owner" || signedIn.role === "member")
+  ) {
+    const email = signedIn.email;
+    stub.people.push({ session: signedIn.session, user_id: `u-${email.split("@")[0]}`, email, role: signedIn.role });
+    write({ ok: true });
+    return;
+  }
+  // CC-82: a connector's first call, by the id the machines list gives it.
+  const seen = command.seen as Record<string, unknown> | undefined;
+  if (seen && typeof seen.machine === "string") {
+    const machine = stub.machines.find((m) => !m.revoked && machineId(m.key) === seen.machine);
+    if (!machine) {
+      write({ error: "no such machine" });
+      return;
+    }
+    machine.last_seen_at = new Date().toISOString();
+    write({ ok: true });
     return;
   }
   // CC-75: every project, and its repositories, as the board holds them.
