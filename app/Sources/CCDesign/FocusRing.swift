@@ -262,15 +262,21 @@ private struct CCFocusRingDrawing: ViewModifier {
     /// Where the outline shows as a view fixes it: nil follows the app's.
     @Environment(\.ccFocusOutline) private var fixedOutline
     /// Where the outline shows, as the app decides it from the person's keys and clicks.
-    @ObservedObject private var outline = CCFocusOutline.shared
+    @ObservedObject private var outline: CCFocusOutline
     /// The control, as the scroll view round it finds it.
     @State private var place = UUID()
     /// The control is a text being edited, a field or an editor: as it took focus, the key
     /// window's first responder was a text.
     @State private var isText = false
 
+    @MainActor init(cornerRadius: CGFloat, isFocused: Bool) {
+        self.cornerRadius = cornerRadius
+        self.isFocused = isFocused
+        _outline = ObservedObject(wrappedValue: CCFocusOutline.shared)
+    }
+
     /// Whether the outline shows round the control now.
-    private var showsOutline: Bool {
+    @MainActor private var showsOutline: Bool {
         (fixedOutline ?? outline.showing).shows(hasFocus: isFocused, isText: isText)
     }
 
