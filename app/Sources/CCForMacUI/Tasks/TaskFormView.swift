@@ -20,7 +20,9 @@ public enum CCTaskFormPage {
     /// its error, with the address known and with no answer; a task filed on an item and the
     /// difference of a stale one; the scoping form with the board's draft as choices, refused
     /// under its field, with a field the page cut, waiting on its sheet, drafted, and with no
-    /// model to draft; and asking for access, as it opens and refused.
+    /// model to draft; and asking for access, as it opens and refused. CC-74: the scoping form
+    /// with its title and the files the task expects to touch, and with the task's spec not read;
+    /// and the amendment of a started task's ask, signed in and signed out.
     public static let entry = CCCatalogEntry(
         screen: screen,
         states: TaskFormFixtures.names.map { name in

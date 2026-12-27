@@ -19,7 +19,8 @@ public enum CCMoveSheetPage {
     /// closing gate asking for an override, and closed. CC-62: a close while the core looks
     /// for the task's worktree; run as cycle there, ready, running, done, refused before the
     /// board was asked and by the board; to the board with no worktree found; and a send-back
-    /// as cycle, ready and done, and to the board with no checkout chosen.
+    /// as cycle, ready and done, and to the board with no checkout chosen. CC-74: a cancel the
+    /// board takes only from a person, with its words, as the person signed in and signed out.
     public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true, ground: .bgSolid)
 
     static let states: [CCCatalogState] = MoveFixtures.all.map { fixture in
