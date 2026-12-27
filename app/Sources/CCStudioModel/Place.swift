@@ -45,6 +45,9 @@ public enum Place: Hashable, Sendable {
     /// The machines paired with the board, a pairing code confirmed, an invite ticket and a
     /// connector made.
     case machines(BoardName)
+    /// This Mac's agent sessions in the board's checkouts, and the board's checkout on this Mac
+    /// (CC-57): what the core learned on the Mac, not a page of the board's.
+    case sessions(BoardName)
 
     /// The board the place belongs to.
     public var board: BoardName? {
@@ -57,6 +60,7 @@ public enum Place: Hashable, Sendable {
         case .github(let board): board
         case .githubLink(let link): link.board
         case .members(let board), .machines(let board): board
+        case .sessions(let board): board
         }
     }
 
@@ -69,11 +73,13 @@ public enum Place: Hashable, Sendable {
     }
 
     /// The page the core reads for the place: nil for a room, which the board's view draws,
-    /// for the Board page, which the board's lists draw, for github.com, and
-    /// for the members and the machines, which the person's session reads (CC-41).
+    /// for the Board page, which the board's lists draw, for github.com,
+    /// for the members and the machines, which the person's session reads (CC-41), and for the
+    /// agent sessions, which the core learns on this Mac (CC-57).
     public var page: PageAddress? {
         switch self {
         case .room, .board, .githubLink, .members, .machines: nil
+        case .sessions: nil
         case .task(let board, let id): PageAddress(board: board.description, place: .task(id))
         case .requests(let board): PageAddress(board: board.description, place: .requests)
         case .zones(let board): PageAddress(board: board.description, place: .zones)

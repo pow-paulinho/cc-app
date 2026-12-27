@@ -32,6 +32,7 @@ import { cut } from "../protocol/schema.ts";
 import type { Runtime } from "../runtime/index.ts";
 import { AGENTS_EVERY_MS, isClaudePath, listAgents, type Agent } from "./agents.ts";
 import { type Binding, bindingOf } from "./binding.ts";
+import { type CheckoutAnswer, checkCheckout } from "./checkout.ts";
 import {
   CC_LABEL,
   type CoreEnvironment,
@@ -81,7 +82,8 @@ export type SessionRow = {
 
 export type SessionsView = {
   sessions: { rows: SessionRow[]; left_out: number };
-  herdr: { status: (typeof HERDR_STATUSES)[number]; message?: string };
+  /** With `running`, how many of herdr-core's terminals are live, once it has listed them (CC-57). */
+  herdr: { status: (typeof HERDR_STATUSES)[number]; terminals?: number; message?: string };
   hooks: { status: (typeof HOOKS_STATUSES)[number]; socket?: string; message?: string };
   agents: { status: (typeof AGENTS_STATUSES)[number]; message?: string };
 };
@@ -145,6 +147,8 @@ export class LocalSessions {
   private herdrTriedAt = -Infinity;
   private herdrPid?: number;
   private terminalList: Terminal[] = [];
+  /** Whether herdr-core has listed its terminals since it last started: until then, the view counts none. */
+  private terminalsListed = false;
   private terminalsAt = -Infinity;
   private terminalsReading?: Promise<void>;
 
@@ -213,6 +217,14 @@ export class LocalSessions {
     const view = this.build();
     const revision = revisionOf(view);
     return params.revision === revision ? { revision, unchanged: true } : { revision, view };
+  }
+
+  /**
+   * CC-57: whether `path` is the top folder of a checkout whose .zones/board.json names
+   * `board`, read as a session's folder is. It starts none of the sources the view does.
+   */
+  checkout(board: string, path: string): Promise<CheckoutAnswer> {
+    return checkCheckout(this.programs, board, path);
   }
 
   /** Stops listening, removes the socket and ends every program it started. herdr-core runs on. */
@@ -323,6 +335,7 @@ export class LocalSessions {
     }
     this.herdrTriedAt = this.runtime.monotonic();
     this.herdr = { status: "starting" };
+    this.terminalsListed = false;
     this.herdrStarting = (async () => {
       try {
         const env = herdrEnv(places, this.options.env, this.options.platform);
@@ -361,6 +374,7 @@ export class LocalSessions {
       .then(
         (terminals) => {
           this.terminalList = terminals;
+          this.terminalsListed = true;
         },
         (error: Error) => {
           this.herdr = { status: "failed", message: error.message.slice(0, 300) };
@@ -603,9 +617,15 @@ export class LocalSessions {
     });
     // Each message as the protocol holds it: 500 characters at most.
     const said = <T extends { message?: string }>(part: T): T => (part.message === undefined ? { ...part } : { ...part, message: cut(part.message, 500) });
+    // CC-57: while herdr-core runs, how many of its terminals are live. The core never stops
+    // it, so they run on when the app's window closes, and when the app quits.
+    const herdr: SessionsView["herdr"] =
+      this.herdr.status === "running" && this.terminalsListed
+        ? { status: "running", terminals: this.terminalList.filter((terminal) => terminal.live).length }
+        : this.herdr;
     return {
       sessions: { rows, left_out: records.length - rows.length },
-      herdr: said(this.herdr),
+      herdr: said(herdr),
       hooks: said(this.hooks),
       agents: said(this.agents),
     };
