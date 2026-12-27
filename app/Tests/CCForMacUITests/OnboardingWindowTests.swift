@@ -44,12 +44,12 @@ extension WindowTests {
 
         // Step 2: the board's field has focus, ⌘V pastes the board's name into it, and
         // Continue waits, saying why.
-        _ = await poll(within: .seconds(3)) { keys.focus.element == "text field" }
+        _ = await poll(within: waitLimit) { keys.focus.element == "text field" }
         try #require(keys.focus.element == "text field", "\(keys.diagnosis)")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("pow/cc-app", forType: .string)
         await keys.press(.v, modifiers: .command)
-        _ = await poll(within: .seconds(2)) { setUp.flow.boardText == "pow/cc-app" }
+        _ = await poll(within: waitLimit) { setUp.flow.boardText == "pow/cc-app" }
         #expect(setUp.flow.boardText == "pow/cc-app", "⌘V did not paste the board's name: \(keys.diagnosis)")
         #expect(!model.canContinue && model.footer.reason == .footerPairFirst)
         if everyControl {
@@ -65,13 +65,13 @@ extension WindowTests {
             // The second is Back, and the welcome's one stop is Continue: what was typed stays.
             await walk.space(afterTabs: 2, in: "the pair step, a name typed", goesTo: .welcome)
             await walk.space(afterTabs: 2, fromNoFocus: true, in: "the welcome", goesTo: .pair)
-            _ = await poll(within: .seconds(3)) { keys.focus.element == "text field" }
+            _ = await poll(within: waitLimit) { keys.focus.element == "text field" }
             #expect(keys.focus.element == "text field", "the field had no focus after Back and Continue: \(keys.diagnosis)")
             #expect(setUp.flow.boardText == "pow/cc-app", "Back and Continue lost the board's name")
         }
         // Return in the field asks for a code, as in the pairing window.
         await keys.press(.return)
-        _ = await poll(within: .seconds(3)) { setUp.flow.screen.code != nil }
+        _ = await poll(within: waitLimit) { setUp.flow.screen.code != nil }
         #expect(setUp.core.started == 1, "Return in the field did not ask for a code: \(setUp.flow.phase)")
         #expect(model.step == .pair && !model.canContinue)
         // CC-41: signed in, the code is confirmed in the app, through the Studio's sheet.
@@ -86,7 +86,7 @@ extension WindowTests {
         // code's confirmation.
         let proposed = setUp.proposed.writes.count
         await keys.press(.return)
-        _ = await poll(within: .seconds(2)) { setUp.proposed.writes.count == proposed + 1 }
+        _ = await poll(within: waitLimit) { setUp.proposed.writes.count == proposed + 1 }
         #expect(
             setUp.proposed.writes.count == proposed + 1 && setUp.proposed.writes.last == confirmation.first, "\(setUp.proposed.writes)")
         #expect(model.step == .pair)
@@ -94,7 +94,7 @@ extension WindowTests {
         // The code is confirmed, and the board hands over the key: it is stored, the view
         // says Paired, and Continue can be pressed.
         setUp.core.typeTheCode()
-        _ = await poll(within: .seconds(5)) { model.canContinue }
+        _ = await poll(within: waitLimit) { model.canContinue }
         let board = BoardName(tenant: "pow", repo: "cc-app")!
         #expect(model.pairingPhase == .paired(board, typed: board, replaced: 0), "\(model.pairingPhase)")
         #expect(PairedBoards.boards(in: setUp.store) == [board])
@@ -144,7 +144,7 @@ extension WindowTests {
         // Return presses Open CC wherever the focus is: the flag is written, and the app
         // closes the onboarding and opens the Studio.
         await keys.press(.return)
-        _ = await poll(within: .seconds(2)) { setUp.onboarding.window == nil }
+        _ = await poll(within: waitLimit) { setUp.onboarding.window == nil }
         #expect(setUp.finished.count == 1, "Return on the last step")
         #expect(setUp.defaults.bool(forKey: AppDefaults.onboardingFinished))
         #expect(setUp.onboarding.window == nil)
@@ -202,7 +202,7 @@ extension WindowTests {
         #expect(!CCMainMenu.hasClose(application.mainMenu))
         let before = keys.diagnosis
         await keys.press(.w, modifiers: [.command, .capsLock])
-        _ = await poll(within: .seconds(3)) { setUp.onboarding.window == nil }
+        _ = await poll(within: waitLimit) { setUp.onboarding.window == nil }
         #expect(
             setUp.onboarding.window == nil && !window.isVisible,
             "⌘W with Caps Lock on: before it, \(before); after it, \(keys.diagnosis); main menu \(CCMainMenu.describe(application.mainMenu))")
@@ -299,7 +299,7 @@ struct OnboardingWalk {
             await keys.press(.tab)
         }
         await keys.press(.space)
-        _ = await poll(within: .seconds(2), until: pressed)
+        _ = await poll(within: waitLimit, until: pressed)
         let held = pressed()
         let taps = "Space after \(tabs) Tab\(tabs == 1 ? "" : "s")\(fromNoFocus ? " from no focus" : "")"
         #expect(held, "\(name): \(taps) did not press \(what): \(keys.diagnosis)")

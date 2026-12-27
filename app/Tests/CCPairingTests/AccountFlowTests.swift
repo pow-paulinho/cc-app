@@ -100,15 +100,6 @@ import Testing
             state: StudioState(core: .running(version: "0.1.0")))
     }
 
-    func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there", sourceLocation: sourceLocation)
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     func flow(_ core: Core, store: SessionMemory = SessionMemory(), studio: StudioModel? = nil, clock: Clock = Clock()) -> AccountFlow {
         AccountFlow(
             core: core, store: store, base: Self.base, studio: studio, clock: { clock.now }, locale: StudioFixtures.locale,
@@ -273,7 +264,7 @@ import Testing
         #expect(try store.people().isEmpty)
         #expect(studio.state.signedIn == nil)
         // The core is handed what is left: nothing.
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit
         while await core.handOvers < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(await core.handOvers == 2)
     }

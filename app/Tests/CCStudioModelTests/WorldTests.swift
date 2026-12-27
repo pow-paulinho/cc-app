@@ -466,7 +466,8 @@ private let nb = "\u{00A0}"
         #expect(WorldPresenter.switcher([.rooms], chosen: .rooms) == nil)
         #expect(WorldPresenter.switcher([], chosen: .rooms) == nil)
         #expect(StudioPresenter.screen(state, appearance: .system, context: context, worlds: [.rooms]).worlds == nil)
-        // Two worlds or more: this build's, Rooms and the Office (CC-55), as the app's window has them.
+        // Two worlds or more: this build's, Rooms, the Office (CC-55) and Orbit (CC-56), as the app's
+        // window has them.
         let two = StudioPresenter.screen(state, appearance: .system, context: context)
         let switcher = try #require(two.worlds)
         #expect(switcher.options.map(\.world) == World.allCases)

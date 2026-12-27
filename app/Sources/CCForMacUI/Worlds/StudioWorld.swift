@@ -9,12 +9,13 @@ import SwiftUI
 ///
 /// Rooms draws nothing here: the window draws the room of the board shown, as it always has.
 /// Each world this build has draws itself here, in its own view beside this one: the Office in
-/// Office/ (CC-55).
+/// Office/ (CC-55), and Orbit in Orbit/ (CC-56).
 struct StudioWorld: View {
     let screen: WorldScreen
     let emit: @MainActor (WorldIntent) -> Void
-    /// The window's focus: an item that opens a page takes it as a room's row does, as
-    /// `.row` of the item's place.
+    /// The window's focus: a world's control takes it by what it is, never by the place it
+    /// opens, which several of its controls can share (CC-50's lesson): `.office` of its spot in
+    /// the Office, `.orbit` of its stop in Orbit.
     @FocusState.Binding var focus: StudioFocus?
     /// The place of the item that opened the page Back closed: it takes focus as the world
     /// shows again, as a room's row does.
@@ -25,6 +26,9 @@ struct StudioWorld: View {
         case .rooms: EmptyView()
         // CC-55: every paired board as a room on one floor, and the person's own office.
         case .office: StudioOffice(screen: screen, emit: emit, focus: $focus, returnTo: returnTo)
+        // CC-56: the person at the centre, every board round them, what needs them sooner
+        // drawn closer.
+        case .orbit: OrbitWorld(screen: screen, emit: emit, focus: $focus, returnTo: returnTo)
         }
     }
 }

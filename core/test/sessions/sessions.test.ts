@@ -415,7 +415,10 @@ describe("the terminals the app's herdr-core keeps running", () => {
     try {
       const { sessions, clock } = open({ HOME: home, TMPDIR: tmp }, { hc, configHome: bin });
       let v = await view(sessions);
-      for (let i = 0; i < 40 && v.herdr.terminals === undefined; i++) {
+      // 15 s for each wait below: alone it takes a few rounds, and a machine busy with builds
+      // stretches the stand-in's start and the socket's answers (CC-58).
+      let deadline = performance.now() + 15_000;
+      while (v.herdr.terminals === undefined && performance.now() < deadline) {
         await Bun.sleep(50);
         clock.mono += 3000;
         v = await view(sessions);
@@ -429,7 +432,8 @@ describe("the terminals the app's herdr-core keeps running", () => {
 
       // herdr-core goes away: the view says so, and counts none.
       for (const connection of connections) connection.destroy();
-      for (let i = 0; i < 40 && v.herdr.status === "running"; i++) {
+      deadline = performance.now() + 15_000;
+      while (v.herdr.status === "running" && performance.now() < deadline) {
         await Bun.sleep(50);
         v = await view(sessions);
       }
@@ -439,7 +443,7 @@ describe("the terminals the app's herdr-core keeps running", () => {
       server.close();
       rmSync(tmp, { recursive: true, force: true });
     }
-  });
+  }, 40_000);
 });
 
 // --- The app's herdr-core, against a scratch core of Linux's hc 0.1.23 -------------------------

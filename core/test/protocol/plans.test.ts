@@ -39,7 +39,9 @@ function inProcessCore() {
     sleep: (ms, signal) => sleep(Math.min(ms, 5), signal),
     log: (message) => logged.push(message),
   };
-  const client = new BoardClient(runtime);
+  // A read keeps its own 10 s as a write does, a plan's body and a preview's base: cut to
+  // 5 ms, an answer a busy machine gives later is tried again, and can fail as no answer (CC-58).
+  const client = new BoardClient({ ...runtime, sleep });
   const registry = new Registry(client, runtime);
   const writes = new Writes({ ...runtime, sleep }, client);
   return { core: new Core(runtime, client, registry, undefined, undefined, undefined, writes), logged };

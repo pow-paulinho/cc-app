@@ -41,13 +41,4 @@ import Testing
         await link.pagesHanded()
         #expect(core.calls.filter { $0.hasPrefix(PageMore.name) }.count == 2)
     }
-
-    /// Waits up to 5 seconds for `condition`.
-    func until(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "never got there")
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
 }
