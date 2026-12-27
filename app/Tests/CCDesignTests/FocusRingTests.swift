@@ -53,7 +53,9 @@ import Testing
             let control = Rectangle().fill(CCColor.textPrimary).frame(width: 40, height: 40)
                 .ccFocusRing(cornerRadius: 0, isFocused: focused)
             let view = color.map { AnyView(control.ccFocusRingColor($0)) } ?? AnyView(control)
-            return try #require(Pixels(view.environment(\.colorScheme, .light), width: 60, height: 60))
+            // Round whatever has focus, as the keyboard shows it, whatever the app shows now.
+            let shown = view.environment(\.colorScheme, .light).environment(\.ccFocusOutline, .everywhere)
+            return try #require(Pixels(shown, width: 60, height: 60))
         }
         let primary = CCColorToken.primary.value.light
         let control = CCColorToken.textPrimary.value.light
@@ -78,5 +80,52 @@ import Testing
         // In the colour a ground sets.
         let lifted = try drawn(focused: true, color: .primaryHover).color(x: 6, y: 30)
         #expect(similar(lifted, CCColorToken.primaryHover.value.light), "\(lifted)")
+    }
+
+    /// CC-76: a control that has focus draws the outline only where the app shows it: round
+    /// whatever has focus once a key moved it, round a text being edited alone after a click,
+    /// and round nothing as a window opens.
+    @Test func aControlDrawsTheOutlineWhereTheAppShowsItRoundItsKind() {
+        let afterAClick = CCFocusRing.Showing(roundControls: false, roundText: true)
+        for showing in [CCFocusRing.Showing.everywhere, afterAClick, .nowhere] {
+            #expect(!showing.shows(hasFocus: false, isText: false))
+            #expect(!showing.shows(hasFocus: false, isText: true))
+        }
+        #expect(CCFocusRing.Showing.everywhere.shows(hasFocus: true, isText: false))
+        #expect(CCFocusRing.Showing.everywhere.shows(hasFocus: true, isText: true))
+        #expect(!afterAClick.shows(hasFocus: true, isText: false))
+        #expect(afterAClick.shows(hasFocus: true, isText: true))
+        #expect(!CCFocusRing.Showing.nowhere.shows(hasFocus: true, isText: false))
+        #expect(!CCFocusRing.Showing.nowhere.shows(hasFocus: true, isText: true))
+    }
+
+    /// CC-76: the outline is drawn where the app shows it (``CCFocusOutline``), unless a view
+    /// fixes where it shows; a control drawn on its own is no text being edited.
+    @Test func theOutlineIsDrawnOnlyWhereItShows() throws {
+        guard #available(macOS 14, *) else { return }
+        // The pixel 6 points out of the control's left edge: the outline's, where it is drawn.
+        func outline(_ showing: CCFocusRing.Showing?) throws -> CCRGBA {
+            let control = Rectangle().fill(CCColor.textPrimary).frame(width: 40, height: 40)
+                .ccFocusRing(cornerRadius: 0, isFocused: true)
+            let view = control.environment(\.colorScheme, .light).environment(\.ccFocusOutline, showing)
+            return try #require(Pixels(view, width: 60, height: 60)).color(x: 6, y: 30)
+        }
+        let primary = CCColorToken.primary.value.light
+        let everywhere = try outline(.everywhere)
+        #expect(similar(everywhere, primary), "\(everywhere)")
+        let afterAClick = try outline(CCFocusRing.Showing(roundControls: false, roundText: true))
+        #expect(afterAClick.alpha == 0, "\(afterAClick)")
+        let nowhere = try outline(.nowhere)
+        #expect(nowhere.alpha == 0, "\(nowhere)")
+        // Fixed by no view, it follows the app's, put back as it was after.
+        let app = CCFocusOutline.shared
+        let before = app.showing
+        defer { app.show(before) }
+        app.show(.nowhere)
+        let hidden = try outline(nil)
+        #expect(hidden.alpha == 0, "\(hidden)")
+        app.show(.everywhere)
+        let shown = try outline(nil)
+        #expect(similar(shown, primary), "\(shown)")
     }
 }

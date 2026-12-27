@@ -34,7 +34,9 @@ public final class CCFindPanel {
         let panel = self.panel ?? Self.make()
         self.panel = panel
         model.opened()
-        // A new card for each opening: its field takes focus as it appears.
+        // A new card for each opening: its field takes focus as it appears, with no focus
+        // outline until a key moves focus (CC-76).
+        CCFocusVisibility.shared.windowOpened()
         panel.contentView = NSHostingView(rootView: CCFindView(model: model))
         place(panel)
         listen(to: panel)
