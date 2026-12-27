@@ -119,7 +119,7 @@ calls_are_sessions_as_specified() {
     const [calls, privateFolder] = process.argv.slice(1);
     const lines = require("fs").readFileSync(calls, "utf8").split("\n").filter(Boolean).map(JSON.parse);
     const exec = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"];
-    const tui = ["--no-daemon", "--sandbox", "read-only", "--ask-for-approval", "on-request"];
+    const tui = ["--no-daemon", "--sandbox", "read-only", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=\"user\""];
     const common = ["-c", "history.persistence=\"none\"", "-c", "check_for_update_on_startup=false"];
     let bad = 0, sessions = 0, withNotify = 0;
     for (const argv of lines) {

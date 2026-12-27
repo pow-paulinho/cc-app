@@ -69,10 +69,12 @@ repo="$(cd "$here/../.." && pwd -P)"
 # The release whose source the document read.
 MIN_VERSION="0.180.0"
 BUN_PIN="1.4.4"
-# Seconds before a run is ended, before a sigint run gets its SIGINT, and that a wait for
-# the person is held under herdr-core. The test shortens them.
+# Seconds before a run is ended; into its `sleep 30`, as exec reports the command started,
+# before a sigint run gets its SIGINT (early enough that no command timeout of Codex's ends
+# the sleep first); and that a wait for the person is held under herdr-core. The test
+# shortens them.
 RUN_LIMIT="${CODEX_PROOF_RUN_LIMIT:-240}"
-SIGINT_AFTER="${CODEX_PROOF_SIGINT_AFTER:-10}"
+SIGINT_AFTER="${CODEX_PROOF_SIGINT_AFTER:-3}"
 HOLD="${CODEX_PROOF_HOLD:-20}"
 STANDIN_MARK="codex-proof stand-in"
 NO_SUCH_MODEL="cc-codex-proof-no-such-model"
@@ -197,8 +199,10 @@ codex_args() { # scenario run
   if gets_notify "$1"; then
     overrides+=(-c "notify=[\"$notify_bin\",\"$socket\",\"$2\"]")
   fi
+  # The TUI's approvals go to the person, whatever reviewer their settings name, so that a
+  # wait run waits for the person rather than for Codex's automatic reviewer.
   case "$1" in
-    herdr-*) args=(--no-daemon --sandbox read-only --ask-for-approval on-request "${overrides[@]}") ;;
+    herdr-*) args=(--no-daemon --sandbox read-only --ask-for-approval on-request -c 'approvals_reviewer="user"' "${overrides[@]}") ;;
     *) args=(exec --json --ephemeral --skip-git-repo-check --sandbox read-only "${overrides[@]}") ;;
   esac
   [ "$1" != "api-error" ] || args+=(--model "$NO_SUCH_MODEL")
@@ -285,7 +289,7 @@ dry_run() {
       control) count="$control_runs" && echo "   $count × control, no notify, the listener on; then hash Codex's home (after-control):" ;;
       exec) count="$exec_runs" && echo "   $count × exec, the listener on:" ;;
       stopped) count="$stopped_runs" && echo "   $count × stopped, the listener stopped first:" ;;
-      sigint) count="$sigint_runs" && echo "   $count × sigint, the listener on, SIGINT from the harness after $SIGINT_AFTER s:" ;;
+      sigint) count="$sigint_runs" && echo "   $count × sigint, the listener on, SIGINT from the harness $SIGINT_AFTER s after exec reports the command started:" ;;
       api-error) count="$api_error_runs" && echo "   $count × api-error, the listener on:" ;;
     esac
     [ "$count" -gt 0 ] || continue
@@ -471,7 +475,7 @@ record_run() { # exit ended_by
 }
 
 run_exec() { # scenario listener
-  local scenario="$1" listener="$2" run elapsed status stage=0 stage_at=0 ended_by="itself" sent=0
+  local scenario="$1" listener="$2" run elapsed status stage=0 stage_at=0 ended_by="itself" sent=0 command_at=""
   run="$scenario-$(next_number "$scenario")"
   reset_scratch
   rm -f "$pidfile"
@@ -489,20 +493,26 @@ run_exec() { # scenario listener
     session_pid="$(cat "$pidfile" 2>/dev/null || true)"
     elapsed=$(($(date +%s) - current_began))
     if [ -n "$session_pid" ]; then
-      if [ "$scenario" = "sigint" ] && [ "$sent" = 0 ] && [ "$elapsed" -ge "$SIGINT_AFTER" ]; then
+      # A sigint run is interrupted during its command, timed from the event the session
+      # runner recorded when exec reported the command started.
+      if [ "$scenario" = "sigint" ] && [ "$sent" = 0 ] && [ -z "$command_at" ] &&
+        grep -qE "\"run\":\"$run\",\"n\":[0-9]+,\"type\":\"item\.started\",\"item\":\"command_execution\"" "$results/exec-events.jsonl" 2>/dev/null; then
+        command_at="$elapsed"
+      fi
+      if [ -n "$command_at" ] && [ "$sent" = 0 ] && [ "$elapsed" -ge $((command_at + SIGINT_AFTER)) ]; then
         kill -INT "$session_pid" 2>/dev/null
         sent=1 stage=1 stage_at="$elapsed"
-        ended_by="SIGINT from the harness at ${elapsed} s"
+        ended_by="SIGINT from the harness ${SIGINT_AFTER} s into the command, at ${elapsed} s"
       fi
       if [ "$stage" = 0 ] && [ "$elapsed" -ge "$RUN_LIMIT" ]; then
         kill -INT "$session_pid" 2>/dev/null
         stage=1 stage_at="$elapsed" ended_by="SIGINT at the time limit"
       elif [ "$stage" = 1 ] && [ "$elapsed" -ge $((stage_at + 15)) ]; then
         kill -TERM "$session_pid" 2>/dev/null
-        stage=2 stage_at="$elapsed" ended_by="SIGTERM at the time limit"
+        stage=2 stage_at="$elapsed" ended_by="$ended_by then SIGTERM 15 s later"
       elif [ "$stage" = 2 ] && [ "$elapsed" -ge $((stage_at + 15)) ]; then
         kill -KILL "$session_pid" 2>/dev/null
-        stage=3 ended_by="SIGKILL at the time limit"
+        stage=3 ended_by="$ended_by then SIGKILL 15 s later"
       fi
     fi
     sleep 0.2

@@ -30,6 +30,7 @@ and every interactive one, the TUI, as a terminal of a scratch herdr-core core:
 
 ```text
 codex --no-daemon --sandbox read-only --ask-for-approval on-request \
+  -c 'approvals_reviewer="user"' \
   -c 'history.persistence="none"' -c check_for_update_on_startup=false \
   -c 'notify=[…]' "<fixed prompt>"
 ```
@@ -40,8 +41,10 @@ outside any CC-bound repository, emptied before each run. The control runs leave
 
 - **Nothing is written to Codex's home by the harness.** `notify` reaches Codex only
   through `-c`, which applies to that one session: no profile, no config file, no
-  `--trust` (which saves trust for good, even with `--ephemeral`). The two other `-c`
-  keep the prompts out of `history.jsonl` and skip the update check. exec runs with
+  `--trust` (which saves trust for good, even with `--ephemeral`). The other `-c` keep
+  the prompts out of `history.jsonl`, skip the update check, and send the TUI's approvals
+  to the person whatever reviewer their settings name, so that a wait run waits for the
+  person rather than for Codex's automatic reviewer. exec runs with
   `--ephemeral`, which keeps no session file; the TUI has no such flag. The person's own
   settings apply to every session, as they would to a session the app starts: the harness
   does not pass `--ignore-user-config`. Codex's home (`$CODEX_HOME`, or `~/.codex`) is
@@ -104,7 +107,7 @@ outside any CC-bound repository, emptied before each run. The control runs leave
 | `control` | 2 | codex exec | none | on | what Codex writes to its home with no `-c notify`; no payload arrives |
 | `exec` | 20 | codex exec | `-c` | on | one `agent-turn-complete` per turn, its fields, sizes and times |
 | `stopped` | 2 | codex exec | `-c` | stopped | the turn completes and exec exits 0 with nobody listening |
-| `sigint` | 2 | codex exec | `-c` | on | SIGINT 10 s into `sleep 30`: whether an interrupted turn brings a payload |
+| `sigint` | 2 | codex exec | `-c` | on | SIGINT 3 s into `sleep 30`, timed from exec reporting the command started: whether an interrupted turn brings a payload |
 | `api-error` | 2 | codex exec | `-c` | on | a model that does not exist: whether a failed turn brings one |
 | `herdr-control` | 1 | the TUI, under herdr-core | none | on | what the TUI writes to Codex's home with no `-c notify`, and its terminal state |
 | `herdr-turn` | 3 | the TUI, under herdr-core | `-c` | on | `working`, then `done`, in the terminal state, and one payload |
@@ -240,6 +243,9 @@ CC-8 pinned it.
   key." in its own help at the tag, and the notify hook carries a note to remove it when
   "legacy `notify` support is removed". Neither has a replacement for a program run after
   each turn. A later Codex may drop either: the report gives the version measured.
+  `approvals_reviewer` is one of the keys Codex is moving to flags of their own
+  (`utils/cli/src/conversation_flag.rs`); the TUI has no such flag at the tag, so it takes
+  the `-c` and may show a notice that it is deprecated.
 
 ## Criteria, and where the run answers each
 
