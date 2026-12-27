@@ -238,7 +238,7 @@ struct TerminalNote: View {
     var body: some View {
         HStack(spacing: CCSpace.space2) {
             if note.isBusy {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small).accessibilityHidden(true)
             }
             Text(note.text)
                 .ccTextStyle(.mono, color: note.ink.color)
