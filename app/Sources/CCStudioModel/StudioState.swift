@@ -141,6 +141,12 @@ public struct StudioState: Equatable, Sendable {
     /// (``MacSetupStore``); nothing else is.
     public internal(set) var mac = MacSetup()
 
+    // CC-64: the sessions page's Machines, Sessions/Machines.swift.
+
+    /// The SSH hosts the person named, the last name refused, and the sessions the core read on
+    /// each. The hosts are kept in the app's defaults (``HostsStore``); nothing else is.
+    public internal(set) var machines = Machines()
+
     /// The most pages the stack holds: opening one more lets go of the one opened first.
     public static let stackAtMost = 8
 

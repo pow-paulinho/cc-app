@@ -122,7 +122,9 @@ public final class StudioModel: StudioViewModel {
             showWorld: { [weak self] world in
                 self?.show(world)
                 app.showWorld(world)
-            }, choose: app.choose)
+            }, choose: app.choose,
+            // CC-64
+            hosts: app.hosts)
     }
 
     public func select(_ board: BoardName) {
@@ -265,5 +267,17 @@ public final class StudioModel: StudioViewModel {
     /// the last choice of each went.
     public func macChanged(_ mac: MacSetup) {
         state.macChanged(mac)
+    }
+
+    // MARK: - SSH machines (CC-64)
+
+    /// The SSH hosts the person named in Machines, and the last name refused.
+    public func machinesChanged(hosts: [String], refusal: HostRefusal?) {
+        state.machinesChanged(hosts: hosts, refusal: refusal)
+    }
+
+    /// The sessions on the hosts, as the core read them last.
+    public func receivedHosts(_ view: HostsView.Snapshot) {
+        state.receiveHosts(view)
     }
 }

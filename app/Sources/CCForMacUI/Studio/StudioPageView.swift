@@ -344,6 +344,9 @@ struct StudioPageBlock: View {
             StudioWrites(buttons: buttons, isFirst: isFirst, actions: actions)
         case .form(let form):
             StudioPageFormView(form: form, isFirst: isFirst, actions: actions)
+        // CC-64: StudioHostsBlocks.swift.
+        case .hostEntry(let entry):
+            StudioHostEntry(entry: entry, isFirst: isFirst, actions: actions)
         }
     }
 }
