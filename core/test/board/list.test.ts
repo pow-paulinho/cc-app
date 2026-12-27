@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { BoardClient } from "../../src/board/client.ts";
-import { type BoardList, buildList, encodeList, type ListFilters, type ListInput } from "../../src/board/list.ts";
+import { type BoardList, buildList, encodeList, type ListFilters, type ListInput, type ListRow } from "../../src/board/list.ts";
 import { Reader } from "../../src/board/reader.ts";
 import { Registry } from "../../src/board/registry.ts";
 import {
@@ -16,6 +16,8 @@ import {
   plansFrom,
   type RequestFacts,
   requestsFrom,
+  type ReviewFacts,
+  reviewsFrom,
   type TaskFacts,
   tasksFrom,
   type ZoneFacts,
@@ -24,7 +26,7 @@ import {
 import { Core } from "../../src/protocol/dispatch.ts";
 import { BOARD_LIST_MAX_BYTES, BOARD_LIST_ROWS, MESSAGE_TYPES } from "../../src/protocol/messages.ts";
 import { problems } from "../../src/protocol/schema.ts";
-import { type StubBoard, type StubTask, startStubBoard, stubGrant, stubPlan, stubRequest, stubTask, stubZone } from "../stub-board.ts";
+import { type StubBoard, type StubTask, startStubBoard, stubGrant, stubPlan, stubPr, stubRequest, stubTask, stubZone } from "../stub-board.ts";
 import { TestClock, testRuntime } from "../test-clock.ts";
 
 const BOARD = "pow/cc-app";
@@ -431,7 +433,8 @@ describe("the largest answer", () => {
     const requests: RequestFacts[] = [];
     const states = ["Triage", "Todo", "In Progress", "In Review", "Done", "Canceled"];
     for (const state of states) {
-      for (let i = 0; i < 40; i++) {
+      // A column of two pages and more, its second page full (CC-72).
+      for (let i = 0; i < 70; i++) {
         const n = tasks.length;
         const id = `${wide(36)}${String(n).padStart(4, "0")}`;
         const zone = zones[n % zones.length]!.id;
@@ -472,12 +475,36 @@ describe("the largest answer", () => {
           counts: PLANS[0]!.counts,
         })),
         grant: () => ({ expires: NOW, zones: [], zonesLeftOut: 0 }),
+        // Every task with the flags that take the most bytes (CC-72): in review, attention and a
+        // record that says another state, beside the most pull requests open a count says.
+        reviews: new Map(
+          tasks.map((task) => [
+            task.id,
+            { prs: Number.MAX_SAFE_INTEGER, merged: false, attention: true, stale: true, open: Number.MAX_SAFE_INTEGER, record: wide(40) },
+          ]),
+        ),
       },
       {},
+      { triage: 1, todo: 1, in_progress: 1, in_review: 1, done: 1, canceled: 1 },
     );
     // The filters at their longest, as the request may send them.
-    list.filters = { query: wide(200), zone: wide(40), no_zone: false, owner: wide(100), topic: wide(40), plan: wide(40), stuck: false, state: "In Progress" };
+    list.filters = {
+      query: wide(200),
+      zone: wide(40),
+      no_zone: false,
+      owner: wide(100),
+      topic: wide(40),
+      plan: wide(40),
+      stuck: false,
+      state: "In Progress",
+      merged: false,
+    };
+    // The pages at their largest, as the request may send them, and each column's first row as far down as a count says (CC-72).
+    const most = Number.MAX_SAFE_INTEGER;
+    list.pages = { triage: most, todo: most, in_progress: most, in_review: most, done: most, canceled: most };
+    for (const column of Object.values(list.columns!)) column.from = most;
     for (const column of Object.values(list.columns!)) expect(column.rows).toHaveLength(BOARD_LIST_ROWS.column);
+    expect(list.columns!.in_review.rows.every((row) => row.signals?.join() === "attention,diverges" && row.open_prs === most)).toBe(true);
     expect(list.columns!.todo.rows.every((row) => row.stuck?.why === "approval")).toBe(true);
     expect(list.options!.zones.rows).toHaveLength(BOARD_LIST_ROWS.zones);
     expect(list.options!.owners.rows).toHaveLength(BOARD_LIST_ROWS.owners);
@@ -488,7 +515,7 @@ describe("the largest answer", () => {
     const bytes = Buffer.byteLength(JSON.stringify(answer));
     expect(bytes).toBeLessThan(BOARD_LIST_MAX_BYTES);
     // PROTOCOL.md says how large.
-    expect(bytes).toBe(392_028);
+    expect(bytes).toBe(401_910);
     expect(Buffer.byteLength(encodeList(list))).toBeLessThan(bytes);
   });
 });
@@ -592,5 +619,164 @@ describe("board.list through the core", () => {
     }
     // A zone with no_zone false is a zone.
     expect((await t.call("board.list", { board: BOARD, filters: { zone: "keys", no_zone: false } })).result).toBeDefined();
+  });
+});
+
+// --- A page at a time, the merged chip and the card flags (CC-72) ----------------------------
+
+/** What GET task-facts says of the recorded board: pull requests and records, as the board writes them. */
+function recordedFacts(): Map<string, ReviewFacts> {
+  return reviewsFrom({
+    prs: [
+      // CC-27, in review: its one pull request merged, as GitHub said it.
+      stubPr({ task_id: "CC-27", number: 1, title: "CC-27", state: "MERGED", verified: true }),
+      // CC-31, in progress: two open, one of them a draft, and one closed.
+      stubPr({ task_id: "CC-31", number: 2, title: "CC-31", state: "OPEN" }),
+      stubPr({ task_id: "CC-31", number: 3, title: "CC-31", state: "DRAFT" }),
+      stubPr({ task_id: "CC-31", number: 4, title: "CC-31", state: "CLOSED" }),
+      // CC-24, done: one left open.
+      stubPr({ task_id: "CC-24", number: 5, title: "CC-24", state: "OPEN" }),
+    ],
+    meta: [
+      // CC-29's .md record still says Todo; CC-28's says what the board says.
+      { task_id: "CC-29", record_state: "Todo" },
+      { task_id: "CC-28", record_state: "In Progress" },
+      { task_id: "CC-27", attention: "The closing gate refused the merge: a check failed." },
+    ],
+  })!;
+}
+
+describe("a page at a time (CC-72)", () => {
+  const done = Array.from({ length: 75 }, (_, i) =>
+    recorded({ id: `CC-${100 + i}`, title: `Closed ${i}`, state: "Done", updated_at: at(i), owner: i % 3 === 0 ? "agent" : "owner" }),
+  );
+
+  test("a column past one page lists the page asked for, every row on one page, with the board's count", () => {
+    const pages = [0, 1, 2].map((page) => buildList(input(done), {}, { done: page }).columns!.done);
+    expect(pages.map((column) => [column.rows.length, column.left_out, column.from])).toEqual([
+      [30, 45, undefined],
+      [30, 45, 30],
+      [15, 60, 60],
+    ]);
+    // Every task once, in the column's order: the most recently closed first.
+    expect(pages.flatMap((column) => column.rows.map((row) => row.id))).toEqual(done.map((task) => task.id));
+    // The other columns stay on their first page.
+    const list = buildList(input([...done, ...recordedBoard()]), {}, { done: 2 });
+    expect(ids(list).todo).toEqual(["CC-32", "CC-30", "CC-34"]);
+    expect(list.pages).toEqual({ done: 2 });
+    expect(list.shown).toBe(87);
+  });
+
+  test("a page past a column's last lists its last; the filters apply before the pages", () => {
+    expect(buildList(input(done), {}, { done: 9 }).columns!.done).toMatchObject({ left_out: 60, from: 60 });
+    // 25 of the 75 are the agent's: one page, whatever page is asked.
+    const agent = buildList(input(done), { owner: "agent" }, { done: 1 }).columns!.done;
+    expect([agent.rows.length, agent.left_out, agent.from]).toEqual([25, 0, undefined]);
+    expect(agent.rows.every((row) => row.owner === "agent")).toBe(true);
+    // An empty column on any page lists nothing.
+    expect(buildList(input(done), {}, { triage: 3 }).columns!.triage).toEqual({ rows: [], left_out: 0 });
+  });
+});
+
+describe("the merged chip (CC-72)", () => {
+  test("counts the tasks in review whose pull requests all merged, as GitHub said it, once the task facts are read", () => {
+    expect(buildList(input(), {}).stats!.merged).toBeUndefined();
+    const list = buildList({ ...input(), reviews: recordedFacts() }, {});
+    expect(list.stats).toEqual({ open: 9, in_review: 1, merged: 1, in_progress: 3, todo: 3, triage: 2 });
+    // None read for any task: 0, not unknown.
+    expect(buildList({ ...input(), reviews: new Map() }, {}).stats!.merged).toBe(0);
+    // A merge a client said, not GitHub: not merged.
+    const unverified = reviewsFrom({ prs: [stubPr({ task_id: "CC-27", number: 1, title: "CC-27", state: "MERGED" })], meta: [] })!;
+    expect(buildList({ ...input(), reviews: unverified }, {}).stats!.merged).toBe(0);
+  });
+
+  test("its filter keeps those tasks, with the other filters, and the chips still count the whole board", () => {
+    const from = { ...input(), reviews: recordedFacts() };
+    expect(kept({ merged: true }, from)).toEqual(["CC-27"]);
+    expect(kept({ merged: true, owner: "paulo" }, from)).toEqual([]);
+    expect(kept({ merged: true, state: "Done" }, from)).toEqual([]);
+    expect(buildList(from, { merged: true }).stats).toEqual(buildList(from, {}).stats!);
+    // Before the facts are read, it keeps nothing: no task is known merged.
+    expect(kept({ merged: true })).toEqual([]);
+  });
+});
+
+describe("the card flags (CC-72)", () => {
+  const rows = (list: BoardList) => Object.fromEntries(Object.values(list.columns!).flatMap((column) => column.rows.map((row) => [row.id, row])));
+
+  test("each row carries the console's flags that apply in its state, and a row with none carries none", () => {
+    const list = buildList({ ...input(), reviews: recordedFacts() }, {});
+    const flags = Object.fromEntries(Object.entries(rows(list)).map(([id, row]) => [id, [row.signals, row.open_prs]]));
+    expect(flags).toEqual({
+      "CC-41": [undefined, undefined],
+      "CC-40": [undefined, undefined],
+      "CC-32": [undefined, undefined],
+      "CC-30": [undefined, undefined],
+      "CC-34": [undefined, undefined],
+      // Two open, a draft among them: the closed one is not.
+      "CC-31": [undefined, 2],
+      // Its record says Todo.
+      "CC-29": [["diverges"], undefined],
+      // Its record says what the board says.
+      "CC-28": [undefined, undefined],
+      // Merged, and the gate refused the merge.
+      "CC-27": [["merged", "attention"], undefined],
+      // Open on a task Done: the console counts it in any state.
+      "CC-24": [undefined, 1],
+      "CC-21": [undefined, undefined],
+      "CC-19": [undefined, undefined],
+    });
+    expect(problems(MESSAGE_TYPES["board.list.result"]!, { id: 1, result: { board: BOARD, revision: "0123456789abcdef", list } })).toEqual([]);
+  });
+
+  test("merged, attention and no PR in 14 days are a task's in review alone; a record that diverges and an open pull request, any state's", () => {
+    const facts = (task: string) =>
+      reviewsFrom({
+        prs: [stubPr({ task_id: task, number: 1, title: task, state: "MERGED", verified: true })],
+        meta: [{ task_id: task, attention: "Refused.", stale_since: at(400), record_state: "Triage" }],
+      })!;
+    const expected: [string, ListRow["signals"]][] = [
+      ["CC-27", ["merged", "attention", "diverges"]],
+      ["CC-31", ["diverges"]],
+      ["CC-30", ["diverges"]],
+      ["CC-21", ["diverges"]],
+      // Its record says what the board says: no flag at all.
+      ["CC-41", undefined],
+    ];
+    for (const [task, signals] of expected) {
+      expect([task, rows(buildList({ ...input(), reviews: facts(task) }, {}))[task]!.signals]).toEqual([task, signals]);
+    }
+    // In review with no pull request for 14 days, and none since.
+    const stale = reviewsFrom({ prs: [], meta: [{ task_id: "CC-27", stale_since: at(400) }] })!;
+    expect(rows(buildList({ ...input(), reviews: stale }, {}))["CC-27"]!.signals).toEqual(["no_pr"]);
+  });
+});
+
+describe("board.list's pages through the core (CC-72)", () => {
+  test("lists the page asked of each column from what the reader holds, says which pages it was asked, and reads nothing for it", async () => {
+    const t = setup();
+    const facts = t.stub.facts(BOARD);
+    for (let i = 0; i < 64; i++) {
+      facts.tasks.push(recorded({ id: `CC-${200 + i}`, title: `Closed ${i}`, state: "Done", updated_at: at(i) }));
+    }
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    await t.clock.advance(0);
+    const requests = t.sent.length;
+    const first = await t.call("board.list", { board: BOARD });
+    const third = await t.call("board.list", { board: BOARD, pages: { done: 2 } });
+    expect(problems(MESSAGE_TYPES["board.list.result"]!, third)).toEqual([]);
+    expect(third.result.list.pages).toEqual({ done: 2 });
+    expect(third.result.list.columns.done).toMatchObject({ left_out: 60, from: 60 });
+    expect(third.result.list.columns.done.rows.map((row: { id: string }) => row.id)).toEqual(["CC-260", "CC-261", "CC-262", "CC-263"]);
+    expect(third.result.revision).not.toBe(first.result.revision);
+    // The page held: unchanged.
+    const again = await t.call("board.list", { board: BOARD, pages: { done: 2 }, revision: third.result.revision });
+    expect(again.result.unchanged).toBe(true);
+    await t.clock.settle();
+    expect(t.sent.length).toBe(requests);
+    for (const pages of [{ done: -1 }, { done: 1.5 }, { done: "2" }, { parked: 1 }]) {
+      expect((await t.call("board.list", { board: BOARD, pages })).error?.code).toBe("invalid_params");
+    }
   });
 });
