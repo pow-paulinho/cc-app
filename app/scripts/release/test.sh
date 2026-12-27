@@ -44,6 +44,8 @@ mark=".release-test"
 : >"$work/$mark" || exit 1
 out="$work/out"
 python="$(command -v python3 || true)"
+# How many steps tools/mac-check.sh runs: a passing Mac check holds a row for each.
+steps="$(bash "$repo/tools/mac-check.sh" --list | grep -c .)"
 script_bash="$(command -v "${RELEASE_TEST_BASH:-bash}" || true)"
 if [ -z "$script_bash" ]; then
   echo "not ok - no bash at ${RELEASE_TEST_BASH:-bash}"
@@ -405,7 +407,8 @@ grep -v '`zip`' "$report" >"$fixture/short.md"
 refused_case "a report that lacks a step" "lacks the row of a step tools/mac-check.sh runs at HEAD: zip" -- --mac-check "$fixture/short.md"
 sed 's/| `zip`: Zip the app | passed |/| `zip`: Zip the app | skipped |/' "$report" >"$fixture/edited.md"
 refused_case "a report edited to skip a step it passed" "a skip is not a pass: zip" -- --mac-check "$fixture/edited.md"
-sed 's/ · 24 passed, 0 failed, 0 skipped · exit 0`/ · 23 passed, 0 failed, 1 skipped · exit 2`/' "$report" >"$fixture/summary.md"
+sed "s/ · $steps passed, 0 failed, 0 skipped · exit 0\`/ · $((steps - 1)) passed, 0 failed, 1 skipped · exit 2\`/" "$report" >"$fixture/summary.md"
+check "the planted summary differs from the report's own" eval '! cmp -s "$report" "$fixture/summary.md"'
 refused_case "a report whose summary is not its rows'" "the Mac check's rows and its summary disagree" -- --mac-check "$fixture/summary.md"
 
 # --- Blocked ---
@@ -497,14 +500,14 @@ versions_written() {
 check "the app carries core/package.json's version, 0.1.0, and the count of commits at HEAD" versions_written
 report_says() {
   has "$rel/report.md" "- Version: 0.1.0, build $build " && has "$rel/report.md" "- The core's entitlements: core-allow-jit, from app/entitlements/core.set" &&
-    has "$rel/report.md" "- The Mac check: tools/mac-check.sh --app-steps at $(fixture_git rev-parse HEAD), 24 steps, each passed" &&
+    has "$rel/report.md" "- The Mac check: tools/mac-check.sh --app-steps at $(fixture_git rev-parse HEAD), $steps steps, each passed" &&
     has "$rel/report.md" "- The submission: 5e1f0c2a-0000-4000-8000-00000000cc03, Accepted" &&
     has "$rel/report.md" "- The app's CDHash: c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00" &&
     grep -qE '^\| [0-9]+ \| `app/scripts/sign-and-notarize.sh --profile CC-for-Mac --entitlements allow-jit --out build/release/0.1.0/signing .*` \| 0 \|$' "$rel/report.md" &&
     grep -qE '^\| [0-9]+ \| `\(cd core && bun run build:darwin-arm64\)` \| 0 \|$' "$rel/report.md"
 }
 check "report.md names the version, the set, the Mac check, the submission and the CDHash, and every command with its exit status" report_says
-check "it prints the line to send back, last" last_line_is '^release 0\.1\.0 \(build '"$build"'\) · [0-9a-f]{7} · macOS 27\.1 · Xcode 27\.3 · Mac check 24 passed · core: core-allow-jit · notarized, stapled, Notarized Developer ID, hello answered · sha256 [0-9a-f]{64} · exit 0$'
+check "it prints the line to send back, last" last_line_is '^release 0\.1\.0 \(build '"$build"'\) · [0-9a-f]{7} · macOS 27\.1 · Xcode 27\.3 · Mac check '"$steps"' passed · core: core-allow-jit · notarized, stapled, Notarized Developer ID, hello answered · sha256 [0-9a-f]{64} · exit 0$'
 show_on_failure "$before"
 release -- --no-mac-check
 check "the same version again: exit 64, as a version is released once" eval '[ "$status" = 64 ] && says "already holds CC-for-Mac-0.1.0.zip"'

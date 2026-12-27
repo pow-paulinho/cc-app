@@ -977,8 +977,11 @@ check the result on a second Mac.
 A release is made from main, on the owner's Mac, with one command (CC-53):
 
 ```bash
-app/scripts/release.sh --mac-check build/mac-check/<short sha>-<UTC time>/report.md
+app/scripts/release.sh --mac-check <report.md>
 ```
+
+`<report.md>` is the report of a run of `tools/mac-check.sh --app-steps` at the same commit
+in which every step passed.
 
 It builds the core for darwin-arm64, makes the app with `make-app.sh`, signs it with the
 Developer ID from the inside out, notarizes and staples it with `sign-and-notarize.sh`,

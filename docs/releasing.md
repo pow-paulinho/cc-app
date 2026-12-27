@@ -89,6 +89,7 @@ removed first.
 | 64 | a refusal, or a usage error: nothing was built, unless it says the versions disagree once built | changes not committed, untracked files included; a shallow clone; HEAD is not origin/main once main is fetched; a version already released, or a build number no greater than an earlier release's; `app/Info.plist` carrying a version of its own; `core.set` naming a `core-risk-*` set; a Mac check report that failed or skipped a step, names another commit, ran without `--app-steps` or on a tree with changes; no `--mac-check` and no `--no-mac-check`; after the build, a core, an app or a zip whose version is not core/package.json's |
 | 3 | a prerequisite is missing, and the line names it: blocked, not failed | not an Apple silicon Mac, or a terminal under Rosetta; Xcode's command-line tools; bun 1.4.4; a Developer ID Application identity; the notarytool profile; notarytool or stapler |
 | 1 | a step failed | `git fetch`; the core's build; `make-app.sh`; the signing, Apple's answer, the staple or Gatekeeper in `sign-and-notarize.sh`; the zip, unpacked, does not verify |
+| 130, 143 | Ctrl-C or SIGTERM ended it | the line it prints, and the report once there is one, say at which step |
 
 Before it builds anything it checks the prerequisites with `sign-and-notarize.sh
 --prerequisites`, which asks for the identity and the profile and signs nothing, so a
@@ -104,7 +105,7 @@ missing one stops it in seconds rather than after the build.
 | `CC-for-Mac-<version>.zip.sha256` | its SHA-256, as `shasum -a 256 -c` reads it |
 | `report.md` | what to send back: the result, the version, the identity, the entitlement set, the Mac check, the submission and the CDHash, each step, every command with its exit status, and the log |
 | `release.log` | the log as it was written: each command, its output and its exit status |
-| `mac-check.md` | the Mac check's report, as given |
+| `mac-check.md` | the Mac check's report it read, when it was given one |
 | `app/` | the app as `make-app.sh` made it, signed ad hoc |
 | `signing/` | `sign-and-notarize.sh`'s run: the signed and stapled copy, `signing.log`, its `report.md`, and what went to Apple and came back ([the signing proof](proofs/signing.md#how-to-run-it) lists them) |
 

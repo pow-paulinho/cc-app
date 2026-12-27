@@ -24,6 +24,15 @@ const bash = Bun.which("bash") ?? "/bin/bash";
 const python = Bun.which("python3") ?? "python3";
 const git = Bun.which("git") ?? "git";
 const pkg = JSON.parse(readFileSync(join(root, "core/package.json"), "utf8")) as { version: string };
+// The steps tools/mac-check.sh runs, as --list names them: a passing Mac check holds a row for each.
+const steps = Bun.spawnSync([bash, join(root, "tools/mac-check.sh"), "--list"])
+  .stdout.toString()
+  .trim()
+  .split("\n")
+  .map((line) => {
+    const [id, , title] = line.split("\t");
+    return { id, title };
+  });
 
 // Every test that runs a script may wait on a busy machine: none has bun's 5 seconds alone.
 const LONG = 120_000;
@@ -291,12 +300,12 @@ describe("the version, from one source", () => {
       const report = readFileSync(join(folder, "report.md"), "utf8");
       expect(report).toContain(`- Version: ${pkg.version}, build 1 (CFBundleShortVersionString and CFBundleVersion)`);
       expect(report).toContain(`passed: it answers hello as cc-core ${pkg.version}`);
-      expect(report).toContain(`- The Mac check: tools/mac-check.sh --app-steps at ${fixture.head()}, 24 steps, each passed: mac-check.md`);
+      expect(report).toContain(`- The Mac check: tools/mac-check.sh --app-steps at ${fixture.head()}, ${steps.length} steps, each passed: mac-check.md`);
       expect(readdirSync(folder).sort()).toEqual(
         [`CC-for-Mac-${pkg.version}.zip`, `CC-for-Mac-${pkg.version}.zip.sha256`, "app", "mac-check.md", "release.log", "report.md", "signing"].sort(),
       );
       expect(released.out.trim().split("\n").at(-1)).toMatch(
-        new RegExp(`^release ${pkg.version.replaceAll(".", "\\.")} \\(build 1\\) · [0-9a-f]{7} · .* · Mac check 24 passed · .* · exit 0$`),
+        new RegExp(`^release ${pkg.version.replaceAll(".", "\\.")} \\(build 1\\) · [0-9a-f]{7} · .* · Mac check ${steps.length} passed · .* · exit 0$`),
       );
     },
     LONG,
@@ -441,14 +450,6 @@ describe("release.sh refuses, with exit code 64 and nothing built, signed or wri
 });
 
 describe("the recorded Mac check reports", () => {
-  const listing = Bun.spawnSync([bash, join(root, "tools/mac-check.sh"), "--list"]).stdout.toString();
-  const steps = listing
-    .trim()
-    .split("\n")
-    .map((line) => {
-      const [id, , title] = line.split("\t");
-      return { id, title };
-    });
   const rows = (name: string) =>
     readFileSync(join(fixtures, `${name}.md`), "utf8")
       .split("\n")
