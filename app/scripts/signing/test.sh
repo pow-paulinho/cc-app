@@ -164,8 +164,11 @@ show_on_failure() {
   fi
 }
 
-# The rules, read from the calls the stand-ins wrote down, or from any file of calls.
+# The rules, read from the calls the stand-ins wrote down, or from any file of calls. With pipefail,
+# a reader at the end of a pipe never stops early, as grep -q does: the writer before it would die of
+# SIGPIPE, and the pipe would answer 141, the opposite of what was found (CC-58).
 calls() { cat "${CALLS:-$state/calls.log}"; }
+found() { grep "$@" >/dev/null; }
 signings() { calls | grep -E '^codesign .*--sign'; }
 first_line() { calls | grep -nF -m1 -- "$1" | cut -d: -f1; }
 # The app's core is signed before the app: every signing of the app comes after the last of its core,
@@ -176,7 +179,7 @@ core_before_app() {
   first="$(calls | grep -nE '^codesign .*--sign .*CC for Mac\.app$' | head -1 | cut -d: -f1)"
   last="$(calls | grep -nE '^codesign .*--sign .*CC for Mac\.app$' | tail -1 | cut -d: -f1)"
   [ -n "$core" ] && [ -n "$first" ] && [ "$core" -lt "$first" ] &&
-    ! calls | sed -n "$((last + 1)),\$p" | grep -qE '^codesign .*--sign'
+    ! calls | sed -n "$((last + 1)),\$p" | found -E '^codesign .*--sign'
 }
 # herdr-core and cc-hook are signed before the app's core (CC-52), and so before the app.
 nested_before_core() {
@@ -188,11 +191,11 @@ nested_before_core() {
 }
 # herdr-core under the app's identifier for it and no entitlements; cc-hook under its own, with the core's set.
 nested_as_asked() {
-  signings | grep -E '/herdr-core$' | grep -q -- "--identifier com.commitcycle.mac.herdr-core " &&
-    ! signings | grep -E '/herdr-core$' | grep -q -e --entitlements &&
-    signings | grep -E '/cc-hook$' | grep -q -- "--identifier com.commitcycle.mac.hook .*--entitlements .*core-allow-jit\.plist"
+  signings | grep -E '/herdr-core$' | found -- "--identifier com.commitcycle.mac.herdr-core " &&
+    ! signings | grep -E '/herdr-core$' | found -e --entitlements &&
+    signings | grep -E '/cc-hook$' | found -- "--identifier com.commitcycle.mac.hook .*--entitlements .*core-allow-jit\.plist"
 }
-never_deep() { ! calls | grep -qE '(^| )--deep( |$)'; }
+never_deep() { ! calls | found -E -- '(^| )--deep( |$)'; }
 every_signing_hardened() {
   local line
   [ -n "$(signings)" ] || return 1
@@ -207,15 +210,15 @@ cores_have_own_identifier() {
     case "$line" in *" --identifier com.commitcycle.mac.core "*) ;; *) return 1 ;; esac
   done < <(signings | grep -E '/cc-core$')
 }
-app_signed_bare() { signings | grep -E 'CC for Mac\.app$' | grep -qv -e --entitlements -e --identifier; }
+app_signed_bare() { signings | grep -E 'CC for Mac\.app$' | found -v -e --entitlements -e --identifier; }
 nothing_signed() { [ -z "$(signings)" ]; }
 names_only() {
-  calls | grep -E '^xcrun notarytool (submit|log|history|info|wait)' | grep -qv -e '--keychain-profile' && return 1
-  ! calls | grep -E '^xcrun notarytool' | grep -qE -- '--password|--apple-id|--team-id|--key |--key-id|--issuer|(^| )-p '
+  calls | grep -E '^xcrun notarytool (submit|log|history|info|wait)' | found -v -e '--keychain-profile' && return 1
+  ! calls | grep -E '^xcrun notarytool' | found -E -- '--password|--apple-id|--team-id|--key |--key-id|--issuer|(^| )-p '
 }
-called() { calls | grep -qE -- "$1"; }
+called() { calls | found -E -- "$1"; }
 not_called() { ! called "$1"; }
-row_is() { grep -F "| \`$2\` |" "$1" | grep -qF -- "$3"; }
+row_is() { grep -F "| \`$2\` |" "$1" | found -F -- "$3"; }
 
 # --- The entitlement sets ---
 
@@ -280,7 +283,7 @@ dry_in_order() {
   done
 }
 check "it prints every command, in order: the checks, the references, the walk, the core, the app, notarytool, stapler, spctl, the zip" dry_in_order
-no_deep_command() { ! grep -E '^\$ ' "$out" | grep -qE -- '(^| )--deep( |$)'; }
+no_deep_command() { ! grep -E '^\$ ' "$out" | found -E -- '(^| )--deep( |$)'; }
 check "no command it prints has --deep" no_deep_command
 dry_hello_last() { [ "$(grep -n -F "printf '%s\n' '{\"id\":1,\"method\":\"hello\"}' | env -i" "$out" | tail -1 | cut -d: -f1)" -gt "$(dry_lines "spctl -a -vvv")" ]; }
 check "the core inside the stapled app answers hello after spctl" dry_hello_last
@@ -297,7 +300,7 @@ check "--entitlements allow-jit --dry-run walks no set and signs the core with t
 # --- Blocked ---
 
 echo "# What only the owner can supply: blocked, exit 3, nothing signed"
-blocked_says() { grep -E '^blocked: ' "$out" | grep -qF -- "$1"; }
+blocked_says() { grep -E '^blocked: ' "$out" | found -F -- "$1"; }
 blocked_case() {
   local label="$1" expect="$2" before="$failures"
   shift 2
@@ -424,7 +427,7 @@ home_as_tilde() { lacks "$folder/signing.log" "$home" && has "$folder/signing.lo
 check "the log shows the home folder as ~" home_as_tilde
 report_names() { has "$folder/report.md" "5e1f0c2a-0000-4000-8000-00000000cc03, Accepted" && has "$folder/report.md" "CDHash: c0ffee00"; }
 check "the report names the submission, Accepted, and the CDHash" report_names
-sends_back() { tail -n 1 "$out" | grep -q "^sign-and-notarize .*core: allow-jit · notarized, stapled, Notarized Developer ID, hello answered · exit 0\$"; }
+sends_back() { tail -n 1 "$out" | found "^sign-and-notarize .*core: allow-jit · notarized, stapled, Notarized Developer ID, hello answered · exit 0\$"; }
 check "it prints the line to send back, ending exit 0" sends_back
 walk_table() {
   row_is "$folder/walk.md" none "| 137 |" && row_is "$folder/walk.md" none "EXC_BAD_ACCESS" &&
@@ -433,7 +436,7 @@ walk_table() {
 check "the walk's table: none killed, with its crash report; allow-jit started; the rest not tried" walk_table
 crash_copied() { compgen -G "$folder/walk/none/cc-core-*.ips" >/dev/null; }
 check "the crash report is copied into the run folder" crash_copied
-source_untouched() { ! signings | grep -qF "$tree/app/build/"; }
+source_untouched() { ! signings | found -F -- "$tree/app/build/"; }
 check "the source app is never signed" source_untouched
 no_secrets() {
   local file
