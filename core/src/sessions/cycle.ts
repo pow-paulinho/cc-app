@@ -1,22 +1,25 @@
-// Close and send back in the task's own worktree (CC-62). The core finds the worktree of a
-// board's checkout that has a task's branch checked out, with one read-only git command,
-// `/usr/bin/git worktree list --porcelain`, in the environment of every git the core runs
-// (binding.ts), with no hook and no fsmonitor; and, once a person confirmed it behind Touch ID
-// or the Mac's password, it runs there the one cycle command the move is: `cycle verify
-// --close` for a close, with one --evidence for each link and --override once when a reason is
-// given; `cycle start <task> --reason` for a send-back. cycle runs by the absolute path the app
-// names, in an environment the core builds whole, HOME, a fixed PATH and LC_ALL, so it answers
-// on the person's own login, as it would in their terminal; and its words come back as it
-// printed them, with how it ended. A close can take minutes, more than a request may last, so
-// cycle.run sets it going and cycle.wait answers its end (CycleRuns).
+// Hand in, close and send back in the task's own worktree (CC-62, CC-83). The core finds the
+// worktree of a board's checkout that has a task's branch checked out, with one read-only git
+// command, `/usr/bin/git worktree list --porcelain`, in the environment of every git the core
+// runs (binding.ts), with no hook and no fsmonitor; and, once a person confirmed it behind
+// Touch ID or the Mac's password, it runs there the one cycle command the move is: `cycle
+// verify --close` for a close, with one --evidence for each link and --override once when a
+// reason is given; `cycle start <task> --reason` for a send-back; and, since CC-83, `cycle
+// submit --note` for a hand-in, so that the board gets the files the branch changed with the
+// note, as it does when the person hands in from their terminal. cycle runs by the absolute
+// path the app names, in an environment the core builds whole, HOME, a fixed PATH and LC_ALL,
+// so it answers on the person's own login, as it would in their terminal; and its words come
+// back as it printed them, with how it ended. A close can take minutes, more than a request
+// may last, so cycle.run sets it going and cycle.wait answers its end (CycleRuns).
 //
 // The core runs no other cycle command and no git command that writes. What cycle itself
-// writes in the worktree, the audit record and the task's record of a close, is cycle's, as
-// when the person runs it.
+// writes in the worktree is cycle's, as when the person runs it: a close's audit record and
+// the task's record; a hand-in's record and AGENTS.md's CC block when cycle settles it, the
+// commit that carries them, the task's grant file it removes and the CLAUDE.local.md it clears.
 
 import { statSync } from "node:fs";
 import { basename, dirname } from "node:path";
-import { type CYCLE_ACTIONS, CYCLE_TEXT, SESSION_TEXT, type WORKTREE_MISSES } from "../protocol/messages.ts";
+import { type CYCLE_ACTIONS, CYCLE_TEXT, MOVE_TEXT, SESSION_TEXT, type WORKTREE_MISSES } from "../protocol/messages.ts";
 import { cut } from "../protocol/schema.ts";
 import { redact } from "../runtime/index.ts";
 import { boardOf, gitEnv, taskIdFromBranch } from "./binding.ts";
@@ -30,8 +33,8 @@ export type WorktreeAnswer =
   | { board: string; checkout: string; branch: string; status: "not_found"; reason: WorktreeMiss; worktree?: string; names?: string }
   | { board: string; checkout: string; branch: string; status: "failed"; message: string };
 
-/** A close's fields, or a send-back's, as cycle.run's request carries them. */
-export type CycleFields = { task: string; evidence?: string[]; override?: string; reason?: string };
+/** A close's fields, a send-back's or a hand-in's, as cycle.run's request carries them. */
+export type CycleFields = { task: string; evidence?: string[]; override?: string; reason?: string; note?: string };
 
 export type CycleRequest = {
   board: string;
@@ -86,9 +89,10 @@ export function cycleEnv(cycle: string, home: string): Record<string, string> {
 
 /**
  * The one command a move runs, with what the person typed, trimmed: a close's evidence each
- * after its own --evidence, and its override once; a send-back's reason after --reason. Each
- * value is an argument of its own, never a shell's text, and cycle takes the one after a flag
- * as that flag's value, whatever it looks like.
+ * after its own --evidence, and its override once; a send-back's reason after --reason; a
+ * hand-in's note after --note, whole, its lines and all (CC-83). Each value is an argument of
+ * its own, never a shell's text, and cycle takes the one after a flag as that flag's value,
+ * whatever it looks like.
  */
 export function cycleArgv(cycle: string, action: CycleAction, fields: CycleFields): string[] {
   if (action === "task.close") {
@@ -98,7 +102,19 @@ export function cycleArgv(cycle: string, action: CycleAction, fields: CycleField
     if (override) argv.push("--override", override);
     return argv;
   }
+  if (action === "task.hand_in") return [cycle, "submit", "--note", (fields.note ?? "").trim()];
   return [cycle, "start", fields.task, "--reason", (fields.reason ?? "").trim()];
+}
+
+/**
+ * Whether `note` is one a hand-in sends (CC-83): it says something, and, trimmed, is within what
+ * the board keeps of a note (MOVE_TEXT.note, the board's NOTE_MAX), as board.write's hand-in
+ * holds it. cycle submit sends the note it is given, and the board cuts a longer one short.
+ */
+export function isHandInNote(note: unknown): note is string {
+  if (typeof note !== "string") return false;
+  const said = note.trim();
+  return said !== "" && said.length <= MOVE_TEXT.note;
 }
 
 type Listed = { path: string; branch?: string; prunable: boolean };
@@ -200,7 +216,8 @@ function kept(text: string): { text: string; cut: boolean } {
  * and names the board. Its end is `done` when cycle ended with 0, `refused` with its exit
  * otherwise, each with what it printed; `failed` when it could not be started, `ran: false`, or
  * did not end on its own, `ran: true`, as it may then have done the move. Throws when the
- * branch does not bind the task: the request is not one the core takes.
+ * branch does not bind the task, a hand-in's note is not one the board keeps, or a value holds
+ * a NUL, which no program's argument can carry: the request is not one the core takes.
  */
 export async function startCycle(
   programs: Programs,
@@ -212,6 +229,11 @@ export async function startCycle(
   const task = fields.task;
   if (!isCyclePath(cycle)) throw new Error("cycle must be an absolute path to a program named cycle");
   if (taskIdFromBranch(branch) !== task) throw new Error(`${branch} does not bind ${task}`);
+  if (action === "task.hand_in" && !isHandInNote(fields.note)) {
+    throw new Error(`a hand-in's note must say something, in at most ${MOVE_TEXT.note} characters`);
+  }
+  const argv = cycleArgv(cycle, action, fields);
+  if (argv.some((argument) => argument.includes("\0"))) throw new Error("a value holds a NUL character, which no argument can carry");
   const failed = (message: string, ran: boolean, printed?: Printed): CycleAnswer => ({
     board,
     action,
@@ -232,7 +254,7 @@ export async function startCycle(
   const timeoutMs = limits.timeoutMs ?? CYCLE_RUN_MS;
   const limit = timeoutMs % 60_000 === 0 ? `${timeoutMs / 60_000} minutes` : `${timeoutMs / 1000} s`;
   // Started now, before the first await inside run(): its end comes later.
-  const running = programs.run(cycleArgv(cycle, action, fields), {
+  const running = programs.run(argv, {
     env: cycleEnv(cycle, home),
     cwd: worktree,
     timeoutMs,

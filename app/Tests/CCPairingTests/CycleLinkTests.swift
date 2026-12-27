@@ -6,10 +6,11 @@ import CCStudioModel
 import Foundation
 import Testing
 
-/// Close and send back in the task's own worktree, through the core (CC-62): the writer asks the
-/// core to run cycle only with a write the person confirmed, once, and waits for its end however
-/// many times the core's wait runs out; each end, and each error its calls meet, is what the
-/// sheet says; the desk's look for the worktree goes through the core and settles the way.
+/// Hand in, close and send back in the task's own worktree, through the core (CC-62, CC-83): the
+/// writer asks the core to run cycle only with a write the person confirmed, once, and waits for
+/// its end however many times the core's wait runs out; each end, and each error its calls meet,
+/// is what the sheet says; the desk's look for the worktree goes through the core and settles the
+/// way.
 @Suite struct CycleWriterTests {
     /// A core that answers each call in turn from `answers`, the last one again and again, and
     /// records each method and its params.
@@ -98,6 +99,91 @@ import Testing
         #expect(state == .ran(CycleRan(end: .done, stdout: MoveFixtures.sentBack)))
         let params = try #require(core.params.first as? CycleRun.Params)
         #expect(params.action == .sendBack && params.fields == .sendBack(task: "CC-14", reason: "Shift-Tab skips the chips."))
+    }
+
+    @Test @MainActor func aConfirmedHandInRunsWithItsNoteWholeAndNothingGoesToTheBoard() async throws {
+        let running = CycleRun.Result(board: "pow/cc-app", action: .handIn, status: .running, task: "CC-14", worktree: MoveFixtures.worktree, run: Self.run)
+        let done = CycleWait.Result(
+            run: Self.run, status: .done, board: "pow/cc-app", action: .handIn, task: "CC-14", worktree: MoveFixtures.worktree,
+            stdout: MoveFixtures.handedIn, stderr: "")
+        let core = Core([.started(running), Self.waitRanOut, .ended(done)])
+        let state = try await confirmed("hand-in-cycle", through: CoreWriter(core: core))
+        #expect(state == .ran(CycleRan(end: .done, stdout: MoveFixtures.handedIn)))
+        #expect(core.called == ["cycle.run", "cycle.wait", "cycle.wait"])
+        // What runs is what the person confirmed: the hand-in of CC-14, its note whole, lines and all.
+        let params = try #require(core.params.first as? CycleRun.Params)
+        #expect(params == MoveFixtures.state(named: "hand-in-cycle")?.write.cycleRun)
+        #expect(params.action == .handIn && params.worktree == MoveFixtures.worktree && params.cycle == MoveFixtures.place.cycle)
+        #expect(params.fields.note?.hasPrefix("## Done\n") == true && params.fields.note?.contains("\n## Verification\n") == true)
+
+        // The board refusing it through cycle comes back in cycle's words.
+        let refusal = MoveFixtures.handInRefused
+        let refused = Core([
+            .started(running),
+            .ended(CycleWait.Result(
+                run: Self.run, status: .refused, board: "pow/cc-app", action: .handIn, task: "CC-14", worktree: MoveFixtures.worktree, exit: 1,
+                stdout: refusal.stdout, stderr: refusal.stderr)),
+        ])
+        #expect(try await confirmed("hand-in-cycle", through: CoreWriter(core: refused))
+            == .ran(CycleRan(end: .refused(exit: 1), stdout: refusal.stdout, stderr: refusal.stderr)))
+        #expect(!core.called.contains("board.write") && !refused.called.contains("board.write"))
+    }
+
+    /// A cycle.wait answer of the core's fixtures, core/protocol/fixtures/cycle.wait/.
+    struct WaitAnswer: Decodable {
+        let result: CycleWait.Result
+
+        static func fixture(_ name: String) throws -> CycleWait.Result {
+            let folder = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()  // CCPairingTests
+                .deletingLastPathComponent()  // Tests
+                .deletingLastPathComponent()  // app
+                .deletingLastPathComponent()
+                .appendingPathComponent("core/protocol/fixtures/cycle.wait", isDirectory: true)
+            return try JSONDecoder().decode(WaitAnswer.self, from: Data(contentsOf: folder.appendingPathComponent(name))).result
+        }
+    }
+
+    /// The words the catalog draws for a hand-in run as cycle are the core's fixtures' own, done
+    /// and refused, so that the sheet drawn is the one the core's answer makes (CC-83).
+    @Test func aHandInsWordsInTheCatalogAreTheCoresFixtures() throws {
+        let done = try WaitAnswer.fixture("hand-in-done.result.json")
+        #expect(done.status == .done && done.action == .handIn && done.stdout == MoveFixtures.handedIn && done.stderr == "")
+        let refused = try WaitAnswer.fixture("hand-in-refused.result.json")
+        #expect(refused.status == .refused && refused.action == .handIn && refused.exit == 1)
+        #expect(refused.stdout == MoveFixtures.handInRefused.stdout && refused.stderr == MoveFixtures.handInRefused.stderr)
+    }
+
+    @Test @MainActor func aHandInWithNoWorktreeGoesToTheBoardAsBefore() async throws {
+        let answer = try JSONDecoder().decode(
+            BoardWrite.Answer.self, from: Data(#"{"board":"pow/cc-app","action":"task.hand_in","status":"done","task":"CC-14","note_kept":true}"#.utf8))
+        final class Writes: CoreCalling, @unchecked Sendable {
+            let answer: BoardWrite.Answer
+            private let lock = NSLock()
+            private var calls: [(method: String, params: Any?)] = []
+            init(_ answer: BoardWrite.Answer) { self.answer = answer }
+            var called: [String] { lock.withLock { calls.map(\.method) } }
+            var params: [Any?] { lock.withLock { calls.map(\.params) } }
+            func call<Method: CoreMethod>(_ method: Method.Type, _ params: Method.Params?, timeout: Duration) async throws -> Method.Result {
+                lock.withLock { calls.append((Method.name, params)) }
+                return try #require(answer as? Method.Result)
+            }
+        }
+        let core = Writes(answer)
+        let write = try #require(MoveFixtures.state(named: "hand-in-board-no-worktree")).write
+        #expect(write.cycleRun == nil)
+        #expect(try await confirmed("hand-in-board-no-worktree", through: CoreWriter(core: core))
+            == .done(recordedBy: nil, made: WriteMade(task: "CC-14", noteKept: true)))
+        #expect(core.called == ["board.write"])
+        // The board's write as CC-40 sends it: the note, trimmed, and no files.
+        let sent = try #require(core.params.first as? BoardWrite.Params)
+        guard case .move(let move) = write.kind else { return }
+        #expect(sent == move.params(board: StudioFixtures.ccApp))
+        guard case .move(.handIn(let task, let note)) = sent.fields else {
+            Issue.record("not a hand-in")
+            return
+        }
+        #expect(task == "CC-14" && note.hasPrefix("## Done\n"))
     }
 
     @Test @MainActor func cyclesRefusalsAndFailuresAreKeptAsTheCoreSaidThem() async throws {

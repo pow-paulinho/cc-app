@@ -7,13 +7,13 @@ import Foundation
 /// core's `board.write`, and only with a ``ConfirmedWrite``, which only the confirmation
 /// makes, once the person's Touch ID or the Mac's password passed. Since CC-60 it is also the
 /// one place that calls the core's `session.start`, the same way, and since CC-62 the one place
-/// that asks the core to run cycle, for a close or a send-back confirmed to go that way; and
-/// since CC-75 the one place that calls the core's `account.write`. A test reads every source
-/// file of the app to hold it so.
+/// that asks the core to run cycle, for a close or a send-back, and since CC-83 a hand-in,
+/// confirmed to go that way; and since CC-75 the one place that calls the core's
+/// `account.write`. A test reads every source file of the app to hold it so.
 public struct CoreWriter: WriteSending {
     private let core: (any CoreCalling)?
-    /// How long a close or a send-back run as cycle is waited for (CC-62): the core ends cycle
-    /// after 10 minutes, and says so within a minute more.
+    /// How long a close, a send-back or a hand-in run as cycle is waited for (CC-62, CC-83): the
+    /// core ends cycle after 10 minutes, and says so within a minute more.
     private let cyclePatience: Duration
 
     /// A writer through `core`, the supervisor, or nothing when the build has no core.
@@ -23,7 +23,7 @@ public struct CoreWriter: WriteSending {
     }
 
     public func send(_ write: ConfirmedWrite) async -> WriteOutcome {
-        // CC-62: a close or a send-back confirmed to run as cycle in the task's own worktree.
+        // CC-62, CC-83: a close, a send-back or a hand-in confirmed to run as cycle in the task's worktree.
         if write.cycle != nil { return await runAsCycle(write) }
         guard let core else { return .failed(message: "CC's core is not running, so nothing was sent.", sent: false) }
         switch write.call {
@@ -128,8 +128,8 @@ public struct CoreWriter: WriteSending {
 
     // MARK: Run as cycle (CC-62)
 
-    /// Sets a confirmed close or send-back going as cycle, once, and waits for its end, asking
-    /// the core again each time its wait runs out, as a pairing's end is waited for. Nothing is
+    /// Sets a confirmed close, send-back or hand-in going as cycle, once, and waits for its end,
+    /// asking the core again each time its wait runs out, as a pairing's end is waited for. Nothing is
     /// asked to run again: a run that did not say how it ended may have done the move. The one
     /// place in the app that asks the core to run cycle, and only with a ``ConfirmedWrite``.
     private func runAsCycle(_ write: ConfirmedWrite) async -> WriteOutcome {
@@ -268,7 +268,7 @@ public enum WriteLink {
     public static func desk(
         core: (any CoreCalling)?, studio: StudioModel, authenticator: any WriteAuthenticating
     ) -> WriteDesk {
-        // CC-62: and a close or a send-back looks for the task's worktree, to run as cycle there.
+        // CC-62, CC-83: and a close, a send-back or a hand-in looks for the task's worktree, to run as cycle there.
         WriteDesk(authenticator: authenticator, sender: CoreWriter(core: core), studio: studio, finder: CoreWorktreeFinder(core: core))
     }
 }

@@ -1,9 +1,9 @@
 import CCSessions
 import Foundation
 
-// Close and send back in the task's own worktree as methods (CC-62), as core/PROTOCOL.md
-// describes them under "Close and send back in the task's own worktree". The data is
-// CCSessions', which links no core.
+// Hand in, close and send back in the task's own worktree as methods (CC-62, CC-83), as
+// core/PROTOCOL.md describes them under "Hand in, close and send back in the task's own
+// worktree". The data is CCSessions', which links no core.
 
 /// `worktree.find` answers which worktree of a board's checkout has a task's branch checked
 /// out. Local to the Mac: the board is asked nothing, so it needs no key.
@@ -11,10 +11,10 @@ extension WorktreeFind: CoreMethod {
     public static let name = "worktree.find"
 }
 
-/// `cycle.run` sets a close or a send-back going as cycle in the task's worktree. Only the
-/// confirmation's writer calls it, with a write the person confirmed behind Touch ID or the
-/// Mac's password (CCPairing's CoreWriter): a test reads every source file of the app to hold
-/// it so.
+/// `cycle.run` sets a close, a send-back or a hand-in going as cycle in the task's worktree.
+/// Only the confirmation's writer calls it, with a write the person confirmed behind Touch ID
+/// or the Mac's password (CCPairing's CoreWriter): a test reads every source file of the app to
+/// hold it so.
 extension CycleRun: CoreMethod {
     public static let name = "cycle.run"
 }
