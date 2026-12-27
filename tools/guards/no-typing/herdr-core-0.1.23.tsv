@@ -1,0 +1,41 @@
+# Every method of herdr-core's API, as `hc schema` of hc 0.1.23 lists them (its rpc.discover answer,
+# the same document as schema/hc.openrpc.json at tag v0.1.23, commit d21484342a1431b018f41e753b328ad049983649),
+# the hc subcommand that calls each (cli.rs COMMANDS at that commit), whether it sends input to a session,
+# and the rule of check.sh that refuses it. schema-check.sh fails when a schema lists a method that is not here.
+# Columns, tab-separated: method, command, input, rule, why.
+hello	(API only)	with core	hc-hello-core	With core, the caller dials in as another core: its terminals may then be parents of terminals here, and hear from them.
+server.status	server start, server status	no	-	Reports the core.
+server.stop	server stop	no	-	Stops the core: kept terminals are parked, the others end. Types nothing.
+server.restart	server restart	no	-	Hands the terminals to a new core process. Types nothing.
+terminal.run	run	with a template	hc-run-template	A first argv word that names a template starts the template's command and types its body and task into the session.
+templates.list	templates	no	-	Lists templates.
+terminal.list	ls	no	-	Lists terminals.
+terminal.get	get	no	-	Shows one terminal.
+terminal.kill	kill	no	-	Ends a terminal's program with a signal. Types nothing.
+terminal.rm	rm	no	-	Removes a finished terminal.
+terminal.keep	keep	no	-	Keeps a terminal for recovery.
+terminal.label	label	no	-	Sets labels.
+terminal.read	read	no	-	Reads the screen and history.
+terminal.attach	attach	yes, unless observe	input-frames	Keys go in as DATA frames on its channel, a viewer's replies as AUTOMATIC_INPUT frames: the terminal view only. With observe: true the core drops them.
+terminal.send	send	yes	hc-send	Pastes text into a session and presses Enter.
+terminal.wait	wait	no	-	Waits for a terminal to stop working.
+terminal.keys	keys	yes	hc-keys	Presses named keys in a session.
+terminal.interrupt	interrupt	yes	hc-interrupt	Presses a session's stop key (esc or ctrl+c).
+terminal.put	put	no	-	Writes a file beside a terminal for its program to read. Types nothing: the caller would paste its path.
+terminal.put_begin	(API only)	no	-	The first piece of a put.
+terminal.put_chunk	(API only)	no	-	A piece of a put.
+terminal.put_finish	(API only)	no	-	The last piece of a put.
+terminal.put_abort	(API only)	no	-	Abandons a put.
+machine.exec	exec	yes	hc-exec	Runs a program for the caller, with the core's environment, outside any terminal.
+file.read	file read	no	-	Reads a file.
+file.write	file write	no	-	Writes a file. Types nothing.
+file.edit	file edit	no	-	Edits a file. Types nothing.
+doc.get	(API only)	no	-	Reads a stored document.
+doc.set	(API only)	no	-	Writes a stored document.
+events.subscribe	events	no	-	Follows changes.
+machine.add	machine add	no	-	Adds a machine reached over ssh.
+machine.list	machine ls	no	-	Lists machines.
+machine.connect	machine login	no	-	Dials a machine again.
+machine.rename	machine rename	no	-	Renames a machine.
+machine.rm	machine rm	no	-	Forgets a machine.
+rpc.discover	schema	no	-	Returns the API as OpenRPC.
