@@ -36,11 +36,27 @@
 #   strip, lipo, install_name_tool, codesign_allocate, bitcode_strip
 #                    rewrite nothing: written down, and strip marks the file it was given, so a
 #                    test sees the core changed
-#   curl, wget, scp, sftp, rsync, ssh, ftp, nc, gh, aws, gsutil, rclone, az, s3cmd
+#   curl, wget, scp, sftp, rsync, ssh, ftp, nc, aws, gsutil, rclone, az, s3cmd
 #                    upload nothing and reach nothing: written down, and they answer 0, so only
 #                    the test's check finds the upload
+#   gh               answers a publish (CC-59) from $STANDIN_STATE/gh/, and reaches nothing:
+#                    --version; auth status, signed in as example-owner with a token shown whole,
+#                    or not signed in under STANDIN_GH_AUTH=out; repo view <owner/name> with the
+#                    publish's --json and --jq, from the line of gh/repos that names it (the name,
+#                    visibility, archived, empty, the account's permission and the default branch,
+#                    tab-separated), or no such repository; repo clone <owner/name> <folder>, by the
+#                    real git from https://github.com/<owner/name>.git, which the fixture's
+#                    ~/.gitconfig sends to its own repositories; release view <tag> --repo
+#                    <owner/name>, from gh/releases/<owner%name>/<tag>, which holds isDraft, or
+#                    release not found; and release create <tag> <file>… --repo <owner/name>, which
+#                    writes that file, each file's name and SHA-256 in <tag>.assets beside it, and
+#                    the commit --target names in <tag>.target
 #   git              the real git (STANDIN_GIT, or the one $STANDIN_STATE/real-git names), written
-#                    down; never push
+#                    down; a push only to a repository on this machine, a path or a file:// URL as
+#                    git remote get-url --push names it, and never one that would leave it
+#   bun tools/release/cask.ts
+#                    the real bun ($STANDIN_STATE/real-bun) runs the checkout's cask.ts, which
+#                    reads the release's folder and writes the cask, and reaches nothing
 #
 # What a planted secret looks like on its way, as a real tool may print it: bun install and the
 # build print an address, an app-specific password, a machine key, a token in a URL and a line
@@ -48,7 +64,10 @@
 #
 #   STANDIN_FAIL=<name>    that step fails: bun-install, bun-build, hook-build (the core is built,
 #                          and cc-hook is not), herdr-fetch, swift, iconutil, ditto-x, shasum,
-#                          git-fetch
+#                          git-fetch; and for a publish, gh-release (gh release create), push
+#                          (a git push that is no dry run) and push-access (every git push, as
+#                          GitHub refuses an account that may not write)
+#   STANDIN_GH_AUTH=out    gh is not signed in
 #   STANDIN_HANG=bun-build the core's build runs until a signal ends it
 #   STANDIN_PYTHON         the python3 plutil parses property lists with
 set -uo pipefail
@@ -204,6 +223,16 @@ case "$name" in
             ;;
           *) exit 1 ;;
         esac
+        ;;
+      tools/release/cask.ts)
+        # The checkout's own cask.ts (CC-59), in the real bun: it reads the release's folder and
+        # writes the cask, and reaches nothing.
+        real_bun="$(cat "$state/real-bun" 2>/dev/null)"
+        if [ -z "$real_bun" ] || [ ! -x "$real_bun" ]; then
+          echo "the stand-in bun: no real bun to run tools/release/cask.ts with, in $state/real-bun" >&2
+          exit 1
+        fi
+        exec "$real_bun" "$@"
         ;;
       tools/herdr-core/fetch.ts)
         # The herdr-core release fixture.sh made, which the checkout's pins name, into the cache
@@ -382,15 +411,145 @@ for path in args:
       [ ! -f "$file" ] || echo "# stripped" >>"$file"
     fi
     ;;
-  curl | wget | scp | sftp | rsync | ssh | ftp | nc | gh | aws | gsutil | rclone | az | s3cmd)
+  curl | wget | scp | sftp | rsync | ssh | ftp | nc | aws | gsutil | rclone | az | s3cmd)
     # Nothing leaves: the test's own check finds the call.
     exit 0
     ;;
-  git)
-    case "${1:-}" in
-      push)
-        echo "the stand-in git: a release pushes nothing" >&2
+  gh)
+    ghstate="$state/gh"
+    case "${1:-} ${2:-}" in
+      "--version "*)
+        echo "gh version 2.83.1 (2026-11-20)"
+        echo "https://github.com/cli/cli/releases/tag/v2.83.1"
+        ;;
+      "auth status")
+        if [ "${STANDIN_GH_AUTH:-}" = out ]; then
+          echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2
+          exit 1
+        fi
+        # gh masks the token it shows; this one shows it whole, which a publish must leave out.
+        printf '%s\n' "github.com" "  ✓ Logged in to github.com account example-owner (keyring)" "  - Active account: true" \
+          "  - Git operations protocol: https" "  - Token: gho_9Zq8Yx7Wv6Ut5Sr4Qp3On2Ml1Kk0Jj"
+        ;;
+      "repo view")
+        # Only the question a publish asks: another would need an answer of its own here.
+        if [ "${4:-}" != --json ] || [ "${5:-}" != nameWithOwner,visibility,isArchived,isEmpty,viewerPermission,defaultBranchRef ] ||
+          [ "${6:-}" != --jq ]; then
+          echo "the stand-in gh: no answer for gh $*" >&2
+          exit 1
+        fi
+        line="$(awk -F '\t' -v r="${3:-}" 'tolower($1) == tolower(r) { print; exit }' "$ghstate/repos" 2>/dev/null)"
+        if [ -z "$line" ]; then
+          echo "GraphQL: Could not resolve to a Repository with the name '${3:-}'. (repository)" >&2
+          exit 1
+        fi
+        printf '%s\n' "$line"
+        ;;
+      "repo clone")
+        real="${STANDIN_GIT:-$(cat "$state/real-git" 2>/dev/null)}"
+        exec "${real:-/usr/bin/git}" clone -q "https://github.com/${3:?}.git" "${4:?}"
+        ;;
+      "release view" | "release create")
+        what="$2" tag="${3:-}" repo="" target=""
+        assets=()
+        shift 3
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --repo) repo="${2:-}" && shift ;;
+            --target) target="${2:-}" && shift ;;
+            --json | --jq | --title | --notes) shift ;;
+            -*) ;;
+            *) assets+=("$1") ;;
+          esac
+          shift
+        done
+        releases="$ghstate/releases/$(key_of "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')")"
+        if [ "$what" = view ]; then
+          if [ -f "$releases/$tag" ]; then
+            cat "$releases/$tag"
+            exit 0
+          fi
+          echo "release not found" >&2
+          exit 1
+        fi
+        if fails gh-release; then
+          echo "HTTP 422: Validation Failed (https://api.github.com/repos/$repo/releases)" >&2
+          exit 1
+        fi
+        if [ -f "$releases/$tag" ]; then
+          echo "a release with the tag $tag already exists" >&2
+          exit 1
+        fi
+        mkdir -p "$releases"
+        : >"$releases/$tag.assets"
+        for asset in ${assets[@]+"${assets[@]}"}; do
+          printf '%s %s\n' "$(basename "$asset")" "$(sum_of "$asset")" >>"$releases/$tag.assets"
+        done
+        [ -z "$target" ] || echo "$target" >"$releases/$tag.target"
+        echo false >"$releases/$tag"
+        echo "https://github.com/$repo/releases/tag/$tag"
+        ;;
+      *)
+        echo "the stand-in gh: no answer for gh $*" >&2
         exit 1
+        ;;
+    esac
+    ;;
+  git)
+    real="${STANDIN_GIT:-$(cat "$state/real-git" 2>/dev/null)}"
+    real="${real:-/usr/bin/git}"
+    # git's own options come before its command: -C <folder>, -c <name>=<value>, and the like.
+    # A repository named any other way than by -C is one this stand-in cannot read the remote of.
+    i=1 dir=. command="" elsewhere=""
+    while [ "$i" -le $# ]; do
+      arg="${!i}"
+      case "$arg" in
+        -C)
+          i=$((i + 1))
+          dir="${!i}"
+          ;;
+        -c | --config-env) i=$((i + 1)) ;;
+        --git-dir | --work-tree | --namespace)
+          i=$((i + 1))
+          elsewhere=1
+          ;;
+        --git-dir=* | --work-tree=* | --namespace=*) elsewhere=1 ;;
+        -*) ;;
+        *)
+          command="$arg"
+          break
+          ;;
+      esac
+      i=$((i + 1))
+    done
+    case "$command" in
+      push)
+        # A push reaches a repository on this machine, and nothing else.
+        dry="" remote=""
+        j=$((i + 1))
+        while [ "$j" -le $# ]; do
+          arg="${!j}"
+          case "$arg" in
+            --dry-run | -n) dry=1 ;;
+            -*) ;;
+            *) [ -n "$remote" ] || remote="$arg" ;;
+          esac
+          j=$((j + 1))
+        done
+        if fails push-access || { fails push && [ -z "$dry" ]; }; then
+          echo "remote: Permission to example-owner/homebrew-tap.git denied to example-owner." >&2
+          echo "fatal: unable to access 'https://github.com/example-owner/homebrew-tap.git/': The requested URL returned error: 403" >&2
+          exit 128
+        fi
+        url="$("$real" -C "$dir" remote get-url --push "${remote:-origin}" 2>/dev/null)"
+        [ -z "$elsewhere" ] || url=""
+        case "$url" in
+          /* | file://*) ;;
+          *)
+            echo "the stand-in git: a push to ${url:-$remote} would leave this machine" >&2
+            exit 1
+            ;;
+        esac
         ;;
       fetch)
         if fails git-fetch; then
@@ -399,8 +558,7 @@ for path in args:
         fi
         ;;
     esac
-    real="${STANDIN_GIT:-$(cat "$state/real-git" 2>/dev/null)}"
-    exec "${real:-/usr/bin/git}" "$@"
+    exec "$real" "$@"
     ;;
   *)
     echo "standin.sh: no stand-in for $name" >&2
