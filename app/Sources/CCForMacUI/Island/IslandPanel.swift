@@ -422,7 +422,9 @@ final class IslandObserver: ObservableObject {
 }
 
 /// The panel's content: the Island on its canvas, against the canvas's top left corner, each
-/// cross-fade's two pictures two views.
+/// cross-fade's two pictures two views. The canvas reaches the screen's top edge beside the
+/// camera housing, which a safe area may leave out: the Island keeps to the canvas whatever it
+/// says.
 struct CCIslandRoot: View {
     @ObservedObject var observer: IslandObserver
     let mark: NSImage?
@@ -436,6 +438,7 @@ struct CCIslandRoot: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ignoresSafeArea()
     }
 }
 
