@@ -625,8 +625,8 @@ func distanceFromTop(of scrollView: NSScrollView?) -> CGFloat {
 
 /// Every element of a window's accessibility tree, depth first, as VoiceOver reads it, and
 /// how it was read. SwiftUI builds its part of the tree only once something asks for it:
-/// the walk asks, lets the window draw, and asks again until `done` holds, for up to three
-/// seconds, through each element's own accessibility methods, or through the attributes of
+/// the walk asks, lets the window draw, and asks again until `done` holds, for up to
+/// `waitLimit`, through each element's own accessibility methods, or through the attributes of
 /// the older protocol where an element answers only those. Failing that, and where macOS
 /// trusts this process, it reads the tree through the accessibility API, as VoiceOver does,
 /// from another thread while this one answers.
@@ -636,7 +636,7 @@ func accessibilityElements(
 ) async -> (elements: [AccessibilityElement], how: String) {
     var found = inProcessElements(of: window)
     let clock = ContinuousClock()
-    let end = clock.now.advanced(by: .seconds(3))
+    let end = clock.now.advanced(by: waitLimit)
     while !done(found), clock.now < end {
         await CCScreenRenderer.settle(for: .milliseconds(200))
         found = inProcessElements(of: window)

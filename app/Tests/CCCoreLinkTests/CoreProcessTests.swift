@@ -58,7 +58,8 @@ extension CoreProcess {
     }
 
     /// Runs ``stopAndWait(timeout:)`` on a thread of its own, so that one that hangs
-    /// fails the test instead of hanging the run. Nil if it was still waiting after `limit`.
+    /// fails the test instead of hanging the run. Nil if it was still waiting after `limit`,
+    /// which only stops a hang: how long it took is the test's to check.
     func stopAndWaitOnAThreadOfItsOwn(timeout: Duration, within limit: Duration) async -> (exited: Bool, took: Duration)? {
         let outcome = StopOutcome()
         Thread.detachNewThread {
@@ -296,8 +297,8 @@ private final class StopOutcome: @unchecked Sendable {
         let request = Task { try? await core.request(Fixtures.bigRequest, id: 1, timeout: .seconds(10)) }
         try await core.waitForStandardError(containing: "read-a-byte")
 
-        let outcome = await core.stopAndWaitOnAThreadOfItsOwn(timeout: .milliseconds(300), within: .seconds(2))
-        let (exited, took) = try #require(outcome, "stopAndWait was still waiting after two seconds")
+        let outcome = await core.stopAndWaitOnAThreadOfItsOwn(timeout: .milliseconds(300), within: waitLimit)
+        let (exited, took) = try #require(outcome, "stopAndWait was still waiting after \(waitLimit)")
         #expect(!exited)
         #expect(took < .seconds(1))
         #expect(await core.waitForExit(timeout: .seconds(2)))
@@ -322,8 +323,8 @@ private final class StopOutcome: @unchecked Sendable {
         let request = Task { try? await core.request(Fixtures.bigRequest, id: 1, timeout: .seconds(10)) }
         try await core.waitForStandardError(containing: "read-a-byte")
 
-        let outcome = await core.stopAndWaitOnAThreadOfItsOwn(timeout: .seconds(3), within: .seconds(5))
-        let (exited, _) = try #require(outcome, "stopAndWait was still waiting after five seconds")
+        let outcome = await core.stopAndWaitOnAThreadOfItsOwn(timeout: .seconds(3), within: waitLimit)
+        let (exited, _) = try #require(outcome, "stopAndWait was still waiting after \(waitLimit)")
         #expect(exited)
         #expect(await core.waitForExit(timeout: .seconds(1)))
         #expect(core.terminationStatus == 0)
@@ -350,8 +351,8 @@ private final class StopOutcome: @unchecked Sendable {
         #expect(await core.waitForExit(timeout: .seconds(3)))
         #expect(core.terminationStatus == 0)
 
-        let outcome = await core.stopAndWaitOnAThreadOfItsOwn(timeout: .seconds(1), within: .seconds(3))
-        let (exited, took) = try #require(outcome, "stopAndWait was still waiting after three seconds")
+        let outcome = await core.stopAndWaitOnAThreadOfItsOwn(timeout: .seconds(1), within: waitLimit)
+        let (exited, took) = try #require(outcome, "stopAndWait was still waiting after \(waitLimit)")
         #expect(exited)
         #expect(took < .milliseconds(500))
         // The write ends when the process left behind exits and its copy of the input closes.
