@@ -8,8 +8,8 @@ import Foundation
 public struct PageScreen: Equatable, Sendable {
     /// The place the page is of.
     public let place: Place
-    /// Back, to the page under it or the room.
-    public let back: BackButton
+    /// Back, to the page under it or the room, or to the world a page opened from (CC-50).
+    public var back: BackButton
     /// What the page is, over its title: 'CC-14 · Task', 'pow/cc-app · Access requests'.
     public let eyebrow: String
     /// The page's title: the first thing focus lands on, and its first heading.

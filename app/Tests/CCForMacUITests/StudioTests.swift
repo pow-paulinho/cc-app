@@ -282,7 +282,7 @@ extension WindowTests {
 
 // MARK: - What a press did
 
-/// What one press in the Studio did: one of its eleven actions, a board's room asked for,
+/// What one press in the Studio did: one of its twelve actions, a board's room asked for,
 /// more of a room's lists, or Back from a page.
 enum StudioPress: Equatable, CustomStringConvertible {
     case action(StudioAction)
@@ -309,6 +309,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
         case .action(.exportBoard(let board)): "export \(board)"
         case .action(.compose(let kind)): "open the form \(kind)"
         case .action(.plan(let step)): "open the plan step \(step)"
+        case .action(.showWorld(let world)): "show the world \(world.rawValue)"
         case .select(let board): "show \(board)'s room"
         case .showMore(let board, let list): "show more of \(board)'s \(list.rawValue)"
         case .back: "go back"
@@ -316,7 +317,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
     }
 }
 
-/// The eleven actions, each recording its call and doing nothing else.
+/// The twelve actions, each recording its call and doing nothing else.
 @MainActor
 final class RecordedActions {
     var presses: [StudioPress] = []
@@ -333,7 +334,8 @@ final class RecordedActions {
             copy: { [weak self] in self?.presses.append(.action(.copy($0))) },
             exportBoard: { [weak self] in self?.presses.append(.action(.exportBoard($0))) },
             compose: { [weak self] in self?.presses.append(.action(.compose($0))) },
-            plan: { [weak self] in self?.presses.append(.action(.plan($0))) })
+            plan: { [weak self] in self?.presses.append(.action(.plan($0))) },
+            showWorld: { [weak self] in self?.presses.append(.action(.showWorld($0))) })
     }
 }
 
@@ -371,12 +373,13 @@ final class RecordedStudio: StudioViewModel {
 }
 
 /// Every control of a screen, in reading order, by what pressing it does: a column at a
-/// time, the sidebar's boards, then the This Mac card's two buttons and the appearance
-/// control at its foot, then the room's top bar, its line and its rows from the top. The places are the
-/// presenters'.
+/// time, the worlds' switcher while it shows (CC-50), the sidebar's boards, then the This Mac
+/// card's two buttons and the appearance control at its foot, then the room's top bar, its line
+/// and its rows from the top. The places are the presenters'.
 @MainActor
 func readingOrder(of screen: StudioScreen) -> [StudioPress] {
-    var stops = screen.boards.map { StudioPress.select($0.board) }
+    var stops = (screen.worlds?.options ?? []).map { StudioPress.action($0.intent.action) }
+    stops += screen.boards.map { StudioPress.select($0.board) }
     stops.append(.action(.showPairing))
     stops.append(.action(.showNotifications))
     stops += Appearance.allCases.map { StudioPress.action(.setAppearance($0)) }

@@ -7,7 +7,7 @@ import Foundation
 public struct StudioScreen: Equatable, Sendable {
     /// The sidebar's paired boards, in order.
     public let boards: [BoardRow]
-    /// The room of the board shown, while a board is paired.
+    /// The room of the board shown, while a board is paired and the world is Rooms.
     public let room: Room?
     /// The page open over the room, which the window shows in its place: a task, the
     /// board's access requests, its zones, its plans or a plan.
@@ -20,6 +20,15 @@ public struct StudioScreen: Equatable, Sendable {
     /// While the room shows after Back closed a page over it: the place of the room's row
     /// that opened that page, which takes focus again.
     public var focusOnReturn: Place? = nil
+    /// The world the boards are drawn in while it is not Rooms (CC-50): every paired board at
+    /// once, in the room's place, and the room is nil. A page opens over it as over the room,
+    /// and Back shows it again, focus going back to the item that opened the page, as
+    /// ``focusOnReturn`` says. While no board is paired, the window shows ``empty`` in every
+    /// world. Nil in Rooms.
+    public var world: WorldScreen? = nil
+    /// The switcher over the sidebar's boards, which lists the worlds: nil while there are fewer
+    /// than two, as while Rooms is the only one.
+    public var worlds: WorldSwitcher? = nil
 
     /// The sidebar's heading over the boards.
     public static let boardsTitle = "Boards"

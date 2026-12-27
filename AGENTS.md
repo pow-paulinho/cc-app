@@ -120,7 +120,7 @@ Swift file for a type it names whose module it does not import (CC-27):
 bun test ./tools/guards/imports && bun tools/guards/imports/guard.ts app
 ```
 
-Five more checks read the code and the generated files as text. Every hand-in runs them
+Six more checks read the code and the generated files as text. Every hand-in runs them
 from the repository root, after the imports guard:
 
 - Every colour, font, size, radius, shadow and duration under `app/Sources` comes from a
@@ -142,6 +142,15 @@ tools/guards/no-network-in-app/test.sh && tools/guards/no-network-in-app/check.s
 
 ```bash
 tools/guards/no-typing/test.sh && tools/guards/no-typing/check.sh
+```
+
+- A world reads the Studio's state and emits intents, and nothing else (CC-50): every Swift
+  file in a folder named `Worlds` under `app/Sources` imports only Foundation, SwiftUI,
+  CCStudioModel, CCBoardView, CCDesign and CCTokens, and names nothing that reaches the
+  network, a process, the Keychain, the disk, the defaults, the browser or a decision:
+
+```bash
+bun test ./tools/guards/worlds && bun tools/guards/worlds/guard.ts app
 ```
 
 - The Swift that `tools/tokens` generates, and `vendor/hugeicons`, are what the checked copy
