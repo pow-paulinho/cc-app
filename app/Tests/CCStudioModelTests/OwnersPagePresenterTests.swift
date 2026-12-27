@@ -53,7 +53,7 @@ import Testing
         #expect(page.sections.map(\.chip?.text) == [nil, "High risk", "High risk", "Medium risk", "Low risk", nil])
         #expect(try section(page, "who-answers").blocks == [
             .text(
-                "1 zone routes approvals to somebody who cannot answer: Brand and design system. Nothing is blocked by it — the gate refuses and grants exactly as before — but a request filed against it waits on nobody. Add the address under Settings → Members in the console, or re-own the zone in .zones/zones.yml and run cycle sync. 1 zone still names cycle init's TODO@ placeholder as owner: Enforcement layers. A request filed against it is answered by an owner of this organization — the board takes the decision on it from nobody else. To send the next one to a person instead, name the owner in .zones/zones.yml and run cycle sync."
+                "1 zone routes approvals to somebody who cannot answer: Brand and design system. Nothing is blocked by it — the gate refuses and grants exactly as before — but a request filed against it waits on nobody. Add the address on the board's Members page, or re-own the zone in .zones/zones.yml and run cycle sync. 1 zone still names cycle init's TODO@ placeholder as owner: Enforcement layers. A request filed against it is answered by an owner of this organization — the board takes the decision on it from nobody else. To send the next one to a person instead, name the owner in .zones/zones.yml and run cycle sync."
             )
         ])
 
@@ -96,8 +96,15 @@ import Testing
         let first = try #require(page.sections.dropFirst().first)
         #expect(facts(first)["Owner"]?.value == "an-owner-with-a-long-address")
         #expect(facts(first)["Membership"]?.value == reason)
-        // The last zone's part, before an owner's change of a zone (CC-41).
-        #expect(page.sections.last { $0.id != "change-a-zone" }?.blocks == [.more("5 more zones not listed here")])
+        // CC-72: after the last zone's part, before an owner's change of a zone (CC-41), Next
+        // to the zones on the next page: nothing says some are not listed.
+        #expect(
+            page.sections.last { $0.id != "change-a-zone" }?.blocks == [
+                .listPager(
+                    ListPager(
+                        label: "1–60 of 65", voiceOver: "Zone map, zones 1 to 60 of 65", previous: nil, next: .list(.zones(Self.board), page: 1)))
+            ])
+        #expect(page.sections.last { $0.id != "change-a-zone" }?.title == "Zones on other pages")
         #expect(texts(first).contains("37 more tasks declared it"))
     }
 
@@ -123,7 +130,7 @@ import Testing
         #expect(page.sections.map(\.title) == ["Who answers", "owner", "design", "TODO", "Unassigned"])
         #expect(try section(page, "who-answers").blocks == [
             .text(
-                "One of these people is not a member of this organization, so nothing routed to them can be answered: design@example.com. Add the address under Settings → Members in the console, or re-own those zones in .zones/zones.yml and run cycle sync. Nothing is blocked by it — the gate refuses and grants exactly as before."
+                "One of these people is not a member of this organization, so nothing routed to them can be answered: design@example.com. Add the address on the board's Members page, or re-own those zones in .zones/zones.yml and run cycle sync. Nothing is blocked by it — the gate refuses and grants exactly as before."
             )
         ])
         #expect(page.sections.map(\.chip?.text) == [nil, nil, "Not a member", nil, nil])

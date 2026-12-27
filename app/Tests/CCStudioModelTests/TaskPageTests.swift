@@ -156,7 +156,7 @@ import Testing
     @Test func aTaskWithFailedProofsShowsEachVerdictTheWholeTheRefusalAndTheSignals() throws {
         let page = try screen("failed-proofs")
         #expect(page.chips.map(\.text).prefix(2) == ["In Review", "Needs attention"])
-        #expect(page.chips[1] == Chip(text: "Needs attention", tone: .warning, voiceOver: "Signal: Needs attention"))
+        #expect(page.chips[1] == Chip(text: "Needs attention", tone: .warning, voiceOver: "Flag: needs attention"))
         // How we know it is done: a verdict on each criterion, by its number.
         let criteria = try section(page, "criteria")
         let checks = rows(criteria)
@@ -188,8 +188,9 @@ import Testing
     }
 
     @Test func everySignalHasTheConsolesWordAndATone() {
-        #expect(BoardView.Signal.allCases.map(PagePresenter.signalText) == ["PR merged", "Needs attention", "No PR in 14 days"])
-        #expect(BoardView.Signal.allCases.map { PagePresenter.signalChip($0).tone } == [.success, .warning, .warning])
+        #expect(BoardView.Signal.allCases.map(PagePresenter.signalText) == ["PR merged", "Needs attention", "No PR in 14 days", ".md diverges"])
+        // CC-72: the console's colours, a merge in the brand's own.
+        #expect(BoardView.Signal.allCases.map { PagePresenter.signalChip($0).tone } == [.primary, .warning, .warning, .warning])
         #expect(PageView.Verdict.allCases.map(PagePresenter.verdict) == ["Passed", "Failed", "Unclear"])
     }
 
@@ -559,14 +560,14 @@ import Testing
     @Test func roomRowsAndTheMenuShowTheBoardsSignals() {
         let merged = BoardView.ReviewTask(id: "CC-10", title: "The menu bar mark", updatedAt: StudioFixtures.iso(-3600), signals: [.merged])
         let row = StudioPresenter.reviewRow(merged, board: board, context: Self.context)
-        #expect(row.flags == [Chip(text: "PR merged", tone: .success, voiceOver: "Signal: PR merged")])
-        #expect(row.voiceOver == "CC-10, The menu bar mark, In Review, PR merged, Updated 1\(StudioPresenter.noBreak)h ago")
+        #expect(row.flags == [Chip(text: "PR merged", tone: .primary, voiceOver: "Flag: every pull request merged")])
+        #expect(row.voiceOver == "CC-10, The menu bar mark, In Review, every pull request merged, Updated 1\(StudioPresenter.noBreak)h ago")
         let quiet = BoardView.ReviewTask(id: "CC-11", title: "Signing", updatedAt: StudioFixtures.iso(-3600))
         #expect(StudioPresenter.reviewRow(quiet, board: board, context: Self.context).flags.isEmpty)
         // The menu: after the state.
         let flagged = MenuPresenter.taskRow(id: "CC-10", title: "The menu bar mark", state: "In Review", board: board, context: Self.context, signals: [.attention, .noPR])
         #expect(flagged.text == "CC-10 · The menu bar mark · In Review · Needs attention · No PR in 14 days")
-        #expect(flagged.voiceOver == "CC-10, The menu bar mark, In Review, Needs attention, No PR in 14 days")
+        #expect(flagged.voiceOver == "CC-10, The menu bar mark, In Review, needs attention, no pull request in 14 days")
         // The Studio's fixtures carry them, to the room's rows and the menu's.
         let state = StudioFixtures.read([StudioFixtures.commitcycleView()], showing: StudioFixtures.commitcycle)
         let screen = StudioPresenter.screen(state, appearance: .system, context: Self.context)

@@ -39,10 +39,19 @@ extension PageView: CoreMethod {
         public var page: String
         /// The revision the app holds: the core then answers without the page if it is current.
         public var revision: String?
+        /// CC-72: the page of the page's list to show, from 0: its requests, zones, plans, or a
+        /// plan's phases and items. Nil for the first.
+        public var listPage: Int?
 
-        public init(page: String, revision: String? = nil) {
+        public init(page: String, revision: String? = nil, listPage: Int? = nil) {
             self.page = page
             self.revision = revision
+            self.listPage = listPage
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case page, revision
+            case listPage = "list_page"
         }
     }
 

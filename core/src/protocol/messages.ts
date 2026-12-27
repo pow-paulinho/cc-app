@@ -78,8 +78,11 @@ export const VIEW_TEXT = {
   name: 60,
 } as const;
 
-/** The most bytes one board's view may encode to: a quarter of the app's 1 MiB line. */
-export const VIEW_MAX_BYTES = 256 * 1024;
+/**
+ * The most bytes one board's view may encode to: a quarter of the app's 1 MiB line, and the
+ * 16 KiB the console's card flags took on its rows (CC-72).
+ */
+export const VIEW_MAX_BYTES = 272 * 1024;
 
 /**
  * The most rows the room may ask a view's lists of tasks In Progress and In Review for,
@@ -88,10 +91,11 @@ export const VIEW_MAX_BYTES = 256 * 1024;
 export const VIEW_ROWS_MOST = 150;
 
 /**
- * The most bytes a view asked for more rows may encode to: half of the app's 1 MiB line.
- * At its first 30 rows a view stays under VIEW_MAX_BYTES.
+ * The most bytes a view asked for more rows may encode to: half of the app's 1 MiB line, and
+ * the 32 KiB the console's card flags took on its rows (CC-72). At its first 30 rows a view
+ * stays under VIEW_MAX_BYTES.
  */
-export const VIEW_MOST_MAX_BYTES = 512 * 1024;
+export const VIEW_MOST_MAX_BYTES = 544 * 1024;
 
 /**
  * What a page is of: a task, the board's access requests, its zones, its plans, or a plan;
@@ -125,13 +129,19 @@ export const PAGE_ROWS = {
   note_items: 12,
   /** One page of a task's history, the newest: the board's own page of 25. */
   history: 25,
+  // CC-72: the requests, the zones and the plans are listed a page at a time, every row on
+  // some page: these are a page's rows (page.view's `list_page`).
   requests: 60,
   zones: 60,
   /** The paths of one zone. */
   zone_paths: 12,
   plans: 50,
+  /** The phases one page of a plan shows (CC-72: its pages show every phase). */
   phases: 12,
-  /** The items of a whole plan, in its phases' order; each phase says how many of its own it left out. */
+  /**
+   * The items one page of a plan shows, in its phases' order; each phase says how many of its
+   * own are on other pages (CC-72: its pages show every item).
+   */
   items: 60,
   /** The tasks of one item. */
   item_tasks: 3,
@@ -189,9 +199,10 @@ export const PAGE_MAX_BYTES = 512 * 1024;
 /**
  * The review signals the console's board takes from GET task-facts, in its order
  * (pow/commitcycle apps/dashboard/src/lib/use-board.ts, flagsFor): every pull request merged
- * as GitHub said it, a merge the closing gate refused, and no pull request 14 days into review.
+ * as GitHub said it, a merge the closing gate refused, and no pull request 14 days into review;
+ * and, in any state, the task's .md record saying another state than the board's (CC-72).
  */
-export const SIGNALS = ["merged", "attention", "no_pr"] as const;
+export const SIGNALS = ["merged", "attention", "no_pr", "diverges"] as const;
 /** A task's kind: ordinary work, or a spike with its time box (pow/commitcycle store.ts, Task). */
 export const TASK_MODES = ["standard", "spike"] as const;
 /** A proof's verdict, as a whole and per criterion (pow/commitcycle store.ts, TaskProof). */
@@ -866,6 +877,15 @@ const rowsWithIds = (row: Schema, max: number): Schema =>
 const counts = (keys: readonly string[]): Schema => object(Object.fromEntries(keys.map((key) => [key, count])));
 const mode = str({ values: ACCESS_MODES });
 
+// CC-72: a list shown a page at a time, and the console's card flags.
+/** A page of a list: its rows, how many rows of the list are not on it, and the place of its first row in the list, from 0, left out at 0. */
+const pagedRows = (row: Schema, max: number, more: Record<string, Schema> = {}): Schema =>
+  object({ rows: array(row, max), left_out: count, from: count, ...more }, ["from"]);
+/** How many of a task's pull requests are open or a draft, as GET task-facts says: left out at 0. */
+const openPrs = int({ min: 1, max: Number.MAX_SAFE_INTEGER });
+/** The flags GET task-facts gives a task (CC-35, CC-72), when it has any. */
+const signals = array(str({ values: SIGNALS }), SIGNALS.length);
+
 /** What one board's view holds: PROTOCOL.md, "A board's view". */
 const boardView = object(
   {
@@ -897,8 +917,11 @@ const boardView = object(
               ["expires"],
             ),
           ),
+          // CC-72: the card flags of GET task-facts a task In Progress can carry.
+          signals,
+          open_prs: openPrs,
         },
-        ["plan_id", "plan_item"],
+        ["plan_id", "plan_item", "signals", "open_prs"],
       ),
       VIEW_ROWS_MOST,
     ),
@@ -909,9 +932,10 @@ const boardView = object(
           title: viewText(VIEW_TEXT.title),
           updated_at: isoTime,
           // The review signals of GET task-facts (CC-35), when it has any.
-          signals: array(str({ values: SIGNALS }), SIGNALS.length),
+          signals,
+          open_prs: openPrs,
         },
-        ["updated_at", "signals"],
+        ["updated_at", "signals", "open_prs"],
       ),
       VIEW_ROWS_MOST,
     ),
@@ -1177,6 +1201,8 @@ const taskPageComplete = {
   ),
   attention: pageText(TASK_PAGE_TEXT.summary),
   signals: array(str({ values: SIGNALS }), SIGNALS.length),
+  // CC-72: how many of its pull requests are open or a draft, as its dossier says.
+  open_prs: openPrs,
   grant_details: object(
     {
       branch: pageText(PAGE_TEXT.path),
@@ -1301,6 +1327,8 @@ const taskPage = object(
     "audits_reading",
     "cut",
     ...TASK_PAGE_OPTIONAL,
+    // CC-72
+    "open_prs",
     "scope",
   ],
 );
@@ -1514,7 +1542,8 @@ const planPage = object(
           complete: bool(),
           exit: rows(exitCriterion, PLAN_PAGE_ROWS.exit),
           not_yet: rows(planLine, PLAN_PAGE_ROWS.phase_not_yet),
-          items: rows(
+          // CC-72: `from`, how many of the phase's items are on the pages before.
+          items: pagedRows(
             object(
               {
                 key: viewText(VIEW_TEXT.id),
@@ -1538,8 +1567,12 @@ const planPage = object(
     proposals: rows(openProposal, PLAN_PAGE_ROWS.proposals),
     decided: rows(decidedProposal, PLAN_PAGE_ROWS.decided),
     revisions: rows(planRevision, PLAN_PAGE_ROWS.revisions),
+    // CC-72: the page of the plan's phases and items shown, of how many, where its first item
+    // is among the plan's items, from 0, and how many items the plan lists; left out while one
+    // page holds them all.
+    item_pages: object({ at: count, of: count, from: count, items: count }),
   },
-  ["outcome", "rev", "goal", "owner", "current_phase", "summary"],
+  ["outcome", "rev", "goal", "owner", "current_phase", "summary", "item_pages"],
 );
 
 // --- Plans from the Mac (CC-39) ----------------------------------------------------------
@@ -1797,9 +1830,10 @@ const pageView = object(
     message,
     last_ok_at: isoTime,
     task: taskPage,
-    requests: rows(requestPageRow, PAGE_ROWS.requests),
-    zones: rows(zonePageRow, PAGE_ROWS.zones),
-    plans: rows(planPageRow, PAGE_ROWS.plans),
+    // CC-72: a page of each list at a time; the requests say how many of them are pending.
+    requests: pagedRows(requestPageRow, PAGE_ROWS.requests, { pending: count }),
+    zones: pagedRows(zonePageRow, PAGE_ROWS.zones),
+    plans: pagedRows(planPageRow, PAGE_ROWS.plans),
     plan: planPage,
     audit: auditPage,
     recent_files: recentFilesPage,
@@ -1832,9 +1866,14 @@ const boardListFilters = object(
     plan: viewText(VIEW_TEXT.id),
     stuck: bool(),
     state: str({ values: BOARD_LIST_STATES }),
+    // CC-72: the tasks in review whose pull requests all merged, as the console's stat chip narrows them.
+    merged: bool(),
   },
-  ["query", "zone", "no_zone", "owner", "topic", "plan", "stuck", "state"],
+  ["query", "zone", "no_zone", "owner", "topic", "plan", "stuck", "state", "merged"],
 );
+
+/** The page of each column the board's lists show, from 0 (CC-72): a column it does not name shows its first. */
+const boardListPages = object(Object.fromEntries(STATE_COUNTS.map((key) => [key, count])), STATE_COUNTS);
 
 /** One task in a column of the board's lists. */
 const boardListRow = object(
@@ -1857,8 +1896,11 @@ const boardListRow = object(
       ["zone", "missing"],
     ),
     grant: object({ state: str({ values: ["unread", "none", "granted"] }), expires: isoTime }, ["expires"]),
+    // CC-72: the console's card flags that GET task-facts gives it.
+    signals,
+    open_prs: openPrs,
   },
-  ["plan_id", "plan_item", "updated_at", "stuck", "grant"],
+  ["plan_id", "plan_item", "updated_at", "stuck", "grant", "signals", "open_prs"],
 );
 
 /** One board's lists: PROTOCOL.md, "The board's lists". */
@@ -1868,10 +1910,16 @@ const boardList = object(
     status: str({ values: VIEW_STATUSES }),
     last_ok_at: isoTime,
     filters: boardListFilters,
+    // CC-72: the pages asked for, as the request named them.
+    pages: boardListPages,
     total: count,
     shown: count,
-    stats: counts(["open", "in_review", "in_progress", "todo", "triage"]),
-    columns: object(Object.fromEntries(STATE_COUNTS.map((key) => [key, rows(boardListRow, BOARD_LIST_ROWS.column)]))),
+    // CC-72: `merged`, once GET task-facts has been read.
+    stats: object(
+      { open: count, in_review: count, merged: count, in_progress: count, todo: count, triage: count },
+      ["merged"],
+    ),
+    columns: object(Object.fromEntries(STATE_COUNTS.map((key) => [key, pagedRows(boardListRow, BOARD_LIST_ROWS.column)]))),
     options: object({
       zones: rows(object({ id: viewText(VIEW_TEXT.id), name: viewText(VIEW_TEXT.name) }, ["name"]), BOARD_LIST_ROWS.zones),
       owners: rows(viewText(VIEW_TEXT.person), BOARD_LIST_ROWS.owners),
@@ -1879,7 +1927,7 @@ const boardList = object(
       plans: rows(object({ id: viewText(VIEW_TEXT.id), title: viewText(VIEW_TEXT.title) }, ["title"]), BOARD_LIST_ROWS.plans),
     }),
   },
-  ["last_ok_at", "total", "shown", "stats", "columns", "options"],
+  ["last_ok_at", "pages", "total", "shown", "stats", "columns", "options"],
 );
 
 /** A machine key, as the board writes it: `ccm_` and 32 hex digits. */
@@ -2295,14 +2343,16 @@ export const params = {
   // CC-61: a session's terminal in the app.
   "terminal.attach": object({ terminal: terminalAddress }),
   "page.open": object({ board: boardId, place }),
-  "page.view": object({ page: pageId, revision }, ["revision"]),
+  // CC-72: `list_page`, from 0, the page of the page's list to show: its requests, zones, plans, or a plan's phases and items.
+  "page.view": object({ page: pageId, revision, list_page: count }, ["revision", "list_page"]),
   "page.close": object({ page: pageId }),
   "pair.start": object({ base: baseUrl, label: str({ max: 80 }) }),
   "pair.wait": object({ pairing: pairingId }),
   "pair.cancel": object({ pairing: pairingId }),
   "pair.revoke": object({ base: baseUrl, key: machineKey }),
   find: object({ query: str({ max: FIND_QUERY_MAX }), limit: int({ min: 1, max: FIND_ROWS }) }, ["limit"]),
-  "board.list": object({ board: boardId, revision, filters: boardListFilters }, ["revision", "filters"]),
+  // CC-72: `pages`, the page of each column to list, from 0: its first page where it names none.
+  "board.list": object({ board: boardId, revision, filters: boardListFilters, pages: boardListPages }, ["revision", "filters", "pages"]),
   // One option for each action of WRITE_ACTIONS, with its fields: a later action adds its own.
   "board.write": anyOf(
     object({

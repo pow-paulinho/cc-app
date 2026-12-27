@@ -11,7 +11,7 @@ import { Sessions } from "../auth/sessions.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { Exports } from "../board/export.ts";
 import { find } from "../board/find.ts";
-import type { ListFilters } from "../board/list.ts";
+import type { ListFilters, ListPages } from "../board/list.ts";
 import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
@@ -386,7 +386,8 @@ export class Core {
 
   private pageView(params: Record<string, unknown>) {
     const id = params.page as string;
-    const held = this.pages.view(id);
+    // CC-72: the page of the page's list the app shows.
+    const held = this.pages.view(id, params.list_page as number | undefined);
     if (!held) throw new Refusal("unknown_page", `This core holds no page ${id}: it was closed.`);
     if (params.revision === held.revision) return { page: id, revision: held.revision, unchanged: true };
     return { page: id, revision: held.revision, view: held.view };
@@ -437,7 +438,8 @@ export class Core {
     if (filters.no_zone === true && filters.zone !== undefined) {
       throw new Refusal("invalid_params", "$.params.filters names a zone and no_zone: a task cannot both declare one and none.");
     }
-    const held = this.reader.boardList(id, filters);
+    // CC-72: the page of each column the app shows.
+    const held = this.reader.boardList(id, filters, params.pages as ListPages | undefined);
     if (!held) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     if (params.revision === held.revision) return { board: id, revision: held.revision, unchanged: true };
     return { board: id, revision: held.revision, list: held.list };

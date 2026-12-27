@@ -229,12 +229,21 @@ public enum MenuPresenter {
         if let requests = StudioPresenter.requestsRow(view, context: context) {
             rows.append(MenuRow(text: requests.text, voiceOver: requests.voiceOver, action: .open(requests.place)))
         }
-        let review = (view.inReview?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Review", signals: $0.signals ?? []) }
-        let progress = (view.inProgress?.rows ?? []).map { (id: $0.id, title: $0.title, state: "In Progress", signals: [BoardView.Signal]()) }
+        // CC-72: each with the console's card flags that apply.
+        let review = (view.inReview?.rows ?? []).map { task in
+            let flags = TaskFlag.of(state: "In Review", signals: task.signals ?? [], openPrs: task.openPrs, grantExpires: nil, now: context.now)
+            return (id: task.id, title: task.title, state: "In Review", flags: flags)
+        }
+        let progress = (view.inProgress?.rows ?? []).map { task in
+            let flags = TaskFlag.of(
+                state: "In Progress", signals: task.signals ?? [], openPrs: task.openPrs, grantExpires: TaskFlag.expiry(of: task.grant),
+                now: context.now)
+            return (id: task.id, title: task.title, state: "In Progress", flags: flags)
+        }
         let tasks = review + progress
         let shown = tasks.prefix(tasksPerBoard)
         for task in shown {
-            rows.append(taskRow(id: task.id, title: task.title, state: task.state, board: board, context: context, signals: task.signals))
+            rows.append(taskRow(id: task.id, title: task.title, state: task.state, board: board, context: context, flags: task.flags))
         }
         let total =
             (view.counts?.inReview ?? view.inReview?.total ?? 0) + (view.counts?.inProgress ?? view.inProgress?.total ?? 0)
@@ -255,10 +264,18 @@ public enum MenuPresenter {
     public static func taskRow(
         id: String, title: String, state: String, board: BoardName, context: StudioContext, signals: [BoardView.Signal] = []
     ) -> MenuRow {
-        let flags = signals.map(PagePresenter.signalText)
-        return MenuRow(
-            text: ([id, cut(title), state] + flags).joined(separator: " · "), voiceOver: ([id, title, state] + flags).joined(separator: ", "),
-            action: .open(.task(board, id)))
+        taskRow(id: id, title: title, state: state, board: board, context: context, flags: signals.map(TaskFlag.init))
+    }
+
+    /// A task with the console's card flags that apply after its state (CC-72): 'CC-12 · Its
+    /// title · In Progress · 1 PR open · Grant expired'. VoiceOver reads '<id>, <title>, <state>'
+    /// and each flag.
+    public static func taskRow(
+        id: String, title: String, state: String, board: BoardName, context: StudioContext, flags: [TaskFlag]
+    ) -> MenuRow {
+        MenuRow(
+            text: ([id, cut(title), state] + flags.map { $0.text(context) }).joined(separator: " · "),
+            voiceOver: ([id, title, state] + flags.spoken(context)).joined(separator: ", "), action: .open(.task(board, id)))
     }
 
     /// Why the section's parts may not be current, in a few words, with the time of the last
