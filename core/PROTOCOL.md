@@ -41,9 +41,11 @@ Protocol version: **1**. It changes when any message changes shape.
   other answer; the app sends nothing else until both are answered. Two other messages
   carry a key: `pair.revoke`, which hands the core a key to revoke, and the `pair.wait`
   answer that ends a pairing, which hands the app the key the board made (see
-  "Pairing"). The core holds keys and poll tokens in memory only. It reads no file, no
-  environment variable and no keychain, and writes nothing to disk: not even the board's
-  export, which the app writes where the person chooses (see "The board's export").
+  "Pairing"). The core holds keys and poll tokens in memory only. It reads no keychain, no
+  environment variable but `HOME`, `TMPDIR` and the locale, and no file but a checkout's
+  `.zones/board.json`, and it writes nothing to disk but the hooks' socket, in a 0700 folder
+  of this Mac user's own (see "This Mac's sessions"): not even the board's export, which the
+  app writes where the person chooses (see "The board's export").
 - **Secret messages are never logged by either side.** The table marks them. The core
   never echoes a key it was handed: no answer, error or stderr line carries one. The one
   answer that carries a key is the `pair.wait` answer that hands over a new one. No
@@ -111,6 +113,8 @@ The message is plain English, fit to show a person.
 | `board.view.result` | core → app | no | The board's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `board.refresh.request` | app → core | no | Read a board now: ⌘R, or Retry. |
 | `board.refresh.result` | core → app | no | What the core did, as `outcome`. |
+| `sessions.view.request` | app → core | no | This Mac's Claude Code sessions. `claude`, when given, is the absolute path of the claude the app names, which the core runs as `claude agents --json`; `revision`, when given, is the one the app holds. |
+| `sessions.view.result` | core → app | no | The sessions' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
 | `page.open.request` | app → core | no | Open a page of a `board`: its `place`, a task or a plan by `id`, or the board's `requests`, `zones`, `plans`, `owners` or `settings`; its `audit` trail, its recently changed `files`, or one `file`'s history; or its `github` page. |
 | `page.open.result` | core → app | no | The core's name for the `page`. |
 | `page.view.request` | app → core | no | What a page holds. `revision`, when given, is the one the app holds. |
@@ -1585,3 +1589,95 @@ is signed in; signed out, the page says how to sign in, and the core is not aske
 
 `core/protocol/fixtures/admin/` holds `admin.read.request.entitlement`, and its answers on
 the Team plan, on a lapse and signed out; `page.view.result.json`'s task carries a mention.
+
+## This Mac's sessions
+
+`sessions.view` (CC-52) answers `{revision, view}`, or `{revision, unchanged: true}` when the
+request's `revision` is the view's current one: the first 16 hex digits of the SHA-256 of the
+view's JSON, as for a board's view. The sessions are this Mac's Claude Code sessions, not a
+board's: the core learns them on the Mac and sends the board nothing of them, so they cost no
+board's budget.
+
+Nothing of it starts before the first `sessions.view`. Then the core opens the hooks' socket,
+starts the app's herdr-core, and, once a request names `claude`, reads `claude agents --json`.
+Each answer comes at once with what the core holds, after waiting 1.5 seconds at most for
+the reads it was due; a read still under way lands in a later answer. The app asks again,
+as for a board's view, while it shows sessions. A `claude` that is not an absolute path to a
+program named `claude` is `invalid_params`.
+
+Three sources, none of which writes anything of the person's:
+
+- **The hooks.** Claude Code runs `cc-hook <socket>`, which the app carries beside the core,
+  for each hook the core relies on (docs/proofs/claude-code-hooks.md). cc-hook sends the
+  socket one line, `{v: 1, event, session_id, cwd, tool?, notification?, pid}`: the event, the
+  session's id and folder, `AskUserQuestion` or `ExitPlanMode` when it is about to use one,
+  the notification's type, and the process that ran it, Claude Code's own. No other value of
+  the hook's input leaves cc-hook, and a line that is not exactly one is dropped. It prints
+  nothing and exits 0 within 2 seconds, whatever happens. The socket is `hook.sock` in
+  `cc-for-mac`, a folder of this Mac user's own at mode 0700 under the core's `TMPDIR`: the
+  core makes it at 0700 when it is not there, and refuses it, changing nothing, when it is a
+  link, is not a folder, belongs to another user or lets anyone else in. The core removes the
+  socket when it exits. `hooks` is `{status: "listening", socket}`, or `{status: "failed",
+  message}` saying why.
+- **`claude agents --json`**, run from the claude the request names, by that path, with
+  those two arguments and no other, from `/`, with `HOME`, `PATH=/usr/bin:/bin`,
+  `NO_COLOR=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and nothing else: at the
+  first request that names it, and every 30 seconds after while the app asks. It adds the
+  sessions no hook reported, matched to the ones the core holds by their session id, else by
+  their process, so that none is listed twice. A request that names no claude stops it: the
+  core runs no claude, and the sessions only the list knew leave the view. `agents` is
+  `{status: "polling"}`, `{status: "off", message}` while the last request named no claude,
+  or `{status: "failed", message}`.
+- **The app's herdr-core**, `herdr-core` beside the core in `Contents/MacOS`, hc 0.1.23
+  (docs/proofs/herdr-core.md). The core starts it, or finds it running, with an environment
+  it builds whole: `HC_SESSION=cc-for-mac`, a core of its own beside any of the person's;
+  `SHELL=/bin/zsh`; `HOME`, `TMPDIR` and the locale from the core's; the system's `PATH`;
+  the account's `USER` and `LOGNAME`; `XDG_STATE_HOME` and `XDG_DATA_HOME` in
+  `~/Library/Application Support/CC for Mac/herdr/`; `XDG_CONFIG_HOME`, the bundle's
+  `Contents/Resources`, whose `herdr-core/config.toml` turns notes off; and `HC_SOCKET`,
+  `hc.sock` in the core's folder under `TMPDIR`, which keeps the socket's path under the 103
+  bytes macOS allows. hc makes what it needs in those folders. The core says `hello` at
+  generation 1, refuses a herdr-core that is not 0.1.23, and lists the terminals with their
+  labels and parent: it calls nothing else, attaches to no terminal and sends nothing into
+  one. It never stops it either, so the terminals outlive the app. `herdr` is `{status}`:
+  `starting`, `running`, `missing` when the bundle has no herdr-core beside the core, or
+  `failed`, with `message` saying why, tried again a minute later.
+
+The view is `{sessions, herdr, hooks, agents}`. `sessions` is a list, `{rows, left_out}`: at
+most 50 sessions, the newest state first, and how many it left out. An ended session stays
+10 minutes.
+
+| Field | What it is |
+| --- | --- |
+| `id` | Claude Code's session id; for a session the list gave without one, `pid:<its process>` or `agent:<its short id>`. |
+| `engine` | `claude`. |
+| `cwd` | The session's folder, 1,024 at most. |
+| `branch?` | The branch its folder's checkout is on, read with `/usr/bin/git -C <cwd>` `rev-parse --show-toplevel` and `symbolic-ref --short -q HEAD`, with none of the person's git settings. |
+| `board?` | `tenant/repo`, as the checkout's `.zones/board.json` names it: the one file of a checkout the core reads, and none when it or `.zones` is a link, or it holds more than 16 KiB. |
+| `task?` | The task the branch binds on that board, by the board's own parser (pow/commitcycle `packages/contracts/src/branch.ts`): `task/`, `spike/`, `fix/` or `feat/`, then the task's id. A session on main, or on a branch that binds none, has no task: it is a Lead. |
+| `started_by` | `cc` when the herdr-core terminal it runs in carries the label the core puts on its own (`cc-for-mac=session`); `lead` when the session it was started from has no task, found through herdr-core's parent terminal, else through its processes' parents (`/bin/ps`); else `you`. |
+| `lead?` | With `lead`: that session's `id`. |
+| `terminal?` | The herdr-core terminal it runs in, as `t7`. |
+| `state` | `started`, `working`, `waiting`, `turn_ended` or `ended`, below. |
+| `waiting_for?` | With `waiting`, when known: `permission`, `question`, `plan` or `form`. |
+| `since` | When it took that state. |
+| `pid?` | Its process. |
+| `name?` | Its name, when Claude Code's list gives one; 120 at most. |
+| `heard_from` | `hooks` once a hook told of it, else `agents`. |
+
+| State | From the hooks | From the list |
+| --- | --- | --- |
+| Started, `started` | `SessionStart` | |
+| Working, `working` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `PreToolUse` of another tool | `status` `busy`; `state` `working` |
+| Waits for you, `waiting` | `PermissionRequest` (permission), `PreToolUse` on `AskUserQuestion` (question) and on `ExitPlanMode` (plan), `Elicitation` (form) | `status` `waiting`, with `waitingFor` `permission prompt`, `sandbox request` or `worker request` (permission), `input needed` (question) or `dialog open` (form); `state` `blocked` |
+| Turn ended, `turn_ended` | `Stop`, `StopFailure`, `Interrupt` | `status` `idle`; `state` `done` |
+| Ended, `ended` | `SessionEnd` | neither, or `state` `failed` or `stopped` |
+
+A `Notification` is a hint, not a state: `permission_prompt` reads as waiting for a
+permission, `elicitation_dialog` as a form and `idle_prompt` as a turn ended, but only for a
+session no hook has placed yet. The list places only the sessions the hooks have not: the
+hooks are fresher. A session the list alone knew ends when the list no longer holds it, and
+any session ends once its process has gone, read with `ps` after it was last heard from.
+
+`core/protocol/fixtures/sessions.view/` holds the first answer, one that is unchanged, one
+with every source failing, and a request that names no claude.

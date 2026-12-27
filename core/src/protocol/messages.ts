@@ -1934,6 +1934,56 @@ const entitlement = object(
 );
 
 /** A request's envelope around its method's params, which hello and boards.status may leave out. */
+// --- This Mac's Claude Code sessions (CC-52) ---------------------------------------------
+//
+// Local, not the board's: the core learns them from cc-hook, from `claude agents --json` and
+// from the app's own herdr-core, and sends the board nothing of them. See PROTOCOL.md,
+// "This Mac's sessions".
+
+/** The most sessions a sessions view lists, its newest states first; it says how many it left out. */
+export const SESSIONS_ROWS = 50;
+export const SESSION_STATES = ["started", "working", "waiting", "turn_ended", "ended"] as const;
+export const SESSION_WAITS = ["permission", "question", "plan", "form"] as const;
+/** Who started a session: the person through CC, the person elsewhere, or a Lead (a session with no task). */
+export const SESSION_STARTERS = ["cc", "you", "lead"] as const;
+export const SESSION_SOURCES = ["hooks", "agents"] as const;
+export const HERDR_STATUSES = ["starting", "running", "missing", "failed"] as const;
+export const HOOKS_STATUSES = ["listening", "failed"] as const;
+export const AGENTS_STATUSES = ["off", "polling", "failed"] as const;
+/** The most UTF-16 code units of each text of a session. */
+export const SESSION_TEXT = { id: 160, path: 1024, branch: 255, name: 120, terminal: 40 } as const;
+
+const localPath = str({ max: SESSION_TEXT.path, pattern: /^\/[^\0]*$/ });
+const localSessionId = str({ max: SESSION_TEXT.id, pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]*$/ });
+/** The claude the app names: an absolute path to a program named claude. */
+const claudePath = str({ max: SESSION_TEXT.path, pattern: /^\/(?:[^\0\n]*\/)?claude$/ });
+const sessionRow = object(
+  {
+    id: localSessionId,
+    engine: literal("claude"),
+    cwd: localPath,
+    branch: str({ max: SESSION_TEXT.branch }),
+    board: boardId,
+    task: str({ max: VIEW_TEXT.id, pattern: /^[A-Z]+-\d+$/ }),
+    started_by: str({ values: SESSION_STARTERS }),
+    lead: localSessionId,
+    terminal: str({ max: SESSION_TEXT.terminal }),
+    state: str({ values: SESSION_STATES }),
+    waiting_for: str({ values: SESSION_WAITS }),
+    since: isoTime,
+    pid: int({ min: 2, max: 2_147_483_647 }),
+    name: str({ max: SESSION_TEXT.name }),
+    heard_from: str({ values: SESSION_SOURCES }),
+  },
+  ["branch", "board", "task", "lead", "terminal", "waiting_for", "pid", "name"],
+);
+const sessionsView = object({
+  sessions: rows(sessionRow, SESSIONS_ROWS),
+  herdr: object({ status: str({ values: HERDR_STATUSES }), message }, ["message"]),
+  hooks: object({ status: str({ values: HOOKS_STATUSES }), socket: localPath, message }, ["socket", "message"]),
+  agents: object({ status: str({ values: AGENTS_STATUSES }), message }, ["message"]),
+});
+
 const request = (method: string, params: Schema, paramsOptional: boolean): Schema =>
   object(
     { id: requestId, method: literal(method), params, timeout_ms: int({ min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS }) },
@@ -1969,6 +2019,8 @@ export const params = {
     ["revision", "in_progress_rows", "in_review_rows"],
   ),
   "board.refresh": object({ board: boardId }),
+  // CC-52: this Mac's sessions.
+  "sessions.view": object({ claude: claudePath, revision }, ["claude", "revision"]),
   "page.open": object({ board: boardId, place }),
   "page.view": object({ page: pageId, revision }, ["revision"]),
   "page.close": object({ page: pageId }),
@@ -2125,6 +2177,8 @@ export const results = {
     object({ board: boardId, revision, unchanged: literal(true) }),
   ),
   "board.refresh": object({ board: boardId, outcome: str({ values: REFRESH_OUTCOMES }) }),
+  // CC-52: this Mac's sessions.
+  "sessions.view": anyOf(object({ revision, view: sessionsView }), object({ revision, unchanged: literal(true) })),
   "page.open": object({ page: pageId }),
   "page.view": anyOf(
     object({ page: pageId, revision, view: pageView }),

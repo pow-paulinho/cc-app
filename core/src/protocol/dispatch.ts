@@ -20,6 +20,7 @@ import { type AdminList, AdminReads } from "../board/admin-reads.ts";
 import { isPreviewAction, planBodyOf } from "../board/plan-writes.ts";
 import { Pairings } from "../pairing/pairing.ts";
 import { redact, type Runtime } from "../runtime/index.ts";
+import { bundledHerdr, LocalSessions } from "../sessions/sessions.ts";
 import pkg from "../../package.json" with { type: "json" };
 import {
   PLAN_BODY_MAX_BYTES,
@@ -83,6 +84,18 @@ export class Core {
     private readonly sessions: Sessions = new Sessions(runtime),
     // CC-41
     private readonly adminReads: AdminReads = new AdminReads(runtime, client),
+    // CC-52: this Mac's Claude Code sessions, with what the bundle carries beside the core. Of
+    // the core's environment they read HOME, TMPDIR and the locale, and no more.
+    private readonly localSessions: LocalSessions = new LocalSessions(runtime, {
+      ...bundledHerdr(process.execPath),
+      env: {
+        HOME: process.env.HOME,
+        TMPDIR: process.env.TMPDIR,
+        LANG: process.env.LANG,
+        LC_ALL: process.env.LC_ALL,
+        LC_CTYPE: process.env.LC_CTYPE,
+      },
+    }),
   ) {
     this.handlers = {
       hello: (params) => this.hello(params),
@@ -94,6 +107,8 @@ export class Core {
       "reader.follow": (params) => this.readerFollow(params),
       "board.view": (params) => this.boardView(params),
       "board.refresh": (params) => this.refreshBoard(params),
+      // CC-52
+      "sessions.view": (params) => this.sessionsView(params),
       "page.open": (params) => this.openPage(params),
       "page.view": (params) => this.pageView(params),
       "page.close": (params) => this.closePage(params),
@@ -127,6 +142,7 @@ export class Core {
 
   /** Ends every request still running, and every read: the app has gone, and nobody reads their answers. */
   abortAll(): void {
+    this.localSessions.stop();
     this.reader.stop();
     this.pages.closeAll();
     this.pairings.stop();
@@ -286,6 +302,15 @@ export class Core {
   private readerFollow(params: Record<string, unknown>) {
     this.reader.setFollow(params.follow as boolean);
     return { follow: this.reader.following };
+  }
+
+  /** This Mac's sessions (CC-52): local, so it asks the board nothing. */
+  private async sessionsView(params: Record<string, unknown>) {
+    try {
+      return await this.localSessions.view({ claude: params.claude as string | undefined, revision: params.revision as string | undefined });
+    } catch (error) {
+      throw new Refusal("invalid_params", (error as Error).message);
+    }
   }
 
   private boardView(params: Record<string, unknown>) {
