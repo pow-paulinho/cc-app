@@ -5,7 +5,7 @@
 // With CC_CORE_BIN, the tests run the cc-hook built beside that core (bun run build puts
 // both in dist/); without it, they compile src/hook/main.ts into a scratch folder first.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -185,6 +185,17 @@ describe("cc-hook prints nothing and exits 0 within 2 seconds", () => {
   test("with a refused socket: a file where the socket should be", async () => {
     const path = join(privateFolder("refused"), "hook.sock");
     writeFileSync(path, "not a socket");
+    const ran = await runHook(path, input());
+    expect(ran).toMatchObject({ status: 0, stdout: "", stderr: "" });
+    expect(ran.ms).toBeLessThan(2000);
+  });
+
+  test("with a refused socket: one a listener left behind, which nobody answers on", async () => {
+    const path = join(privateFolder("stale"), "hook.sock");
+    // A listener killed before it could remove its socket.
+    const listening = `require("node:net").createServer().listen(${JSON.stringify(path)}, () => process.kill(process.pid, "SIGKILL"))`;
+    await Bun.spawn([process.execPath, "-e", listening], { stdout: "ignore", stderr: "ignore" }).exited;
+    expect(lstatSync(path).isSocket()).toBe(true);
     const ran = await runHook(path, input());
     expect(ran).toMatchObject({ status: 0, stdout: "", stderr: "" });
     expect(ran.ms).toBeLessThan(2000);
