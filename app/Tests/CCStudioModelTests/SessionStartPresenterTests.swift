@@ -260,11 +260,7 @@ import Testing
             ask: { _, _ in found }, core: { .running(version: "1") }, context: { Self.context }, actions: actions,
             close: { did.things.append("close") }, mac: { SessionStartFixtures.mac })
         model.opened()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while model.screen.rows.count < 2 {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await until { model.screen.rows.count >= 2 }
         let offer = try #require(model.screen.rows.first { $0.key.isOffer })
         model.open(offer.key)
         #expect(did.things == ["close", "decide"])

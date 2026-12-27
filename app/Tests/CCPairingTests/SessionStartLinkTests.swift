@@ -56,15 +56,6 @@ import Testing
         }
     }
 
-    /// Waits until the confirmation leaves the states of Touch ID and the start on its way.
-    func settled(_ confirmation: WriteConfirmation) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while confirmation.state == .authenticating || confirmation.state == .sending {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     @Test func aConfirmedStartAsksTheCoreOnceWithWhatTheSheetShowed() async throws {
         let core = Core(answers: [SessionStartFixtures.started])
         let touchID = Authenticator([.passed])
@@ -72,7 +63,7 @@ import Testing
             SessionStartFixtures.start, recorder: nil, authenticator: touchID, sender: CoreWriter(core: core))
         #expect(core.methods.isEmpty)
         confirmation.confirm()
-        try await settled(confirmation)
+        try await until { !confirmation.screen.isBusy }
         #expect(touchID.asked == ["start a session for CC-60 on pow/cc-app"])
         #expect(core.methods == ["session.start"])
         #expect(core.starts == [SessionStartFixtures.params])
@@ -89,10 +80,10 @@ import Testing
         let confirmation = WriteConfirmation(
             SessionStartFixtures.start, recorder: nil, authenticator: touchID, sender: CoreWriter(core: core))
         confirmation.confirm()
-        try await settled(confirmation)
+        try await until { !confirmation.screen.isBusy }
         #expect(confirmation.state == .ready(note: "Touch ID was cancelled, so nothing was sent."))
         confirmation.confirm()
-        try await settled(confirmation)
+        try await until { !confirmation.screen.isBusy }
         #expect(touchID.asked.count == 2)
         #expect(core.methods.isEmpty)
         confirmation.cancel()
@@ -107,7 +98,7 @@ import Testing
         var outcomes: [WriteOutcome] = []
         confirmation.onOutcome = { outcomes.append($0) }
         confirmation.confirm()
-        try await settled(confirmation)
+        try await until { !confirmation.screen.isBusy }
         // Nothing was made: the sheet waits again, with git's words and the second choice.
         #expect(confirmation.state == .ready(note: nil))
         #expect(core.starts.map(\.kind) == [.start])
@@ -116,11 +107,12 @@ import Testing
         #expect(sheet.status?.text == "git could not fetch origin's main, so nothing was made. In git's words:")
         #expect(sheet.status?.detail?.hasPrefix("git@github.com: Permission denied (publickey).") == true)
         #expect(sheet.facts.contains { $0.label == "Worktree" && $0.value.contains("(6d5df08)") })
-        // It never goes by itself: only a press, and Touch ID again.
-        try await Task.sleep(for: .milliseconds(50))
+        // It never goes by itself: only a press, and Touch ID again. A fixed wait, for nothing to
+        // happen in it.
+        try await Task.sleep(for: .milliseconds(300))
         #expect(core.methods.count == 1 && touchID.asked.count == 1)
         confirmation.confirm()
-        try await settled(confirmation)
+        try await until { !confirmation.screen.isBusy }
         #expect(touchID.asked.last == "start a session for CC-60 on pow/cc-app from the origin/main this checkout already has")
         #expect(core.starts.map(\.kind) == [.start, .fromHeldMain])
         #expect(core.starts.last.map { try? JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) as? [String: Any] }??["skip_fetch"] as? Bool == true)
@@ -135,7 +127,7 @@ import Testing
         let confirmation = WriteConfirmation(
             SessionStartFixtures.start, recorder: nil, authenticator: Authenticator([.passed]), sender: CoreWriter(core: core))
         confirmation.confirm()
-        try await settled(confirmation)
+        try await until { !confirmation.screen.isBusy }
         #expect(confirmation.state == .done(recordedBy: nil, made: SessionStartFixtures.made(answer)))
         #expect(confirmation.screen.confirm == nil && confirmation.screen.opens == nil)
         #expect(
@@ -148,7 +140,7 @@ import Testing
             let confirmation = WriteConfirmation(
                 SessionStartFixtures.start, recorder: nil, authenticator: Authenticator([.passed]), sender: CoreWriter(core: Core(error: error)))
             confirmation.confirm()
-            try await settled(confirmation)
+            try await until { !confirmation.screen.isBusy }
             return confirmation.state
         }
         #expect(
@@ -168,7 +160,7 @@ import Testing
         let confirmation = WriteConfirmation(
             SessionStartFixtures.start, recorder: nil, authenticator: Authenticator([.passed]), sender: CoreWriter(core: nil))
         confirmation.confirm()
-        try await settled(confirmation)
+        try await until { !confirmation.screen.isBusy }
         #expect(confirmation.state == .failed(message: "CC's core is not running, so nothing was sent.", sent: false))
     }
 
@@ -177,7 +169,7 @@ import Testing
         let desk = WriteDesk(authenticator: Authenticator([.passed]), sender: CoreWriter(core: Core(answers: [SessionStartFixtures.started])), studio: studio)
         let confirmation = try #require(desk.propose(SessionStartFixtures.start))
         confirmation.confirm()
-        try await settled(confirmation)
+        try await until { !confirmation.screen.isBusy }
         // The Studio keeps how it ended, for the task's page and the session's.
         #expect(studio.state.sessionStart(SessionStartFixtures.ccApp, task: "CC-60") == .answered(SessionStartFixtures.started))
         confirmation.openPlace()

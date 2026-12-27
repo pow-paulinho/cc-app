@@ -790,10 +790,11 @@ describe("what the core takes, and hands on", () => {
     const controller = new AbortController();
     const started = performance.now();
     setTimeout(() => controller.abort(), 50);
-    const ran = await new Programs().run(["/bin/sleep", "10"], { env: {}, timeoutMs: 20_000, maxBytes: 100, signal: controller.signal });
+    const ran = await new Programs().run(["/bin/sleep", "60"], { env: {}, timeoutMs: 30_000, maxBytes: 100, signal: controller.signal });
     expect(ran.timedOut).toBe(true);
-    expect(performance.now() - started).toBeLessThan(5000);
-  });
+    // Well before its own limit, whatever else the machine is doing (CC-58).
+    expect(performance.now() - started).toBeLessThan(15_000);
+  }, 40_000);
 });
 
 // --- Against a scratch core of Linux's hc 0.1.23 -----------------------------------------
@@ -832,7 +833,10 @@ describe.skipIf(!HC)("a start against a scratch herdr-core (CC_HC_BIN)", () => {
       terminals.push(terminal);
       expect(terminal).toMatch(/^t\d+$/);
 
-      for (let i = 0; i < 100 && !existsSync(join(claudeRecord, "pid")); i++) await Bun.sleep(100);
+      // 15 s for each wait below: alone, herdr-core starts the stand-in and lists it in a round or
+      // two, and a machine busy with builds stretches both (CC-58).
+      let deadline = performance.now() + 15_000;
+      while (!existsSync(join(claudeRecord, "pid")) && performance.now() < deadline) await Bun.sleep(100);
       const pid = Number(readFileSync(join(claudeRecord, "pid"), "utf8").trim());
       // How the stand-in claude was run, from inside it: by its path, in the worktree, with the
       // hooks and nothing else in its argv, and exactly the environment the core built. Nothing
@@ -853,7 +857,8 @@ describe.skipIf(!HC)("a start against a scratch herdr-core (CC_HC_BIN)", () => {
 
       // herdr-core lists it with the labels, and no parent.
       let v = await view(sessions);
-      for (let i = 0; i < 40 && !sessions.terminals.some((t) => t.address === terminal && t.pid === pid); i++) {
+      deadline = performance.now() + 15_000;
+      while (!sessions.terminals.some((t) => t.address === terminal && t.pid === pid) && performance.now() < deadline) {
         await Bun.sleep(100);
         clock.mono += 3000;
         v = await view(sessions);
@@ -865,7 +870,8 @@ describe.skipIf(!HC)("a start against a scratch herdr-core (CC_HC_BIN)", () => {
       sessions.hear(message("SessionStart", "started-through-cc", worktree, pid));
       clock.mono += 11_000;
       v = await view(sessions);
-      for (let i = 0; i < 20 && v.sessions.rows.find((r) => r.id === "started-through-cc")?.task === undefined; i++) {
+      deadline = performance.now() + 15_000;
+      while (v.sessions.rows.find((r) => r.id === "started-through-cc")?.task === undefined && performance.now() < deadline) {
         await Bun.sleep(100);
         clock.mono += 3000;
         v = await view(sessions);
@@ -888,7 +894,8 @@ describe.skipIf(!HC)("a start against a scratch herdr-core (CC_HC_BIN)", () => {
       const again = await sessions.startSession({ ...params, again: true });
       expect(again).toMatchObject({ status: "started", worktree });
       terminals.push((again as { terminal: string }).terminal);
-      for (let i = 0; i < 100 && !existsSync(join(claudeRecord, "pid")); i++) await Bun.sleep(100);
+      deadline = performance.now() + 15_000;
+      while (!existsSync(join(claudeRecord, "pid")) && performance.now() < deadline) await Bun.sleep(100);
       expect(lines(join(claudeRecord, "cwd"))).toEqual([worktree]);
       expect(cycleRan()).toBeUndefined();
 
@@ -907,5 +914,6 @@ describe.skipIf(!HC)("a start against a scratch herdr-core (CC_HC_BIN)", () => {
       } catch {}
       rmSync(tmp, { recursive: true, force: true });
     }
-  }, 90_000);
+    // Four waits of 15 s at most, and the starts between them.
+  }, 120_000);
 });
