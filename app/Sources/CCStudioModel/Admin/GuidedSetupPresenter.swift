@@ -36,7 +36,8 @@ extension AdminPagePresenter {
         ]
         if let setup {
             blocks.append(.rows([waitRow(setup, board: board, context: context)]))
-            if setup.stopped != nil {
+            // Once it called, a wait that stopped is the setup's, whose part below waits again.
+            if setup.stopped != nil, setup.calledAt == nil {
                 blocks.append(
                     .button(
                         PageButton(

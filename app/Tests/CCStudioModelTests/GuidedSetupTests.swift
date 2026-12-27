@@ -378,6 +378,21 @@ import Testing
         // The empty state below holds no second prompt.
         let wrote = try section(page, "setup-wrote")
         #expect(snippets(wrote).isEmpty && texts(wrote).count == 1)
+        let connected = try section(page, "connect")
+        #expect(buttons(run).isEmpty && buttons(connected).isEmpty)
+
+        // The setup's wait stopped: its own part waits again, and the call's still says it came.
+        var stopped = AdminFixtures.machinesSetup(.connected)
+        _ = stopped.setupReads(at: StudioFixtures.now)
+        _ = stopped.setupReads(at: StudioFixtures.now.addingTimeInterval(GuidedSetup.limit))
+        let after = try self.page(stopped)
+        let connect = try section(after, "connect")
+        #expect(connect.chip?.text == "Connected" && buttons(connect).isEmpty)
+        #expect(rows(connect).first?.title == "Claude Code is connected.")
+        let runStopped = try section(after, "run-setup")
+        #expect(runStopped.chip?.text == "Stopped" && rows(runStopped).map(\.title) == ["CC stopped waiting for the setup to run."])
+        #expect(rows(runStopped).first?.lines == ["The setup did not run in 15 minutes. Paste the prompt into Claude Code, then wait again."])
+        #expect(buttons(runStopped).map(\.label) == ["Wait again"] && buttons(runStopped).first?.action == .readAgain(Self.board))
     }
 
     @Test func whatTheSetupWroteIsShownFileByFileAsTheBoardRendersIt() throws {

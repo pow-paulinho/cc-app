@@ -1614,8 +1614,9 @@ connector and runs the prompt in their client, and the client writes the files.
   among its 19, as it counts a page's, so a read it would send past 19 waits for room. The app
   stops waiting when the window closes, after 15 minutes without the call, when nobody is signed
   in or the board refuses the read, and when the connector is no longer listed, revoked; the
-  page says which, and Retry or ⌘R waits again, for 15 minutes more. A read that fails leaves
-  the list as it was, and the next is tried.
+  page says which, and Wait again or ⌘R waits again, for 15 minutes more. A read that fails
+  leaves the list as it was, and the next is tried. A read of the page's own that shows the call
+  moves a wait that stopped on to the setup's, which then reads for 15 minutes.
 - **What the setup wrote**: **`setup.read`** `{board}` reads `GET /v1/<tenant>/<repo>/setup`
   (`routes/board-reads.ts:215-231`): the three files `cc_setup` hands an agent, rendered by the
   board from the zone map it holds now (`apps/api/src/setup-files.ts`), `.zones/zones.yml`,
@@ -1626,9 +1627,10 @@ connector and runs the prompt in their client, and the client writes the files.
   of the files (`setup read pow/cc-app: read, 41 ms`). Each file is cut to 24,000 code units,
   and `cut` says so; five are kept, and the rest counted in `left_out`. A board that predates
   the route answers it 404: `not_found`, "pow/cc-app does not show what a setup wrote: its
-  service predates it." The app reads it as the Machines page shows, with its lists; and, once
-  the connector called, every 15 seconds while the window is open, until the map holds a zone or
-  15 minutes pass: 4 a minute, within the pages' share of 5.
+  service predates it." The app reads it as the Machines page shows, with its lists, while
+  someone is signed in, as the page shows them only then; and, once the connector called, every
+  15 seconds while the window is open, until the map holds a zone or 15 minutes pass: 4 a
+  minute, within the pages' share of 5.
 
 `core/protocol/fixtures/setup.read.request.json` and `setup.read.result.json` show a read, and
 `protocol/fixtures/setup/` an empty map, a file cut, a board without the route and one that did
