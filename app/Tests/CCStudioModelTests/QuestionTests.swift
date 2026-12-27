@@ -139,11 +139,14 @@ import Testing
         #expect(question.detail == "3\(nb)min ago")
         #expect(question.voiceOver == "CC-61's session asks a question, 3\(nb)min ago. Answer in its terminal")
         #expect(question.place == .session(ccApp, "CC-61"))
+        #expect(question.task == "CC-61")
 
         // Once, under the questions: the session holds them, and the board records none.
         #expect(waiting.questionsNote == "In the session only. Not on the board's record.")
-        // A row holds its words and its place, and nothing else: nothing in it answers or decides.
-        #expect(Mirror(reflecting: question).children.map(\.label) == ["id", "text", "detail", "answer", "voiceOver", "place"])
+        // A row holds its words, its place and its session's task, which a world shows it by, and
+        // nothing else: nothing in it answers or decides.
+        #expect(
+            Mirror(reflecting: question).children.map(\.label) == ["id", "text", "detail", "answer", "voiceOver", "place", "task"])
 
         // A list with no question says nothing of them.
         let quiet = try #require(try room(StudioFixtures.read([QuestionFixtures.ccAppView()], showing: ccApp)).waiting)

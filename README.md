@@ -50,9 +50,10 @@ to a board's room, and so does opening the app again; Set up CC for Mac… opens
 grant about to end, and what happened on the board (a request decided, a task closed,
 sent back, paused or canceled, a grant expired) post a macOS notification, whose click
 opens its page in the Studio (CC-7, CC-32, [Notifications](#notifications)). A session you started, in a
-paired board's checkout, that waits for you in its terminal is a question: the menu, the Island
-and the board's room count it with what waits, the Island and the room list it, and it posts a
-notification of its own, each opening the session's page; the app answers none (CC-67).
+paired board's checkout, that waits for you in its terminal is a question: the menu, the Island,
+the board's room and every world count it with what waits; the Island, the room, the Office's
+own office and the Terminal list it, Orbit only counts it, and it posts a notification of its
+own, each opening the session's page; the app answers none (CC-67).
 Everything else is on the board `pow/cc-app`, in the plan P-1 "CC for Mac".
 
 **Apple silicon only, macOS 13 or later.**

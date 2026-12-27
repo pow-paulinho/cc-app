@@ -250,10 +250,12 @@ public struct TerminalLayout: Equatable, Sendable {
 
     /// How many characters it was laid out across.
     public let cells: Int
-    /// The top bar: what waits on the person across every board, as the world sums it up:
+    /// The top bar: what waits on the person across every board, as the world sums it up, as
+    /// the Island counts it, the questions of the sessions the person started among it (CC-67):
     /// '7 waiting'.
     public let summary: String
-    /// '2 requests · 5 in review'. Nil while nothing waits.
+    /// '2 requests · 5 in review', with '2 questions' after them while questions wait. Nil while
+    /// nothing waits.
     public let parts: String?
     /// What VoiceOver reads for the summary: '7 waiting, 2 requests, 5 in review'.
     public let summaryVoiceOver: String
@@ -261,7 +263,8 @@ public struct TerminalLayout: Equatable, Sendable {
     /// while they are not read.
     public let running: String?
     /// What waits on the person, first: the pending access requests, then the sessions waiting
-    /// on a permission, an answer, a plan or a form, then the tasks In Review.
+    /// on a permission, an answer, a plan or a form, each question among them in the room's words
+    /// (CC-67), then the tasks In Review.
     public let waiting: Section
     /// The sessions' table: a row for each session.
     public let sessions: Section
@@ -351,7 +354,9 @@ public struct TerminalLayout: Equatable, Sendable {
 
     /// What waits on the person: the requests, the sessions waiting on them, then the tasks In
     /// Review, at most ``waitingShown``, and how many more wait, those the boards' views left
-    /// out among them.
+    /// out among them. A session that is a question (CC-67) is the room's row for it, its words,
+    /// VoiceOver's and its place, the session's; any other, a Lead's, its row's on its sessions
+    /// page, as before.
     static func waiting(_ screen: WorldScreen, cells: Int, several: Bool) -> Section {
         typealias Entry = (
             stop: Stop, ink: PageTone, board: BoardName, task: String?, what: String, when: String, voiceOver: String, place: Place
@@ -360,14 +365,29 @@ public struct TerminalLayout: Equatable, Sendable {
             (.waiting(item.key), item.kind == .request ? .warning : .info, item.board, item.task, item.title, item.detail ?? "",
              item.voiceOver, item.place)
         }
-        let sessions = screen.sessions.rows.filter(\.waitsOnPerson).map { session -> Entry in
-            (.waitingSession(session.key), .warning, session.board, session.task,
-             "\(session.agent) waits for \(session.waitingFor ?? "you")", session.waitingSince ?? "", session.voiceOver, session.place)
+        let questions = Dictionary(
+            screen.waiting.questions.map { (WorldSession.Key(board: $0.board, id: $0.key.id), $0) },
+            uniquingKeysWith: { first, _ in first })
+        let waits = screen.sessions.rows.filter(\.waitsOnPerson)
+        let sessions = waits.map { session -> Entry in
+            if let question = questions[session.key] {
+                return (
+                    .waitingSession(session.key), .warning, session.board, session.task, question.title, question.detail ?? "",
+                    question.voiceOver, question.place
+                )
+            }
+            return (
+                .waitingSession(session.key), .warning, session.board, session.task,
+                "\(session.agent) waits for \(session.waitingFor ?? "you")", session.waitingSince ?? "", session.voiceOver,
+                session.place
+            )
         }
         let entries = screen.waiting.requests.map(item) + sessions + screen.waiting.review.map(item)
         let shown = Array(entries.prefix(waitingShown))
-        // What the boards' views left out, which the summary counts and no list names.
-        let unheld = max(screen.waiting.total - screen.waiting.requests.count - screen.waiting.review.count, 0)
+        // What the boards' views left out, which the summary counts and no list names. The
+        // summary counts the questions too, each of which is a session's line here.
+        let asking = waits.filter { questions[$0.key] != nil }.count
+        let unheld = max(screen.waiting.total - screen.waiting.requests.count - asking - screen.waiting.review.count, 0)
         let unlisted = entries.count - shown.count + unheld
         let total = entries.count + unheld
         // Kind, board, task, what, when.

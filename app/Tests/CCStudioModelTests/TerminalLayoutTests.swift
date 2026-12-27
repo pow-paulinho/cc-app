@@ -60,7 +60,10 @@ private let nb = "\u{00A0}"
         #expect(World.terminal.rawValue == "terminal")
         #expect(World.terminal.name == "Terminal")
         #expect(World.terminal.voiceOver == "Terminal, every board's sessions in one table")
-        #expect(TerminalFixtures.all.map(\.name) == ["one-board", "three-boards", "read-failed", "no-session", "many-sessions", "core-stopped"])
+        #expect(
+            TerminalFixtures.all.map(\.name) == [
+                "one-board", "three-boards", "read-failed", "no-session", "many-sessions", "core-stopped", "questions",
+            ])
         for (name, state) in TerminalFixtures.all {
             #expect(state.world == .terminal, "\(name)")
             let studio = StudioPresenter.screen(state, appearance: .system, context: context)
@@ -323,6 +326,75 @@ private let nb = "\u{00A0}"
         #expect(quiet.waiting.empty == TerminalLayout.Note(text: "Nothing waiting"))
     }
 
+    /// CC-67: the top bar counts the questions of the sessions the person started as the Island
+    /// does; a session that is a question waits in the room's words for it, VoiceOver's and its
+    /// place, the session's; a Lead's, which is none, in its sessions page's, as before, and the
+    /// list counts it beside the top bar.
+    @Test func aQuestionWaitsInTheRoomsWordsAndALeadsSessionInItsPagesWords() throws {
+        let state = try state("questions")
+        let world = screen(state)
+        let grid = TerminalLayout(world, cells: Self.wide)
+        #expect(grid.summary == "8 waiting")
+        #expect(grid.summary == IslandPresenter.screen(state, context: context).collapsed.count)
+        #expect(grid.parts == "3 requests · 3 in review · 2 questions")
+        #expect(grid.summaryVoiceOver == "8 waiting, 3 requests, 3 in review, 2 questions")
+        let key = { (session: SessionsView.Session) in WorldSession.Key(board: self.ccApp, id: session.id) }
+        #expect(
+            grid.waiting.lines.map(\.stop) == [
+                .waiting(WorldItem.Key(board: ccApp, kind: .request, id: "REQ-12")),
+                .waiting(WorldItem.Key(board: commitcycle, kind: .request, id: "REQ-88")),
+                .waiting(WorldItem.Key(board: commitcycle, kind: .request, id: "REQ-91")),
+                .waitingSession(key(QuestionFixtures.permission)), .waitingSession(key(QuestionFixtures.leads)),
+                .waitingSession(key(QuestionFixtures.question)),
+                .waiting(WorldItem.Key(board: ccApp, kind: .review, id: "CC-5")),
+                .waiting(WorldItem.Key(board: commitcycle, kind: .review, id: "CC-1419")),
+            ])
+        // Everything it lists: the eight the top bar counts and the Lead's session; the last task
+        // In Review is counted.
+        #expect(grid.waiting.count == "9")
+        #expect(grid.waiting.more == TerminalLayout.Note(text: "1 more not listed here"))
+        // The questions: the room's words, VoiceOver's with the board, and the session's place.
+        let questions = world.waiting.questions
+        let permission = grid.waiting.lines[3]
+        #expect(permission.cells.map(\.text) == ["Session", "pow/cc-app", "CC-65", "Codex sessions asks for a permission", "40\(nb)s ago"])
+        #expect(permission.voiceOver == "Codex sessions asks for a permission, 40\(nb)s ago, on pow/cc-app. Answer in its terminal")
+        #expect(permission.voiceOver == questions[0].voiceOver && permission.place == .session(ccApp, "CC-65"))
+        #expect(permission.task == "CC-65" && permission.board == ccApp)
+        let question = grid.waiting.lines[5]
+        #expect(question.cells.map(\.text) == ["Session", "pow/cc-app", "CC-61", "CC-61's session asks a question", "3\(nb)min ago"])
+        #expect(question.voiceOver == questions[1].voiceOver && question.place == .session(ccApp, "CC-61"))
+        // The Lead's: its row's words on its sessions page, and the page that lists it.
+        let lead = grid.waiting.lines[4]
+        let row = try #require(world.sessions.rows.first { $0.key == key(QuestionFixtures.leads) })
+        #expect(lead.cells.map(\.text) == ["Session", "pow/cc-app", "CC-14", "cc-14 waits for your permission", "2\(nb)min ago"])
+        #expect(lead.voiceOver == row.voiceOver && lead.place == .sessions(ccApp))
+        let warning = TerminalLayout.Ink.chip(.warning)
+        let info = TerminalLayout.Ink.chip(.info)
+        #expect(grid.waiting.lines.map { $0.cells.first?.ink } == [warning, warning, warning, warning, warning, warning, info, info])
+        // The table lists the sessions as before: the question's row opens its board's sessions.
+        #expect(grid.sessions.lines.map(\.place) == world.sessions.rows.map(\.place))
+        // Back from a question's session gives focus back to its line; from the board's sessions,
+        // to the Lead's.
+        #expect(grid.stop(returningTo: .session(ccApp, "CC-61")) == .waitingSession(key(QuestionFixtures.question)))
+        #expect(grid.stop(returningTo: .sessions(ccApp)) == .waitingSession(key(QuestionFixtures.leads)))
+    }
+
+    @Test func manySessionsWaitingAreQuestionsTheTopBarCountsAsTheIslandDoes() throws {
+        let state = try state("many-sessions")
+        let grid = TerminalLayout(screen(state), cells: Self.wide)
+        // Three requests, four tasks In Review, and nine sessions the person started that wait.
+        #expect(grid.summary == "16 waiting")
+        #expect(grid.summary == IslandPresenter.screen(state, context: context).collapsed.count)
+        #expect(grid.parts == "3 requests · 4 in review · 9 questions")
+        // The list counts each once: sixteen, as before.
+        #expect(grid.waiting.count == "16")
+        // The first, on the long board, which the sidebar lists first: the room's words for it.
+        let first = try #require(grid.waiting.lines.first { TerminalLayout.kind(of: $0.stop) == "Session" })
+        #expect(first.voiceOver.hasPrefix("CC-14102's session asks for a permission, "))
+        #expect(first.voiceOver.hasSuffix(", on \(long). Answer in its terminal"))
+        #expect(first.place == .session(long, "CC-14102") && first.task == "CC-14102")
+    }
+
     // MARK: - The grid: the table
 
     @Test func theTablesRowsAreTheSessionsInOrderAndOpenTheirPlaces() throws {
@@ -337,7 +409,8 @@ private let nb = "\u{00A0}"
         #expect(grid.sessions.more == TerminalLayout.Note(text: "1 more session on this Mac is not listed here"))
         #expect(grid.running == "6 sessions running · 1 needs you")
         // The top bar sums up what waits as the sidebar, the menu and the Island count it: the
-        // requests and the tasks In Review. The session waiting is counted beside it.
+        // requests, the tasks In Review and the questions (CC-67), none here. The session waiting,
+        // a Lead's, is counted beside it.
         #expect(grid.summary == "7 waiting")
         #expect(grid.parts == "3 requests · 4 in review")
         #expect(grid.summaryVoiceOver == world.waiting.voiceOver)

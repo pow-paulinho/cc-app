@@ -39,6 +39,9 @@ public struct QuestionRow: Equatable, Sendable, Identifiable {
     /// Where a click or Return goes: the session's place, or the board's agent sessions for a
     /// session that has no task.
     public let place: Place
+    /// The session's task, such as CC-61, which a world shows the question by: nil for a session
+    /// on a branch that binds none.
+    public let task: String?
 }
 
 extension Room {
@@ -114,7 +117,8 @@ public enum QuestionPresenter {
         let text = text(session)
         return QuestionRow(
             id: session.id, text: text, detail: ago, answer: answer,
-            voiceOver: "\([text, ago].compactMap { $0 }.joined(separator: ", ")). \(answer)", place: place(session, board: board))
+            voiceOver: "\([text, ago].compactMap { $0 }.joined(separator: ", ")). \(answer)", place: place(session, board: board),
+            task: session.task.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     /// The questions on `board`, as the room lists them: the newest first, as the core lists them.

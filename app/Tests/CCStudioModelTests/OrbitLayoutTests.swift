@@ -263,6 +263,32 @@ import Testing
         }
     }
 
+    /// CC-67: Orbit counts the questions of the sessions the person started as the Island does,
+    /// in its top bar and its person, and in each body's 'N waiting'; no ring draws one, and none
+    /// is said to be left out.
+    @Test func orbitCountsTheQuestionsInItsPersonAndOnItsBodiesAndDrawsNoneOnARing() throws {
+        let state = try state("questions")
+        let screen = screen(state)
+        #expect(screen.waiting.count == "8 waiting")
+        #expect(screen.waiting.count == IslandPresenter.screen(state, context: context).collapsed.count)
+        #expect(screen.waiting.parts == "3 requests · 3 in review · 2 questions")
+        #expect(screen.waiting.questions.count == 2)
+        for size in Self.sizes {
+            let picture = picture(screen, at: size)
+            checkWhole(picture, of: screen, "questions at \(size)")
+            #expect(picture.person.voiceOver == "You, 8 waiting, 3 requests, 3 in review, 2 questions")
+            // pow/cc-app's body counts its two questions with its request and its task In Review.
+            let body = try #require(picture.bodies.first { $0.board.board == ccApp })
+            #expect(body.isChosen && body.status == "4 waiting" && body.voiceOver == "pow/cc-app, 4 waiting, 2 working")
+            // The rings hold what they always held: a question is on none, and none is left out.
+            #expect(picture.rings.map(\.kind) == [.request, .review, .working])
+            #expect(picture.items.allSatisfy { $0.item.kind != .question })
+            #expect(picture.leftOut.items.allSatisfy { $0.kind != .question })
+            #expect(picture.more.allSatisfy { $0.key.ring != .question })
+            #expect(Set(picture.items.map(\.item.key) + picture.leftOut.items) == Set(everyItem(of: screen).map(\.key)))
+        }
+    }
+
     @Test func threeBoardsEachSitInTheirOwnSectorTheChosenNearest() throws {
         let screen = screen(try state("three-boards"))
         for size in Self.sizes {

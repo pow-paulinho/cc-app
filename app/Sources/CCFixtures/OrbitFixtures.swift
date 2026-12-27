@@ -4,8 +4,10 @@ import Foundation
 
 /// Orbit (CC-56) in each state the catalog draws, every one in the Orbit world: one board, three
 /// boards, a board whose last read failed beside one whose key stopped working, rings with
-/// nothing on them, and rings with more than fit; and twelve boards, more than the window has
-/// room for. Foundation only: the catalog draws them, and the tests place them on Linux.
+/// nothing on them, and rings with more than fit; twelve boards, more than the window has room
+/// for; and two boards with the questions of the sessions the person started (CC-67), which no
+/// ring draws and the top bar counts. Foundation only: the catalog draws them, and the tests
+/// place them on Linux.
 public enum OrbitFixtures {
     /// Every state, by name, in the order the catalog draws them.
     public static let all: [(name: String, state: StudioState)] = [
@@ -21,6 +23,7 @@ public enum OrbitFixtures {
             orbit([StudioFixtures.bigView(), StudioFixtures.ccAppView(), StudioFixtures.longView()], showing: StudioFixtures.commitcycle)
         ),
         ("twelve-boards", boards(12)),
+        ("questions", questions()),
     ]
 
     /// The state of a fixture, by name.
@@ -31,6 +34,14 @@ public enum OrbitFixtures {
     /// Boards read by a running core, one of them chosen, in the Orbit world.
     public static func orbit(_ views: [BoardView.Snapshot], showing board: BoardName) -> StudioState {
         var state = StudioFixtures.read(views, showing: board)
+        state.show(.orbit)
+        return state
+    }
+
+    /// pow/commitcycle and pow/cc-app with the sessions, pow/cc-app chosen, two questions among
+    /// what waits (CC-67), in the Orbit world.
+    public static func questions() -> StudioState {
+        var state = QuestionFixtures.twoBoards()
         state.show(.orbit)
         return state
     }

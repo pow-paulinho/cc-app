@@ -13,7 +13,8 @@ import Foundation
 /// the sidebar's order from it, their words under their discs. Each body has a sector of the
 /// picture, the chosen board's twice another's, and its items sit on the rings inside it:
 /// requests on the innermost, then tasks In Review, then tasks In Progress, each ring's in the
-/// room's order, clockwise, centred on the body where they fit.
+/// room's order, clockwise, centred on the body where they fit. The questions of the sessions the
+/// person started (CC-67) sit on no ring: the person and the top bar count them with the rest.
 public enum OrbitLayout {
     /// The sizes the picture is made of, which the view takes from the design system's tokens.
     public struct Metrics: Equatable, Sendable {
@@ -330,12 +331,14 @@ public enum OrbitLayout {
     }
 
     /// A board's items on a ring, in the room's order, the room's words for the tasks the
-    /// board's view left out of them, and how many it left out (CC-55).
+    /// board's view left out of them, and how many it left out (CC-55). No ring holds a question
+    /// (CC-67): Orbit counts them, in its top bar and its person, and in each body's 'N waiting'.
     static func items(on ring: WorldItem.Kind, of board: WorldBoard) -> (items: [WorldItem], view: LinkRow?, leftOut: Int) {
         switch ring {
         case .request: ((board.waiting?.items ?? []).filter { $0.kind == .request }, nil, 0)
         case .review: ((board.waiting?.items ?? []).filter { $0.kind == .review }, board.waiting?.more, board.waiting?.leftOut ?? 0)
         case .working: (board.working?.items ?? [], board.working?.more, board.working?.leftOut ?? 0)
+        case .question: ([], nil, 0)
         }
     }
 
@@ -353,6 +356,9 @@ public enum OrbitLayout {
         guard total > 0 else { return nil }
         let number = OrbitPicture.number(total, locale)
         switch ring {
+        case .question:
+            // No ring holds a question, so none leaves one out.
+            return nil
         case .request:
             let what = total == 1 ? "access request" : "access requests"
             return (
