@@ -975,28 +975,59 @@ that `PROVENANCE.json` records, or when a PNG differs from what the script rende
 now. To take a newer version of a file, copy it again from the design system at a
 commit, and update that commit and the file's SHA-256 in `PROVENANCE.json`.
 
-## Open a build from CI
+## Install
 
-Every push builds the app on an Apple silicon runner and uploads `CC-for-Mac.zip`,
-which is kept for 14 days. On a branch, a newer push cancels the run of the one
-before it. Download the zip in a browser, from the run's page under Artifacts, and
-unzip it. A download with `gh run download` or `curl` carries no quarantine flag, so
-macOS opens the app without the check below.
-
-The build is signed ad hoc, not with a Developer ID, so macOS refuses to open it the
-first time. Either open it once, then go to System Settings › Privacy & Security and
-choose Open Anyway; or remove the download's quarantine flag yourself:
+CC for Mac installs with Homebrew, from the owner's tap (CC-59):
 
 ```bash
-xattr -dr com.apple.quarantine "CC for Mac.app"
+brew install --cask <owner>/<tap>/cc-for-mac
 ```
 
-Do this only for a build you downloaded from this repository's own runs. To check a
-build the way a person will meet it, use Open Anyway: `xattr -dr` also takes the
-flag off the core inside the app. To sign a copy with a Developer ID, notarize and
+`<owner>/<tap>` is the tap the owner publishes releases to with `release.sh --publish`
+([docs/releasing.md](docs/releasing.md#publish-it)). The owner has not chosen it yet, and
+nothing is published until they do: until then there is nothing to install. Give the cask's
+full name, as above: Homebrew taps the tap, then asks once whether to trust the cask, as it
+is not one of Homebrew's own; answer `y`. It needs Homebrew 6 or later (`brew update`), an
+Apple silicon Mac and macOS 13 or later, and the cask refuses any other. It puts the app,
+signed with the Developer ID, notarized and stapled, in `/Applications`; the first time it
+opens, macOS asks once, as it does for any app from the internet.
+
+**Updates come through Homebrew, and only through it.** `brew upgrade --cask cc-for-mac`
+installs each release published after yours. The app has no update check and no Sparkle: it
+stays off the network, and the core is its only link to CC (CC-2).
+
+**Before you uninstall, unpair every board and sign out.** The app keeps each board's machine
+key, and your session, in the login keychain, and Homebrew removes neither: a machine key is
+a full key to its board, and does not expire. In CC's menu, choose **Unpair…** under each
+board, which has the board revoke the key and deletes it from the Keychain
+([Pair a board](#pair-a-board)), and **Sign out** in the Account window, which ends this
+Mac's session and deletes its item ([Signing in](#signing-in)). Then quit CC for Mac from
+its menu, and uninstall it:
+
+```bash
+brew uninstall --cask cc-for-mac          # the app
+brew uninstall --zap --cask cc-for-mac    # the app, and what it keeps in ~/Library
+```
+
+`--zap` also removes the app's preferences (`~/Library/Preferences/com.commitcycle.mac.plist`),
+its notification ledger (`~/Library/Application Support/com.commitcycle.mac/`), herdr-core's
+state and data (`~/Library/Application Support/CC for Mac/`) and
+`~/Library/Caches/com.commitcycle.mac`. It never touches the Keychain. If you uninstalled
+without unpairing, install the app again and unpair, or ask an owner of the board to revoke
+this Mac's machine there.
+
+Neither command stops herdr-core, which starts itself through launchd so that its terminals
+outlive the app; a restart ends it, and them. For `--zap` to leave nothing herdr-core could
+write again, quit CC for Mac, restart the Mac, then uninstall before you open CC for Mac
+again.
+
+A build signed ad hoc, as `make-app.sh` makes it, is not installed this way: macOS refuses to
+open it the first time, until System Settings › Privacy & Security › Open Anyway. To check a
+build the way a person will meet it, use Open Anyway: `xattr -dr com.apple.quarantine` also
+takes the flag off the core inside the app. To sign a copy with a Developer ID, notarize and
 staple it, run `app/scripts/sign-and-notarize.sh` on the owner's Mac:
-[docs/proofs/signing.md](docs/proofs/signing.md) says what it needs first and how to
-check the result on a second Mac.
+[docs/proofs/signing.md](docs/proofs/signing.md) says what it needs first and how to check
+the result on a second Mac.
 
 ## Make a release
 
