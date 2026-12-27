@@ -14,7 +14,7 @@ entitlements?
 
 Today the app is signed ad hoc (`app/scripts/make-app.sh`), so macOS refuses to open a
 download until the owner chooses Open Anyway, and the Keychain asks again for each new
-build (README, "Open a build from CI" and "Each new build asks for each key once").
+build (README, "Install" and "Each new build asks for each key once").
 A Developer ID signature, a notarization ticket and a staple are what take both away.
 
 ## What the owner supplies first
