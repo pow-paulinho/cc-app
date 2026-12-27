@@ -1772,9 +1772,11 @@ stdin empty and a time limit; a step that fails or refuses ends the start there:
 A start with `skip_fetch` runs the last three; a start again runs the last alone: no fetch, no
 worktree, no cycle.
 
-No git the core runs runs a hook or an fsmonitor of the repository's: `core.hooksPath=/dev/null`
-keeps the fetch's reference-transaction hook and the worktree's post-checkout one from running,
-and `maintenance.auto=false` keeps the fetch from leaving maintenance running in the background,
+No git the core runs runs a hook or an fsmonitor of the repository's: each is given `-c
+core.fsmonitor=false -c core.hooksPath=/dev/null` first, the read-only ones of "This Mac's
+sessions" and `checkout.check` among them. `core.hooksPath=/dev/null` keeps the fetch's
+reference-transaction hook and the worktree's post-checkout one from running, and
+`maintenance.auto=false` keeps the fetch from leaving maintenance running in the background,
 past its limit. Only the fetch reads the person's git settings; when it reads where the
 checkout's origin/main is after a failed fetch, the core runs `/usr/bin/git -c
 core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --verify -q

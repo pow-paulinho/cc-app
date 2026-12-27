@@ -1,5 +1,6 @@
 import CCFixtures
 import CCStudioModel
+import CCTokens
 import Foundation
 import SwiftUI
 
@@ -7,9 +8,9 @@ import SwiftUI
 /// waiting for the person, waiting for Touch ID, starting, started, refused by the gate in
 /// cycle's words, refused as something is at the worktree, its fetch failed with the origin/main
 /// held offered, claude not run, no answer, and Start again; a task's page offering a start,
-/// lacking what it needs, and offering Start again; and the session's place started, refused,
-/// ended and with the core stopped, each through the app's own model and presenters. The data is
-/// ``SessionStartFixtures``', which the tests on Linux read too.
+/// lacking what it needs, and offering Start again; and the session's place started, just started
+/// and not heard of yet, refused, ended and with the core stopped, each through the app's own
+/// model and presenters. The data is ``SessionStartFixtures``', which the tests on Linux read too.
 public enum CCSessionStartPages {
     public static let sheetScreen = CCScreen(
         id: "session-start-sheet", title: "Start a session", minimumSize: CCWriteSheetPage.size, isResizable: false)

@@ -50,12 +50,12 @@ const BOARD = "pow/cc-app";
 
 const GIT = "/usr/bin/git";
 const SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
-const checkArgv = (path: string) => [GIT, "-c", "core.fsmonitor=false", "-C", path, "rev-parse", "--show-toplevel", "--show-prefix"];
+const checkArgv = (path: string) => [GIT, ...SAFE, "-C", path, "rev-parse", "--show-toplevel", "--show-prefix"];
 const FETCH_ARGV = [GIT, ...SAFE, "-c", "maintenance.auto=false", "fetch", "origin", "main"];
 const addArgv = (worktree: string) => [GIT, ...SAFE, "worktree", "add", "--detach", worktree, "origin/main"];
 const bindingArgv = (worktree: string) => [
-  [GIT, "-c", "core.fsmonitor=false", "-C", worktree, "rev-parse", "--show-toplevel"],
-  [GIT, "-c", "core.fsmonitor=false", "-C", worktree, "symbolic-ref", "--short", "-q", "HEAD"],
+  [GIT, ...SAFE, "-C", worktree, "rev-parse", "--show-toplevel"],
+  [GIT, ...SAFE, "-C", worktree, "symbolic-ref", "--short", "-q", "HEAD"],
 ];
 const HELD_ARGV = [GIT, ...SAFE, "rev-parse", "--verify", "-q", "refs/remotes/origin/main^{commit}"];
 /** Every git but the fetch: none of the person's settings. */

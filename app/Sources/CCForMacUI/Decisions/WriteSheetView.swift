@@ -52,7 +52,7 @@ public struct CCWriteSheetView: View {
         CCWriteSheetContent(
             screen: model.screen, confirm: { model.confirm() }, cancel: { model.cancel() }, choose: { model.choose($0) },
             edit: { model.edit($0, $1) },
-            copyMade: { model.copyMade() }, open: { model.openPlace() })
+            copyMade: { model.copyMade() }, openPlace: { model.openPlace() })
     }
 }
 
@@ -68,7 +68,7 @@ struct CCWriteSheetContent: View {
     /// Copy, beside a credential the board made (CC-41).
     var copyMade: @MainActor () -> Void = {}
     /// Open the session, once a start started it (CC-60): the sheet closes onto its place.
-    var open: @MainActor () -> Void = {}
+    var openPlace: @MainActor () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: CCSpace.space4) {
@@ -151,7 +151,7 @@ struct CCWriteSheetContent: View {
             // CC-60: the session a start started, beside Close.
             if let opens = screen.opens {
                 Button {
-                    open()
+                    openPlace()
                 } label: {
                     Text(opens.text)
                 }

@@ -8,7 +8,7 @@
 import { statSync } from "node:fs";
 import { type CHECKOUT_REFUSALS, SESSION_TEXT } from "../protocol/messages.ts";
 import { boardOf, gitEnv } from "./binding.ts";
-import { GIT, type Programs } from "./programs.ts";
+import { GIT, GIT_SAFE, type Programs } from "./programs.ts";
 
 export type CheckoutRefusal = (typeof CHECKOUT_REFUSALS)[number];
 
@@ -43,9 +43,9 @@ export async function checkCheckout(programs: Programs, board: string, path: str
   }
   if (!folder) return refused("not_a_folder");
 
-  // Read-only, with no fsmonitor whatever the checkout's own config says, as bindingOf runs it:
-  // the top folder, then the folder's place under it, which is empty at the top.
-  const ran = await programs.run([GIT, "-c", "core.fsmonitor=false", "-C", path, "rev-parse", "--show-toplevel", "--show-prefix"], {
+  // Read-only, with no fsmonitor and no hook whatever the checkout's own config says, as
+  // bindingOf runs it: the top folder, then the folder's place under it, which is empty at the top.
+  const ran = await programs.run([GIT, ...GIT_SAFE, "-C", path, "rev-parse", "--show-toplevel", "--show-prefix"], {
     env: gitEnv(),
     cwd: "/",
     timeoutMs: CHECKOUT_GIT_MS,

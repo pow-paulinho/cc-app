@@ -24,6 +24,13 @@ export type RunOptions = {
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 export const GIT = "/usr/bin/git";
+/**
+ * What every git the core runs is given first (CC-60): no fsmonitor, and no hook, so that
+ * nothing of the repository's runs, whatever its own config says. git fetch runs the
+ * reference-transaction hook, and git worktree add the post-checkout one too, unless told this;
+ * the read-only commands run none, and are given it all the same.
+ */
+export const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] as const;
 export const PS = "/bin/ps";
 
 export class Programs {

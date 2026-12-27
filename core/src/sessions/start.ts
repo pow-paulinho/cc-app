@@ -41,7 +41,7 @@ import { cut } from "../protocol/schema.ts";
 import { bindingOf, gitEnv } from "./binding.ts";
 import { type CheckoutAnswer, checkCheckout } from "./checkout.ts";
 import { BOARD_LABEL, CALL_MS, CC_LABEL, type CoreEnvironment, type HerdrClient, TASK_LABEL } from "./herdr.ts";
-import { GIT, type Programs, type Ran, SYSTEM_PATH } from "./programs.ts";
+import { GIT, GIT_SAFE, type Programs, type Ran, SYSTEM_PATH } from "./programs.ts";
 
 export type StartStep = (typeof START_STEPS)[number];
 export type StartRefusal = (typeof START_REFUSALS)[number];
@@ -101,12 +101,6 @@ export const STEP_MAX_BYTES = 64 * 1024;
 export const GIT_LINES = 20;
 /** How long Claude Code gives each hook, as CC-9's settings do: cc-hook gives up sooner. */
 export const HOOK_TIMEOUT_SECONDS = 2;
-/**
- * What every git the core runs for a start is given first: no fsmonitor, and no hook, so that
- * nothing of the repository's runs. git fetch runs the reference-transaction hook, and git
- * worktree add the post-checkout one too, unless told this.
- */
-export const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] as const;
 /** git fetch's own, besides: no maintenance afterwards, which would run on in the background, past the step's limit. */
 export const NO_MAINTENANCE = ["-c", "maintenance.auto=false"] as const;
 
