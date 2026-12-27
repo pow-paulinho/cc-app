@@ -1,7 +1,7 @@
 import Foundation
 
 /// Everything the Studio's controls do, and nothing else: open a place, read a board again,
-/// open the pairing window, set the appearance, open the Notifications window, propose a
+/// open the pairing window, set the appearance, open Settings at its Notifications tab, propose a
 /// decision, read more of a task's page (CC-33), copy a task's prompt or branch (CC-35),
 /// save a board's export (CC-36), open a form that writes a task before the gate or asks for
 /// access (CC-38), show another world (CC-50), choose a checkout, claude or cycle on this

@@ -317,6 +317,15 @@ import Testing
         // The menu offers the appearance no more: Settings' General tab does.
         #expect(!Mirror(reflecting: menu).children.contains { $0.label?.lowercased().contains("appearance") == true })
     }
+
+    @Test func theStudiosSidebarOffersTheAppearanceNoMore() throws {
+        // The Studio's screen holds the appearance chosen, as the app's one store holds it, and
+        // nothing its sidebar would draw a control of it with: no title, and no choices.
+        let studio = StudioFixtures.model(try #require(StudioFixtures.state(named: "counts")), appearance: AppearanceStore(holding: .dark))
+        #expect(studio.screen.appearance == .dark)
+        let fields = Mirror(reflecting: studio.screen).children.compactMap(\.label).filter { $0.lowercased().contains("appearance") }
+        #expect(fields.allSatisfy { $0 == "appearance" }, "\(fields)")
+    }
 }
 
 /// A Notifications window's model held in one screen, which records nothing: for the tabs whose

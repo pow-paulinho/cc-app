@@ -233,7 +233,7 @@ public struct ThisMacCard: Equatable, Sendable {
     public let note: String
     /// Pair a board…, which opens the pairing window.
     public let pair: String
-    /// Notifications…, which opens the Notifications window (CC-7).
+    /// Notifications…, which opens Settings at its Notifications tab (CC-7, CC-77).
     public let notifications: String
     /// '3 sessions · 2 terminals kept running when you close the window': this Mac's sessions,
     /// and the terminals the app's herdr-core keeps (CC-57). Nil while the core is not running
