@@ -1333,6 +1333,28 @@ const taskPageLinks = {
 };
 const TASK_PAGE_LINKS_OPTIONAL = ["repo", "overlaps"];
 
+/**
+ * How near a task is to the gate, by the board's own rules (CC-85): PROTOCOL.md, "How near a
+ * task is to the gate".
+ */
+const gateMessage = str({ max: READINESS_TEXT.message });
+const readiness = object(
+  {
+    score: int({ min: 0, max: 5 }),
+    spec: array(object({ field: str({ values: SPEC_FIELDS }), message: gateMessage }), SPEC_FIELDS.length),
+    zones: array(
+      object(
+        { zone: viewText(VIEW_TEXT.id), why: str({ values: READINESS_ZONE_REASONS }), request: viewText(VIEW_TEXT.id), message: gateMessage },
+        ["request"],
+      ),
+      PAGE_ROWS.task_zones,
+    ),
+    unread: str({ values: READINESS_UNREAD }),
+    ready: bool(),
+  },
+  ["zones", "unread"],
+);
+
 const taskPage = object(
   {
     id: plainId,
@@ -1422,6 +1444,8 @@ const taskPage = object(
     // CC-38: in Triage and Todo only.
     scope: taskScope,
     ...taskPageLinks,
+    // CC-85: in Triage and Todo only.
+    readiness,
   },
   [
     "goal",
@@ -1443,6 +1467,7 @@ const taskPage = object(
     "open_prs",
     "scope",
     ...TASK_PAGE_LINKS_OPTIONAL,
+    "readiness",
   ],
 );
 
@@ -1988,28 +2013,6 @@ const boardListFilters = object(
 
 /** The page of each column the board's lists show, from 0 (CC-72): a column it does not name shows its first. */
 const boardListPages = object(Object.fromEntries(STATE_COUNTS.map((key) => [key, count])), STATE_COUNTS);
-
-/**
- * How near a task is to the gate, by the board's own rules (CC-85): PROTOCOL.md, "How near a
- * task is to the gate".
- */
-const gateMessage = str({ max: READINESS_TEXT.message });
-const readiness = object(
-  {
-    score: int({ min: 0, max: 5 }),
-    spec: array(object({ field: str({ values: SPEC_FIELDS }), message: gateMessage }), SPEC_FIELDS.length),
-    zones: array(
-      object(
-        { zone: viewText(VIEW_TEXT.id), why: str({ values: READINESS_ZONE_REASONS }), request: viewText(VIEW_TEXT.id), message: gateMessage },
-        ["request"],
-      ),
-      PAGE_ROWS.task_zones,
-    ),
-    unread: str({ values: READINESS_UNREAD }),
-    ready: bool(),
-  },
-  ["zones", "unread"],
-);
 
 /** One task in a column of the board's lists. */
 const boardListRow = object(

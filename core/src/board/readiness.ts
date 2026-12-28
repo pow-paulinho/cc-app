@@ -43,6 +43,13 @@ export type Readiness = {
   ready: boolean;
 };
 
+/**
+ * The states a task's page says how near it is to the gate in: before it, which moves a task into
+ * In Progress. The console says it of a task in Todo, with what it lacks, and of one in Triage,
+ * with its count (task-panel.ts, `nextStepFor`).
+ */
+export const BEFORE_THE_GATE: readonly string[] = ["Triage", "Todo"];
+
 /** A message of the copy's, as the core passes on any text it did not write: cleaned and cut. */
 const said = (message: string) => line(message, READINESS_TEXT.message) ?? "";
 
@@ -104,4 +111,43 @@ export function readinessOf(input: {
   const readiness: Readiness = { score, spec, zones: checks.slice(0, PAGE_ROWS.task_zones), ready: checks.length === 0 && !unread };
   if (unread) readiness.unread = "requests";
   return readiness;
+}
+
+/**
+ * Whether the copy refuses a zone the task `task` declares for want of its owner's approval: a
+ * zone the reader's zone map holds that the copy refuses with no access request at all, at `now`.
+ * Then what its page says of how near it is to the gate waits on the requests the board approved,
+ * which the page reads (pages.ts). The copy says which zones; the core asks it of each, with the
+ * ids cut as readinessOf cuts them.
+ */
+export function needsApprovals(input: {
+  board: string;
+  task: string;
+  declared: Answers["affected_zones"];
+  zones: readonly ZoneFacts[] | undefined;
+  now: Date;
+}): boolean {
+  if (!input.zones || !Array.isArray(input.declared)) return false;
+  const id = (value: string) => line(value, VIEW_TEXT.id) ?? "";
+  const zones = zoneRecordsOf(input.zones);
+  const held = new Set(zones.map((zone) => zone.zone_id));
+  return input.declared.some(({ id: declared, mode }) => {
+    const zone = id(declared);
+    return held.has(zone) && zoneRefusal(input.board, id(input.task), { id: zone, mode }, zones, [], input.now) !== undefined;
+  });
+}
+
+/**
+ * A task's page gives up how near it is to the gate (CC-85, Pages.fit) whole, after its scope's
+ * draft and its note's whole text and before what the board saw, when it would still pass its
+ * line: the page is marked cut. It is a few hundred bytes on any page a board would hold; past
+ * that, its zones' words at their length would take the room of every other part. True when it
+ * gave it up.
+ */
+export function dropReadinessToFit(view: Record<string, unknown>, most: number): boolean {
+  const task = view.task as { readiness?: Readiness; cut?: true } | undefined;
+  if (!task?.readiness || Buffer.byteLength(JSON.stringify(view), "utf8") <= most) return false;
+  delete task.readiness;
+  task.cut = true;
+  return true;
 }

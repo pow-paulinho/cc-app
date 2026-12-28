@@ -596,7 +596,7 @@ What a page reads:
 
 | Page | Reads |
 | --- | --- |
-| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. Then, once, its related tasks: `GET related?q=<title>&task=<id>&limit=10&paths=<expected files>` (CC-35; ten since CC-73). After each of its full reads that worked, its overlaps: `GET tasks/<id>/overlaps`, unless it expects no files (CC-73). The board's repository, which its pull requests link to: `GET pr-policy`, once in ten minutes for every page of the board, while one holds a pull request on github.com (CC-73). After each of its reads that worked, its mentions: `GET tasks/<id>/mentions` (CC-42). |
+| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. Then, once, its related tasks: `GET related?q=<title>&task=<id>&limit=10&paths=<expected files>` (CC-35; ten since CC-73). After each of its full reads that worked, its overlaps: `GET tasks/<id>/overlaps`, unless it expects no files (CC-73). The board's repository, which its pull requests link to: `GET pr-policy`, once in ten minutes for every page of the board, while one holds a pull request on github.com (CC-73). After each of its reads that worked, its mentions: `GET tasks/<id>/mentions` (CC-42). After each of its reads that worked, after its mentions, while the task is in Triage or Todo and declares a zone that needs its owner's approval, the access requests the board approved: `GET access-requests?state=approved` (CC-85, "How near a task is to the gate"). |
 | Access requests | `GET access-requests`: every request the board keeps, decided ones too. |
 | Zones | `GET zones`, then `GET zone-owners`: two. What is live on each zone is what the reader holds. |
 | Plans | `GET plans` |
@@ -770,11 +770,11 @@ proposal and a plan's summary keep their line breaks. The largest task page, eve
 full and every text at its length in three-byte characters, its `scope` too but for its
 draft, and a page of its overlaps with its pull requests linked (CC-73), is 523,287 bytes with
 its newest 25 lines of history and none of its records, its note by its parts without its
-whole text, and of what the board saw only the first of the files it flags (the rest is cut
-to fit: history and records as "The audit trail and the files' history" says, then the
-scope's draft, CC-38, then the note's whole text and the packet's rows, CC-51, and last its
-oldest mentions, CC-42: with its ten at their length, it gives up the packet's other file and
-every mention, and says it was cut), and the largest plan page, every part full, its 12
+whole text, no `readiness`, and of what the board saw only the first of the files it flags (the
+rest is cut to fit: history and records as "The audit trail and the files' history" says, then
+the scope's draft, CC-38, then the note's whole text, CC-51, then `readiness` whole, CC-85, then
+the packet's rows, CC-51, and last its oldest mentions, CC-42: with its ten at their length, it
+gives up the packet's other file and every mention, and says it was cut), and the largest plan page, every part full, its 12
 phases sharing its 60 items, 508,922: both under 512 KiB, half the app's 1 MiB line. Tests
 build them, and the largest page of requests;
 and the largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings,
@@ -791,6 +791,14 @@ nothing of it is applied unless a person chooses it and the scope is sent. A pag
 the draft to fit its line after its history and its records, and before only its oldest
 mentions (CC-42); `cut` does not say so, for nothing of the task's own is missing, and
 `triage_draft` still says the board holds one.
+
+A task's page in Triage or Todo also carries `readiness` (CC-85): how near the task is to the
+gate, as "How near a task is to the gate" says, from the task's answers as its last full read
+found them, the board's own before the core cleans or cuts a text. Every page.view builds it
+anew, with the zone map and the pending requests the reader holds then, the approved requests
+the page last read, and the clock. A readiness is a few hundred bytes on any page a board
+holds; past its line after its draft and its note's whole text, a page gives it up whole, and
+says it was cut.
 
 A plan's page shows all of `GET plans/<id>` that the console's Plans page shows, from that
 one request (CC-30): the view the board computed (pow/commitcycle apps/api/src/plans.ts,
@@ -1195,15 +1203,35 @@ nothing asks the board to preview the gate.
   already asks for it and waits on its owner; and `message` is the gate's own words, which
   name the zone and its owner as the reader holds them, 60 and 100 characters. `unread` says
   what the core has not read to tell: `zones`, the zone map, which the reader reads while a
-  window shows boards; `requests`, the task's access requests, without which a high-risk zone
-  declared for writing is neither listed nor counted for the task, as an approval the core
-  has not read may exist; or `task`, the task's own answers, for an answer `gate.readiness`
-  was asked to leave as the board holds it. `ready` is true when `spec` and `zones` are empty
+  window shows boards; `requests`, the access requests the board approved for the task, without
+  which a high-risk zone declared for writing is neither listed nor counted for the task, as an
+  approval the core has not read may exist; or `task`, the task's own answers, for an answer
+  `gate.readiness` was asked to leave as the board holds it. `ready` is true when `spec` and `zones` are empty
   and nothing is unread: nothing the copy's rules ask is missing. The gate refuses for more
   than the copy holds, a plan's hold or its stage gate, and zone ids stored before the board
   checked them: so `ready` says the gate would take the task now by its spec and approval
   rules, and the board decides; a refusal comes back in the board's words, as every refusal
   does. Each message is cut at 1,000 characters, and cleaned as every text the core passes on.
+- **The access requests** the copy reads are those of the task: the ones the board approved, as
+  the task's page reads them, and the pending ones the reader holds (`GET
+  access-requests?state=pending`), which name the request a zone waits on. A task's page reads
+  `GET access-requests?state=approved`, as the console does for its readiness, while the task is
+  in Triage or Todo and declares a zone the copy refuses without its owner's approval, whether
+  or not its spec is complete. It reads them after each read of the page that worked, as it reads
+  its mentions: its first, after `page.open`, each one the reader's reads call for, and its
+  parts, which a `page.view` calls for once they are a minute old. Nothing else reads them: no
+  timer of their own, no change the reader finds, and never `gate.readiness`. It is one GET in
+  the room beyond the pages' share, after the related tasks and the mentions: it waits for room
+  under the pages' ceiling, less the grants the reader has still to read, and leaves one request
+  of that room spare, as the mentions do; closing the page, or a page opened past the most the
+  core keeps open, drops it with the page's other reads. The board answers every approved request
+  of the repository; the page keeps the task's own, and of each only its id, zone, mode, state,
+  and when and for how many hours it was approved, which tell whether it has run out. Until a
+  read of them works, a refusal or an answer in another shape among them, `unread` is
+  `requests`; no answer keeps what the last read found. A request of the task the reader held as
+  pending when they came that it holds no more, and that is not among them, was decided since:
+  `unread` is `requests` again until the page next reads them. The log says the board and how the
+  read went, never which task or zone.
 - **`gate.readiness`** `{board, task, answers}` answers `{board, task, readiness}` for the
   answers a person is typing in the scope form of a task: `answers` is `{goal?, non_goals?,
   acceptance_criteria?, affected_zones?, quality_gate?}`, the spec as the task would stand
@@ -1216,12 +1244,14 @@ nothing asks the board to preview the gate.
   holds it: the zones and the quality gate while they are as read, as the form sends each only
   once changed, and a field the form could not read whole. While the reader holds nothing of
   the task, an answer left out is not listed as missing, it counts as one the board does not
-  hold, the zones are not asked, and `unread` is `task`. The core answers from what it holds,
-  the zone map and the tasks the reader read; it holds none of the task's access requests for
-  it, so a high-risk zone declared for writing makes `unread` `requests`. It sends no request
-  to any board, writes nothing, and logs nothing: the app asks again at every change to a
-  field, and what the person typed is theirs. A board the core holds no key for is
-  `unknown_board`.
+  hold, the zones are not asked, and `unread` is `task`. The core answers from what it holds:
+  the zone map and the tasks the reader read, and the access requests as the newest open page of
+  the task holds them, as "The access requests" says. With no page of the task open, or none
+  that read them, a high-risk zone declared for writing makes `unread` `requests`; a zone the
+  person declares as they type is checked against the same approvals, as `gate.readiness` reads
+  nothing. It sends no request to any board, writes nothing, and logs nothing: the app asks
+  again at every change to a field, and what the person typed is theirs. A board the core holds
+  no key for is `unknown_board`.
 
 ## Pairing
 

@@ -17,7 +17,11 @@
 // its parts, it asks for the mentions addressed to the task that no acknowledgement discharged
 // (CC-42), one GET in the same room beyond the pages' share, after its related tasks and leaving
 // one request of that room spare: they move no updated_at either, and the page shows meanwhile
-// with the mentions its last read of them found.
+// with the mentions its last read of them found. After them, a task's page in Triage or Todo
+// that declares a zone needing its owner's approval asks for the access requests the board
+// approved (CC-85): one GET in the same room, leaving the same one request spare, after each read
+// of the page that worked, as its mentions, and on no timer or change of the reader's of its own.
+// How near the task is to the gate reads them, and with them the pending ones the reader holds.
 //
 // Page reads share the board's budget with the reader. Every GET goes through the same
 // client, and so counts on the same per-board meter, and none goes once the board has had
@@ -90,6 +94,8 @@ import {
   zonesPageWith,
 } from "./page-view.ts";
 import { githubPageFrom, GITHUB_READS, githubRepo, isPullRequestOf } from "./github-view.ts";
+import { type AccessRequest, type Answers, pendingRecordsOf, requestRecordsFrom, taskAnswersFrom } from "./gate-rules.ts";
+import { BEFORE_THE_GATE, dropReadinessToFit, needsApprovals, type Readiness, readinessOf } from "./readiness.ts";
 import { READER, type Reader, type ReaderChange } from "./reader.ts";
 import type { Registry } from "./registry.ts";
 import { grantView, line, type Rows } from "./view.ts";
@@ -255,6 +261,24 @@ type Page = {
   overlaps?: Overlaps;
   overlapsOwed: boolean;
   overlapping: AbortController | null;
+  // CC-85
+  /**
+   * A task's page: its answers as its last full read found them, the board's own before the core
+   * cleaned or cut a text, which the copy of the board's rules reads (readiness.ts), in memory only.
+   */
+  answers?: Answers;
+  /**
+   * A task's page in Triage or Todo that declares a zone the copy refuses without its owner's
+   * approval: the access requests of the task the board approved, as the last read of them found,
+   * only what the copy reads of each, and `approvalsSaw` the ids of the task's pending requests
+   * the reader held as they came, which tell one decided since (requestsFor). `approvalsOwed`
+   * after each read of the page that worked, and `approving` while they are read, which closing
+   * the page, or a page opened past PAGES.open, aborts.
+   */
+  approvals?: AccessRequest[];
+  approvalsSaw?: string[];
+  approvalsOwed: boolean;
+  approving: AbortController | null;
   /** Where the page of each list the page shows starts, from 0: page.more moves it. */
   windows: Record<WindowPart, number>;
   /** The last view dropped the newest of the history it holds to fit: `newest` shows them again. */
@@ -326,6 +350,9 @@ export class Pages {
       // CC-73
       overlapsOwed: false,
       overlapping: null,
+      // CC-85
+      approvalsOwed: false,
+      approving: null,
       windows: { files: 0, related: 0, overlaps: 0, tasks: 0 },
       historyCut: false,
     });
@@ -400,7 +427,8 @@ export class Pages {
     if (page.lastOkAt !== undefined) view.last_ok_at = new Date(page.lastOkAt).toISOString();
     // What the last good read found, but for a page the board no longer has.
     if (page.facts && state !== "not_found" && state !== "not_paired") {
-      Object.assign(view, this.shown(page, this.completed(page, this.withMentions(page, this.withRelated(page, this.withHistory(page, page.facts)))), listPage));
+      const facts = this.completed(page, this.withMentions(page, this.withRelated(page, this.withHistory(page, page.facts))));
+      Object.assign(view, this.shown(page, this.withReadiness(page, facts), listPage));
     }
     const clean = this.fit(page, JSON.parse(JSON.stringify(view)) as Record<string, unknown>);
     const revision = createHash("sha256").update(JSON.stringify(clean)).digest("hex").slice(0, 16);
@@ -509,7 +537,8 @@ export class Pages {
     }
     dropDraftToFit(view, most); // CC-38: a scope's draft.
     dropNoteTextToFit(view, most); // CC-51: the note's whole text, where its parts show it,
-    cutPacketToFit(view, most); // and then rows of what the board saw.
+    dropReadinessToFit(view, most); // CC-85: how near the task is to the gate,
+    cutPacketToFit(view, most); // CC-51: and then rows of what the board saw.
     cutMentionsToFit(view, most); // CC-42: last, the oldest mentions.
     return view;
   }
@@ -631,6 +660,9 @@ export class Pages {
     // CC-73
     page.overlapping?.abort();
     page.overlapping = null;
+    // CC-85
+    page.approving?.abort();
+    page.approving = null;
     this.pages.delete(page.id);
   }
 
@@ -679,8 +711,10 @@ export class Pages {
       const mentioning = [...this.pages.values()].filter((candidate) => candidate.board === board && mentionsDue(candidate)).sort((a, b) => b.order - a.order)[0];
       // CC-73: a task's overlaps, and the board's repository its pull requests link to.
       const overlapping = [...this.pages.values()].filter((candidate) => candidate.board === board && overlapsDue(candidate)).sort((a, b) => b.order - a.order)[0];
+      // CC-85: a task's approved access requests.
+      const approving = [...this.pages.values()].filter((candidate) => candidate.board === board && approvalsDue(candidate)).sort((a, b) => b.order - a.order)[0];
       const linking = this.linkDue(board);
-      if (!owed() && !relating && !overlapping && !linking && !mentioning) return end();
+      if (!owed() && !relating && !overlapping && !linking && !mentioning && !approving) return end();
       const credential = this.registry.credential(board);
       const blocked = this.client.blocked(board);
       if (!credential || blocked?.kind === "not_paired") {
@@ -700,18 +734,21 @@ export class Pages {
         await this.wait(line, blocked.resumeAt - this.runtime.monotonic(), signal);
         continue;
       }
-      if (!owed() && (relating || overlapping || linking || mentioning)) {
+      if (!owed() && (relating || overlapping || linking || mentioning || approving)) {
         // Owed only a page's related tasks (CC-35) or its mentions (CC-42), which go only in the
         // room beyond the pages' share: a page opened meanwhile wakes the line, and is read
         // first. The related tasks first, then a task's overlaps (CC-73); the mentions after
-        // them, leaving one request of that room for what a person asks for next (CC-42); the
-        // board's repository last of all, leaving the pages' five (CC-73). Each leaves more of
-        // the room than the one before it, so while one waits for room, so does the rest.
-        const room = relating || overlapping ? this.relatedRoom(board) : mentioning ? this.relatedRoom(board, 1) : this.relatedRoom(board, PR_LINKS.spare);
+        // them, leaving one request of that room for what a person asks for next (CC-42), and a
+        // task's approved access requests after those, leaving the same (CC-85); the board's
+        // repository last of all, leaving the pages' five (CC-73). None leaves less of the room
+        // than the one before it, so while one waits for room, so does the rest.
+        const room =
+          relating || overlapping ? this.relatedRoom(board) : mentioning || approving ? this.relatedRoom(board, 1) : this.relatedRoom(board, PR_LINKS.spare);
         if (room === undefined) await this.wait(line, PAGES.recheckMs, signal);
         else if (relating) await this.readRelated(relating, credential, room, signal);
         else if (overlapping) await this.readOverlaps(overlapping, credential, room, signal);
         else if (mentioning) await this.readMentions(mentioning, credential, room, signal);
+        else if (approving) await this.readApprovals(approving, credential, room, signal);
         else if (linking) await this.readRepo(board, credential, room, signal);
         continue;
       }
@@ -914,6 +951,8 @@ export class Pages {
       }
       page.facts = built.facts;
       if (built.base) page.held = built.base;
+      // CC-85: the task's answers as the board holds them, from its own answer, on a full read.
+      if (place.kind === "task" && !held) page.answers = taskAnswersFrom(bodies[0]);
       if ("task" in built.facts) this.keepHistory(page, built.facts.task.history.rows, historyNext(held ? bodies[1] : bodies[3]));
       // CC-73: its pull requests' addresses, which link them on the page and are never shown.
       if (place.kind === "task") page.prUrls = prUrlsFrom(held ? bodies[0] : bodies[1]);
@@ -924,6 +963,8 @@ export class Pages {
       if (place.kind === "task") page.mentionsOwed = true;
       // CC-73: and after a full read, its overlaps.
       if (place.kind === "task" && !held) page.overlapsOwed = true;
+      // CC-85: and after each, the access requests the board approved, while its readiness asks for them.
+      if (place.kind === "task" && this.approvalsWanted(page)) page.approvalsOwed = true;
     } finally {
       if (!signal.aborted) {
         const ms = Math.round(this.runtime.monotonic() - started);
@@ -1357,6 +1398,135 @@ export class Pages {
     }
   }
 
+  // --- How near a task is to the gate (CC-85) --------------------------------------------
+
+  /**
+   * What a task's page in Triage or Todo adds: how near the task is to the gate, by the copy of
+   * the board's rules (readiness.ts), as the view is built: from its answers as its last full read
+   * found them, the zone map the reader holds, and the access requests (requestsFor).
+   */
+  private withReadiness(page: Page, facts: PageFacts): PageFacts {
+    const readiness = "task" in facts ? this.readiness(page) : undefined;
+    return readiness && "task" in facts ? { task: { ...facts.task, readiness } } : facts;
+  }
+
+  private readiness(page: Page): Readiness | undefined {
+    if (!this.beforeTheGate(page) || page.place.kind !== "task" || !page.answers) return undefined;
+    const held = this.reader.held(page.board);
+    return readinessOf({
+      board: page.board,
+      task: page.place.id,
+      answers: {},
+      held: page.answers,
+      zones: held?.zones,
+      requests: this.requestsFor(page),
+      now: new Date(this.runtime.now()),
+    });
+  }
+
+  /**
+   * The access requests the copy reads for a task's page: those of the task the board approved,
+   * as its last read of them found, with the pending ones the reader holds now, which name the
+   * request a zone waits on. Undefined, so unread, while either is not read, and when a request of
+   * the task the reader held as pending as the approved ones came is pending no more and not among
+   * them: decided since, which the page's next read of them, with its parts, tells.
+   */
+  private requestsFor(page: Page): AccessRequest[] | undefined {
+    const pending = this.reader.held(page.board)?.requests;
+    const approvals = page.approvals;
+    if (!approvals || !pending) return undefined;
+    const decided = (page.approvalsSaw ?? []).some((id) => !pending.some((request) => request.id === id) && !approvals.some((request) => request.id === id));
+    return decided ? undefined : [...approvals, ...pendingRecordsOf(pending)];
+  }
+
+  /** A task's page whose last full read found the task in Triage or Todo. */
+  private beforeTheGate(page: Page): boolean {
+    return page.place.kind === "task" && page.held !== undefined && BEFORE_THE_GATE.includes(page.held.state);
+  }
+
+  /**
+   * Whether a task's page needs the access requests the board approved: the task is in Triage or
+   * Todo and declares a zone the reader's zone map holds that the copy refuses without its owner's
+   * approval (readiness.ts, needsApprovals), whether or not its spec is complete yet, as its scope
+   * form says it with the answers as the person types them.
+   */
+  private approvalsWanted(page: Page): boolean {
+    if (!this.beforeTheGate(page) || page.place.kind !== "task" || !page.answers) return false;
+    const zones = this.reader.held(page.board)?.zones;
+    return needsApprovals({ board: page.board, task: page.place.id, declared: page.answers.affected_zones, zones, now: new Date(this.runtime.now()) });
+  }
+
+  /**
+   * The access requests the copy reads for `task` on `board`, for gate.readiness, as the newest
+   * open page of the task that read them holds them (requestsFor); undefined while none holds
+   * them. Nothing is read for it.
+   */
+  requestsOf(board: string, task: string): AccessRequest[] | undefined {
+    const read = [...this.pages.values()].filter(
+      (page) => page.board === board && page.place.kind === "task" && page.place.id === task && page.approvals !== undefined,
+    );
+    const newest = read.sort((a, b) => b.order - a.order)[0];
+    return newest && this.requestsFor(newest);
+  }
+
+  /**
+   * A task's approved access requests: GET access-requests?state=approved, as the console reads
+   * them for how near a task is to the gate (apps/dashboard/src/lib/board.ts, `approvals`), in the
+   * room beyond the pages' share after its mentions, while its page needs them (approvalsWanted).
+   * The page keeps those of the task, and of each only what the copy reads (gate-rules.ts,
+   * requestRecordsFrom), with the ids of the task's pending requests the reader holds as they
+   * come. One the board's pause, a refused key or the budget stopped is asked again once the board
+   * takes requests again; no answer keeps what the last read found; the board's refusal, a route
+   * it has not, or an answer in another shape leave them unread, which the page's readiness says
+   * (`unread` `requests`).
+   */
+  private async readApprovals(page: Page, credential: BoardCredential, room: number, signal: AbortSignal): Promise<void> {
+    if (page.place.kind !== "task") return;
+    const id = page.place.id;
+    page.approvalsOwed = false;
+    if (!this.approvalsWanted(page)) return;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    page.approving = controller;
+    const started = this.runtime.monotonic();
+    let outcome = "ok";
+    try {
+      // Not counted in the pages' share, which it never takes (relatedRoom).
+      const result = await this.client.get(credential, "access-requests?state=approved", controller.signal, { limit: room, timeoutMs: READER.requestTimeoutMs });
+      if (controller.signal.aborted) throw abortError();
+      if (result.kind === "paused" || result.kind === "not_paired" || result.kind === "over_budget") {
+        page.approvalsOwed = true;
+        outcome = result.kind;
+        return;
+      }
+      if (result.kind === "unreachable" || result.kind === "outside_perimeter") {
+        outcome = result.kind;
+        return;
+      }
+      const read = result.kind === "ok" && result.http >= 200 && result.http < 300 ? requestRecordsFrom(result.body, id) : null;
+      if (read) {
+        // Only those the board approved: a pending one is the reader's, read with its own clock.
+        page.approvals = read.filter((request) => request.state === "approved");
+        page.approvalsSaw = (this.reader.held(page.board)?.requests ?? []).filter((request) => request.taskId === id).map((request) => request.id);
+        return;
+      }
+      outcome = "refused";
+      page.approvals = undefined;
+      page.approvalsSaw = undefined;
+    } catch (error) {
+      outcome = "aborted";
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
+      if (page.approving === controller) page.approving = null;
+      if (outcome !== "aborted") {
+        // The board and how it went: never which tasks or zones.
+        this.runtime.log(`page ${page.board} task (approvals): ${outcome}, ${Math.round(this.runtime.monotonic() - started)} ms`);
+      }
+    }
+  }
+
   /**
    * A task's page the app reads: the board's repository, once PR_LINKS.everyMs passed since its
    * last read, while a page holds a pull request on github.com.
@@ -1432,6 +1602,10 @@ export class Pages {
       page.prUrls = undefined;
       page.newest = undefined;
       page.overlaps = undefined;
+      // CC-85
+      page.answers = undefined;
+      page.approvals = undefined;
+      page.approvalsSaw = undefined;
     }
   }
 
@@ -1642,6 +1816,11 @@ function onGithub(url: string): boolean {
 /** A task's page owed its mentions (CC-42): after each read of it that worked, and not while another read of it runs. */
 function mentionsDue(page: Page): boolean {
   return page.mentionsOwed && page.state === "content" && !page.reading && !page.mentioning;
+}
+
+/** A task's page owed the access requests the board approved (CC-85), and not while another read of it runs. */
+function approvalsDue(page: Page): boolean {
+  return page.approvalsOwed && page.state === "content" && !page.reading && !page.approving;
 }
 
 /** A task's page owed its related tasks (CC-35): asked once its first read worked, and not while another read of it runs. */

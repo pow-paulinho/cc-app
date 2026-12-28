@@ -52,6 +52,15 @@ export function answersFrom(item: Record<string, unknown>): Answers {
 }
 
 /**
+ * The answers of the task an answer of GET tasks/<id>, `{task}`, holds, as answersFrom reads them:
+ * the board's own, before the core cleans or cuts any text, as the gate reads them. Undefined when
+ * the answer holds no task.
+ */
+export function taskAnswersFrom(body: unknown): Answers | undefined {
+  return isObject(body) && isObject(body.task) ? answersFrom(body.task) : undefined;
+}
+
+/**
  * The answers given in `item`, a form's (gate.readiness), each as answersFrom reads it: an answer
  * the form leaves out is not among them, as it stays as the board holds it.
  */

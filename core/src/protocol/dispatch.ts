@@ -472,9 +472,10 @@ export class Core {
   /**
    * How near a task is to the gate with the answers a person is typing in its scope form (CC-85),
    * by the board's rules the core holds a copy of (board/readiness.ts): from the zones the reader
-   * holds. The core holds none of the task's access requests, so a high-risk zone it writes is
-   * `unread` `requests` (PROTOCOL.md). It reads nothing and writes nothing, as find does, and logs
-   * nothing: the app asks as the person types, and the answers are theirs.
+   * holds, and the access requests as an open page of the task holds them, the approved ones it
+   * read with the pending ones the reader holds (Pages.requestsOf, PROTOCOL.md). It reads nothing
+   * and writes nothing, as find does, and logs nothing: the app asks as the person types, and the
+   * answers are theirs.
    */
   private gateReadiness(params: Record<string, unknown>) {
     const board = params.board as string;
@@ -489,7 +490,8 @@ export class Core {
       answers: givenAnswers(params.answers as Record<string, unknown>),
       held: facts && heldAnswers(facts),
       zones: held?.zones,
-      requests: undefined,
+      // As an open page of the task holds them: none read, and a high-risk zone is unread.
+      requests: this.pages.requestsOf(board, task),
       now: new Date(this.runtime.now()),
     });
     return { board, task, readiness };

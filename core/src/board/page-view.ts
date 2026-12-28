@@ -4,6 +4,7 @@
 // ISO 8601, and every list is sorted, capped and says how many rows it left out, so that
 // a page encodes to well under PAGE_MAX_BYTES whatever the board holds.
 
+import type { Readiness } from "./readiness.ts";
 import type { GithubPage } from "./github-view.ts";
 import {
   ACCESS_MODES,
@@ -108,8 +109,8 @@ export type TaskPage = TaskSpec & TaskReview & {
   audits_reading?: true;
   /**
    * The page was cut to fit PAGE_MAX_BYTES: its oldest history, then its oldest records (CC-33),
-   * the note's whole text where its parts show it and what the board saw (CC-51), and last its
-   * oldest mentions (CC-42).
+   * the note's whole text where its parts show it (CC-51), how near it is to the gate (CC-85),
+   * what the board saw (CC-51), and last its oldest mentions (CC-42).
    */
   cut?: true;
   /** CC-38: in Triage and Todo only, what the scoping form needs (scopeFrom). */
@@ -120,6 +121,8 @@ export type TaskPage = TaskSpec & TaskReview & {
   repo?: string;
   /** CC-73: the open tasks that expect or touched the files the task expects, read after the page (Pages). */
   overlaps?: Overlaps;
+  /** CC-85: in Triage and Todo only, how near the task is to the gate, by the board's own rules (readiness.ts). */
+  readiness?: Readiness;
 };
 
 /** A draft of the four answers (PROTOCOL.md, "Writes"): the interview's or auto-triage's. */
