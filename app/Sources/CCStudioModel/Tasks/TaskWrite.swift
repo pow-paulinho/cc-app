@@ -150,10 +150,11 @@ extension StudioState {
         decisions[board]?.recordedBy.flatMap { Self.isAddress($0) ? $0 : nil }
     }
 
-    /// An address, as a person's is: not the board's `machine:<label>`, nor "unknown".
+    /// An address, as a person's is: not the board's `machine:<label>`, nor "unknown". At most the
+    /// 100 UTF-16 code units the core takes of who asks (CC-87).
     static func isAddress(_ text: String) -> Bool {
         let parts = text.split(separator: "@", omittingEmptySubsequences: false)
         return parts.count == 2 && !parts[0].isEmpty && parts[1].contains(".") && !text.contains(where: \.isWhitespace)
-            && text.count <= 100
+            && text.utf16.count <= 100
     }
 }

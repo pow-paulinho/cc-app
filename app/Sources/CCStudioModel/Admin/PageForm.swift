@@ -86,7 +86,7 @@ public struct PageForm: Equatable, Sendable, Identifiable {
             let label = value("label")
             let url = value("url")
             guard !label.isEmpty, !url.isEmpty else { return .incomplete }
-            guard label.count <= 40 else { return .invalid("A label is at most 40 characters.") }
+            guard label.utf16.count <= 40 else { return .invalid("A label is at most 40 characters.") }
             guard PageFormRules.isHTTPS(url) else { return .invalid("The address starts with https, and has no spaces.") }
             return write(.addProofURL(label: label, url: url))
         case .githubRepo:
@@ -106,14 +106,14 @@ public struct PageForm: Equatable, Sendable, Identifiable {
             guard notes != (fields.first { $0.id == "notes" }?.initial ?? "").trimmingCharacters(in: .whitespacesAndNewlines) else {
                 return .incomplete
             }
-            guard notes.count <= 1000 else { return .invalid("The note is at most 1,000 characters.") }
+            guard notes.utf16.count <= 1000 else { return .invalid("The note is at most 1,000 characters.") }
             return write(.proofNotes(notes))
         case .proofChecks:
             let typed = value("checks")
             guard typed != (fields.first { $0.id == "checks" }?.initial ?? "") else { return .incomplete }
             let checks = typed.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             guard checks.count <= 10 else { return .invalid("At most 10 checks.") }
-            guard checks.allSatisfy({ $0.count <= 100 }) else { return .invalid("A check's name is at most 100 characters.") }
+            guard checks.allSatisfy({ $0.utf16.count <= 100 }) else { return .invalid("A check's name is at most 100 characters.") }
             return write(.proofChecks(checks))
         case .zone:
             let zone = value("zone")
@@ -128,7 +128,7 @@ public struct PageForm: Equatable, Sendable, Identifiable {
             }
             let add = value("add")
             if !add.isEmpty {
-                guard add.count <= 120, !add.contains(where: \.isWhitespace) else {
+                guard add.utf16.count <= 120, !add.contains(where: \.isWhitespace) else {
                     return .invalid("A path is at most 120 characters, with no spaces.")
                 }
                 edit.addPaths = [add]
@@ -201,10 +201,11 @@ public enum PageFormProposal: Equatable, Sendable {
     }
 }
 
-/// The core's rules for what a person types (core/src/protocol/messages.ts).
+/// The core's rules for what a person types (core/src/protocol/messages.ts). Each length is counted
+/// as the core counts it, in UTF-16 code units (CC-87).
 enum PageFormRules {
     static func isEmail(_ text: String) -> Bool {
-        guard text.count <= 254, !text.contains(where: \.isWhitespace) else { return false }
+        guard text.utf16.count <= 254, !text.contains(where: \.isWhitespace) else { return false }
         let parts = text.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2, !parts[0].isEmpty else { return false }
         let domain = parts[1].split(separator: ".", omittingEmptySubsequences: false)
@@ -221,17 +222,17 @@ enum PageFormRules {
     }
 
     static func isHTTPS(_ text: String) -> Bool {
-        text.count <= 300 && text.lowercased().hasPrefix("https://") && text.count > 8 && !text.contains(where: \.isWhitespace)
+        text.utf16.count <= 300 && text.lowercased().hasPrefix("https://") && text.utf16.count > 8 && !text.contains(where: \.isWhitespace)
     }
 
     static func isGitHubRepo(_ text: String) -> Bool {
         let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
         let parts = text.split(separator: "/", omittingEmptySubsequences: false)
-        return text.count <= 100 && parts.count == 2 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(allowed.contains) }
+        return text.utf16.count <= 100 && parts.count == 2 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(allowed.contains) }
     }
 
     static func isCredentialName(_ text: String) -> Bool {
         let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
-        return text.hasPrefix("CC_") && text.count > 3 && text.count <= 67 && text.allSatisfy(allowed.contains)
+        return text.hasPrefix("CC_") && text.utf16.count > 3 && text.utf16.count <= 67 && text.allSatisfy(allowed.contains)
     }
 }

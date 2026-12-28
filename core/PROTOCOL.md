@@ -1675,21 +1675,26 @@ so nothing was sent.` The board's 401 to the session is `refused`, and the core 
   board's next full read comes soon, and the task's page reads again. **`refused`** carries
   `failures`, as CC-38's writes do.
 
-**`task.spec`** `{board, task}` answers a task's spec whole, as the board holds it, for a
-person to change in the app's scope form before the gate, and in its amendment of the ask
-after it: one `GET tasks/<task>` within the pages' budget, never stored once answered. A task's
-page cuts what it shows (3,000 characters of a goal, 40 criteria, 12 expected files), and a form
-that sent back what a page showed would cut what the board holds. `content` carries the task's
-`state`, its `mode` and `priority` (`standard` and `none` for one the core does not know), and
-each of `title` (300), `goal` and `non_goals` (20,000 each), `acceptance_criteria` (100 ×
-2,000), `affected_zones` (30), `quality_gate` (100), `topics` (12 × 100) and `expected_files`
-(200 × 300), whole, a text the board holds as null empty; or leaves the field out and names it
-in `cut`, when it is past those, holds a text shaped like a key, which the core never shows, or
-is one the app's fields could not give back as it is: a title, a criterion, a topic or an
-expected file over a line, a blank criterion, a zone whose id a path cannot hold. The app
-leaves a field in `cut` as the board holds it. The whole answer stays within 512 KiB: past it,
-its largest fields go into `cut`, one at a time. Otherwise `not_found`, `unreachable`,
-`not_paired` or `refused`, with the core's `message`, as `plan.body` answers.
+**`task.spec`** `{board, task}` answers a task's spec whole, as the board holds it, for a person
+to change in the app's scope form before the gate, and in its amendment of the ask after it: one
+`GET tasks/<task>` within the pages' budget, never stored once answered. A task's page cuts what
+it shows (3,000 characters of a goal, 40 criteria, 12 expected files), and a form that sent back
+what a page showed would cut what the board holds. `content` carries the task's `state`, its
+`mode` and `priority` (`standard` and `none` for one the core does not know), and each of
+`title` (300), `goal` and `non_goals` (20,000 each), `acceptance_criteria` (100 × 2,000),
+`affected_zones` (30), `quality_gate` (100), `topics` (12 × 100) and `expected_files` (200 ×
+300), whole, a text the board holds as null empty; or leaves the field out and names it in
+`cut`, when it is past those, holds a text shaped like a key, which the core never shows, or is
+one the app's fields could not give back as it is: a title, a criterion, a topic or an expected
+file over a line, a blank criterion, a zone whose id a path cannot hold. The app leaves a field
+in `cut` as the board holds it. `zones_declared` (CC-87) says whether the task holds a list of
+zones at all: false when the board holds none, which `affected_zones` answers empty, as a text
+held as null; the gate refuses such a task until it declares a list, even an empty one ("Declare
+which risky areas this touches, or declare none."), so the app's scope form then sends the zones
+the person chose, or none, as the console's does. A list in `cut` is still one the task
+declares. The whole answer stays within 512 KiB: past it, its largest fields go into `cut`, one
+at a time. Otherwise `not_found`, `unreachable`, `not_paired` or `refused`, with the core's
+`message`, as `plan.body` answers.
 
 `core/protocol/fixtures/ask/` holds a request and its answer for each step of CC-74's writes,
 in the order the stub board answers them in, with a person's session held: a title and expected

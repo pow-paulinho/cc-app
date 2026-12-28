@@ -3193,7 +3193,7 @@ function askWriteResults(): Schema[] {
  * task.spec's answer (CC-74): a task's spec whole, as the board holds it, every field it
  * could answer whole; one it could not, past SPEC_WHOLE_TEXT or SPEC_WHOLE_ROWS, holding a text
  * shaped like a key, or one the app's fields cannot give back as it is, is left out and named
- * in `cut`. Or why there is none.
+ * in `cut`; and whether the task declares its zones at all (CC-87). Or why there is none.
  */
 function taskSpecResult(): Schema {
   const status = str({ values: TASK_SPEC_STATUSES.filter((value) => value !== "content") });
@@ -3214,6 +3214,8 @@ function taskSpecResult(): Schema {
         topics: array(str({ max: SPEC_WHOLE_TEXT.name }), SPEC_WHOLE_ROWS.topics),
         priority: str({ values: PRIORITIES }),
         expected_files: array(str({ max: SPEC_WHOLE_TEXT.path }), SPEC_WHOLE_ROWS.expected_files),
+        // CC-87: whether the task holds a list of zones at all, which the gate asks of it.
+        zones_declared: bool(),
         cut: array(str({ values: SPEC_WHOLE_FIELDS }), SPEC_WHOLE_FIELDS.length),
       },
       [...SPEC_WHOLE_FIELDS],

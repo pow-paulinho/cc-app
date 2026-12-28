@@ -92,6 +92,49 @@ import Testing
     }
 }
 
+extension ScopeReadinessRealCoreTests {
+    /// A task the board holds with no list of zones at all (CC-87): the core says so as the form
+    /// reads its spec, the preview counts the zones as the form would send them, none so far, and
+    /// the form sends none, as the console's scope form does. The gate refused it otherwise.
+    @Test(.enabled(if: canRun, "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func aTaskThatDeclaresNoZonesIsSentWithNoneAndThePreviewCountsThem() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        #expect(try await stub.send(#"{"unset_zones":{"task":"CC-5"}}"#).contains("\"ok\":true"))
+        let credential = stub.credential
+        let supervisor = CoreSupervisor(
+            executable: try #require(Fixtures.realCore), policy: CoreSupervisor.Policy(startTimeout: .seconds(20)), boards: { [credential] })
+        await supervisor.start()
+        defer { _ = supervisor.stopAndWait(timeout: .seconds(1)) }
+        #expect(try await supervisor.readerVisible(true) == true)
+        let deadline = ContinuousClock.now + waitLimit
+        while try await supervisor.boardView(board.description, timeout: .seconds(20)).view?.zones == nil {
+            try #require(ContinuousClock.now < deadline, "the reader never read the zone map")
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        // The core's answer says CC-5 declares no zones, and answers its list empty.
+        let spec = await CoreTaskSpecReader(core: supervisor).spec(board: board, task: "CC-5")
+        #expect(spec.zonesDeclared == false && spec.affectedZones == [])
+
+        var proposed: [ProposedWrite] = []
+        let form = TaskForm(
+            .scope(board, task: "CC-5"), context: TaskForm.Context(),
+            propose: { write, _ in
+                proposed.append(write)
+                return true
+            }, reader: CoreTaskSpecReader(core: supervisor), readiness: CoreReadiness(core: supervisor))
+        // The gate misses its goal, non-goals and criteria, and not its zones: the form sends them.
+        try await until { self.summary(form) != nil }
+        #expect(summary(form)?.items.map(\.title) == ["What it should do", "What it must NOT do", "How we know it worked"])
+        #expect(form.screen.fields.first { $0.id == .zones }?.gate == nil)
+        // Sent with nothing else changed, it declares none.
+        form.submit()
+        #expect(proposed.map { $0.params?.fields } == [.taskScope(BoardWrite.TaskScope(task: "CC-5", affectedZones: []))])
+        form.cancel()
+    }
+}
+
 /// The gate's words the catalog draws are the core's own (CC-85): each one its fixtures hold,
 /// core/protocol/fixtures/gate.readiness/, which the core writes from its copy of the board's rules.
 @Suite struct GateReadinessWordsTests {

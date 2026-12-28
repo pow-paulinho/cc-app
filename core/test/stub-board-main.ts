@@ -350,6 +350,18 @@ const answer = (line: string) => {
     write({ ok: true });
     return;
   }
+  // CC-87: a task the board holds with no list of zones at all, as one never scoped holds.
+  const unset = command.unset_zones as { task?: unknown } | undefined;
+  if (unset && typeof unset.task === "string") {
+    const task = facts.tasks.find((candidate) => candidate.id === unset.task);
+    if (!task) {
+      write({ error: `no task ${unset.task}` });
+      return;
+    }
+    (task as unknown as Record<string, unknown>).affected_zones = null;
+    write({ ok: true });
+    return;
+  }
   const move = command.move as { task?: unknown; state?: unknown } | undefined;
   if (move && typeof move.task === "string" && typeof move.state === "string") {
     const task = facts.tasks.find((candidate) => candidate.id === move.task);

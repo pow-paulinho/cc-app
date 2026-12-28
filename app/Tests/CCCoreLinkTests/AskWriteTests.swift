@@ -101,11 +101,18 @@ import Testing
         #expect(spec.affectedZones == [BoardWrite.Zone(id: "core", mode: .write)])
         #expect(spec.mode == .standard && spec.priority == .high && spec.qualityGate == "none")
         #expect(spec.expectedFiles == ["core/src/", "core/PROTOCOL.md"])
+        // CC-87: CC-2 holds a list of zones.
+        #expect(spec.zonesDeclared == true)
         #expect(spec.cut == [])
         // A field left out is named, and its value is not there.
         let cut = Data(#"{"id":96,"result":{"board":"pow/cc-app","task":"CC-2","status":"content","state":"Todo","mode":"standard","priority":"none","cut":["goal","expected_files"]}}"#.utf8)
         let held = try CoreMessages.result(of: TaskSpecRead.self, from: cut)
         #expect(held.cut == [.goal, .expectedFiles] && held.goal == nil)
+        // An answer that does not say whether the task declares its zones leaves it unsaid.
+        #expect(held.zonesDeclared == nil)
+        let none = Data(#"{"id":96,"result":{"board":"pow/cc-app","task":"CC-5","status":"content","state":"Todo","affected_zones":[],"mode":"standard","priority":"none","zones_declared":false,"cut":[]}}"#.utf8)
+        let undeclared = try CoreMessages.result(of: TaskSpecRead.self, from: none)
+        #expect(undeclared.zonesDeclared == false && undeclared.affectedZones == [])
         let missing = Data(#"{"id":96,"result":{"board":"pow/cc-app","task":"CC-9","status":"not_found","message":"pow/cc-app has no task CC-9."}}"#.utf8)
         #expect(try CoreMessages.result(of: TaskSpecRead.self, from: missing).status == .notFound)
     }
