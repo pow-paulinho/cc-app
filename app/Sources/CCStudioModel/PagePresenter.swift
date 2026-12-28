@@ -354,11 +354,11 @@ public enum PagePresenter {
 
     // MARK: A task
 
-    /// A task's parts in the console's order (CC-35): its facts, the plan it serves and what
-    /// auto-triage drafted; its code, and the open tasks that expect the same files (CC-73); how
-    /// we know it is done; the hand-in and what the board saw (CC-51); the scope; the risky
-    /// areas; the mentions waiting on it (CC-42) and the tasks related to it; a Done task's audit
-    /// records (CC-33); and its history.
+    /// A task's parts in the console's order (CC-35): its facts; in Triage or Todo, how near it
+    /// is to the gate (CC-85); the plan it serves and what auto-triage drafted; its code, and the
+    /// open tasks that expect the same files (CC-73); how we know it is done; the hand-in and what
+    /// the board saw (CC-51); the scope; the risky areas; the mentions waiting on it (CC-42) and
+    /// the tasks related to it; a Done task's audit records (CC-33); and its history.
     /// `canMove`: the app can send a move now, the core running (CC-40). `signedIn`: the person
     /// signed in (CC-37), whose session a reviewer's move goes with.
     static func taskSections(
@@ -368,6 +368,8 @@ public enum PagePresenter {
         // CC-40: the moves the task's state allows, after its facts.
         let reviewer = decider(board, signedIn: signedIn)
         if canMove, let moves = moves(task, board: board, context: context, reviewer: reviewer) { sections.append(moves) }
+        // CC-85: how near a task in Triage or Todo is to the gate, after what can be done with it.
+        if let readiness = task.readiness { sections.append(GateReadinessSummary(readiness).section()) }
         if let plan = planContext(task, board: board, context: context) { sections.append(plan) }
         if let suggestion = suggestion(task, context: context) { sections.append(suggestion) }
         sections.append(pullRequests(task, board: board, context: context))

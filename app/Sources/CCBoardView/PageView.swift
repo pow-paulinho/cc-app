@@ -239,8 +239,8 @@ public enum PageView: Sendable {
         /// Those records are being read (CC-33).
         public var auditsReading: Bool?
         /// The page was cut to fit the core's line: its oldest history, then its oldest records (CC-33),
-        /// then its note's whole text and rows of what the board saw (CC-51), and last its oldest
-        /// mentions (CC-42).
+        /// then its note's whole text (CC-51), how near it is to the gate (CC-85), rows of what the
+        /// board saw (CC-51), and last its oldest mentions (CC-42).
         public var cut: Bool?
         /// CC-38: in Triage and Todo only, what the scoping form needs.
         public var scope: TaskScope?
@@ -257,6 +257,9 @@ public enum PageView: Sendable {
         public var repo: String? = nil
         /// CC-73: the open tasks that expect or touched the files it expects; nil from a core before them.
         public var overlaps: Overlaps? = nil
+        /// CC-85: in Triage and Todo only, how near the task is to the gate, by the board's own rules
+        /// (GateReadiness.swift); nil after the gate, from a core before it, or given up to fit.
+        public var readiness: GateReadiness.Readiness? = nil
 
         public init(
             id: String, title: String, state: String, priority: BoardView.Priority, topics: Rows<String> = .init(rows: []),
@@ -342,6 +345,7 @@ public enum PageView: Sendable {
             case createdAt = "created_at"
             case updatedAt = "updated_at"
             case repo, overlaps  // CC-73
+            case readiness  // CC-85
         }
     }
 

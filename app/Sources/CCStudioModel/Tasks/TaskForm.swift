@@ -12,6 +12,12 @@ import Foundation
 // (`task.spec`) before they show a field, so that each field is edited in full, never from what
 // the task's page shows of it; the scope form sets the title and the files the task expects to
 // touch too; and the amendment goes as the person signed in, which it says to do while nobody is.
+//
+// CC-85: the scope form says, as the person types, how near its task is to the gate: the count,
+// Spec n/5, each answer it lacks and each zone that waits on its owner, in the gate's words, or
+// that the gate would accept it now and the board decides. The core says it from its copy of the
+// board's rules, and sends nothing to the board for it (GateReadinessPreview.swift); it changes
+// nothing the form sends, and never keeps Save from sending.
 
 /// What a form's view draws, and what its controls do: the app's ``TaskForm``, or a
 /// catalog fixture held in one state.
@@ -127,7 +133,11 @@ public final class TaskForm: TaskFormViewModel {
     /// (CC-74): a scope and an amendment send only what changed from it.
     private var initial: Values
     private var values: Values {
-        didSet { if values != oldValue { onChange?() } }
+        didSet {
+            guard values != oldValue else { return }
+            askReadiness()
+            onChange?()
+        }
     }
     private var errors: [TaskFormFieldID: String] = [:]
     private var notice: TaskFormNotice?
@@ -140,14 +150,26 @@ public final class TaskForm: TaskFormViewModel {
     private var spec: TaskSpecRead.Answer?
     private var stage = SpecStage.none
     private let reader: (any TaskSpecReading)?
+    /// CC-85: the scope form's preview of the gate, once the spec is read; nil for any other form.
+    private let preview: GateReadinessPreview?
 
     /// A form of `kind`. `reader`: the core's read of a task's spec whole, which the scope form
-    /// and the amendment make as they open unless `context` holds the spec (CC-74).
-    public init(_ kind: TaskFormKind, context: Context, propose: @escaping Propose, reader: (any TaskSpecReading)? = nil) {
+    /// and the amendment make as they open unless `context` holds the spec (CC-74). `readiness`:
+    /// the core's word on how near the task is to the gate, which the scope form asks as the
+    /// person types (CC-85).
+    public init(
+        _ kind: TaskFormKind, context: Context, propose: @escaping Propose, reader: (any TaskSpecReading)? = nil,
+        readiness: (any GateReadinessReading)? = nil
+    ) {
         self.kind = kind
         self.context = context
         self.propose = propose
         self.reader = reader
+        if case .scope(let board, let task) = kind {
+            preview = GateReadinessPreview(board: board, task: task, reader: readiness)
+        } else {
+            preview = nil
+        }
         var values = Values()
         if case .askForAccess = kind, let task = context.task {
             // The first zone the task declared, as it declared it; the reason from its spec,
@@ -166,6 +188,7 @@ public final class TaskForm: TaskFormViewModel {
         }
         self.values = values
         initial = values
+        preview?.onChange = { [weak self] in self?.onChange?() }
         if kind.specTask != nil {
             if let spec = context.spec { take(spec) } else { readSpec() }
         }
@@ -221,6 +244,8 @@ public final class TaskForm: TaskFormViewModel {
         errors = [:]
         stage = .read
         values = read
+        // CC-85: the preview of the gate, with the spec as read, however few answers changed.
+        askReadiness()
         onChange?()
     }
 
@@ -339,7 +364,7 @@ public final class TaskForm: TaskFormViewModel {
         }
         let shown = notice ?? specNotice ?? draftNotice
         return TaskFormScreen(
-            title: title, eyebrow: eyebrow, lede: lede, notice: shown, fields: fields, footer: footer,
+            title: title, eyebrow: eyebrow, lede: lede, notice: shown, fields: fields, readiness: readiness, footer: footer,
             submit: TaskFormButton(text: submit, isEnabled: !busy && canSubmit), extra: extra, cancel: "Cancel", isBusy: busy,
             voiceOver: shown.map { ([$0.text] + $0.detail).joined(separator: " ") } ?? "")
     }
@@ -352,7 +377,7 @@ public final class TaskForm: TaskFormViewModel {
     private func field(
         _ id: TaskFormFieldID, label: String, hint: String? = nil, input: TaskFormField.Input, suggestion: TaskFormSuggestion? = nil
     ) -> TaskFormField {
-        TaskFormField(id: id, label: label, hint: hint, error: errors[id], input: input, suggestion: suggestion)
+        TaskFormField(id: id, label: label, hint: hint, error: errors[id], gate: gateWords(id), input: input, suggestion: suggestion)
     }
 
     /// The scope form's fields, in the order it shows them: the one place they are listed
@@ -524,6 +549,84 @@ public final class TaskForm: TaskFormViewModel {
         return "\(shown)\n\(why)"
     }
 
+    // MARK: - How near the task is to the gate (CC-85)
+
+    /// The preview as the core answered it: for the catalog and the tests.
+    public func hold(_ state: GateReadinessPreview.State) {
+        preview?.hold(state)
+        onChange?()
+    }
+
+    /// The answers as they stand, to the preview of the gate, once the spec is read.
+    private func askReadiness() {
+        guard stage == .read, let preview else { return }
+        preview.update(readinessAnswers())
+    }
+
+    /// The spec as the task would stand with the form sent, as the preview of the gate asks with
+    /// it: the goal, the non-goals and the criteria as the form holds them, blank or not, so that
+    /// the preview says what the gate would say of what is typed. Left out, and so as the board
+    /// holds it: the zones and the quality gate while they are as read, as the form sends each
+    /// only once changed, and its read cannot tell a board's none, or its empty quality gate,
+    /// from the answer it shows for them; a field the core could not read whole, which the form
+    /// leaves as it is; and one past what the form sends, which it does not.
+    func readinessAnswers() -> GateReadiness.Answers {
+        let cut = Set(spec?.cut ?? [])
+        var answers = GateReadiness.Answers()
+        let long = BoardWrite.specTextLength
+        let goal = values.goal.trimmed
+        if !cut.contains(.goal), goal.utf16.count <= long { answers.goal = goal }
+        let nonGoals = values.nonGoals.trimmed
+        if !cut.contains(.nonGoals), nonGoals.utf16.count <= long { answers.nonGoals = nonGoals }
+        let criteria = Self.lines(values.criteria)
+        if !cut.contains(.acceptanceCriteria), criteria.count <= BoardWrite.specCriteriaCount,
+            criteria.allSatisfy({ $0.utf16.count <= BoardWrite.specCriterionLength })
+        {
+            answers.acceptanceCriteria = criteria
+        }
+        if !cut.contains(.affectedZones), values.zones != initial.zones {
+            let zones = zoneRows().compactMap { row in values.zones[row.id].map { GateReadiness.Answers.Zone(id: row.id, mode: $0) } }
+            if zones.count <= Self.zonesMost { answers.affectedZones = zones }
+        }
+        if !cut.contains(.qualityGate), values.qualityGate != initial.qualityGate, values.qualityGate.utf16.count <= Self.gateLength {
+            answers.qualityGate = values.qualityGate
+        }
+        return answers
+    }
+
+    /// The most zones a task declares: what its page shows, and what the core takes.
+    static let zonesMost = 30
+    /// The most UTF-16 code units of a quality gate the core takes, as the board's task holds one.
+    static let gateLength = 100
+
+    /// The gate's words about the answer a field of the scope form gives, as the preview last
+    /// said them; nil for a field the gate says nothing of.
+    private func gateWords(_ id: TaskFormFieldID) -> String? {
+        guard case .said(let summary)? = readiness else { return nil }
+        let answer: GateReadiness.Gap.Field
+        switch id {
+        case .goal: answer = .goal
+        case .nonGoals: answer = .nonGoals
+        case .criteria: answer = .acceptanceCriteria
+        case .zones: answer = .affectedZones
+        default: return nil
+        }
+        let words = summary.words(answer)
+        return words.isEmpty ? nil : words.joined(separator: "\n")
+    }
+
+    /// What the scope form shows of how near its task is to the gate: nothing until the spec is
+    /// read and the core has answered once.
+    private var readiness: TaskFormReadiness? {
+        guard stage == .read, case .scope(let board, let id) = kind, let preview else { return nil }
+        switch preview.state {
+        case .none: return nil
+        case .said(let readiness): return .said(GateReadinessSummary(readiness))
+        case .unsaid:
+            return .unsaid("CC's core did not say how near \(id) is to the gate. \(board) decides, when the task is moved to In Progress.")
+        }
+    }
+
     // MARK: - What the controls do
 
     public func edit(_ field: TaskFormFieldID, _ text: String) {
@@ -680,6 +783,7 @@ public final class TaskForm: TaskFormViewModel {
     private func close(_ outcome: WriteOutcome?) {
         guard !closed else { return }
         closed = true
+        preview?.close()
         onClose?(outcome)
     }
 
@@ -911,11 +1015,17 @@ public final class TaskFormDesk {
     private let propose: TaskForm.Propose
     /// CC-74: the core's read of a task's spec whole, for the scope form and the amendment.
     private let reader: (any TaskSpecReading)?
+    /// CC-85: the core's word on how near a task is to the gate, for the scope form.
+    private let readiness: (any GateReadinessReading)?
 
-    public init(studio: StudioModel?, propose: @escaping TaskForm.Propose, reader: (any TaskSpecReading)? = nil) {
+    public init(
+        studio: StudioModel?, propose: @escaping TaskForm.Propose, reader: (any TaskSpecReading)? = nil,
+        readiness: (any GateReadinessReading)? = nil
+    ) {
         self.studio = studio
         self.propose = propose
         self.reader = reader
+        self.readiness = readiness
     }
 
     /// Opens a form of `kind`, with what the Studio's state holds; while one is up, shows it.
@@ -926,7 +1036,7 @@ public final class TaskFormDesk {
             return current
         }
         let context = studio.map { TaskForm.Context(kind, state: $0.state) } ?? TaskForm.Context()
-        let form = TaskForm(kind, context: context, propose: propose, reader: reader)
+        let form = TaskForm(kind, context: context, propose: propose, reader: reader, readiness: readiness)
         form.onClose = { [weak self, weak form] outcome in
             guard let self, let form, self.current === form else { return }
             self.current = nil

@@ -13,8 +13,10 @@ import { Account, type AccountWriteFields } from "../auth/account.ts";
 import { BOARD_PROTOCOL, type BoardClient, type BoardCredential, isBase } from "../board/client.ts";
 import { Exports } from "../board/export.ts";
 import { find } from "../board/find.ts";
+import { givenAnswers, heldAnswers } from "../board/gate-rules.ts";
 import type { ListFilters, ListPages } from "../board/list.ts";
 import { Pages, type PlaceParam, placeProblem } from "../board/pages.ts";
+import { readinessOf } from "../board/readiness.ts";
 import { Reader } from "../board/reader.ts";
 import { invalidBoards, type Registry } from "../board/registry.ts";
 import { type WriteAction, Writes } from "../board/writes.ts";
@@ -155,6 +157,8 @@ export class Core {
       "pair.revoke": (params, signal) => this.revokeKey(params, signal),
       find: (params) => this.find(params),
       "board.list": (params) => this.boardList(params),
+      // CC-85
+      "gate.readiness": (params) => this.gateReadiness(params),
       "board.write": (params, signal) => this.write(params, signal),
       "page.more": (params) => this.morePage(params),
       // Pairing with an invite ticket, and the board's export (CC-36).
@@ -463,6 +467,34 @@ export class Core {
     if (!held) throw new Refusal("unknown_board", `This core holds no key for ${id}.`);
     if (params.revision === held.revision) return { board: id, revision: held.revision, unchanged: true };
     return { board: id, revision: held.revision, list: held.list };
+  }
+
+  /**
+   * How near a task is to the gate with the answers a person is typing in its scope form (CC-85),
+   * by the board's rules the core holds a copy of (board/readiness.ts): from the zones the reader
+   * holds, and the access requests as an open page of the task holds them, the approved ones it
+   * read with the pending ones the reader holds (Pages.requestsOf, PROTOCOL.md). It reads nothing
+   * and writes nothing, as find does, and logs nothing: the app asks as the person types, and the
+   * answers are theirs.
+   */
+  private gateReadiness(params: Record<string, unknown>) {
+    const board = params.board as string;
+    if (!this.registry.credential(board)) throw new Refusal("unknown_board", `This core holds no key for ${board}.`);
+    const task = params.task as string;
+    const held = this.reader.held(board);
+    // An answer left out is as the board holds it: as the reader last read the task.
+    const facts = held?.tasks?.find((one) => one.id === task);
+    const readiness = readinessOf({
+      board,
+      task,
+      answers: givenAnswers(params.answers as Record<string, unknown>),
+      held: facts && heldAnswers(facts),
+      zones: held?.zones,
+      // As an open page of the task holds them: none read, and a high-risk zone is unread.
+      requests: this.pages.requestsOf(board, task),
+      now: new Date(this.runtime.now()),
+    });
+    return { board, task, readiness };
   }
 
   /**

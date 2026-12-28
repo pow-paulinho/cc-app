@@ -608,6 +608,21 @@ export const SPEC_FIELDS = ["goal", "non_goals", "acceptance_criteria", "affecte
  * waits on its owner; or a task In Progress with no grant behind it.
  */
 export const STUCK_REASONS = ["spec", "zone", "approval", "grant"] as const;
+/**
+ * How near a task is to the gate (CC-85): the most UTF-16 code units of one of the gate's
+ * messages, which may name a zone, its owner twice, a request, the task and the board.
+ */
+export const READINESS_TEXT = { message: 1_000 } as const;
+/** Why the gate would refuse a zone a task declares (CC-85): not on the zone map, or not approved by its owner. */
+export const READINESS_ZONE_REASONS = ["zone", "approval"] as const;
+/**
+ * What the core has not read to tell whether the gate would take a task (CC-85): the zone map
+ * and the access requests, which a complete spec's zones need; and the task's own answers, for
+ * the fields gate.readiness is asked to leave as the board holds them.
+ */
+export const READINESS_UNREAD = ["zones", "requests", "task"] as const;
+/** The answers gate.readiness is asked with, as the board's task names them; each one left out is as the board holds it (CC-85). */
+export const READINESS_FIELDS = ["goal", "non_goals", "acceptance_criteria", "affected_zones", "quality_gate"] as const;
 /** The most rows each list of the board's lists holds; each list says how many it left out. */
 export const BOARD_LIST_ROWS = {
   /** The rows of one column. */
@@ -1318,6 +1333,28 @@ const taskPageLinks = {
 };
 const TASK_PAGE_LINKS_OPTIONAL = ["repo", "overlaps"];
 
+/**
+ * How near a task is to the gate, by the board's own rules (CC-85): PROTOCOL.md, "How near a
+ * task is to the gate".
+ */
+const gateMessage = str({ max: READINESS_TEXT.message });
+const readiness = object(
+  {
+    score: int({ min: 0, max: 5 }),
+    spec: array(object({ field: str({ values: SPEC_FIELDS }), message: gateMessage }), SPEC_FIELDS.length),
+    zones: array(
+      object(
+        { zone: viewText(VIEW_TEXT.id), why: str({ values: READINESS_ZONE_REASONS }), request: viewText(VIEW_TEXT.id), message: gateMessage },
+        ["request"],
+      ),
+      PAGE_ROWS.task_zones,
+    ),
+    unread: str({ values: READINESS_UNREAD }),
+    ready: bool(),
+  },
+  ["zones", "unread"],
+);
+
 const taskPage = object(
   {
     id: plainId,
@@ -1407,6 +1444,8 @@ const taskPage = object(
     // CC-38: in Triage and Todo only.
     scope: taskScope,
     ...taskPageLinks,
+    // CC-85: in Triage and Todo only.
+    readiness,
   },
   [
     "goal",
@@ -1428,6 +1467,7 @@ const taskPage = object(
     "open_prs",
     "scope",
     ...TASK_PAGE_LINKS_OPTIONAL,
+    "readiness",
   ],
 );
 
@@ -2488,6 +2528,23 @@ export const params = {
   find: object({ query: str({ max: FIND_QUERY_MAX }), limit: int({ min: 1, max: FIND_ROWS }) }, ["limit"]),
   // CC-72: `pages`, the page of each column to list, from 0: its first page where it names none.
   "board.list": object({ board: boardId, revision, filters: boardListFilters, pages: boardListPages }, ["revision", "filters", "pages"]),
+  // CC-85: how near a task is to the gate with the answers a person is typing, from what the core
+  // holds. An answer left out is as the board holds it.
+  "gate.readiness": object({
+    board: boardId,
+    task: plainId,
+    answers: object(
+      {
+        // As long as the scope form sends them (task.scope): what it can send, it can preview.
+        goal: str({ max: SPEC_WHOLE_TEXT.long }),
+        non_goals: str({ max: SPEC_WHOLE_TEXT.long }),
+        acceptance_criteria: array(str({ max: SPEC_WHOLE_TEXT.line, pattern: /\S/ }), SPEC_WHOLE_ROWS.criteria),
+        affected_zones: array(object({ id: plainId, mode }), SPEC_WHOLE_ROWS.zones),
+        quality_gate: str({ max: SPEC_WHOLE_TEXT.name }),
+      },
+      [...READINESS_FIELDS],
+    ),
+  }),
   // One option for each action of WRITE_ACTIONS, with its fields: a later action adds its own.
   "board.write": anyOf(
     object({
@@ -2821,6 +2878,8 @@ export const results = {
     object({ board: boardId, revision, list: boardList }),
     object({ board: boardId, revision, unchanged: literal(true) }),
   ),
+  // CC-85
+  "gate.readiness": object({ board: boardId, task: plainId, readiness }),
   "board.write": anyOf(
     object(
       {

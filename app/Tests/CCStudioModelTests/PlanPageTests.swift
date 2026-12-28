@@ -53,13 +53,15 @@ import Testing
         #expect(PageFixtures.names(.requests) == PageFixtures.stateNames + ["team-refused", "team-signed-in"])
         // The pages of CC-33 have their own states after the eight, which HistoryPagesTests
         // checks, and a task's page its own (CC-35), and those of the task page complete after
-        // them (CC-73).
+        // them (CC-73), and how near the task is to the gate last (CC-85).
         for kind in PageFixtures.Kind.allCases where kind != .plan && kind != .requests {
             let own = kind == .task ? PageFixtures.taskStateNames : []
-            let complete = kind == .task ? PageFixtures.completeTaskStateNames : []
+            let complete = kind == .task ? PageFixtures.completeTaskStateNames + PageFixtures.gateTaskStateNames : []
             #expect(PageFixtures.names(kind) == PageFixtures.stateNames + own + PageFixtures.historyStateNames(kind) + complete, "\(kind)")
         }
-        #expect(PageFixtures.names(.task) == PageFixtures.stateNames + PageFixtures.taskStateNames + PageFixtures.completeTaskStateNames)
+        #expect(
+            PageFixtures.names(.task)
+                == PageFixtures.stateNames + PageFixtures.taskStateNames + PageFixtures.completeTaskStateNames + PageFixtures.gateTaskStateNames)
     }
 
     // MARK: An active plan

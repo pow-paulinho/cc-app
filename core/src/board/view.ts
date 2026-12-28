@@ -29,6 +29,7 @@ import {
 } from "../protocol/messages.ts";
 import { cut } from "../protocol/schema.ts";
 import { redact } from "../runtime/index.ts";
+import { missingOf } from "./gate-rules.ts";
 
 /** The board's task states (packages/contracts/src/states.ts:14), and each one's count in a view. */
 const COUNTED: Record<string, (typeof STATE_COUNTS)[number]> = {
@@ -263,9 +264,6 @@ export function tasksFrom(body: unknown): TaskFacts[] | null {
   return tasks;
 }
 
-/** Text the gate counts as an answer: a string with more than spaces in it. */
-const answered = (value: unknown) => typeof value === "string" && value.trim() !== "";
-
 /**
  * What the board's lists read of a task besides what a view does (CC-31): its zones, who has
  * it, its topics, and the spec's answers the gate would ask for, as validateSpec asks them.
@@ -283,12 +281,8 @@ function listFacts(item: Record<string, unknown>): Pick<TaskFacts, "zones" | "ow
     .map((topic) => line(topic, TEXT.id) ?? "")
     .filter((topic) => topic !== "")
     .slice(0, PAGE_ROWS.topics);
-  const missing: SpecField[] = [];
-  if (!answered(item.goal)) missing.push("goal");
-  if (!answered(item.non_goals)) missing.push("non_goals");
-  if (!Array.isArray(item.acceptance_criteria) || item.acceptance_criteria.length === 0) missing.push("acceptance_criteria");
-  if (!declared) missing.push("affected_zones");
-  return { zones, owner, topics, missing };
+  // CC-85: the board's own validateSpec says what the spec lacks, through the core's copy of it.
+  return { zones, owner, topics, missing: missingOf(item) };
 }
 
 /** A task's quality gate, as the board's task carries it (CC-34). */

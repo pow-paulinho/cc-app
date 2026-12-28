@@ -831,6 +831,25 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   Code or its branch (CC-35), open the pairing window, open Settings at its
   Notifications tab or save the board's
   export, to the file the person chooses in a save panel (CC-36).
+- How near a task is to the gate (CC-85): a task's page in Triage or Todo says it in a part of
+  its own after its facts, and the scope form says it as the person types. Each shows the count,
+  **Spec n/5**, as the console counts it, and each answer the task lacks in the gate's own words;
+  once its spec is complete, each zone the gate would refuse it for: one the zone map does not
+  hold, or a high-risk zone it writes whose owner has not approved it, with the access request
+  that already asks for it; and, with nothing missing, that the gate would accept it now and that
+  the board decides, when the task is moved to In Progress. The form puts its count over its
+  buttons and the gate's words under each answer. The core says it from its copy of the board's
+  rules in `core/vendor/commitcycle/`, files of pow/commitcycle taken at the commit its
+  `PROVENANCE.json` names, with each file's hash, which a test holds the copy to. For a high-risk
+  zone it needs the access requests the board approved: a task's page that declares one reads
+  them, as the console does, after its own reads and beyond their share of the board's budget,
+  and the scope form takes what the page read, as it asks the board nothing and sends nothing;
+  until they are read, and once a request of the task is decided until the page reads them
+  again, each says whether the owner approved is not known. What the form sends is
+  what it would send without it, whatever it says, and Save is never kept from sending: the
+  board decides. A field the core could not read whole, and the zones until the person changes
+  them, are as the board holds them, as the core's reader last read the task. The Board page's
+  stuck rows come from the same copy.
 - A task's page shows the mentions waiting on it (CC-42): what another task's agent told it
   through the board and nobody acknowledged, newest first, each from which task, when, by
   whom and the board's words, the checkout it names marked as claimed, not checked. Each opens

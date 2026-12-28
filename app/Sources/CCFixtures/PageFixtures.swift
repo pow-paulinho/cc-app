@@ -44,7 +44,7 @@ public enum PageFixtures {
     public static func names(_ kind: Kind) -> [String] {
         switch kind {
         case .plan: stateNames + planStateNames
-        case .task: stateNames + taskStateNames + historyStateNames(kind) + completeTaskStateNames
+        case .task: stateNames + taskStateNames + historyStateNames(kind) + completeTaskStateNames + gateTaskStateNames
         // The access requests' page on a team board besides (CC-37).
         case .requests: stateNames + requestStateNames
         default: stateNames + historyStateNames(kind)
@@ -83,6 +83,7 @@ public enum PageFixtures {
     public static func state(_ kind: Kind, _ name: String) -> StudioState {
         if let state = historyState(kind, name) { return state }
         if let state = completeTaskState(kind, name) { return state }  // CC-73
+        if let state = gateTaskState(kind, name) { return state }  // CC-85
         let place = place(kind, notFound: name == "not-found")
         var state = StudioFixtures.read([StudioFixtures.commitcycleView(), StudioFixtures.ccAppView()], showing: place.board ?? board)
         state.open(place)

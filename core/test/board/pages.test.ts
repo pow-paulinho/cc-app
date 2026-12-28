@@ -24,6 +24,7 @@ import {
   taskPageFrom,
 } from "../../src/board/page-view.ts";
 import { READER, Reader } from "../../src/board/reader.ts";
+import { dropReadinessToFit } from "../../src/board/readiness.ts";
 import { Registry } from "../../src/board/registry.ts";
 import { Core } from "../../src/protocol/dispatch.ts";
 import {
@@ -55,6 +56,7 @@ import {
 } from "../../src/protocol/messages.ts";
 // CC-73
 import { OVERLAP_PATHS, WINDOW_ROWS } from "../../src/protocol/messages.ts";
+import { READINESS_TEXT } from "../../src/protocol/messages.ts";
 import { problems } from "../../src/protocol/schema.ts";
 import {
   type StubBoard,
@@ -1863,6 +1865,20 @@ describe("size", () => {
     };
     page.repo = `${"o".repeat(39)}/${"n".repeat(100)}`;
     page.prs = { ...page.prs, rows: page.prs.rows.map((pr) => ({ ...pr, linked: true as const })) };
+    // CC-85: how near it is to the gate, as only a task in Triage or Todo has it, at its largest:
+    // each zone it can list refused and waiting on a request, the gate's words at their length.
+    // The page gives it up whole after its note's whole text, before what the board saw (below).
+    page.readiness = {
+      score: 5,
+      spec: [],
+      zones: Array.from({ length: PAGE_ROWS.task_zones }, (_, i) => ({
+        zone: `${wide(VIEW_TEXT.id - 1)}${i % 10}`,
+        why: "approval" as const,
+        request: wide(VIEW_TEXT.id),
+        message: wide(READINESS_TEXT.message),
+      })),
+      ready: false,
+    };
     page.files = { ...page.files, from: Number.MAX_SAFE_INTEGER };
     if (page.related.state === "read") page.related = { state: "read", rows: { ...page.related.rows, from: Number.MAX_SAFE_INTEGER } };
     const view = {
@@ -1900,6 +1916,10 @@ describe("size", () => {
     expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeGreaterThan(most);
     expect(dropNoteTextToFit(view, most)).toBe(true);
     expect(page.note?.text).toBeUndefined();
+    // CC-85: then how near it is to the gate, whole.
+    expect(dropReadinessToFit(view, most)).toBe(true);
+    expect(page.readiness).toBeUndefined();
+    expect(dropReadinessToFit(view, most)).toBe(false);
     expect(cutPacketToFit(view, most)).toBe(true);
     expect(cutPacketToFit(view, most)).toBe(false);
     expect(page.cut).toBe(true);

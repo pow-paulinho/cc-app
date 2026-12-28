@@ -1,0 +1,92 @@
+{
+  "what": "The board's gate rules and the console's count of a spec, which the core runs to say how near a task is to the gate (CC-85). Each file here is the file of the same path in the board's repository at the commit below, whole or the lines its record names. core/test/board/vendor.test.ts holds every file to the sha256 its record gives and fails on a file with no record: a copy that changes changes its record in the same commit, and says why.",
+  "repository": "https://github.com/pow-paulinho/commitcycle",
+  "commit": "30efc168b0080585186f8698494d2bbd56a61b24",
+  "files": [
+    {
+      "path": "apps/api/src/rules.ts",
+      "copy": "whole",
+      "sha256": "d0b0f50f75d787820a2b40172a69a584a0045ef6d7dc8bb0dd4b77e7521b578c",
+      "source_sha256": "d0b0f50f75d787820a2b40172a69a584a0045ef6d7dc8bb0dd4b77e7521b578c",
+      "last_changed": "c0bafbeb55880724c831ca7efb4f9085d152c38c",
+      "runs": "validateSpec, and checkApprovals as checkZoneApprovals with pendingRequest and approvalExpired: the spec and approval checks the gate runs on a task entering In Progress (apps/api/src/gate.ts, transition)."
+    },
+    {
+      "path": "packages/contracts/src/states.ts",
+      "copy": "whole",
+      "sha256": "751fa26093c18ae49021a9657ff8cdf8c43a9c0c0536cc9995af845e7535ae85",
+      "source_sha256": "751fa26093c18ae49021a9657ff8cdf8c43a9c0c0536cc9995af845e7535ae85",
+      "last_changed": "6a3d9c7d1503fff4188928d937afe0d37b103145",
+      "runs": "Nothing: its TaskState is the type of a task's state in store.ts's Task, which rules.ts reads."
+    },
+    {
+      "path": "apps/api/src/store.ts",
+      "copy": "excerpt",
+      "sha256": "e7e0162d29753331a28afd943361a68e6b89464ba975ccda785fc7e356869794",
+      "source_sha256": "e6f84b6f506bdf68d475c0ece708b0950df4cba8a64e1ff6f2e67e557c24829d",
+      "last_changed": "565ef15d57274ff9e12bc6816dbc35825180c338",
+      "lines": [
+        {
+          "from": 25,
+          "to": 25,
+          "sha256": "1dc7d021e8061ce778b6146f8128d8e1db5fcdbe99fbfe86d824d50dbc27cdae"
+        },
+        {
+          "from": 34,
+          "to": 34,
+          "sha256": "17f8256b8ff04da1f4f65d5c67f2ec8f9d35f5501670da761b1c12ad9f12dcc8"
+        },
+        {
+          "from": 40,
+          "to": 40,
+          "sha256": "c3f359c4542557b93d9dad556d467fecb4b6d2e67121c353eefc626e62dd7181"
+        },
+        {
+          "from": 42,
+          "to": 82,
+          "sha256": "d62f81ef12f63c2c0991f4e52cabdf5c20b7750406ce7c3a91a1cf4f8aea9aa2"
+        },
+        {
+          "from": 366,
+          "to": 378,
+          "sha256": "3f488b38920d99548b5f2fb7f3eb5f522987341d631e7618b55720be915d87e7"
+        },
+        {
+          "from": 417,
+          "to": 430,
+          "sha256": "fee72556cf9772a4468128af2bd534e42e6e603a78276cc7ded0e04fb5130411"
+        }
+      ],
+      "adapted": [
+        {
+          "line": "import type { TaskState } from '../../../packages/contracts/src/states.ts';",
+          "source": "import { TASK_STATES, type TaskState } from '@commitcycle/contracts/states';",
+          "why": "The core has no package named @commitcycle/contracts: the copy of states.ts is imported by its path here. TASK_STATES is not imported, as no line of the excerpt reads it."
+        }
+      ],
+      "why": "rules.ts imports the types Task, TaskState, ZoneRecord and AccessRequest from store.ts, which imports zod, the board's database and the rest of the board too. The excerpt holds the declarations of those types, and of Priority, which Task names, as the board writes them: nothing of it runs, as rules.ts imports only types."
+    },
+    {
+      "path": "apps/dashboard/src/lib/task-panel.ts",
+      "copy": "excerpt",
+      "sha256": "a27088300f19342f4d331ed4b46096c24375ed2e48509308310bf1f768d0db74",
+      "source_sha256": "1cd49a2491d607a20eb1ec5eb2f30d93896e376306f135f27faf06e74a80ec60",
+      "last_changed": "24ee9efdf8182ca420366b93f1c4a84b34e535d8",
+      "lines": [
+        {
+          "from": 200,
+          "to": 209,
+          "sha256": "8af28a3a8e3121d5242fe00602245303946576d898b2f197973c510bd0444075"
+        }
+      ],
+      "adapted": [
+        {
+          "line": "import type { Task } from '../../../api/src/store.ts';",
+          "source": "import type { AccessRequest, GrantRecord, Task, TaskState, ZoneRecord } from '@commitcycle/api';",
+          "why": "The core has no package named @commitcycle/api: the copy of store.ts is imported by its path here, and only Task, the one type the excerpt names."
+        }
+      ],
+      "why": "specScoreOf is the console's count of a spec for the gate, the n of its task panel's \"Spec for the gate: n/5\". The rest of the file is the console's task panel, which imports the console's own modules."
+    }
+  ]
+}
