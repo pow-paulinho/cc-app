@@ -211,6 +211,53 @@ import Testing
         #expect(sheet(.renew).fields.isEmpty && sheet(.renew).canConfirm)
     }
 
+    /// Each text a move sends is counted as the core and the board count it, in UTF-16 code units
+    /// (CC-86): a character outside the first plane, as most emoji, counts two. A text at the limit
+    /// in such characters is taken, and one a unit past it is refused while it is typed, where the
+    /// core would refuse it only after Touch ID; counted in characters, each was taken.
+    @Test func aMovesTextsAreCountedInUTF16CodeUnitsAsTheCoreCountsThem() {
+        let wide = "\u{1F600}"
+        #expect(wide.count == 1 && wide.utf16.count == 2)
+        /// `prefix`, then wide characters, and an "a" when one unit is left: `units` UTF-16 units.
+        func filled(_ prefix: String, to units: Int) -> String {
+            let left = units - prefix.utf16.count
+            return prefix + String(repeating: wide, count: left / 2) + (left % 2 == 1 ? "a" : "")
+        }
+        func problem(_ step: TaskMove.Step, _ field: TaskMove.Field, _ text: String) -> String? {
+            var move = TaskMove(
+                step: step, task: "CC-14", state: step == .close ? "In Review" : "In Progress",
+                context: TaskMove.Context(qualityGate: "standard", criteria: 3, checked: 1))
+            move.set(field, text)
+            return move.problem(field)
+        }
+        let override = "The rename script moved them "
+        let cases: [(TaskMove.Step, TaskMove.Field, String, Int)] = [
+            (.pause, .reason, "", BoardWrite.moveReasonLength),
+            (.sendBack, .reason, "", BoardWrite.moveReasonLength),
+            (.start, .branch, "", BoardWrite.moveBranchLength),
+            (.start, .checkout, "/", BoardWrite.moveCheckoutLength),
+            (.close, .evidence, "https://a.example/", BoardWrite.closeEvidenceLength),
+            (.close, .override, override, BoardWrite.overrideLength),
+        ]
+        for (step, field, prefix, limit) in cases {
+            let atLimit = filled(prefix, to: limit)
+            let past = filled(prefix, to: limit + 1)
+            #expect(atLimit.utf16.count == limit && past.utf16.count == limit + 1 && past.count < limit)
+            #expect(problem(step, field, atLimit) == nil, "\(field) of \(step) at \(limit) units")
+            #expect(problem(step, field, past) != nil, "\(field) of \(step) at \(limit + 1) units")
+        }
+        // Each says its fix in the words it had.
+        #expect(problem(.pause, .reason, filled("", to: 501)) == "At most 500 characters: one line.")
+        #expect(problem(.start, .branch, filled("", to: 201)) == "At most 200 characters.")
+        #expect(problem(.start, .checkout, filled("/", to: 1_001)) == "At most 1000 characters.")
+        #expect(problem(.close, .override, filled(override, to: 1_001)) == "At most 1000 characters.")
+        let link = filled("https://a.example/", to: 501)
+        #expect(problem(.close, .evidence, link) == "\"\(link.prefix(60))\" is not a link: each line starts with https://.")
+        // A hand-in's note was counted so already (CC-83).
+        #expect(problem(.handIn, .note, filled("## Done\n", to: BoardWrite.moveNoteLength)) == nil)
+        #expect(problem(.handIn, .note, filled("## Done\n", to: BoardWrite.moveNoteLength + 1)) != nil)
+    }
+
     @Test func closeAsksForTheEvidenceOfTheQualityGateAndAnOverrideOnlyOnceTheGateAskedForOne() {
         var move = TaskMove(step: .close, task: "CC-14", state: "In Review", context: TaskMove.Context(qualityGate: "standard", criteria: 3, checked: 1))
         #expect(move.fields == [.evidence])

@@ -176,19 +176,20 @@ public struct TaskMove: Hashable, Sendable {
     /// nothing is, an empty required field included: the sheet says what it asks for instead.
     public func problem(_ field: Field) -> String? {
         let text = text(of: field).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Each text is counted as the core and the board count it, in UTF-16 code units (CC-83's
+        // note; the rest, CC-86): a character outside the first plane, as most emoji, counts two.
         switch field {
         case .reason:
-            return text.count > BoardWrite.moveReasonLength ? "At most \(BoardWrite.moveReasonLength) characters: one line." : nil
+            return text.utf16.count > BoardWrite.moveReasonLength ? "At most \(BoardWrite.moveReasonLength) characters: one line." : nil
         case .note:
-            // Counted as the core and the board count it, in UTF-16 code units (CC-83).
             return text.utf16.count > BoardWrite.moveNoteLength ? "At most \(BoardWrite.moveNoteLength) characters: the most the board keeps." : nil
         case .branch:
-            if text.count > BoardWrite.moveBranchLength { return "At most \(BoardWrite.moveBranchLength) characters." }
+            if text.utf16.count > BoardWrite.moveBranchLength { return "At most \(BoardWrite.moveBranchLength) characters." }
             return text.unicodeScalars.contains { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }
                 ? "A branch name has no spaces." : nil
         case .checkout:
             if text.isEmpty { return nil }
-            if text.count > BoardWrite.moveCheckoutLength { return "At most \(BoardWrite.moveCheckoutLength) characters." }
+            if text.utf16.count > BoardWrite.moveCheckoutLength { return "At most \(BoardWrite.moveCheckoutLength) characters." }
             if text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) { return "A folder's path is one line." }
             return text.hasPrefix("/") ? nil : "A path from the root, as /Users/you/cc-app."
         case .evidence:
@@ -197,7 +198,7 @@ public struct TaskMove: Hashable, Sendable {
             let bad = links.first { !Self.isLink($0) }
             return bad.map { "\"\($0.prefix(60))\" is not a link: each line starts with https://." }
         case .override:
-            if text.count > BoardWrite.overrideLength { return "At most \(BoardWrite.overrideLength) characters." }
+            if text.utf16.count > BoardWrite.overrideLength { return "At most \(BoardWrite.overrideLength) characters." }
             let words = text.split(whereSeparator: { $0.isWhitespace }).count
             return !text.isEmpty && words < 4 ? "At least four words a reader of the record can weigh." : nil
         }
@@ -217,7 +218,7 @@ public struct TaskMove: Hashable, Sendable {
     }
 
     static func isLink(_ text: String) -> Bool {
-        guard text.count <= BoardWrite.closeEvidenceLength, let scheme = text.split(separator: ":").first?.lowercased() else { return false }
+        guard text.utf16.count <= BoardWrite.closeEvidenceLength, let scheme = text.split(separator: ":").first?.lowercased() else { return false }
         return (scheme == "https" || scheme == "http") && text.lowercased().hasPrefix("\(scheme)://") && text.count > scheme.count + 3
     }
 
