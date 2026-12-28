@@ -1,1 +1,1 @@
-{"id":91,"result":{"board":"pow/cc-app","action":"task.scope","status":"done","task":"CC-7"}}
+{"id":91,"result":{"board":"pow/cc-app","action":"task.scope","status":"done","task":"CC-7","overlaps":{"rows":[{"task_id":"CC-2","title":"The core","state":"In Progress","paths":{"rows":["core/src/board/ask-writes.ts"],"left_out":0},"how":"expected"}],"left_out":0}}}

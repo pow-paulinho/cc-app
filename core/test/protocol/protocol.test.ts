@@ -60,7 +60,8 @@ describe("the fixtures and the table", () => {
     const inner = fixture(type);
     const nested = inner.params ?? inner.result ?? inner.error;
     if (nested && typeof nested === "object") {
-      const target = Array.isArray(nested.boards) ? nested.boards[0] : nested;
+      // A list of boards' records, as boards.set's; find.board's names them only (CC-73).
+      const target = Array.isArray(nested.boards) && typeof nested.boards[0] === "object" ? nested.boards[0] : nested;
       target.unexpected = 1;
       expect(problems(schema, inner).some((p) => p.endsWith("unexpected is not a field this protocol knows"))).toBe(true);
     }

@@ -532,12 +532,13 @@ public actor BoardViewPoller {
     // MARK: - More of a page (CC-33)
 
     /// Asks the core to read more of a page the window shows: a task's next older page of
-    /// history, or with `.audits` a Done task's audit records. The page's next round shows
+    /// history, or with `.audits` a Done task's audit records; CC-73: or to show its newest
+    /// events again, or the page of a list that holds row `from`. The page's next round shows
     /// the read under way, then what it brought: one starts at once. Nothing is asked of a
     /// page the core does not hold open for the window.
-    public func more(_ address: PageAddress, part: PageMore.Part? = nil) async {
+    public func more(_ address: PageAddress, part: PageMore.Part? = nil, from: Int? = nil) async {
         guard windowOpen, let open = openPages[address] else { return }
-        _ = try? await core.morePage(open.page, part: part)
+        _ = try? await core.morePage(open.page, part: part, from: from)
         await pagesRound().value
     }
 

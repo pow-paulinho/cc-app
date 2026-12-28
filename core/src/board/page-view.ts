@@ -16,6 +16,8 @@ import {
   HISTORY_TEXT,
   ITEM_STATES,
   NOTE_PARTS,
+  OVERLAP_HOW,
+  OVERLAP_PATHS,
   OWNER_RESOLUTIONS,
   PACKET_ROWS,
   PACKET_TEXT,
@@ -29,6 +31,7 @@ import {
   PLAN_STATES,
   POLICIES,
   PR_STATES,
+  RELATED_READ,
   PRIORITIES,
   PROPOSAL_KINDS,
   RELATED_VIA,
@@ -85,7 +88,8 @@ export type TaskPage = TaskSpec & TaskReview & {
   criteria: Rows<{ text: string; checked_by?: string; checked_at?: string; evidence?: string; proof?: CriterionProof; n?: number }>;
   zones: Rows<{ id: string; mode: Mode }>;
   grant: GrantView;
-  files: Rows<{ path: string; status: string }>;
+  /** CC-73: a page of them, of every file the core holds (Pages). */
+  files: Window<{ path: string; status: string }>;
   note?: {
     kind: "hand_in" | "reply";
     at?: string;
@@ -94,8 +98,10 @@ export type TaskPage = TaskSpec & TaskReview & {
     /** The note whole, beside its parts when the board read it by its headings (CC-51). */
     text?: string;
   };
-  prs: Rows<{ number: number; title: string; state: (typeof PR_STATES)[number]; verified?: boolean }>;
-  history: { rows: HistoryLine[]; more: boolean; full?: true; reading?: true };
+  /** CC-73: `linked`, its address is that number's pull request of the board's repository, on github.com (Pages). */
+  prs: Rows<{ number: number; title: string; state: (typeof PR_STATES)[number]; verified?: boolean; linked?: true }>;
+  /** CC-73: `newer`, events newer than these are not listed: the page shows older ones (Pages). */
+  history: { rows: HistoryLine[]; more: boolean; newer?: true; reading?: true };
   /** A task Done: the records its close wrote, newest first, once page.more read them (CC-33). */
   audits?: Rows<AuditRecord>;
   /** Those records are being read (CC-33). */
@@ -110,6 +116,10 @@ export type TaskPage = TaskSpec & TaskReview & {
   scope?: TaskScope;
   /** CC-42: the mentions addressed to the task that no acknowledgement discharged, read after the page (Pages). */
   mentions?: Mentions;
+  /** CC-73: the board's repository on GitHub, `owner/name`, beside a pull request it links (Pages). */
+  repo?: string;
+  /** CC-73: the open tasks that expect or touched the files the task expects, read after the page (Pages). */
+  overlaps?: Overlaps;
 };
 
 /** A draft of the four answers (PROTOCOL.md, "Writes"): the interview's or auto-triage's. */
@@ -360,8 +370,12 @@ export type TaskBase = Omit<TaskPage, "criteria" | "grant" | "note" | "prs" | "h
   criteria: Rows<{ index: number; text: string }>;
 };
 
-/** A task's base from its two answers. Null when the task's answer is not one task named `id`. */
-export function taskBaseFrom(id: string, answers: { task: unknown; files: unknown }): TaskBase | null {
+/**
+ * A task's base from its two answers. Null when the task's answer is not one task named `id`.
+ * `filesMost`: how many of its files it keeps, a page of them unless the caller holds them all,
+ * as a task's page does to show each page of them (CC-73).
+ */
+export function taskBaseFrom(id: string, answers: { task: unknown; files: unknown }, filesMost: number = ROWS.files): TaskBase | null {
   const body = answers.task;
   if (!isObject(body) || !isObject(body.task) || body.task.id !== id) return null;
   const task = body.task;
@@ -402,7 +416,7 @@ export function taskBaseFrom(id: string, answers: { task: unknown; files: unknow
     updated_at: iso(task.updated_at),
     criteria: capped(criteria, ROWS.criteria),
     zones: capped(zones, ROWS.task_zones),
-    files: capped(files, ROWS.files),
+    files: capped(files, filesMost),
     ...taskSpecFrom(body),
     scope: state === "Triage" || state === "Todo" ? scopeFrom(task) : undefined,
   };
@@ -536,8 +550,8 @@ export type TaskSpec = {
 
 export type RelatedRow = { task_id: string; title: string; state: string; why?: string; shared: string[]; via: (typeof RELATED_VIA)[number][] };
 
-/** The tasks GET related found for a task's page, asked once when it opens (pages.ts). */
-export type Related = { state: "unread" } | { state: "read"; rows: Rows<RelatedRow> } | { state: "failed"; message: string };
+/** The tasks GET related found for a task's page, asked once when it opens (pages.ts); CC-73: a page of them. */
+export type Related = { state: "unread" } | { state: "read"; rows: Window<RelatedRow> } | { state: "failed"; message: string };
 
 /**
  * What a task's page adds from its dossier, its grant and GET related: the verifier's
@@ -683,14 +697,15 @@ export function grantDetails(grant: GrantFacts | null | undefined): TaskReview["
 export function relatedPath(base: TaskBase): string | undefined {
   const paths = base.expected_files.rows.slice(0, 10);
   if (!base.title && paths.length === 0) return undefined;
-  const query = [`task=${encodeQuery(base.id)}`, `limit=${TASK_PAGE_ROWS.related}`];
+  // CC-73: the most the board answers, a page of which the task's page shows at a time.
+  const query = [`task=${encodeQuery(base.id)}`, `limit=${RELATED_READ}`];
   if (base.title) query.unshift(`q=${encodeQuery(base.title)}`);
   if (paths.length > 0) query.push(`paths=${encodeQuery(paths.join(","))}`);
   return `related?${query.join("&")}`;
 }
 
 /** Every character but a letter, a digit, '.', '_' and '-' as its UTF-8 bytes, each %XX: what a board path's query may hold (client.ts). */
-function encodeQuery(text: string): string {
+export function encodeQuery(text: string): string {
   let out = "";
   for (const byte of new TextEncoder().encode(text)) {
     const char = String.fromCharCode(byte);
@@ -702,9 +717,10 @@ function encodeQuery(text: string): string {
 /**
  * GET related's answer (pow/commitcycle apps/api/src/routes/board-reads.ts, search.ts):
  * `{related: [...], meaning}`, best first. The task itself is left out, as the board was
- * asked to. Null when the answer is not that.
+ * asked to. Null when the answer is not that. `most`: how many it keeps, a page of them unless
+ * the caller holds them all, as a task's page does (CC-73).
  */
-export function relatedFrom(body: unknown, id: string): Related | null {
+export function relatedFrom(body: unknown, id: string, most: number = TASK_PAGE_ROWS.related): Related | null {
   if (!isObject(body) || !Array.isArray(body.related)) return null;
   const rows: RelatedRow[] = [];
   for (const entry of body.related) {
@@ -723,7 +739,7 @@ export function relatedFrom(body: unknown, id: string): Related | null {
       via: RELATED_VIA.filter((via) => listOf(entry.via).includes(via)),
     });
   }
-  return { state: "read", rows: capped(rows, TASK_PAGE_ROWS.related) };
+  return { state: "read", rows: capped(rows, most) };
 }
 
 // --- A task's mentions (CC-42) -------------------------------------------------------------
@@ -1430,11 +1446,11 @@ export type RecentFilesPage = {
   next?: string;
 };
 
-/** One file's or folder's history: the tasks that changed it, newest first. */
+/** One file's or folder's history: the tasks that changed it, newest first; CC-73: a page of them. */
 export type FilePage = {
   path: string;
   folder: boolean;
-  tasks: Rows<{
+  tasks: Window<{
     task_id: string;
     title?: string;
     state?: string;
@@ -1504,9 +1520,10 @@ export function recentFilesPageFrom(body: unknown): RecentFilesPage | null {
 /**
  * GET files?path=: the tasks that changed a file, or anything under a folder, newest first,
  * each with why (its goal), where it stands, and for a folder the files under it the task
- * changed. Null when the answer is not that.
+ * changed. Null when the answer is not that. `most`: how many tasks it keeps, a page of them
+ * unless the caller holds them all, as a file's page does (CC-73).
  */
-export function filePageFrom(body: unknown, path: string): FilePage | null {
+export function filePageFrom(body: unknown, path: string, most: number = HISTORY_ROWS.file_tasks): FilePage | null {
   if (!isObject(body) || !Array.isArray(body.touched_by)) return null;
   const folder = typeof body.folder === "boolean" ? body.folder : path.endsWith("/");
   const tasks = body.touched_by
@@ -1529,7 +1546,7 @@ export function filePageFrom(body: unknown, path: string): FilePage | null {
       };
     })
     .filter((task) => task.task_id !== "");
-  return { path: line(typeof body.path === "string" ? body.path : path, TEXT.path) ?? "", folder, tasks: capped(tasks, HISTORY_ROWS.file_tasks) };
+  return { path: line(typeof body.path === "string" ? body.path : path, TEXT.path) ?? "", folder, tasks: capped(tasks, most) };
 }
 
 /**
@@ -1901,4 +1918,81 @@ export function settingsPageWith(read: SettingsRead, tasks: readonly TaskFacts[]
     .map(([gate, n]) => ({ gate, tasks: n }))
     .sort((a, b) => b.tasks - a.tasks || naturalCompare(a.gate, b.gate));
   return { ...read, gates: { state: "read", tasks: tasks.length, counts: capped(rows, ROWS.gates) } };
+}
+
+// --- The task page complete (CC-73) ----------------------------------------------------
+
+/**
+ * A page of a list the core holds whole: its rows, how many it leaves out before and after
+ * them, and `from`, where they start, from 0, when not at the first.
+ */
+export type Window<Row> = Rows<Row> & { from?: number };
+
+/**
+ * The page of `list` that holds row `from`: pages of `size` rows from the first, the last
+ * page when `from` is past the end. A list of one page or less is shown whole.
+ */
+export function windowOf<Row>(list: Rows<Row>, from: number, size: number): Window<Row> {
+  const total = list.rows.length + list.left_out;
+  const start = windowStart(list.rows.length, from, size);
+  const rows = list.rows.slice(start, start + size);
+  return start > 0 ? { rows, left_out: total - rows.length, from: start } : { rows, left_out: total - rows.length };
+}
+
+/** Where the page that holds row `from` starts, among `held` rows in pages of `size`. */
+export function windowStart(held: number, from: number, size: number): number {
+  if (held <= size || from <= 0) return 0;
+  const last = Math.floor((held - 1) / size) * size;
+  return Math.min(Math.floor(from / size) * size, last);
+}
+
+/** An open task that expects or touched the same files as the task: overlap.ts, `Overlap`. */
+export type OverlapRow = { task_id: string; title: string; state: string; paths: Rows<string>; how: (typeof OVERLAP_HOW)[number] };
+
+/** A task's overlaps as its page holds them: not read yet, read, or why the board's answer could not be. */
+export type Overlaps = { state: "unread" } | { state: "read"; rows: Window<OverlapRow> } | { state: "failed"; message: string };
+
+/**
+ * The board's overlaps (pow/commitcycle apps/api/src/overlap.ts, overlapsFor): every open task
+ * but `id` that expects the same files, or touched them, in the board's order, each once.
+ * Null when the list is not that.
+ */
+export function overlapRowsFrom(value: unknown, id: string): OverlapRow[] | null {
+  if (!Array.isArray(value)) return null;
+  const rows: OverlapRow[] = [];
+  for (const entry of value) {
+    if (!isObject(entry)) continue;
+    const taskId = some(entry.task_id, VIEW_TEXT.id);
+    if (!taskId || taskId === id || rows.some((row) => row.task_id === taskId)) continue;
+    const paths = listOf(entry.paths)
+      .map((path) => some(path, TASK_PAGE_TEXT.related))
+      .filter((path): path is string => path !== undefined);
+    rows.push({
+      task_id: taskId,
+      title: line(entry.title, TASK_PAGE_TEXT.related) ?? "",
+      state: line(entry.state, TASK_PAGE_TEXT.state) ?? "",
+      paths: capped(paths, OVERLAP_PATHS),
+      how: entry.how === "touched" ? "touched" : "expected",
+    });
+  }
+  return rows;
+}
+
+/** GET tasks/<id>/overlaps's answer, `{overlaps: [...]}`, every row held. Null when the answer is not that. */
+export function overlapsFrom(body: unknown, id: string): Extract<Overlaps, { state: "read" }> | null {
+  const rows = isObject(body) ? overlapRowsFrom(body.overlaps, id) : null;
+  return rows && { state: "read", rows: { rows, left_out: 0 } };
+}
+
+/**
+ * The address of each of a task's pull requests, by number, from its dossier: kept by the
+ * core to link the pull request on the page, and never shown or sent.
+ */
+export function prUrlsFrom(dossier: unknown): Map<number, string> {
+  const urls = new Map<number, string>();
+  for (const pr of listOf(isObject(dossier) ? dossier.prs : undefined)) {
+    if (!isObject(pr) || typeof pr.number !== "number" || !Number.isSafeInteger(pr.number) || typeof pr.url !== "string") continue;
+    if (!urls.has(pr.number)) urls.set(pr.number, pr.url);
+  }
+  return urls;
 }

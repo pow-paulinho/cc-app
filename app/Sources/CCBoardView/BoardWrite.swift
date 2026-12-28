@@ -477,6 +477,9 @@ public enum BoardWrite: Sendable {
         /// connector, the first 12 hex digits of its key's SHA-256. Not secret: the list shows it
         /// to every member, and nothing of the key can be had from it.
         public var machine: String?
+        /// CC-73: task.create's and task.scope's, done: the open tasks that expect or touched the
+        /// files the task expects, as the board's answer names them; nil when it names none.
+        public var overlaps: BoardView.Rows<PageView.OverlapTask>? = nil
 
         public init(
             board: String, action: Action, status: Status, recordedBy: String? = nil, http: Int? = nil, message: String? = nil,
@@ -523,6 +526,7 @@ public enum BoardWrite: Sendable {
             // CC-39.
             case plan, rev, proposal, failed
             case expiresAt = "expires_at"
+            case overlaps  // CC-73
         }
 
         public var description: String {

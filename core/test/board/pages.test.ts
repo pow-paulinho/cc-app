@@ -53,6 +53,8 @@ import {
   VIEW_ROWS_MOST,
   VIEW_TEXT,
 } from "../../src/protocol/messages.ts";
+// CC-73
+import { OVERLAP_PATHS, WINDOW_ROWS } from "../../src/protocol/messages.ts";
 import { problems } from "../../src/protocol/schema.ts";
 import {
   type StubBoard,
@@ -243,10 +245,13 @@ describe("a task's page", () => {
       "tasks/CC-7/dossier",
       "tasks/CC-7/files",
       "tasks/CC-7/events?limit=25&order=newest",
-      // Its related tasks, once it shows (CC-35): its title, the task itself left out.
-      "related?q=Every%20click%20opens%20inside%20the%20app&task=CC-7&limit=5",
-      // Its mentions, after each read of it that worked, last (CC-42).
+      // Its related tasks, once it shows (CC-35): its title, the task itself left out; the ten
+      // the board answers at most, a page of which the page shows (CC-73).
+      "related?q=Every%20click%20opens%20inside%20the%20app&task=CC-7&limit=10",
+      // Its mentions, after each read of it that worked (CC-42).
       "tasks/CC-7/mentions",
+      // The board's repository, which its pull requests on github.com link to, last (CC-73).
+      "pr-policy",
     ]);
     const view = await t.page(id);
     expect(view.state).toBe("content");
@@ -322,10 +327,12 @@ describe("a task's page", () => {
     });
     // The log says how the read went, never what it brought.
     const lines = t.logged.filter((message) => message.startsWith("page "));
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(4);
     expect(lines[0]).toMatch(/^page pow\/cc-app task: ok, 4 of 4 reads, \d+ ms$/);
     expect(lines[1]).toMatch(/^page pow\/cc-app task \(related\): ok, \d+ ms$/);
     expect(lines[2]).toMatch(/^page pow\/cc-app task \(mentions\): ok, \d+ ms$/);
+    // CC-73: and the board's repository, last, never what it is.
+    expect(lines[3]).toMatch(/^page pow\/cc-app pr-policy \(links\): ok, \d+ ms$/);
     for (const message of t.logged) expect(message).not.toContain("Every click");
   });
 
@@ -386,7 +393,7 @@ describe("a task's page", () => {
     expect(history.more).toBe(true);
   });
 
-  test("a task of 5,000 files keeps what its page shows of the task and the files, never the board's whole answers", async () => {
+  test("a task of 5,000 files keeps what its pages show of the task and the files, never the board's whole answers", async () => {
     const t = setup();
     fullTask(t);
     const task = t.facts.tasks.find((candidate) => candidate.id === "CC-7")!;
@@ -406,8 +413,20 @@ describe("a task's page", () => {
     const first = await t.page(id);
     expect(first.task.files.rows).toHaveLength(PAGE_ROWS.files);
     expect(first.task.files.left_out).toBe(5_002 - PAGE_ROWS.files);
-    // What the page keeps to show again with its parts is no more than what it shows.
-    expect(kept()).toBeLessThanOrEqual(JSON.stringify(first.task).length);
+    // CC-73: every file shows, a page at a time, and what the page keeps to show again with its
+    // parts is no more than what its pages show.
+    const every: unknown[] = [];
+    for (let from = 0; from < 5_002; from += PAGE_ROWS.files) {
+      expect(await t.call("page.more", { page: id, part: "files", from })).toMatchObject({ result: { outcome: "shown" } });
+      const files = (await t.page(id)).task.files;
+      expect(files.from).toBe(from === 0 ? undefined : from);
+      expect(files.rows.length + files.left_out).toBe(5_002);
+      every.push(...files.rows);
+    }
+    expect(every).toHaveLength(5_002);
+    expect(new Set(every.map((file) => (file as { path: string }).path)).size).toBe(5_002);
+    expect(kept()).toBeLessThanOrEqual(JSON.stringify(first.task).length + JSON.stringify(every).length);
+    await t.call("page.more", { page: id, part: "files", from: 0 });
     // A minute on, a read of its parts alone shows the same task and files with them.
     t.facts.prs.push(stubPr({ task_id: "CC-7", number: 16, title: "CC-7: the parts", state: "OPEN" }));
     await t.clock.advance(61_000);
@@ -418,7 +437,7 @@ describe("a task's page", () => {
     // CC-72: the pull request open is counted among the task's flags too.
     expect(later.task.open_prs).toBe((first.task.open_prs ?? 0) + 1);
     expect({ ...later.task, prs: first.task.prs, open_prs: first.task.open_prs }).toEqual(first.task);
-    expect(kept()).toBeLessThanOrEqual(JSON.stringify(later.task).length);
+    expect(kept()).toBeLessThanOrEqual(JSON.stringify(later.task).length + JSON.stringify(every).length);
   });
 });
 
@@ -1030,8 +1049,9 @@ describe("when a page reads", () => {
     const second = await t.open({ kind: "task", id: "CC-7" });
     expect(second).toBe(first);
     await t.clock.advance(0);
-    // Its four reads, its mentions (CC-42), and its related tasks once (CC-35).
-    expect(t.reads()).toHaveLength(6);
+    // Its four reads, its mentions (CC-42), its related tasks once (CC-35), and the board's
+    // repository its pull requests link to (CC-73).
+    expect(t.reads()).toHaveLength(7);
     expect(await t.call("page.close", { page: first })).toMatchObject({ result: { page: first, closed: true } });
     expect((await t.page(first)).state).toBe("content");
     expect(await t.call("page.close", { page: first })).toMatchObject({ result: { closed: true } });
@@ -1825,6 +1845,26 @@ describe("size", () => {
         notice: wide(DRAFT_TEXT.notice),
       },
     };
+    // CC-73: its overlaps, a page of them at their length; its pull requests linked, with the
+    // repository; and each list that shows a page of what the core holds, at its last page.
+    page.overlaps = {
+      state: "read",
+      rows: {
+        rows: Array.from({ length: WINDOW_ROWS.overlaps }, (_, i) => ({
+          task_id: `${wide(39)}${i}`,
+          title: wide(TASK_PAGE_TEXT.related),
+          state: wide(TASK_PAGE_TEXT.state),
+          paths: { rows: Array.from({ length: OVERLAP_PATHS }, () => wide(TASK_PAGE_TEXT.related)), left_out: Number.MAX_SAFE_INTEGER },
+          how: "expected" as const,
+        })),
+        left_out: Number.MAX_SAFE_INTEGER,
+        from: Number.MAX_SAFE_INTEGER,
+      },
+    };
+    page.repo = `${"o".repeat(39)}/${"n".repeat(100)}`;
+    page.prs = { ...page.prs, rows: page.prs.rows.map((pr) => ({ ...pr, linked: true as const })) };
+    page.files = { ...page.files, from: Number.MAX_SAFE_INTEGER };
+    if (page.related.state === "read") page.related = { state: "read", rows: { ...page.related.rows, from: Number.MAX_SAFE_INTEGER } };
     const view = {
       page: "page-999999999999999",
       board: `${"a".repeat(63)}/${"b".repeat(63)}`,
@@ -1873,8 +1913,11 @@ describe("size", () => {
       [0, PACKET_ROWS.amended + 3],
       [0, PACKET_ROWS.decisions + 3],
     ]);
+    // Pages.fit cuts the view to `most`, and leaves the line's last KiB to the answer around it:
+    // with CC-72's flags and CC-73's overlaps, the answer passes `most` and stays under the line.
+    expect(new TextEncoder().encode(JSON.stringify(view)).length).toBeLessThanOrEqual(most);
     const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
-    expect(bytes).toBeLessThanOrEqual(most);
+    expect(bytes).toBeLessThanOrEqual(PAGE_MAX_BYTES);
     // PROTOCOL.md states these figures; they move only when the caps do.
     expect(bytes).toBe(LARGEST_TASK_PAGE_BYTES);
     // CC-42: and its mentions, each at its length, three more than it holds. They are the last
@@ -1906,7 +1949,8 @@ describe("size", () => {
     expect(kept?.left_out).toBe(TASK_MENTIONS.rows + 3 - LARGEST_TASK_PAGE_MENTIONS);
     expect(cutMentionsToFit(view, PAGE_MAX_BYTES - 1_024)).toBe(false);
     expect(problems(MESSAGE_TYPES["page.view.result"]!, answer)).toEqual([]);
-    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeLessThanOrEqual(PAGE_MAX_BYTES - 1_024);
+    expect(new TextEncoder().encode(JSON.stringify(view)).length).toBeLessThanOrEqual(PAGE_MAX_BYTES - 1_024);
+    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeLessThanOrEqual(PAGE_MAX_BYTES);
   });
 
   test("the largest plan page and the largest list of requests stay under 512 KiB", () => {
@@ -2311,14 +2355,14 @@ describe("the zones' owners and the board's settings", () => {
 /** The largest page.view answers of CC-34's pages, in bytes, as PROTOCOL.md states them. */
 const LARGEST_CC34_PAGES_BYTES: Record<"zones" | "owners" | "settings", number> = { zones: 481_544, owners: 130_064, settings: 27_788 };
 
-/** The largest page.view answer of a task, in bytes, cut to fit as PROTOCOL.md states it. */
-const LARGEST_TASK_PAGE_BYTES = 523_075;
+/** The largest page.view answer of a task, in bytes, cut to fit as PROTOCOL.md states it; CC-73: with a page of its overlaps. */
+const LARGEST_TASK_PAGE_BYTES = 523_287;
 
 /** How many of the files of what the board saw the largest task page keeps, as PROTOCOL.md states it (CC-51). */
-const LARGEST_TASK_PAGE_PACKET_FILES = 7;
+const LARGEST_TASK_PAGE_PACKET_FILES = 1;
 
 /** How many of its mentions, each at its length, the largest task page keeps, as PROTOCOL.md states it (CC-42). */
-const LARGEST_TASK_PAGE_MENTIONS = 2;
+const LARGEST_TASK_PAGE_MENTIONS = 0;
 
 /** The largest page.view answer of a plan, every part full, in bytes, as PROTOCOL.md states it (CC-30). */
 const LARGEST_PLAN_PAGE_BYTES = 508_922;

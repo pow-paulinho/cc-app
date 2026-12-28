@@ -66,8 +66,8 @@ function setup() {
     expect(answer.error).toBeUndefined();
     return answer.result.view;
   };
-  const more = async (id: string, part?: "history" | "audits"): Promise<string> => {
-    const answer = await call("page.more", part ? { page: id, part } : { page: id });
+  const more = async (id: string, part?: string, from?: number): Promise<string> => {
+    const answer = await call("page.more", part ? (from === undefined ? { page: id, part } : { page: id, part, from }) : { page: id });
     expect(answer.error).toBeUndefined();
     return answer.result.outcome;
   };
@@ -460,23 +460,61 @@ describe("a task's whole history", () => {
     expect(again.more).toBe(true);
   });
 
-  test("the page holds 200 lines at most, then says it is full", async () => {
+  test("a task of 260 events pages back to its first: past the 200 lines a page holds, its newest go, and newest shows them again", async () => {
     const t = setup();
     busy(t, 260);
     await t.pair();
     const id = await t.open({ kind: "task", id: "CC-5" });
     await t.clock.advance(0);
-    let presses = 0;
-    while ((await t.more(id)) === "reading") {
-      presses += 1;
-      await t.clock.advance(0);
-    }
+    // Past the pages' room in a minute, an older page waits for it, a second at a time.
+    while ((await t.more(id)) === "reading") await t.clock.advance(1_000);
+    // CC-73: ten older pages, to the first event, and the page holds the 200 oldest.
     const history = (await t.page(id)).task.history;
-    expect(presses).toBe(7);
+    expect(t.reads().filter((path) => path.includes("cursor="))).toHaveLength(10);
     expect(history.rows).toHaveLength(HISTORY_ROWS.history_most);
-    expect(history.full).toBe(true);
+    expect(history.rows[0].note).toBe("f199.ts");
+    expect(history.rows.at(-1).note).toBe("f0.ts");
+    expect(history.newer).toBe(true);
     expect(history.more).toBe(false);
-    expect(await t.more(id)).toBe("full");
+    expect(history.full).toBeUndefined();
+    expect(await t.more(id)).toBe("none");
+    // Its newest events again, with no read; and from them, older ones again. (A minute on, the
+    // page's parts were read again meanwhile.)
+    await t.clock.advance(0);
+    const reads = t.reads().length;
+    expect(await t.more(id, "newest")).toBe("shown");
+    const newest = (await t.page(id)).task.history;
+    expect(newest.rows.map((row: { note: string }) => row.note)).toEqual(Array.from({ length: 25 }, (_, i) => `f${259 - i}.ts`));
+    expect(newest.newer).toBeUndefined();
+    expect(newest.more).toBe(true);
+    expect(t.reads()).toHaveLength(reads);
+    expect(await t.more(id, "newest")).toBe("none");
+    expect(await t.more(id)).toBe("reading");
+    await t.clock.advance(0);
+    expect((await t.page(id)).task.history.rows).toHaveLength(50);
+  });
+
+  test("a page past 200 lines keeps them as more events come, under events newer than them, and newest shows those", async () => {
+    const t = setup();
+    busy(t, 260);
+    await t.pair();
+    await t.call("reader.visible", { visible: true });
+    const id = await t.open({ kind: "task", id: "CC-5" });
+    await t.clock.advance(0);
+    while ((await t.more(id)) === "reading") await t.clock.advance(1_000);
+    const held = (await t.page(id)).task.history.rows;
+    expect(held).toHaveLength(HISTORY_ROWS.history_most);
+    for (let i = 0; i < 3; i++) t.facts.events.push(stubEvent({ task_id: "CC-5", t: t.at(i * 1_000 + 1), type: "mutation", tool: "Write", path: `new${i}.ts` }));
+    await t.clock.advance(MINUTE + 1_000);
+    await t.page(id);
+    await t.clock.advance(1_000);
+    const kept = (await t.page(id)).task.history;
+    expect(kept.rows).toEqual(held);
+    expect(kept.newer).toBe(true);
+    expect(await t.more(id, "newest")).toBe("shown");
+    const newest = (await t.page(id)).task.history.rows.map((row: { note: string }) => row.note);
+    expect(newest.slice(0, 4)).toEqual(["new2.ts", "new1.ts", "new0.ts", "f259.ts"]);
+    expect(newest).toHaveLength(25);
   });
 
   test("an older read that meets no answer says so, and keeps what the page holds", async () => {
@@ -575,10 +613,11 @@ describe("a Done task's audit records", () => {
 });
 
 describe("cut to the line", () => {
-  test("a task page that would pass 512 KiB drops its oldest history, then its oldest records, and says it was cut", async () => {
+  test("a task page that would pass 512 KiB drops its newest history beyond a page, then its oldest records, and says it was cut", async () => {
     const t = setup();
     t.facts.tasks.push(stubTask(BOARD, { id: "CC-5", title: "Wide", state: "Done" }));
     const wide = (n: number) => "€".repeat(n);
+    const first = t.at(-260 * 1_000);
     for (let i = 0; i < 260; i++) {
       t.facts.events.push(stubEvent({ task_id: "CC-5", t: t.at(-(260 - i) * 1_000), type: "transition", reason: `${wide(PAGE_TEXT.line)}${i} — ${wide(PAGE_TEXT.line)}`, actor: wide(PAGE_TEXT.person) }));
     }
@@ -590,21 +629,31 @@ describe("cut to the line", () => {
     await t.clock.advance(0);
     let outcome = await t.more(id);
     while (outcome === "reading") {
-      await t.clock.advance(0);
+      await t.clock.advance(1_000);
       outcome = await t.more(id);
     }
-    expect(outcome).toBe("full");
+    // CC-73: cut or not, the page reads on to the task's first event.
+    expect(outcome).toBe("none");
     const answer = await t.call("page.view", { page: id });
     const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
     expect(bytes).toBeLessThanOrEqual(PAGE_MAX_BYTES);
     const task = answer.result.view.task;
     expect(task.cut).toBe(true);
-    expect(task.history.full).toBe(true);
+    expect(task.history.newer).toBe(true);
     expect(task.history.more).toBe(false);
     expect(task.history.rows.length).toBeGreaterThanOrEqual(PAGE_ROWS.history);
     expect(task.history.rows.length).toBeLessThan(HISTORY_ROWS.history_most);
+    // The newest went: the oldest the page holds stay, down to the first event.
+    expect(task.history.rows.at(-1).at).toBe(first);
     // History goes first: the records stay while the history can give way.
     expect(task.audits.rows).toHaveLength(3);
+    // What the view dropped, the page still has: its newest events again, which fit.
+    expect(await t.more(id, "newest")).toBe("shown");
+    const newest = (await t.call("page.view", { page: id })).result.view.task;
+    expect(newest.history.rows).toHaveLength(PAGE_ROWS.history);
+    expect(newest.history.newer).toBeUndefined();
+    expect(newest.history.more).toBe(true);
+    expect(newest.cut).toBeUndefined();
   });
 
   test("the largest audit trail, recent files and file pages this core can build stay under 512 KiB", () => {
@@ -659,7 +708,7 @@ describe("cut to the line", () => {
     const page = taskPageFrom("CC-1", { task: { task: { id: "CC-1", title: "T", state: "Done" } }, dossier: {}, files: { files: [] }, events: { events: [] } }, null)!;
     const task = {
       ...page,
-      history: { rows: Array.from({ length: HISTORY_ROWS.history_most }, () => ({ at, head: "h" })), more: false, full: true },
+      history: { rows: Array.from({ length: HISTORY_ROWS.history_most }, () => ({ at, head: "h" })), more: true, newer: true },
       audits: auditRecordsFrom({ audits: [{ closed_at: at, closed_by: "x", body: "the record" }] }),
       cut: true,
     };
@@ -677,7 +726,10 @@ describe("the examples in core/protocol/fixtures/pages", () => {
   test("an example of each new page, its place and page.more", () => {
     expect(files).toEqual([
       "page.more.request.audits.json",
+      // CC-73: a page of a list, which the core shows with no read.
+      "page.more.request.files.json",
       "page.more.result.full.json",
+      "page.more.result.shown.json",
       "page.open.request.audit.json",
       "page.open.request.file.json",
       "page.open.request.files.json",
@@ -685,6 +737,8 @@ describe("the examples in core/protocol/fixtures/pages", () => {
       "page.view.result.file.json",
       "page.view.result.files.json",
       "page.view.result.task-done.json",
+      // CC-73: a task's pull request linked, and its overlaps.
+      "page.view.result.task-links.json",
     ]);
   });
 

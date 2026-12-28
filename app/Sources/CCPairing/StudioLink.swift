@@ -86,14 +86,33 @@ public final class StudioLink {
     // MARK: - More of a page (CC-33)
 
     /// Asks the reader to read more of a page the window shows, after the pages the model
-    /// asked for were handed to it: a task's earlier events, or its audit record. A place
-    /// that is no page asks nothing.
+    /// asked for were handed to it: a task's earlier events, or its audit record; CC-73: or to
+    /// show its newest events again, or another page of a list. A place that is no page asks
+    /// nothing.
     public func showMore(of place: Place, _ part: MoreOfPage) {
         guard let reader, let address = place.page else { return }
+        let (asked, from) = Self.more(part)
         let previous = handing
         handing = Task {
             await previous?.value
-            await reader.more(address, part: part == .audits ? .audits : .history)
+            await reader.more(address, part: asked, from: from)
+        }
+    }
+
+    /// What `page.more` asks for a page's part: the part, and for a list the row whose page it
+    /// shows (CC-73).
+    static func more(_ part: MoreOfPage) -> (part: PageMore.Part, from: Int?) {
+        switch part {
+        case .history: (.history, nil)
+        case .audits: (.audits, nil)
+        case .newest: (.newest, nil)
+        case .rows(let list, let from):
+            switch list {
+            case .files: (.files, from)
+            case .related: (.related, from)
+            case .overlaps: (.overlaps, from)
+            case .tasks: (.tasks, from)
+            }
         }
     }
 

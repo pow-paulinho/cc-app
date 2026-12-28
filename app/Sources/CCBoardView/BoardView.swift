@@ -103,7 +103,9 @@ public enum BoardView: Sendable {
         /// and for a list that carries none.
         public var leftOutIds: [String]?
         /// CC-72: on a list shown a page at a time, how many of its rows come before this page's
-        /// first; nil on its first page, and for a list that is not paged.
+        /// first; nil on its first page, and for a list that is not paged. `leftOut` counts the
+        /// rows before it too. The task page's files, related tasks and overlaps, and a file's
+        /// tasks, carry it the same way (CC-73).
         public var from: Int?
         /// CC-72: on the access requests' page, how many of every request wait on a decision,
         /// whatever page this is; nil for any other list.
@@ -491,3 +493,6 @@ public enum BoardView: Sendable {
         }
     }
 }
+
+/// CC-73: a list hashes when its rows do, as the overlaps a write's answer names are kept.
+extension BoardView.Rows: Hashable where Row: Hashable {}

@@ -96,7 +96,9 @@ import Testing
         let result = try CoreMessages.result(of: PageView.self, from: ProtocolFiles.fixture("page.view.result"))
         let task = try #require(result.view?.task)
         #expect(task.audits == nil && task.auditsReading == nil && task.cut == nil)
-        #expect(task.history.full == nil && task.history.reading == nil)
+        #expect(task.history.newer == nil && task.history.reading == nil)
+        // CC-73: nor the repository, the overlaps, or a pull request's link.
+        #expect(task.repo == nil && task.overlaps == nil && task.prs.rows.allSatisfy { $0.linked == nil } && task.files.from == nil)
     }
 }
 

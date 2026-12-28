@@ -121,10 +121,12 @@ describe("a task's page, complete", () => {
     });
     expect(task.plan).toBeUndefined();
     expect(task.proof).toBeUndefined();
-    // The related query names the files the task expected to touch; its mentions go after it (CC-42).
+    // The related query names the files the task expected to touch; its overlaps go after it, as
+    // it expects files (CC-73), and its mentions last (CC-42).
     expect(t.reads().at(-1)).toBe("tasks/CC-40/mentions");
-    expect(t.reads().at(-2)).toBe(
-      "related?q=Can%20the%20core%20read%20the%20board%27s%20audit%3F&task=CC-40&limit=5&paths=core%2Fsrc%2Fboard%2Faudit.ts%2Ccore%2Ftest%2F%2A%2A",
+    expect(t.reads().at(-2)).toBe("tasks/CC-40/overlaps");
+    expect(t.reads().at(-3)).toBe(
+      "related?q=Can%20the%20core%20read%20the%20board%27s%20audit%3F&task=CC-40&limit=10&paths=core%2Fsrc%2Fboard%2Faudit.ts%2Ccore%2Ftest%2F%2A%2A",
     );
   });
 
@@ -394,7 +396,7 @@ describe("what the board saw (CC-51)", () => {
     await t.pair();
     const id = await t.open("CC-60");
     await t.clock.advance(0);
-    expect(t.reads()).toEqual(["tasks/CC-60", "tasks/CC-60/dossier", "tasks/CC-60/files", "tasks/CC-60/events?limit=25&order=newest", "related?q=Cards&task=CC-60&limit=5", "tasks/CC-60/mentions"]);
+    expect(t.reads()).toEqual(["tasks/CC-60", "tasks/CC-60/dossier", "tasks/CC-60/files", "tasks/CC-60/events?limit=25&order=newest", "related?q=Cards&task=CC-60&limit=10", "tasks/CC-60/mentions"]);
     expect((await t.task(id)).packet?.unwatched).toBe(2);
     // The board counts a tool call more that nothing watched: the parts' minute brings it, with the same two reads as before.
     t.facts.packets.get("CC-60")!.counts.unwatched = 3;
@@ -643,8 +645,8 @@ describe("what the board saw (CC-51)", () => {
     expect(packet.files.rows.slice(0, 10).every((file) => file.label === "asserted")).toBe(true);
     expect(packet.amended.rows).toHaveLength(PACKET_ROWS.amended);
     expect([packet.asserted, packet.unwitnessed, packet.unwatched]).toEqual([10, 4, 5]);
-    // A page cut to fit holds no more history: page.more says it is full.
-    expect((await t.call("page.more", { page: id })).result).toEqual({ page: id, outcome: "full" });
+    // CC-73: a page cut to fit reads on from the oldest it holds, cut or not: here the board holds no older events.
+    expect((await t.call("page.more", { page: id })).result).toEqual({ page: id, outcome: "none" });
   });
 });
 
@@ -674,7 +676,7 @@ describe("related tasks", () => {
     expect((await t.page(id)).task).toBeUndefined();
     await t.clock.advance(0);
     const asked = () => t.reads().filter((path) => path.startsWith("related?"));
-    expect(asked()).toEqual(["related?q=The%20task%20page&task=CC-50&limit=5"]);
+    expect(asked()).toEqual(["related?q=The%20task%20page&task=CC-50&limit=10"]);
     expect((await t.task(id)).related).toEqual({
       state: "read",
       rows: {
@@ -756,7 +758,7 @@ describe("related tasks", () => {
 
   test("the path: the title and the expected files, each byte the board's path would not take escaped; none for a task with neither", () => {
     const base = taskBaseFrom("CC-1", { task: { task: { id: "CC-1", title: "Ça & 100% (über)", expected_files: ["a b/*.ts", "c,d"] } }, files: {} })!;
-    expect(relatedPath(base)).toBe("related?q=%C3%87a%20%26%20100%25%20%28%C3%BCber%29&task=CC-1&limit=5&paths=a%20b%2F%2A.ts%2Cc%2Cd");
+    expect(relatedPath(base)).toBe("related?q=%C3%87a%20%26%20100%25%20%28%C3%BCber%29&task=CC-1&limit=10&paths=a%20b%2F%2A.ts%2Cc%2Cd");
     expect(relatedPath({ ...base, title: "", expected_files: { rows: [], left_out: 0 } })).toBeUndefined();
     expect(relatedFrom({ related: "none" }, "CC-1")).toBeNull();
     expect(relatedFrom({ related: [], meaning: "off" }, "CC-1")).toEqual({ state: "read", rows: { rows: [], left_out: 0 } });

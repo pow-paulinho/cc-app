@@ -115,10 +115,15 @@ public struct FilesQuery: Hashable, Sendable {
     public var start: Int { earlier.count * Self.pageSize + 1 }
 }
 
-/// What a task's page reads more of, when a person asks (CC-33).
-public enum MoreOfPage: String, Hashable, Sendable, CaseIterable {
+/// What a task's page reads more of, when a person asks (CC-33). CC-73: or shows of what it
+/// holds, with no read.
+public enum MoreOfPage: Hashable, Sendable {
     /// The next older page of its history: Show earlier events.
     case history
     /// A Done task's audit records: Show the audit record.
     case audits
+    /// CC-73: its newest events again, once its history paged back past them: Show the newest events.
+    case newest
+    /// CC-73: the page of a list that holds row `from`, counted from 0: Previous and Next.
+    case rows(PageView.Window, from: Int)
 }
