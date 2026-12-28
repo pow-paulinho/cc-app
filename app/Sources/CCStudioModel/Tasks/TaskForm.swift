@@ -565,11 +565,13 @@ public final class TaskForm: TaskFormViewModel {
 
     /// The spec as the task would stand with the form sent, as the preview of the gate asks with
     /// it: the goal, the non-goals and the criteria as the form holds them, blank or not, so that
-    /// the preview says what the gate would say of what is typed. Left out, and so as the board
-    /// holds it: the zones and the quality gate while they are as read, as the form sends each
-    /// only once changed, and its read cannot tell a board's none, or its empty quality gate,
-    /// from the answer it shows for them; a field the core could not read whole, which the form
-    /// leaves as it is; and one past what the form sends, which it does not.
+    /// the preview says what the gate would say of what is typed; and the zones whenever the form
+    /// would send them: once changed, or whatever they are when the task declares none at all
+    /// (CC-87). Left out, and so as the board holds it: the zones of a task that declares them,
+    /// while they are as read; the quality gate while it is as read, as the form sends it only
+    /// once changed, and its read cannot tell the board's empty quality gate from the answer it
+    /// shows for it; a field the core could not read whole, which the form leaves as it is; and
+    /// one past what the form sends, which it does not.
     func readinessAnswers() -> GateReadiness.Answers {
         let cut = Set(spec?.cut ?? [])
         var answers = GateReadiness.Answers()
@@ -584,7 +586,7 @@ public final class TaskForm: TaskFormViewModel {
         {
             answers.acceptanceCriteria = criteria
         }
-        if !cut.contains(.affectedZones), values.zones != initial.zones {
+        if !cut.contains(.affectedZones), values.zones != initial.zones || declaresZones {
             let zones = zoneRows().compactMap { row in values.zones[row.id].map { GateReadiness.Answers.Zone(id: row.id, mode: $0) } }
             if zones.count <= Self.zonesMost { answers.affectedZones = zones }
         }
@@ -596,6 +598,16 @@ public final class TaskForm: TaskFormViewModel {
 
     /// The most zones a task declares: what its page shows, and what the core takes.
     static let zonesMost = 30
+
+    /// Whether the form sends the zones whatever they are (CC-87): the task holds no list of
+    /// zones at all, which the gate refuses until it declares one, even an empty one ("Declare
+    /// which risky areas this touches, or declare none."). The form then sends the zones the
+    /// person chose, or none, as the console's scope form does, and its confirmation says which.
+    /// Not when the core could not read the zones whole, which the form leaves as the board holds
+    /// them, nor when the answer does not say.
+    private var declaresZones: Bool {
+        spec?.zonesDeclared == false && !(spec?.cut ?? []).contains(.affectedZones)
+    }
     /// The most UTF-16 code units of a quality gate the core takes, as the board's task holds one.
     static let gateLength = 100
 
@@ -830,14 +842,15 @@ public final class TaskForm: TaskFormViewModel {
                 errors[.title] = TaskFormText.needEmpty
                 return nil
             }
-            guard title.count <= 300 else {
+            // Counted in UTF-16 code units, as the core and the board count them (CC-87).
+            guard title.utf16.count <= 300 else {
                 errors[.title] = "At most 300 characters: the board keeps no more of a title."
                 return nil
             }
             return ProposedWrite(board: board, task: .create(title: title, requestedBy: context.pairer))
         case .fileTask(_, let plan, let item, let text, _):
             let title = values.title.trimmed
-            guard title.count <= 300 else {
+            guard title.utf16.count <= 300 else {
                 errors[.title] = "At most 300 characters: the board keeps no more of a title."
                 return nil
             }
@@ -858,7 +871,7 @@ public final class TaskForm: TaskFormViewModel {
             let alternative = values.alternative.trimmed
             if reason.isEmpty { errors[.reason] = "Say why the work needs it." }
             if alternative.isEmpty { errors[.alternative] = "Say what would happen if the answer were no." }
-            for (field, text) in [(TaskFormFieldID.reason, reason), (.alternative, alternative)] where text.count > 500 {
+            for (field, text) in [(TaskFormFieldID.reason, reason), (.alternative, alternative)] where text.utf16.count > 500 {
                 errors[field] = "At most 500 characters: the board's page shows no more."
             }
             guard errors.isEmpty else { return nil }
@@ -893,7 +906,7 @@ public final class TaskForm: TaskFormViewModel {
         change.goal = ask.goal
         change.nonGoals = ask.nonGoals
         change.acceptanceCriteria = ask.acceptanceCriteria
-        if !cut.contains(.affectedZones), values.zones != initial.zones {
+        if !cut.contains(.affectedZones), values.zones != initial.zones || declaresZones {
             // In the map's order, then the others by id: the order the form lists them.
             let order = zoneRows().map(\.id)
             change.affectedZones = order.compactMap { id in values.zones[id].map { BoardWrite.Zone(id: id, mode: $0) } }

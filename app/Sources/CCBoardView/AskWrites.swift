@@ -122,6 +122,10 @@ public enum TaskSpecRead: Sendable {
         public var topics: [String]?
         public var priority: BoardView.Priority?
         public var expectedFiles: [String]?
+        /// Whether the task holds a list of zones at all (CC-87): false when the board holds none,
+        /// which `affectedZones` answers as an empty list, and which the gate refuses until it
+        /// declares one, even an empty one. Nil in an answer that does not say.
+        public var zonesDeclared: Bool?
         /// The fields the core could not answer whole: past what it sends, holding text shaped
         /// like a key, or that the form could not give back as it is. Their values are left out.
         public var cut: [Field]?
@@ -132,7 +136,7 @@ public enum TaskSpecRead: Sendable {
             board: String, task: String, status: Status, state: String? = nil, title: String? = nil, goal: String? = nil,
             nonGoals: String? = nil, acceptanceCriteria: [String]? = nil, affectedZones: [BoardWrite.Zone]? = nil, qualityGate: String? = nil,
             mode: BoardWrite.TaskMode? = nil, topics: [String]? = nil, priority: BoardView.Priority? = nil, expectedFiles: [String]? = nil,
-            cut: [Field]? = nil, message: String? = nil
+            zonesDeclared: Bool? = nil, cut: [Field]? = nil, message: String? = nil
         ) {
             self.board = board
             self.task = task
@@ -148,6 +152,7 @@ public enum TaskSpecRead: Sendable {
             self.topics = topics
             self.priority = priority
             self.expectedFiles = expectedFiles
+            self.zonesDeclared = zonesDeclared
             self.cut = cut
             self.message = message
         }
@@ -159,6 +164,7 @@ public enum TaskSpecRead: Sendable {
             case affectedZones = "affected_zones"
             case qualityGate = "quality_gate"
             case expectedFiles = "expected_files"
+            case zonesDeclared = "zones_declared"
         }
     }
 }

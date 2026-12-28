@@ -197,6 +197,26 @@ describe("task.spec", () => {
     core.abortAll();
   });
 
+  // CC-87: the scope form declares none for a task that declares no list of zones, as the console's does.
+  test("says of a task the board holds with no list of zones that it declares none, and answers the list empty", async () => {
+    ready();
+    const task = facts.tasks.find((candidate) => candidate.id === "CC-2")! as Record<string, unknown>;
+    task.affected_zones = null;
+    const core = inProcessCore();
+    await core.handle(setBoards);
+    const answer = (await core.handle(line({ id: 7, method: "task.spec", params: { board: "pow/cc-app", task: "CC-2" } }))) as {
+      result: Record<string, unknown>;
+    };
+    expect(problems(MESSAGE_TYPES["task.spec.result"]!, answer)).toEqual([]);
+    expect(answer.result.affected_zones).toEqual([]);
+    expect(answer.result.zones_declared).toBe(false);
+    expect(answer.result.cut).toEqual([]);
+    // Without it, the answer is not task.spec's.
+    const { zones_declared: _, ...without } = answer.result;
+    expect(problems(MESSAGE_TYPES["task.spec.result"]!, { ...answer, result: without })).not.toEqual([]);
+    core.abortAll();
+  });
+
   test("of a task the board has not is not_found, and of a board this core holds no key for is refused", async () => {
     ready();
     const core = inProcessCore();

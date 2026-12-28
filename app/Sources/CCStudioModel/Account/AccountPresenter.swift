@@ -439,11 +439,12 @@ public enum AccountPresenter {
         return formatter.string(from: date)
     }
 
-    /// Whether the text could be an address mail reaches: something, an at sign, a domain with a dot.
+    /// Whether the text could be an address mail reaches: something, an at sign, a domain with a
+    /// dot, within the 254 UTF-16 code units the core takes of one (CC-87).
     public static func looksLikeAddress(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[0].isEmpty, trimmed.count <= 254, !trimmed.contains(where: \.isWhitespace) else {
+        guard parts.count == 2, !parts[0].isEmpty, trimmed.utf16.count <= 254, !trimmed.contains(where: \.isWhitespace) else {
             return false
         }
         let domain = parts[1].split(separator: ".", omittingEmptySubsequences: false)

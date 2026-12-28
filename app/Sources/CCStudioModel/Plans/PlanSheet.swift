@@ -173,6 +173,8 @@ public protocol PlanSheetViewModel: AnyObject {
 }
 
 /// Checks of what a person typed against the board's limits: the app never cuts what they wrote.
+/// Each length is counted as the core and the board count it, in UTF-16 code units (CC-87): a
+/// character outside the first plane, as most emoji, counts two.
 enum PlanText {
     /// The text with spaces at its ends dropped: what the board reads of it.
     static func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -181,8 +183,8 @@ enum PlanText {
     static func problem(_ text: String, max: Int, required: Bool, what: String) -> String? {
         let words = trimmed(text)
         if required && words.isEmpty { return "\(what) needs words." }
-        if text.count > max {
-            return "\(what) is \(text.count) characters: the board takes \(max) at most. CC cuts nothing you wrote."
+        if text.utf16.count > max {
+            return "\(what) is \(text.utf16.count) characters: the board takes \(max) at most. CC cuts nothing you wrote."
         }
         return nil
     }
@@ -196,8 +198,8 @@ enum PlanText {
     static func linesProblem(_ text: String, max: Int, rows: Int, what: String) -> String? {
         let lines = lines(text)
         if lines.count > rows { return "\(what): \(lines.count) lines, and the board takes \(rows) at most." }
-        if let long = lines.first(where: { $0.count > max }) {
-            return "\(what): a line is \(long.count) characters, and the board takes \(max) at most. CC cuts nothing you wrote."
+        if let long = lines.first(where: { $0.utf16.count > max }) {
+            return "\(what): a line is \(long.utf16.count) characters, and the board takes \(max) at most. CC cuts nothing you wrote."
         }
         return nil
     }

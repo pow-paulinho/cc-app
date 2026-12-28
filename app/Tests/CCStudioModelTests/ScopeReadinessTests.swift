@@ -265,13 +265,15 @@ import Testing
             guard case .said(let summary)? = form.screen.readiness else { throw Missing("\(name): no readiness") }
             return (form, summary)
         }
-        // CC-1450 as it opens: Spec 3/5, its non-goals and its zones missing, each under its field.
+        // CC-1450 as it opens: Spec 3/5, its non-goals missing, under its field. It holds no list of
+        // zones, which the form declares as chosen when sent, none so far (CC-87): the zones count.
         let (opens, missing) = try summary("scope-gate")
-        #expect(missing.score == "Spec 3/5" && missing.headline == "2 answers missing" && missing.tone == .warning)
-        #expect(opens.screen.readiness?.line == "2 answers missing: What it must NOT do, Which risky areas it touches")
+        #expect(missing.score == "Spec 3/5" && missing.headline == "1 answer missing" && missing.tone == .warning)
+        #expect(opens.screen.readiness?.line == "1 answer missing: What it must NOT do")
         #expect(try field(.nonGoals, in: opens).gate == GateReadinessFixtures.gap(.nonGoals).message)
-        #expect(try field(.zones, in: opens).gate == GateReadinessFixtures.gap(.affectedZones).message)
-        #expect(opens.screen.fields.filter { $0.gate != nil }.map(\.id) == [.nonGoals, .zones])
+        #expect(try field(.zones, in: opens).gate == nil)
+        #expect(opens.screen.fields.filter { $0.gate != nil }.map(\.id) == [.nonGoals])
+        #expect(opens.readinessAnswers().affectedZones == [])
 
         // The schema written: Spec 5/5, and REQ-512 waits on the schema's owner, in the gate's words under the zones.
         let (waits, waiting) = try summary("scope-gate-waiting")

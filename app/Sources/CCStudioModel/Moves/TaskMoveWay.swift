@@ -33,9 +33,10 @@ public struct CyclePlace: Hashable, Sendable {
     static let prefixes = ["task/", "spike/", "fix/", "feat/"]
 
     /// Whether `branch` is a task's branch that binds `task`: a prefix, the task's id, then the
-    /// end, a hyphen or a slash, with no space and at most 255 characters, as the core takes it.
+    /// end, a hyphen or a slash, with no space and at most 255 UTF-16 code units, as the core
+    /// takes it (binding.ts, BRANCH_MAX).
     public static func binds(_ branch: String, task: String) -> Bool {
-        guard branch.count <= 255,
+        guard branch.utf16.count <= 255,
             !branch.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }),
             let prefix = prefixes.first(where: { branch.hasPrefix($0) })
         else { return false }

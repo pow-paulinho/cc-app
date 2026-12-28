@@ -106,8 +106,9 @@ public enum TaskFormFixtures {
     }
 
     /// The task's spec whole, as the core answers `task.spec` for it (CC-74): what its page
-    /// shows, each field whole but those in `cut`, which it leaves out.
-    public static func spec(of task: PageView.TaskPage, cut: [TaskSpecRead.Field] = []) -> TaskSpecRead.Answer {
+    /// shows, each field whole but those in `cut`, which it leaves out; and whether the task
+    /// declares its zones at all (CC-87), unsaid unless given.
+    public static func spec(of task: PageView.TaskPage, cut: [TaskSpecRead.Field] = [], zonesDeclared: Bool? = nil) -> TaskSpecRead.Answer {
         func unless<T>(_ field: TaskSpecRead.Field, _ value: T) -> T? { cut.contains(field) ? nil : value }
         return TaskSpecRead.Answer(
             board: board.description, task: task.id, status: .content, state: task.state, title: unless(.title, task.title),
@@ -116,8 +117,11 @@ public enum TaskFormFixtures {
             affectedZones: unless(.affectedZones, task.zones.rows.map { BoardWrite.Zone(id: $0.id, mode: $0.mode) }),
             qualityGate: unless(.qualityGate, task.qualityGate ?? "none"), mode: BoardWrite.TaskMode(rawValue: task.mode.rawValue),
             topics: unless(.topics, task.topics.rows), priority: task.priority, expectedFiles: unless(.expectedFiles, task.expectedFiles.rows),
-            cut: cut)
+            zonesDeclared: zonesDeclared, cut: cut)
     }
+
+    /// CC-1450's spec as a core answers it since CC-87: the board holds no list of its zones.
+    public static var gateSpec: TaskSpecRead.Answer { spec(of: triageTask(), zonesDeclared: false) }
 
     /// The person signed in on this Mac, who owns the board's organization: who an amendment goes as.
     public static let person = ProposedWrite.Decider.person(email: pairer, ownsOrganization: true)
@@ -298,14 +302,15 @@ public enum TaskFormFixtures {
             return TaskForm(.amend(board, task: "CC-1438"), context: context(task: startedTask()), propose: answering(nil))
         // CC-85: the preview of the gate, as the core answers it for the answers the form holds.
         case "scope-gate":
-            // CC-1450 as it opens: its goal and one criterion; no non-goals, and no zone declared.
-            let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask()), propose: answering(nil))
-            let gaps = [GateReadinessFixtures.gap(.nonGoals), GateReadinessFixtures.gap(.affectedZones)]
-            form.hold(.said(GateReadiness.Readiness(score: 3, spec: gaps, ready: false)))
+            // CC-1450 as it opens: its goal and one criterion; no non-goals, no quality gate, and no
+            // list of zones, which the form declares as chosen when sent, none so far, as the
+            // console's does (CC-87): the gate misses only the non-goals.
+            let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask(), spec: gateSpec), propose: answering(nil))
+            form.hold(.said(GateReadiness.Readiness(score: 3, spec: [GateReadinessFixtures.gap(.nonGoals)], ready: false)))
             return form
         case "scope-gate-waiting":
             // Its non-goals typed, the schema written and a quality gate chosen: REQ-512 waits on the schema's owner.
-            let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask()), propose: answering(nil))
+            let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask(), spec: gateSpec), propose: answering(nil))
             form.edit(.nonGoals, gateNonGoals)
             form.setZone("schema", .write)
             form.choose(.qualityGate, "visual review")
@@ -315,7 +320,7 @@ public enum TaskFormFixtures {
             return form
         case "scope-gate-ready":
             // The same, reading the shared contracts rather than writing the schema: nothing waits.
-            let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask()), propose: answering(nil))
+            let form = TaskForm(.scope(board, task: "CC-1450"), context: context(task: triageTask(), spec: gateSpec), propose: answering(nil))
             form.edit(.nonGoals, gateNonGoals)
             form.setZone("contracts", .read)
             form.choose(.qualityGate, "visual review")

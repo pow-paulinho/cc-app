@@ -36,8 +36,31 @@ describe("taskSpecOf", () => {
       topics: ["backend"],
       priority: "none",
       expected_files: ["core/src/"],
+      zones_declared: true,
       cut: [],
     });
+  });
+
+  // CC-87: the gate refuses a task that declares no list of zones, and takes an empty one.
+  test("says whether the task declares its zones at all: a list, even an empty one, or none, which it answers as an empty list", () => {
+    const none = taskSpecOf(held({ affected_zones: null }), "CC-2");
+    expect(none?.affected_zones).toEqual([]);
+    expect(none?.zones_declared).toBe(false);
+    expect(none?.cut).toEqual([]);
+    const unsaid = taskSpecOf(held({}), "CC-2");
+    expect(unsaid?.affected_zones).toEqual([]);
+    expect(unsaid?.zones_declared).toBe(false);
+    const empty = taskSpecOf(held({ affected_zones: [] }), "CC-2");
+    expect(empty?.affected_zones).toEqual([]);
+    expect(empty?.zones_declared).toBe(true);
+    // A list the app could not give back as it is is still a list: it is left as the board holds it.
+    const cut = taskSpecOf(held({ affected_zones: [{ id: "../core", mode: "write" }] }), "CC-2");
+    expect(cut?.cut).toEqual(["affected_zones"]);
+    expect(cut?.zones_declared).toBe(true);
+    // Something that is not a list is not one the gate takes: it is cut, and declares nothing.
+    const text = taskSpecOf(held({ affected_zones: "core" }), "CC-2");
+    expect(text?.cut).toEqual(["affected_zones"]);
+    expect(text?.zones_declared).toBe(false);
   });
 
   test("leaves out what the app could not give back as it is, and names it in the cut, in the fields' order", () => {

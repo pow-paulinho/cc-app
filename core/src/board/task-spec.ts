@@ -8,6 +8,11 @@
 // board holds it: one past SPEC_WHOLE_TEXT or SPEC_WHOLE_ROWS, one holding a text shaped like a
 // key, which the core never shows, and one the app's fields could not give back as it is (a
 // criterion that is blank or runs over a line, an expected file over a line).
+//
+// It also says whether the task declares its zones at all (CC-87): a task the board holds with
+// no zone list answers an empty one, as a text held as null answers empty, and the gate refuses
+// it until it declares a list, even an empty one, where it takes an empty list. The scope form
+// then declares none when the person sends it with no zone chosen, as the console's does.
 
 import {
   ACCESS_MODES,
@@ -37,6 +42,12 @@ export type TaskSpec = {
   topics?: string[];
   priority: (typeof PRIORITIES)[number];
   expected_files?: string[];
+  /**
+   * Whether the board's task holds a list of zones, even an empty one: the copy of the gate asks
+   * Array.isArray of it (rules.ts, validateSpec). False when it holds none, which `affected_zones`
+   * answers as an empty list.
+   */
+  zones_declared: boolean;
   cut: SpecField[];
 };
 
@@ -61,6 +72,7 @@ export function taskSpecOf(body: unknown, task: string): TaskSpec | null {
     state: held.state,
     mode: oneOf(TASK_MODES, held.mode) ? held.mode : "standard",
     priority: oneOf(PRIORITIES, held.priority) ? held.priority : "none",
+    zones_declared: Array.isArray(held.affected_zones),
     cut: [],
   };
   const text = (value: unknown) => (value === null || value === undefined ? "" : value);

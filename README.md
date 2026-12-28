@@ -844,12 +844,14 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   zone it needs the access requests the board approved: a task's page that declares one reads
   them, as the console does, after its own reads and beyond their share of the board's budget,
   and the scope form takes what the page read, as it asks the board nothing and sends nothing;
-  until they are read, and once a request of the task is decided until the page reads them
-  again, each says whether the owner approved is not known. What the form sends is
-  what it would send without it, whatever it says, and Save is never kept from sending: the
-  board decides. A field the core could not read whole, and the zones until the person changes
-  them, are as the board holds them, as the core's reader last read the task. The Board page's
-  stuck rows come from the same copy.
+  until they are read, and once a request of the task is decided until the page reads them again,
+  each says whether the owner approved is not known. What the form sends is what it would send
+  without it, whatever it says, and Save is never kept from sending: the board decides. A field
+  the core could not read whole, and the zones of a task that declares them until the person
+  changes them, are as the board holds them, as the core's reader last read the task. A task that
+  declares no zones at all, which the gate refuses until it declares a list, even an empty one,
+  is sent with the zones the person chose, or none, as the console's scope form sends it, and the
+  preview counts them so (CC-87). The Board page's stuck rows come from the same copy.
 - A task's page shows the mentions waiting on it (CC-42): what another task's agent told it
   through the board and nobody acknowledged, newest first, each from which task, when, by
   whom and the board's words, the checkout it names marked as claimed, not checked. Each opens
@@ -1547,8 +1549,11 @@ opens the console.
 - Since CC-74, the scope form reads the task's spec whole through the core (`task.spec`, with
   the board's key) before it shows a field, so each is edited in full, and it also sets the
   task's title and the files it expects to touch, each sent as the board keeps it, in
-  `task.scope`. A task In Progress or In Review offers **Amend the ask…**, where the console
-  offers Amend the ask: its goal, non-goals and criteria, read whole, sent once as
+  `task.scope`. Since CC-87, `task.spec` also says whether the task declares its zones at
+  all, and every form counts the limit of a text it sends in UTF-16 code units, as the core
+  and the board count it, so a text of emoji is refused as it is typed rather than by the
+  core after Touch ID. A task In Progress or In Review offers **Amend the ask…**, where the
+  console offers Amend the ask: its goal, non-goals and criteria, read whole, sent once as
   `task.amend` with the session of the person signed in, and recorded on the task with the
   text each replaces. A **Cancel task** goes with the board's key; when the board refuses it
   as a person's to make (a cancel that would leave a plan's item standing on the rest of its
