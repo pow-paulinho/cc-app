@@ -158,9 +158,13 @@ import Testing
         for kind in PageFixtures.Kind.allCases {
             await Task.yield()
             #expect(PageFixtures.named(kind).map(\.name) == PageFixtures.names(kind))
-            // CC-35: the task page's own states come after those every page has, and CC-73's after them.
+            // CC-35: the task page's own states come after those every page has, CC-73's after them,
+            // and CC-85's last.
             if kind == .task {
-                #expect(PageFixtures.names(kind) == PageFixtures.stateNames + PageFixtures.taskStateNames + PageFixtures.completeTaskStateNames)
+                #expect(
+                    PageFixtures.names(kind)
+                        == PageFixtures.stateNames + PageFixtures.taskStateNames + PageFixtures.completeTaskStateNames
+                        + PageFixtures.gateTaskStateNames)
             }
             let loading = try screen(kind, "loading")
             #expect(loading.loading?.isBusy == true && loading.sections.isEmpty && loading.lastRead == "Updating…", "\(kind)")

@@ -90,7 +90,7 @@ import Testing
         let requests = GateReadinessSummary(.init(score: 5, zones: [], unread: .requests, ready: false))
         #expect(requests.headline == "Not known yet")
         #expect(requests.tone == .neutral)
-        #expect(requests.note == "Its access requests are not read, so whether its owner approved a high-risk zone it declares is not known.")
+        #expect(requests.note == "CC has not read where its access requests stand, so whether its owner approved a high-risk zone it declares is not known.")
         let zones = GateReadinessSummary(.init(score: 5, unread: .zones, ready: false))
         #expect(zones.headline == "Not known yet")
         #expect(zones.note == "The zone map is not read yet, so whether a zone it declares waits on its owner is not known.")

@@ -95,14 +95,15 @@ import Testing
 /// The gate's words the catalog draws are the core's own (CC-85): each one its fixtures hold,
 /// core/protocol/fixtures/gate.readiness/, which the core writes from its copy of the board's rules.
 @Suite struct GateReadinessWordsTests {
+    static let fixtures = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()  // CCPairingTests
+        .deletingLastPathComponent()  // Tests
+        .deletingLastPathComponent()  // app
+        .deletingLastPathComponent()
+        .appendingPathComponent("core/protocol/fixtures", isDirectory: true)
+
     static func fixture(_ name: String) throws -> GateReadiness.Readiness {
-        let folder = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()  // CCPairingTests
-            .deletingLastPathComponent()  // Tests
-            .deletingLastPathComponent()  // app
-            .deletingLastPathComponent()
-            .appendingPathComponent("core/protocol/fixtures", isDirectory: true)
-        let data = try Data(contentsOf: folder.appendingPathComponent("\(name).json"))
+        let data = try Data(contentsOf: fixtures.appendingPathComponent("\(name).json"))
         return try JSONDecoder().decode(CoreResult<GateReadiness>.self, from: data).result.readiness
     }
 
@@ -120,6 +121,13 @@ import Testing
         #expect(
             waiting.map(\.message) == [
                 GateReadinessFixtures.waiting(name: "Keys and sessions", owner: "owner@example.com", request: "REQ-12", board: "pow/cc-app")
+            ])
+        // The task page's, as the core builds it of the stub board: the zone the page's catalog draws.
+        let page = try Data(contentsOf: Self.fixtures.appendingPathComponent("page.view/task-readiness.result.json"))
+        let task = try #require(try JSONDecoder().decode(CoreResult<PageView>.self, from: page).result.view?.task)
+        #expect(
+            task.readiness?.zones?.map(\.message) == [
+                GateReadinessFixtures.waiting(name: "Database schema", owner: "owner@example.com", request: "REQ-30", board: "pow/cc-app")
             ])
     }
 }

@@ -86,6 +86,22 @@ import Testing
         #expect(try ProtocolFiles.canonical(try CoreMessages.encode(request)) == ProtocolFiles.canonical(fixture))
     }
 
+    /// A task's page in Todo as the core builds it from the stub board: its readiness, its zone
+    /// waiting on its owner with the request that asks, decodes strictly and encodes again to the
+    /// same JSON.
+    @Test func theTaskPageFixtureCarriesHowNearTheTaskIsToTheGate() throws {
+        let fixture = try ProtocolFiles.fixture("page.view/task-readiness.result")
+        let decode = try #require(CoreMessages.types["page.view.result"])
+        #expect(try ProtocolFiles.canonical(try decode(fixture)) == ProtocolFiles.canonical(fixture))
+        let task = try #require(try CoreMessages.result(of: PageView.self, from: fixture).view?.task)
+        #expect(task.state == "Todo")
+        let readiness = try #require(task.readiness)
+        #expect(readiness.score == 5 && readiness.spec.isEmpty && readiness.unread == nil && !readiness.ready)
+        #expect(readiness.zones?.map(\.zone) == ["schema"])
+        #expect(readiness.waiting.map(\.request) == ["REQ-30"])
+        #expect(readiness.zones?.first?.message.hasPrefix(#""Database schema" is high risk and needs owner@example.com"#) == true)
+    }
+
     @Test func aReasonThisAppDoesNotKnowFailsTheAnswer() throws {
         let line = #"{"id":1,"result":{"board":"pow/cc-app","task":"CC-1","readiness":{"score":5,"spec":[],"zones":[{"zone":"x","why":"plan","message":"m"}],"ready":false}}}"#
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(CoreResult<GateReadiness>.self, from: Data(line.utf8)) }
@@ -144,6 +160,49 @@ extension BoardReaderTests {
         // request at all, on a clock they move.
         let since = try await stub.requests().dropFirst(before)
         #expect(since.allSatisfy { $0.method == "GET" && !$0.path.contains("/tasks/CC-4") }, "\(Array(since))")
+        #expect(try await supervisor.readerVisible(false) == false)
+        #expect(supervisor.stopAndWait(timeout: .seconds(1)))
+    }
+
+    /// A task's page through the real core: CC-5 in Todo, nothing answered but its zones, declared
+    /// none, and its quality gate, says Spec 2/5 and what it lacks in the gate's words. It declares
+    /// no zone that needs its owner, so once its page's reads are done, its mentions the last of
+    /// them, the board was asked for no approval. A task after the gate says nothing of it: the
+    /// core's tests hold that, on a clock they move.
+    @Test(
+        .enabled(
+            if: Fixtures.realCore != nil && StubBoard.executable != nil,
+            "set CC_CORE_BIN to the compiled core, and CC_STUB_BOARD_BIN to the stub board"))
+    func aTaskPageBeforeTheGateSaysHowNearItIsThroughTheRealCore() async throws {
+        let stub = try await StubBoard.start()
+        defer { stub.stop() }
+        let supervisor = try makeSupervisor(stub)
+        await supervisor.start()
+        #expect(try await supervisor.readerVisible(true) == true)
+        _ = try await waitForView(supervisor, stub.board) { $0.isRead }
+        let pages = PageReaderTests()
+
+        let todo = try await supervisor.openPage(.task("CC-5"), on: stub.board)
+        let read = try await pages.waitForPage(supervisor, todo) { snapshot in
+            guard snapshot.state == .content, case .read? = snapshot.task?.mentions else { return false }
+            return true
+        }
+        let task = try #require(read.task)
+        #expect(
+            task.readiness
+                == GateReadiness.Readiness(
+                    score: 2,
+                    spec: [
+                        .init(field: .goal, message: "Say what this should do. One sentence is enough."),
+                        .init(
+                            field: .nonGoals,
+                            message:
+                                "Say what this must NOT do. This is the field that prevents most accidents — name the tempting adjacent change that is out of scope."
+                        ),
+                        .init(field: .acceptanceCriteria, message: "Say how anyone would know this worked. It becomes the checklist at review."),
+                    ], ready: false))
+        let requests = try await stub.requests()
+        #expect(requests.allSatisfy { !$0.path.contains("state=approved") }, "\(requests.map(\.path))")
         #expect(try await supervisor.readerVisible(false) == false)
         #expect(supervisor.stopAndWait(timeout: .seconds(1)))
     }
