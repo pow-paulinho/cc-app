@@ -378,8 +378,10 @@ func pageOrder(of screen: StudioScreen) -> [StudioPress?] {
                     if let place = choice.place { stops.append(.action(.open(place))) }
                 }
             case .pager(let pager):
-                for step in [pager.previous, pager.next] {
-                    if let place = step { stops.append(.action(.open(place))) }
+                // CC-73: a list the page shows a page of steps by what it asks of the page.
+                let steps = [pager.previous.map(StudioAction.open) ?? pager.showPrevious, pager.next.map(StudioAction.open) ?? pager.showNext]
+                for step in steps {
+                    if let action = step { stops.append(.action(action)) }
                 }
             // CC-72: a list's Previous and Next, each while it has a page to turn to.
             case .listPager(let pager):

@@ -154,7 +154,7 @@ import Testing
     @Test func everyFixtureDrawsAndEachKindOfPlaceIsInTheApp() {
         #expect(FindFixtures.all.map(\.name) == [
             "matches", "waiting", "no-matches", "not-read-yet", "stale-board", "long-title", "core-stopped", "sessions", "sessions-leads",
-            "sessions-codex",
+            "sessions-codex", "board-search", "board-searching", "board-results",
         ])
         for fixture in FindFixtures.all {
             let screen = FindFixtures.screen(fixture)

@@ -381,8 +381,9 @@ import Testing
     @Test func nothingIsAddedWhenNoSessionsAreKnown() throws {
         // No session known: every state of the panel is the core's alone.
         for fixture in FindFixtures.all {
-            let none = FindPresenter.screen(fixture.state, core: fixture.core, context: Self.context, sessions: FindSessions())
-            let without = FindPresenter.screen(fixture.state, core: fixture.core, context: Self.context)
+            let none = FindPresenter.screen(
+                fixture.state, core: fixture.core, context: Self.context, sessions: FindSessions(), searchesBoards: fixture.searchesBoards)
+            let without = FindPresenter.screen(fixture.state, core: fixture.core, context: Self.context, searchesBoards: fixture.searchesBoards)
             #expect(none == without, "\(fixture.name)")
             if fixture.sessions.isEmpty { #expect(FindFixtures.screen(fixture) == without, "\(fixture.name)") }
         }

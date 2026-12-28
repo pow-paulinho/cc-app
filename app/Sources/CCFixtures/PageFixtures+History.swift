@@ -240,12 +240,13 @@ extension PageFixtures {
                 ], more: true))
     }
 
-    /// CC-9 with as much history as the page holds, its 200 events, and its audit records
-    /// read: two shown whole, an older one left out.
+    /// CC-9 with as much history as the page holds, 200 events paged back from its newest, which
+    /// are not listed (CC-73), with older ones on the board; and its audit records read: two
+    /// shown whole, an older one left out.
     static func longDoneTaskPage() -> PageView.TaskPage {
         var task = doneTaskPage()
         let events: [PageView.HistoryLine] = (0..<200).map(longEvent)
-        task.history = PageView.History(rows: events, more: false, full: true)
+        task.history = PageView.History(rows: events, more: true, newer: true)
         task.audits = PageView.Rows(rows: [record(-3 * 86_400, by: "owner@example.com"), record(-6 * 86_400, by: "owner@example.com")], leftOut: 1)
         return task
     }

@@ -91,6 +91,9 @@
 //                                            that board, which GET /v1/pair/<ticket> collects
 //   {"export": {"text"}}                   → {"ok": true}; GET export answers this Markdown
 //
+// And what ⌘K's search of the boards finds (CC-73): GET related?q=window answers CC-4, by its
+// title and a file it touched, with the board's search by meaning on; any other words, none.
+//
 // And what CC-42 reads: CC-4 has one mention no acknowledgement discharged, from CC-2, and an
 // older one CC-4 acknowledged, which GET tasks/CC-4/mentions leaves out; the organization is on
 // the Team plan, which GET entitlement shows a person's session and refuses the key with the
@@ -319,6 +322,10 @@ facts.proofQueue.push(
   }),
 );
 facts.exportText = "# pow/cc-app\n\n## CC-1 · The zones\n\nDone\n";
+// ⌘K's search of the boards (CC-73): the words "window", sent with no task.
+facts.related.set("window", [
+  { task_id: "CC-4", title: "The window", state: "In Review", score: 0.92, shared: ["app/Sources/Studio.swift"], why: null, via: ["words", "files"] },
+]);
 
 const write = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
 write({ base: stub.base, board: BOARD, key: KEY });

@@ -25,7 +25,8 @@ public enum CCFindPage {
 
     /// Every state of the panel, with fixture data, for RenderScreens: matches of every kind,
     /// what waits, none, a board not read yet, a board searched in its last good read, a long
-    /// title, the core stopped, and sessions found beside tasks, zones and plans (CC-69). The
+    /// title, the core stopped, sessions found beside tasks, zones and plans (CC-69), and the
+    /// boards' search offered, under way and answered (CC-73). The
     /// card's shadow fills its margin, which shows no one colour: RenderScreens finds the
     /// canvas in the band at the window's top (CC-44).
     public static let entry = CCCatalogEntry(screen: screen, states: states, showsFocus: true, marginShowsGround: false)
@@ -150,6 +151,21 @@ struct CCFindContent: View {
                             .frame(maxWidth: .infinity)
                             .padding(CCSpace.space8)
                     }
+                    // CC-73: the line that sends the words to the boards' search, a line a board
+                    // once they answered, and the tasks they found.
+                    if let search = screen.search {
+                        FindRowButton(row: search, isSelected: search.key == screen.selected) { open(search.key) }
+                            .id(search.key)
+                        ForEach(screen.boardLines, id: \.self) { line in
+                            FindLine(
+                                text: line.text, icon: line.failed ? .alertCircle : .cloud,
+                                tone: line.failed ? CCColor.warning : CCColor.textSecondary)
+                        }
+                        ForEach(screen.boardRows) { row in
+                            FindRowButton(row: row, isSelected: row.key == screen.selected) { open(row.key) }
+                                .id(row.key)
+                        }
+                    }
                 }
                 .padding(.vertical, CCSpace.space2)
             }
@@ -201,8 +217,9 @@ struct FindLine: View {
 }
 
 /// A match: its kind's icon, its id, its title, its board while more than one is paired, and a
-/// task's state; a session (CC-69), under who it is, what runs it and where. The selected row
-/// sits on primary-soft; a click opens it.
+/// task's state; a session (CC-69), under who it is, what runs it and where; a task a board's
+/// search found (CC-73), under why. The selected row sits on primary-soft; a click opens it,
+/// and the search line's sends its words.
 struct FindRowButton: View {
     let row: FindRow
     let isSelected: Bool
@@ -224,9 +241,10 @@ struct FindRowButton: View {
                         .ccTextStyle(.body, color: CCColor.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    // A session's second line (CC-69): what runs it and where.
-                    if let runs = row.runs {
-                        Text(runs)
+                    // A session's second line (CC-69): what runs it and where; CC-73: why a board's
+                    // search found a task.
+                    if let second = row.runs ?? row.why {
+                        Text(second)
                             .ccTextStyle(.small, color: CCColor.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -263,14 +281,16 @@ struct FindRowButton: View {
     }
 
     /// The vendored icon of a kind: a task, a zone's shield, a plan's queue, a request's key, a
-    /// session's terminal, as the room's Agent sessions row has it.
+    /// session's terminal, as the room's Agent sessions row has it; the field's magnifier for the
+    /// line that searches the boards, and a task for what they found (CC-73).
     static func icon(_ kind: FindRow.Kind) -> CCIcon {
         switch kind {
-        case .task: .task01
+        case .task, .related: .task01
         case .zone: .shield01
         case .plan: .queue01
         case .request: .key01
         case .session: .computerTerminal01
+        case .search: .search01
         }
     }
 }

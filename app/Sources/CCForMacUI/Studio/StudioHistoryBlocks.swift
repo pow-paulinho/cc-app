@@ -113,8 +113,8 @@ struct StudioPager: View {
                 .monospacedDigit()
                 .lineLimit(1)
             Spacer(minLength: CCSpace.space4)
-            step("Previous", to: pager.previous)
-            step("Next", to: pager.next)
+            step("Previous", to: pager.previous, or: pager.showPrevious)
+            step("Next", to: pager.next, or: pager.showNext)
         }
         .padding(.horizontal, CCSpace.space4)
         .padding(.vertical, CCSpace.space3)
@@ -122,15 +122,21 @@ struct StudioPager: View {
         .overlay(alignment: .top) { StudioDivider(isShown: !isFirst) }
     }
 
-    private func step(_ label: String, to place: Place?) -> some View {
+    /// A step to the page before or after: a place to open, or, for a list the page shows a page
+    /// of (CC-73), what to ask of the page; off on the first page, or the last.
+    private func step(_ label: String, to place: Place?, or action: StudioAction?) -> some View {
         Button {
-            if let place { actions.open(place) }
+            if let place {
+                actions.open(place)
+            } else if let action {
+                actions.perform(action)
+            }
         } label: {
             Text(label)
         }
         .buttonStyle(.cc(.outline, size: .small))
         .fixedSize()
-        .disabled(place == nil)
+        .disabled(place == nil && action == nil)
         .accessibilityLabel("\(label) page. \(pager.label)")
     }
 }

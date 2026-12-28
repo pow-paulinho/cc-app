@@ -338,7 +338,7 @@ enum StudioPress: Equatable, CustomStringConvertible {
             } else {
                 "confirm \(write.authenticationReason)"
             }
-        case .action(.showMore(let place, let part)): "read more of \(place): \(part.rawValue)"
+        case .action(.showMore(let place, let part)): "read more of \(place): \(part)"
         case .action(.copy(let text)): "copy \(text)"
         case .action(.exportBoard(let board)): "export \(board)"
         case .action(.compose(let kind)): "open the form \(kind)"

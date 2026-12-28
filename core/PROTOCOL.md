@@ -140,8 +140,8 @@ The message is plain English, fit to show a person.
 | `page.view.result` | core → app | no | The page's `revision` and its `view`, or only `unchanged: true` when the app holds that revision. |
 | `page.close.request` | app → core | no | Let go of a page. |
 | `page.close.result` | core → app | no | `closed`: whether the core held the page. |
-| `page.more.request` | app → core | no | Read more of a task's page: the next older page of its history, or with `part: "audits"` the records a Done task's close wrote. |
-| `page.more.result` | core → app | no | What the core did, as `outcome`: `reading`, `none` or `full`. |
+| `page.more.request` | app → core | no | Read more of a task's page: the next older page of its history, or with `part: "audits"` the records a Done task's close wrote. CC-73: or show its newest events again (`newest`), or the page of a list that holds row `from` (`files`, `related`, `overlaps`, or a file's `tasks`). |
+| `page.more.result` | core → app | no | What the core did, as `outcome`: `reading`, `none`, `full` or `shown`. |
 | `pair.start.request` | app → core | no | Ask the board at `base` for a code (`POST /v1/pair`), with this Mac's `label`. |
 | `pair.start.result` | core → app | no | `waiting`, with the core's name for the `pairing`, the `code` as the board wrote it and when it `expires_at`; or `failed`, with the `message`. |
 | `pair.wait.request` | app → core | no | Wait for a pairing to end, within `timeout_ms`. |
@@ -190,6 +190,8 @@ The message is plain English, fit to show a person.
 | `setup.read.result` | core → app | no | `read`, with the `zones` the board's map holds and the `files` a setup wrote, each its `path` and `content`, and `cut` when it was longer, none while the map holds no zone; or `not_found`, `unreachable`, `not_paired` or `refused`, with the `message`. |
 | `hosts.view.request` | app → core | no | The sessions on the SSH `hosts` the person named, each an alias or a host's name, ten at most (CC-64); `revision`, when given, is the one the app holds. See "Sessions on an SSH machine". |
 | `hosts.view.result` | core → app | no | The hosts' `revision` and `view`, or only `unchanged: true` when the app holds that revision. |
+| `find.board.request` | app → core | no | CC-73: search the `boards` the person chose for their words, `query`, with each board's own search, because the person chose to. |
+| `find.board.result` | core → app | no | Each board's `results`: what its search `found`, best first, at most 10, and whether it searched by `meaning`; or why it `failed`, in the board's words. |
 | `account.read.request` | app → core | no | Who the person signed in at `base` is, with their session: `GET /v1/me`, at most once in 30 seconds (CC-75). See "Who you are, and a new project or repository". |
 | `account.read.result` | core → app | no | `read`, with the person's `email`, their `projects`, each with its `id`, `name`, their `role` and its `repos`, and when it was `read_at`; `signed_out`, with the `message`; `refused`, with the board's `http` status and its words; or `failed`, with the `message`. |
 | `account.write.request` | app → core | no | One write a person confirmed, as the person signed in at `base`, with their session: `project.create`, with the project's `name`, or `project.repo`, with the `project` and the repository's name, `repo` (CC-75). |
@@ -566,9 +568,11 @@ the board with the board's key, through the same client and the same budget as t
 reader, with `GET` only, and keeps what it read in memory while it is open, and only
 there: nothing goes to disk, and per page read stderr gets one line with the board, the
 kind of page, how it went, the requests and the milliseconds (`page pow/cc-app task: ok, 4
-of 4 reads, 41 ms`), and per related query, or read of a task's mentions, one line with the
-board and how it went (`page pow/cc-app task (related): ok, 12 ms`, `page pow/cc-app task
-(mentions): ok, 9 ms`), never what it asked or brought.
+of 4 reads, 41 ms`), and per related query, or read of a task's mentions or its overlaps, or
+of the board's repository (CC-73), one line with the board and how it went (`page pow/cc-app
+task (related): ok, 12 ms`, `page pow/cc-app task (mentions): ok, 9 ms`, `page pow/cc-app task
+(overlaps): ok, 8 ms`, `page pow/cc-app pr-policy (links): ok, 7 ms`), never what it asked or
+brought.
 
 - **`page.open`** `{board, place}` answers `{page}`, the core's name for it, `page-` and a
   number. `place` is `{"kind": "task", "id"}`, `{"kind": "plan", "id"}`, or
@@ -592,7 +596,7 @@ What a page reads:
 
 | Page | Reads |
 | --- | --- |
-| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. Then, once, its related tasks: `GET related?q=<title>&task=<id>&limit=5&paths=<expected files>` (CC-35). After each of its reads that worked, its mentions: `GET tasks/<id>/mentions` (CC-42). |
+| A task | `GET tasks/<id>`, `GET tasks/<id>/dossier`, `GET tasks/<id>/files`, `GET tasks/<id>/events?limit=25&order=newest`: four, one after another. Its grant is the one the reader read. Then, once, its related tasks: `GET related?q=<title>&task=<id>&limit=10&paths=<expected files>` (CC-35; ten since CC-73). After each of its full reads that worked, its overlaps: `GET tasks/<id>/overlaps`, unless it expects no files (CC-73). The board's repository, which its pull requests link to: `GET pr-policy`, once in ten minutes for every page of the board, while one holds a pull request on github.com (CC-73). After each of its reads that worked, its mentions: `GET tasks/<id>/mentions` (CC-42). |
 | Access requests | `GET access-requests`: every request the board keeps, decided ones too. |
 | Zones | `GET zones`, then `GET zone-owners`: two. What is live on each zone is what the reader holds. |
 | Plans | `GET plans` |
@@ -681,7 +685,10 @@ task's moved `updated_at` calls for. Page reads wait their turn, one at a time p
 the page opened last first; a page closed before its turn is never read. A task's page
 costs four requests, and one for its related tasks once, two for its parts, and one for its
 mentions after each of those reads, beyond the pages' five as its related tasks are, with
-one request of that room left (CC-42); the zone map
+one request of that room left (CC-42); one for its overlaps after each full read, beyond the
+pages' five as its related tasks are, before its mentions, and one in ten minutes for the
+board's repository, after them, with the pages' five of that room left, so that it never takes
+a request a page opened next would need (CC-73); the zone map
 and its owners' page two each, and the settings four (CC-34); the GitHub page three
 (CC-36); any other page one.
 
@@ -708,7 +715,7 @@ and `from`, how many come before the page's first, is left out on the first page
 
 | Page | Holds |
 | --- | --- |
-| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?, n?}`: who checked it, and what the hand-in note said of it; `n`, its place on the board from 1, which a check names, only when it is not its place in the list (a blank criterion before it was left out, CC-40); `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path; `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), none when it has none of them, and its whole `text` either way (CC-51), which the console's "See the full note" opens; `prs` (10) `{number, title, state}`, newest first; `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
+| `task` | `id`, `title`, `state`, `priority`, `topics` (12), `goal?`, `non_goals?`, `quality_gate?`, `branch?`, `owner?`, `requested_by?`, `plan_id?`, `plan_item?`, `created_at?`, `updated_at?`; `criteria` (40), each `{text, checked_by?, checked_at?, evidence?, n?}`: who checked it, and what the hand-in note said of it; `n`, its place on the board from 1, which a check names, only when it is not its place in the list (a blank criterion before it was left out, CC-40); `zones` (30) `{id, mode}`; `grant`, as in a view, read only In Progress; `files` (100) `{path, status}`, by path, a page of every file the board answers (CC-73, below); `note?`, the hand-in note, else the last reply while the task is In Progress, In Review or Done: `{kind, at?, author?, parts, text?}`, its `parts` by its headings (`done`, `beyond`, `different`, `verification`, `review`, `danger`, 12 items each), none when it has none of them, and its whole `text` either way (CC-51), which the console's "See the full note" opens; `prs` (10) `{number, title, state, linked?}`, newest first, `linked` when its address is that number's pull request of the board's repository on github.com (CC-73, below); `history` `{rows, more}`, the 25 newest events `{at?, head, note?, by?}`, newest first, worded as the console words them, and whether there are more. And the rest of what the board returns for it (CC-35), below. |
 | `requests` (60 a page) | `id`, `task_id`, `task_title?`, `zone_id`, `zone_name?`, `mode`, `reason`, `alternative`, `requested_by`, `state` (`pending`, `approved`, `denied`), `decided_by?`, `decided_at?`, `created_at?`. Pending first, then the decided; each newest first. And `pending`, how many of every request wait on a decision (CC-72). |
 | `zones` (60 a page) | `id`, `name`, `risk`, `owner`, `default_policy`, `paths` (12). Every zone of the map up to 1,000, the riskiest first, then by name, as the app's zones page orders them, so that each page goes on from the one before (CC-72). And what is live on it, from what the reader holds (CC-34): `resolution`, whether its owner is a member as GET zone-owners says it (`member`, `stranger`, `unowned`, or `unknown` when the board could not say); `open`, the tasks In Progress whose grant names it; `waiting`, its pending requests; `owner_zones` and `owner_waiting`, the zones its owner answers for and the requests pending across them; `declared` (3) `{task_id, title, state, mode, granted, waiting}`, the tasks that declared it, those holding write access first, then those waiting, then in the board's order. |
 | `zone_owners` | `{determined, reason?, seats?}`: whether the board could say who is a member, why not when it could not, as the board or the console words it, and the organization's seats when it could (CC-34). |
@@ -744,7 +751,7 @@ A task's page also holds, from the same reads (CC-35):
 - `related`: `{"state": "unread"}` until asked, `{"state": "read", "rows"}`, at most 5
   `{task_id, title, state, why?, shared, via}`, best first, each text cut to 120 and the
   state to 40, 2 `shared` paths and how the board found it (`meaning`, `files`, `words`),
-  or `{"state": "failed", "message"}`.
+  or `{"state": "failed", "message"}`. CC-73: a page of 5 of the 10 the core asks for.
 - `mentions?`, the mentions addressed to it that no acknowledgement discharged (CC-42):
   see "A task's mentions and the organization's plan".
 - From the dossier's meta (CC-51): `base_sha?`, the commit the task left main at, cut to 64;
@@ -761,14 +768,15 @@ why a task is on hold, a proposal, why a proposal was decided and a revision's n
 closed plan's summary 2,000. Goals, non-goals, reasons, alternatives, a note shown whole, a
 proposal and a plan's summary keep their line breaks. The largest task page, every list
 full and every text at its length in three-byte characters, its `scope` too but for its
-draft, is 523,075 bytes with its newest 25 lines of history and none of its records, its
-note by its parts without its whole text, and of what the board saw only the first 7 of the
-files it flags (the rest is cut to fit: history and records as "The audit trail and the
-files' history" says, then the scope's draft, CC-38, then the note's whole text and the
-packet's rows, CC-51, and last its oldest mentions, CC-42: with its ten at their length, it
-gives up the packet's other files and keeps the newest 2), and the largest plan page, every
-part full, its 12 phases sharing its 60 items, 508,922: both under 512 KiB, half the app's
-1 MiB line. Tests build them, and the largest page of requests;
+draft, and a page of its overlaps with its pull requests linked (CC-73), is 523,287 bytes with
+its newest 25 lines of history and none of its records, its note by its parts without its
+whole text, and of what the board saw only the first of the files it flags (the rest is cut
+to fit: history and records as "The audit trail and the files' history" says, then the
+scope's draft, CC-38, then the note's whole text and the packet's rows, CC-51, and last its
+oldest mentions, CC-42: with its ten at their length, it gives up the packet's other file and
+every mention, and says it was cut), and the largest plan page, every part full, its 12
+phases sharing its 60 items, 508,922: both under 512 KiB, half the app's 1 MiB line. Tests
+build them, and the largest page of requests;
 and the largest zone map, 481,544 bytes, its owners' page, 130,064, and the settings,
 27,788 (CC-34).
 
@@ -869,12 +877,14 @@ a read that met no answer, or a refusal, once a read of the board works: the rea
 move none of them, and the page the app keeps on screen stays the page it asked for. A
 cursor the board no longer takes is a refusal, with the board's words.
 
-- **`page.more`** `{page, part?}` reads more of a task's page, in the board's line under
+- **`page.more`** `{page, part?, from?}` reads more of a task's page, in the board's line under
   the budget, and answers `{page, outcome}` at once. With no `part`, or `"history"`, the
   page is owed `GET tasks/<id>/events?limit=25&order=newest&cursor=<next>`, the next older
   page of its history by the board's cursor, whose rows go after those it holds: `reading`;
-  `none`, the board holds no older events, the page has none read yet, or is not a task's;
-  `full`, the page holds 200 lines, or was cut (below). With `"audits"`, a Done task's page
+  `none`, the board holds no older events, the page has none read yet, or is not a task's.
+  CC-73: no page is full any more; past 200 lines, below, it pages on to the task's first
+  event. With `"newest"`, `"files"`, `"related"`, `"overlaps"` or `"tasks"`, it shows
+  what the page holds with no read: "The task page complete" below. With `"audits"`, a Done task's page
   is owed `GET tasks/<id>/audit`, the records its close wrote: `reading`; `none`, the task
   is not Done, or the page not a task's; `full`, they were read, and are not read again, as
   nothing changes them after a close. Asked again while its read is owed or under way, it
@@ -886,7 +896,11 @@ cursor the board no longer takes is a refusal, with the board's words.
   read) goes before what the page holds where the two meet; where they do not, more events
   came than one page holds since its last read, and the history starts again from the
   newest page. A read that meets no answer says so as any read of the page does, and the
-  page keeps what it holds.
+  page keeps what it holds. CC-73: a page holds 200 lines. An older page read past them drops
+  the newest it holds, and says `newer: true`: events newer than its lines are not listed. A
+  later read of the newest page then leaves its lines as they are, and so does one whose
+  merge would pass 200; `page.more` `"newest"` shows the newest page again, which the last
+  read brought, and pages back from there.
 
 What they add to a page's view:
 
@@ -895,15 +909,17 @@ What they add to a page's view:
 | `audit` | `totals`, the board's count of each of the six kinds; `count`, how many tasks match, which the board stops counting at 10,000; `rows` (25) `{id, title, total, notable, last_at?}` in the board's order; `next?`, the cursor of the next page. |
 | `recent_files` | `rows` (50) `{path, task_id, title, state, recorded_at?, tasks}`, newest first: the task that changed the file last, and how many tasks changed it; `next?`. |
 | `file` | `path`, `folder`, and `tasks` (40) `{task_id, title?, state?, goal?, status, source, recorded_at?, files}`, newest first: `goal` is why the task changed it, as File history says; `source` `git` or `reported` (by the agent, not a git diff); `files` (8) the paths under a folder the task changed, empty for a file. |
-| `task` | Its `history` holds up to 200 lines, `{rows, more, full?, reading?}`: `more`, the board holds older ones the page can read; `full`, it holds as many as it can; `reading`, an older page is owed or being read. `audits?` (3) `{closed_at?, closed_by, text}`, newest first, once read, each record whole as the board's export prints it; `audits_reading?` while they are owed or being read; `cut?`, below. |
+| `task` | Its `history` holds up to 200 lines, `{rows, more, newer?, reading?}`: `more`, the board holds older ones the page can read; `newer`, events newer than these are not listed (CC-73: it was `full`, which no page is now); `reading`, an older page is owed or being read. `audits?` (3) `{closed_at?, closed_by, text}`, newest first, once read, each record whole as the board's export prints it; `audits_reading?` while they are owed or being read; `cut?`, below. |
 
 Goals are cut at 1,000 and a record at 12,000, its line breaks kept; every other text as
 above. The largest `audit`, `recent_files` and `file` pages stay under 512 KiB, and a test
 builds each. A task's page can pass it, with 200 lines of history and three records at
 their lengths: before its view is given, a page that would encode to more than 512 KiB
-less a KiB for the answer round it drops the oldest lines of its history beyond its newest
-25, then its oldest records, counting them in `left_out`, and says `cut: true`; its
-history is then `full`, and `page.more` reads no more of it.
+less a KiB for the answer round it drops the newest lines of its history beyond 25 of them,
+25 at a time, and says `newer: true` (CC-73: the oldest it holds stay, which `page.more` reads
+on from, to the first event), then its oldest records, counting them in `left_out`, and says
+`cut: true`. The core still holds what the view drops: `page.more` `"newest"` shows the
+newest again.
 
 ### The GitHub page
 
@@ -946,6 +962,55 @@ reasons and refusals 500, people 100. The largest GitHub page, every list full a
 text at its length in three-byte characters, is 218,769 bytes: under 512 KiB. A test
 builds it.
 
+### The task page complete (CC-73)
+
+What a task's page leaves out no longer points at the console (pow/commitcycle
+apps/dashboard/src/views/TaskDrawer.vue shows these): its pull requests open on github.com,
+its whole history pages back to its first event (above), every file, related task and a
+file's tasks show a page at a time, and the board's overlaps for the task show beside its
+related tasks.
+
+- **Every row, a page at a time.** The core holds every file `GET tasks/<id>/files` answers,
+  the 10 related tasks it asks for, every overlap, and every task `GET files?path=` answers,
+  and the view shows a page of each: 100 files, 5 related tasks, 5 overlaps, 40 of a file's
+  tasks. Each such list is `{rows, left_out, from?}`: `left_out`, how many it holds beyond the
+  page, before and after; `from`, where the page starts, from 0, left out at the first.
+  `page.more` `{page, part, from}` with `part` `"files"`, `"related"` or `"overlaps"` on a
+  task's page, or `"tasks"` on a file's, shows the page that holds row `from`, the last page
+  when `from` is past the end, and answers `shown`, with no read; `none`, the page holds no
+  such list, as a task's page before its related tasks or overlaps are read. A page the board
+  reads again keeps its place in each list, the last page when the list grew shorter. Those
+  answers are whole on the board (routes/tasks.ts, `tasks/:id/files`; board-reads.ts,
+  `files`), so a page of them costs no request, and the core keeps their rows, never the
+  answers.
+- **A pull request's link.** `prs` rows are `linked` only when the dossier's address for one
+  is exactly `https://github.com/<repo>/pull/<number>`, as "The GitHub page" says, for the
+  repository the board names in `GET pr-policy`'s `github_repo` (routes/board-config.ts), and
+  the page then carries that `repo`, `owner/name`. The core reads it once in ten minutes for
+  every page of the board, and again at once after the board's PR policy is written from this
+  Mac, only while a page holds a pull request on github.com, beyond the pages' five, last of a
+  page's reads and with five requests of that room left: in a busy minute it waits for the
+  minute's oldest requests to age, and the pull requests are text until then. One the board
+  refuses, or names no repository GitHub could have, links none until the next. No address
+  reaches the app: it makes the github.com address from `repo` and the number, as for the
+  GitHub page.
+- **The overlaps.** `overlaps`: `{"state": "unread"}` until read, `{"state": "read", "rows"}`,
+  a page of them `{task_id, title, state, paths, how}` in the board's order, or `{"state":
+  "failed", "message"}`. The board's overlap advice (pow/commitcycle apps/api/src/overlap.ts,
+  `overlapsFor`): the open tasks, Triage to In Review, that expect the same files as the task,
+  or touched them (`how`: `expected` or `touched`), with the task's `paths` each meets, 2 of
+  them, as a related task's shared paths, and how many more. `GET tasks/<id>/overlaps` goes after each full read of the page that worked, not with
+  its parts, beyond the pages' five, after its related tasks and before its mentions. A task
+  that expects no files meets none: the board answers none without looking, so the core does
+  not ask. What it meets is the overlaps' alone, as for its mentions: a refusal, a board
+  without the route (`<board> has no overlaps route to read.`) or an answer in another shape
+  says so in their place, with the board's words; no answer keeps the last overlaps read.
+  Titles 120, states 40, paths 120.
+- **The overlaps an intake's and a scoping's answers name.** `board.write`'s `done` for
+  `task.create` and `task.scope` carries `overlaps?` `{rows, left_out}`, the first 5 of the
+  open tasks the board's answer names (routes/tasks.ts: `{task, overlaps, …}`), in the same
+  rows; none when it names none.
+
 ## Find
 
 ⌘K in the app (CC-24) finds tasks, zones and plans on every board the core holds a key
@@ -954,7 +1019,8 @@ pending access requests, its zones and its plans. `find` sends no request to any
 writes nothing, and keeps neither the query nor what it found: it is one pass over memory.
 A related query does go to the board: a task's page asks the board for the tasks related
 to it, with the task's own title and expected files, once when it opens (CC-35, "Pages").
-Nothing the person types into ⌘K is ever sent.
+What the person types into ⌘K goes to a board only when they choose the line that says it
+will (CC-73): `find.board`, below. Nothing goes as they type.
 The first find after a read lowers that read's titles, and keeps them lowered for as long
 as the reader holds that read; over 2,000 tasks on each of 20 boards it answers in about
 20 ms then, and in a few milliseconds after that (`test/board/find.test.ts`). Its log line
@@ -994,6 +1060,28 @@ the milliseconds, never the query (`find: 12 of 30 matches, 3 of 3 boards search
   status of its last read: `unreachable`, `paused`, `wrong_board`, `too_old`,
   `outside_perimeter` or `rejected`. Find searches it in that last good read, and the app
   says its matches are from that read.
+
+**The board's search (CC-73).** ⌘K offers a line that sends the person's words to their
+boards' own search; nothing is sent until they choose it, by Return on it or a click, and
+then once.
+
+- **`find.board`** `{query, boards}` sends `GET related?q=<query>&limit=10` to each board
+  named, each once (pow/commitcycle apps/api/src/routes/board-reads.ts and search.ts: by
+  meaning where the board has it, else by words and files), and answers `{results}`, one a
+  board, in the order named: `{board, status: "found", rows, meaning}`, `rows` at most 10
+  `{task_id, title, state, why?, shared, via}` as a task's related tasks, best first, and
+  `meaning` `on` or `off`, whether the board searched by meaning; or `{board, status:
+  "failed", message}`, why it could not, in the board's words: its refusal as it said it,
+  `This core holds no key it can use for <board> now.`, or the core's sentence for no answer,
+  a pause or an answer in another shape. `query` is trimmed, up to 200 characters; words with
+  a control character or anything shaped like a key, or none, are `invalid_params`, and go to
+  no board. `boards` names up to 20.
+- **The budget.** Each board's request is a page read: one `GET`, in the board's line of page
+  reads and under the pages' budget ("Pages"), waiting for room as a page does, within the
+  request's own time. A search costs each board one request, and only when the person asks.
+- **Nothing kept.** The core keeps neither the words nor what the boards found, and its log
+  line says how many boards answered and the milliseconds, never the words (`find board: 2
+  of 2 boards answered, 120 ms`).
 
 ## The board's lists
 

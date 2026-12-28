@@ -410,6 +410,8 @@ public enum CoreMessages {
         HostsView.self,
         // CC-61
         TerminalAttach.self,
+        // CC-73
+        FindBoard.self,
         // CC-75: who the person signed in is, and a project or a repository, which only a confirmed write sends.
         AccountRead.self, AccountWrite.self,
         // CC-82: what a setup wrote.

@@ -32,6 +32,8 @@ import { type CycleAnswer, type CycleRequest, CycleRuns } from "../sessions/cycl
 import { taskIdFromBranch } from "../sessions/binding.ts";
 // CC-64
 import { HostSessions } from "../sessions/hosts.ts";
+// CC-73
+import { searchable, searchBoards } from "../board/board-search.ts";
 import pkg from "../../package.json" with { type: "json" };
 import {
   PLAN_BODY_MAX_BYTES,
@@ -42,6 +44,7 @@ import {
   MAX_TIMEOUT_MS,
   type Method,
   MIN_TIMEOUT_MS,
+  MORE_PARTS,
   params as PARAMS,
   PARAMS_OPTIONAL,
   PROTOCOL,
@@ -179,6 +182,8 @@ export class Core {
       "setup.read": (params, signal) => this.setupRead(params, signal),
       // CC-64
       "hosts.view": (params) => this.hostsView(params),
+      // CC-73: ⌘K's search of the boards, which the person chose.
+      "find.board": (params, signal) => this.findBoard(params, signal),
       // CC-75
       "account.read": (params, signal) => this.account.read(this.serviceBase(params), signal),
       "account.write": (params, signal) => this.accountWrite(params, signal),
@@ -413,10 +418,14 @@ export class Core {
     return { page: id, closed: this.pages.close(id) };
   }
 
-  /** page.more (CC-33): the next older page of a task's history, or a Done task's records, owed a read in the board's line. */
+  /**
+   * page.more (CC-33): the next older page of a task's history, or a Done task's records, owed a
+   * read in the board's line. CC-73: or a task's newest events again, or a page of a list the
+   * page holds, the one that holds row `from`, with no read.
+   */
   private morePage(params: Record<string, unknown>) {
     const id = params.page as string;
-    const outcome = this.pages.more(id, (params.part as "history" | "audits" | undefined) ?? "history");
+    const outcome = this.pages.more(id, (params.part as (typeof MORE_PARTS)[number] | undefined) ?? "history", (params.from as number | undefined) ?? 0);
     if (!outcome) throw new Refusal("unknown_page", `This core holds no page ${id}: it was closed.`);
     return { page: id, outcome };
   }
@@ -788,6 +797,24 @@ export class Core {
     })();
     this.runtime.log(`plan body ${id}: ${answer.status}, ${Math.round(this.runtime.monotonic() - started)} ms`);
     return answer.board === undefined ? { board: id, plan, ...answer } : answer;
+  }
+
+  // --- CC-73 ---------------------------------------------------------------------------------
+
+  /**
+   * ⌘K's search of the boards the person chose (CC-73): their words, sent to each as GET
+   * related?q=, one GET a board under the pages' budget, and only because the person chose to.
+   * It keeps neither the words nor what the boards found, and its log line has how many boards
+   * answered and the time it took, never the words.
+   */
+  private async findBoard(params: Record<string, unknown>, signal: AbortSignal) {
+    const query = params.query as string;
+    if (!searchable(query)) throw new Refusal("invalid_params", "These words hold a control character, or look like a key: the core sends them to no board.");
+    const started = this.runtime.monotonic();
+    const results = await searchBoards(this.pages, params.boards as string[], query, signal);
+    const found = results.filter((result) => result.status === "found").length;
+    this.runtime.log(`find board: ${found} of ${results.length} boards answered, ${Math.round(this.runtime.monotonic() - started)} ms`);
+    return { results };
   }
 
   // --- CC-41 ---------------------------------------------------------------------------------

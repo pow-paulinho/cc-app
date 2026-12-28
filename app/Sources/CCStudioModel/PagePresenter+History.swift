@@ -69,9 +69,9 @@ extension PagePresenter {
         case .files(let board, let query):
             guard let files = facts?.recentFiles else { return nil }
             return historyEmpty(place, facts: facts) == nil ? recentFileSections(files, query: query, board: board, context: context) : []
-        case .file(let board, _):
+        case .file(let board, let path):
             guard let file = facts?.file else { return nil }
-            return historyEmpty(place, facts: facts) == nil ? fileSections(file, board: board, context: context) : []
+            return historyEmpty(place, facts: facts) == nil ? fileSections(file, board: board, asked: path, context: context) : []
         default:
             return nil
         }
@@ -185,9 +185,9 @@ extension PagePresenter {
     }
 
     /// What a page says of the rows the core cut to fit its line: they are on the board, and
-    /// the console lists them.
+    /// did not fit (CC-73: no page of the app sends the person to the console for them).
     static func cutLine(_ leftOut: Int, of noun: String, context: StudioContext) -> String {
-        "\(StudioPresenter.number(leftOut, context)) more \(noun) on this page not listed here: the console lists them."
+        "\(StudioPresenter.number(leftOut, context)) more \(noun) on this page not listed here: they did not fit in the core's answer."
     }
 
     // MARK: - The files' history
@@ -231,8 +231,9 @@ extension PagePresenter {
     }
 
     /// The tasks that changed a file, or anything under a folder, newest first: why, where
-    /// each stands, and for a folder the files it changed. Each opens the task's page.
-    static func fileSections(_ file: PageView.FileHistory, board: BoardName, context: StudioContext) -> [PageSection] {
+    /// each stands, and for a folder the files it changed. Each opens the task's page. CC-73:
+    /// every task, a page at a time; `asked`, the path the page was opened with.
+    static func fileSections(_ file: PageView.FileHistory, board: BoardName, asked: String, context: StudioContext) -> [PageSection] {
         let rows = file.tasks.rows.map { task in
             let state = task.state ?? "?"
             let when = task.recordedAt.flatMap(PairingPresenter.date).map { StudioPresenter.ago($0, context: context) }
@@ -250,9 +251,7 @@ extension PagePresenter {
                 voiceOver: ([task.taskId, title, state] + lines).joined(separator: ". "), place: .task(board, task.taskId))
         }
         var blocks: [PageBlock] = [.rows(rows)]
-        if file.tasks.leftOut > 0 {
-            blocks.append(.more(cutLine(file.tasks.leftOut, of: "tasks", context: context)))
-        }
+        blocks += window(file.tasks, of: .tasks, noun: "tasks", place: .file(board, asked), context: context)
         return [
             PageSection(
                 id: "tasks", title: file.folder ? "Tasks that changed anything under it" : "Tasks that changed it",
@@ -262,16 +261,13 @@ extension PagePresenter {
 
     // MARK: - A task's whole history
 
-    /// Under a task's events: Show earlier events while the board holds older ones, Loading…
-    /// while the core reads them, and once the page holds all it can, its 200 events or as
-    /// many as fit the core's line, that the console shows the whole history.
+    /// Under a task's events: Show earlier events while the board holds older ones, back to its
+    /// first event, and Loading… while the core reads them (CC-73: the page holds 200 events at
+    /// a time, and keeps the older as it pages back).
     static func earlierEvents(_ task: PageView.TaskPage, board: BoardName, shown: Int, context: StudioContext) -> [PageBlock] {
         let place = Place.task(board, task.id)
         if task.history.reading == true {
             return [.button(PageButton(label: "Loading…", action: .showMore(place, .history), isBusy: true, voiceOver: "Loading earlier events"))]
-        }
-        if task.history.full == true {
-            return [.more("The newest \(StudioPresenter.number(shown, context)) events: the page holds no more of them. The console shows the whole history.")]
         }
         guard task.history.more else { return [] }
         return [.button(PageButton(label: "Show earlier events", action: .showMore(place, .history)))]
