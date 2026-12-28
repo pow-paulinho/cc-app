@@ -783,8 +783,10 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   moves its state allows (CC-40) ([Decisions from the Mac](#decisions-from-the-mac));
   nothing else on a page writes: a
   task shows its spec, details, criteria with who checked them, its grant and declared
-  zones, the files it touched, its hand-in or last reply, its pull requests and its 25
-  newest events; the requests show those waiting on a decision, then the decided; the
+  zones, every file it touched, 100 a page, its hand-in or last reply, its pull requests,
+  each opening on github.com when it is one of the board's repository, the open tasks that
+  expect or touched the same files, 5 a page, and its 25 newest events, paging back to its
+  first (CC-73); the requests show those waiting on a decision, then the decided; the
   zone map each zone's owner, default, paths and risk; the plans each plan's state and
   progress; a plan its phases, items and their tasks. A list the board holds past one page
   shows a page at a time, with where the page is and **Previous** and **Next** under it,
@@ -811,7 +813,8 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   board refused a decision from this Mac and nobody who may decide it is signed in), the
   page says why, and how to sign in (CC-37). The one web address the app opens in the
   browser is a pull request or a commit of the board's repository on github.com, through
-  `GitHubPage` (CC-36), whose button says on its line what it does before it does it:
+  `GitHubPage` (CC-36), from the GitHub page and, since CC-73, from a task page's pull
+  requests, whose button says on its line what it does before it does it:
   'Opens github.com in your browser'. The window's decisions are a pending request's
   **Approve** or **Deny**, which open the confirmation sheet ([Decisions from the
   Mac](#decisions-from-the-mac)), and, since CC-38, its forms' writes, which open it too:
@@ -821,7 +824,9 @@ board is paired, the app opens the onboarding instead (CC-18, [The onboarding](#
   work**, **Pause**, **Cancel task**, **Hand in for review**, **Renew grant** and **Send
   back**, and a reviewer's **Check**, **Uncheck** and **Close the task**, as the person
   signed in; its other controls open a page in the app, read a board again, list more rows,
-  turn a list to its next or previous page (CC-72),
+  turn a list to its next or previous page (CC-72), turn a task's files, related tasks or
+  overlaps, or a file's tasks, to the page before or after, or show a task's newest events
+  again (CC-73),
   show a task's earlier events or its audit record (CC-33), copy a task's prompt for Claude
   Code or its branch (CC-35), open the pairing window, open Settings at its
   Notifications tab or save the board's
@@ -884,15 +889,22 @@ panel over the Studio (CC-24). It finds, across every paired board, tasks by id 
 zones by name or id and plans by title or id, at most 50, each with its board while more
 than one is paired and a task with its state; an empty field lists what waits for you,
 then what is in progress. Up and Down choose, Return opens the match's page inside the
-Studio through `StudioActions.open`, and Escape or a click elsewhere closes the panel. It
-searches only what the app has already read: the core answers from what its reader holds,
-with no read of its own, no request, no history and nothing on disk, and logs how many
-matched and how long it took, never the query. A board paired but not read yet is named
-under the field: 'pow/x has not been read yet'; one whose reads fail after one worked is
-searched in that last good read, and named too: 'pow/x cannot be reached: its matches are
-from its last good read'. The order is in
+Studio through `StudioActions.open`, and Escape or a click elsewhere closes the panel. As
+the person types, it searches only what the app has already read: the core answers from
+what its reader holds, with no read of its own, no request, no history and nothing on
+disk, and logs how many matched and how long it took, never the query. A board paired but
+not read yet is named under the field: 'pow/x has not been read yet'; one whose reads fail
+after one worked is searched in that last good read, and named too: 'pow/x cannot be
+reached: its matches are from its last good read'. The order is in
 [Find](core/PROTOCOL.md#find); `FindPresenter` and `FindModel` (CCStudioModel) make every
 row and decide every key, and are tested on Linux.
+
+Its last line, once there are words and a board is paired, sends them to the boards' own
+search (CC-73). The line, '“reader” on pow/x' or '“reader” on 4 boards', sends them only
+when the person chooses it, with Return or a click, never as they type. Each board then
+says what it found, 'pow/x found 4 tasks, by meaning, files and words', or why it could
+not, in its own words, and each task found opens its page. See
+[Find](core/PROTOCOL.md#find).
 
 It finds sessions too (CC-69): this Mac's and those of the SSH hosts named in Machines, as
 the Studio holds them, on the paired boards, by name, task id, task title while the board's
